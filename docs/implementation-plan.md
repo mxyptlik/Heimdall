@@ -209,14 +209,14 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 **Acceptance/evidence:** Fresh migration and previous-schema upgrade succeed in disposable PostgreSQL; invalid foreign ownership/duplicate claims fail; rollback strategy is tested through compatible app rollback or backup restore rather than destructive down-migration assumptions.
 
 ### T021 — Catalog repository and atomic snapshot publication
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-22; commit `a08ec0b`)
 **Depends on:** T020, T003.
 **Owns:** catalog storage adapter and publication service.
 **Work:** Stage revisions, reconcile evidence, atomically publish/rollback snapshots, implement snapshot reads and freshness/quarantine rules. Add leases for concurrent refresh jobs. Load fixture catalog only in development mode.
 **Acceptance/evidence:** Readers see one complete revision; failed publish preserves previous active snapshot; concurrent publishers cannot corrupt the active pointer; stale hard fields stop eligibility; rollback reproduces prior metadata.
 
 ### T022 — Tenant authentication, policy repository, and secrets
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-22; commit `a08ec0b`)
 **Depends on:** T020, T004.
 **Owns:** access adapters and credential-reference resolution.
 **Work:** Implement hashed gateway API keys or deployment identity adapter, tenant resolution, immutable policy publication, admin authorization, rate/concurrency quotas, secret references/environment loading. Support operator-provisioned credentials without deciding the deferred commercial billing model.

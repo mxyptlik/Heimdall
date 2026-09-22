@@ -13,11 +13,11 @@ The latest explicit user decision wins over an older recommendation. Do not sile
 
 ## Current checkpoint
 
-- Phase: T020 complete; durable schema baseline proven against real PostgreSQL.
-- Heimdall application code: keyless route (T001–T019) + PostgreSQL platform (T020). No transport, SDK, or connector yet.
-- Mandatory implementation work: T001–T006, T008–T020 DONE; T007, T021+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
-- Next READY tasks: T007 needs T002+T005+T006 — READY. T021 needs T020+T003 — READY now (T020 DONE). T022 needs T020+T004 — READY now. T023 needs T020+T012+T006 — READY now. T024 needs T021+T005+T018 — blocked on T021. Dependency-ready now: T007, T021, T022, T023.
-- Active implementation owner/task: none (T020 closed 2026-09-22).
+- Phase: T021+T022 complete; catalog and access storage proven against real PostgreSQL.
+- Heimdall application code: keyless route + platform + catalog/access persistence (T001–T022 except T007). No transport, SDK, or connector yet.
+- Mandatory implementation work: T001–T006, T008–T022 DONE; T007, T023+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
+- Next READY tasks: T007 needs T002+T005+T006 — READY. T023 needs T020+T012+T006 — READY. T024 needs T021+T005+T018 — READY now (T021 DONE). T025 needs T008+T018 — READY. T027 needs T016+T026+T021+T022+T019 — blocked on T026. Dependency-ready now: T007, T023, T024, T025.
+- Active implementation owner/task: none (T021+T022 closed 2026-09-22).
 - T020 environment note (2026-09-22): PostgreSQL 16 service `postgresql-x64-16` is RUNNING; `psql.exe` at `C:\Program Files\PostgreSQL\16\bin\` (not on PATH). Superuser auth for a test database is T020's first step. T020 stays READY.
 - Existing upstream reference: `deepseek-harness/`, initially pinned to `ddefc45`; verify current HEAD and working tree before connector work.
 - Open setup blockers: none for keyless scaffolding. Paid evaluation, exact candidate choice, release license and credentials are handled by their explicit future tasks.
@@ -231,6 +231,21 @@ Limitations / untested paths:
 - Scope preserved: module storage adapters (T021–T023), admin/secret behavior (T022), operations config (T049).
 - Limitations / untested paths: backup/restore rehearsal deferred to T049 drills; production credential provisioning deferred to T022; no HTTP transport test (T029+); Windows host only.
 
+### V-20260922-14 — T021 catalog storage + T022 access storage
+
+- Task(s): T021, T022 (parallel work packages, distinct module ownership).
+- Source revision / working-tree state: Heimdall commit `a08ec0b` (on top of `83d29a3`); `deepseek-harness/` at `ddefc45`, clean, untouched (upstream remote drift noted, not our change).
+- Commands and working directory (`C:\Users\User\Desktop\Heimdall`, via `pnpm.cmd`, gateway tests with `TEST_DATABASE_URL` set):
+  - `pnpm.cmd test` (workspace) — exit 0; 25 files, 221 tests (6 access-store, 7 catalog-publish, rest pre-existing).
+  - `pnpm.cmd typecheck` (root), gateway `typecheck` — exit 0.
+  - `pnpm.cmd lint`, `pnpm.cmd boundaries` (33 source files, incl. domain-storage rule) — exit 0.
+  - Secret sweep across adapters and migrations — no values (env-var names only).
+- Artifact paths: `migrations/{0003_api_keys,0004_refresh_leases}.sql`; `access/adapters/postgres.ts`; `catalog/application/publish.ts`; `test/{access-store,catalog-publish}.test.ts`; `test/helpers/pg-test.ts`.
+- Fixes during verification (tests as instruments, history preserved): suite run exposed a real insert-then-deactivate race in snapshot activation (partial-unique violation under concurrency) — reordered to deactivate-first inside the locked transaction; shared-database test runs deadlocked on truncate lock order, then contaminated rows across files — each PG test file now recreates its own database in `beforeAll` with advisory-locked truncates inside files; lease-takeover predicate compared against the new expiry instead of now (would have stolen active leases) — corrected before any test ran green.
+- Engineering choices (within accepted design, no product change): staged rows are raw intake while publication gates fixtures and conflicts (failed publishes preserve the active snapshot; disputes quarantine with reasons); quarantine is refusal-plus-report with no separate state; refresh leases use compare-and-set with expiry-marked release (no DELETE under append-only grants); API keys are 256-bit secrets stored as SHA-256 digests with constant-time compare; credential refs store env names resolved at call time; quotas reserve in one compare-and-swap statement; policy rows immutable (duplicate versions rejected, never updated).
+- Scope preserved: invocation ledger (T023), cache layers (T024), Jev adapter (T025), admin UX/ops (T049).
+- Limitations / untested paths: no HTTP transport test (T029+); production key distribution and rotation deferred to T022-follow-ups/ops; Windows host only.
+
 ### V-20260922-08 — T013 continuity reducer + T014 tool selection
 
 - Task(s): T013, T014 (parallel work packages, distinct file ownership).
@@ -292,6 +307,32 @@ Verification record IDs: V-20260922-02
 Remaining limitations: no runtime behavior yet; CI file unexecuted remotely; Linux host check deferred to T049
 Decision changes: routine engineering choices only (TS 5.9.3 pin; prettier lint scoped to owned trees) — no product decision changed
 Next READY tasks: T002
+```
+
+```text
+Task ID / title: T021 — Catalog repository and atomic snapshot publication
+Owner: implementation engineer
+Status transition and date: TODO -> IN_PROGRESS -> DONE, 2026-09-22
+Dependencies verified: T020 DONE, T003 DONE
+Files / commit: commit a08ec0b (shared with T022; distinct files: migration 0004 + catalog publish service + catalog-publish tests + pg-test helper)
+Behavior delivered: staged revisions with evidence/price rows; atomic snapshot flip under advisory lock (deactivate-first, race-fixed); conflict quarantine with active preserved; fixture opt-in gate; byte-for-byte rollback; concurrent-publisher safety; expiring compare-and-set refresh leases; snapshot freshness/eligibility helpers; 7 PG tests
+Verification record IDs: V-20260922-14
+Remaining limitations: refresh-job behavior in T032+; measurement joins in T027
+Decision changes: routine engineering choices only (listed in V-20260922-14) — no product decision changed
+Next READY tasks: T007, T023, T024, T025
+```
+
+```text
+Task ID / title: T022 — Tenant authentication, policy repository, and secrets
+Owner: implementation engineer
+Status transition and date: TODO -> IN_PROGRESS -> DONE, 2026-09-22
+Dependencies verified: T020 DONE, T004 DONE
+Files / commit: commit a08ec0b (shared with T021; distinct files: migration 0003 + access adapter + access-store tests)
+Behavior delivered: hashed API keys (SHA-256, constant-time verify, revoke) with no plaintext stored; immutable per-tenant policy versions with admin-gated publication and contract validation; tenant isolation; env-name credential refs resolved at call time with name-only errors; atomic quota CAS with concurrency proof; platform-denies integration test; 6 PG tests
+Verification record IDs: V-20260922-14
+Remaining limitations: key distribution/rotation in ops (issuance and verification proven; no rotation ceremony yet)
+Decision changes: routine engineering choices only (listed in V-20260922-14) — no product decision changed
+Next READY tasks: T007, T023, T024, T025
 ```
 
 ```text
