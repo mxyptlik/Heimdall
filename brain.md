@@ -13,11 +13,11 @@ The latest explicit user decision wins over an older recommendation. Do not sile
 
 ## Current checkpoint
 
-- Phase: T025 complete; real Jev adapter proven keyless behind the port.
-- Heimdall application code: keyless route + persistence + caches + invocation + Jev adapter (T001–T025 except T007). No transport, SDK, or connector yet.
-- Mandatory implementation work: T001–T006, T008–T025, T030 DONE; T007, T026+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
-- Next READY tasks: T007 needs T002+T005+T006 — READY. T026 needs T025+T024+T013 — READY now (T025 DONE). T031 needs T030+T006 — READY. T027 needs T016+T026+T021+T022+T019 — blocked on T026. Dependency-ready now: T007, T026, T031.
-- Active implementation owner/task: none (T025 closed 2026-09-22).
+- Phase: T026 complete; understanding composes deterministic facts with one bounded semantic stage.
+- Heimdall application code: keyless route + persistence + caches + invocation + Jev + understanding service (T001–T026 except T007). No transport, SDK, or connector yet.
+- Mandatory implementation work: T001–T006, T008–T026, T030 DONE; T007, T027+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
+- Next READY tasks: T007 needs T002+T005+T006 — READY. T027 needs T016+T026+T021+T022+T019 — READY now (all DONE). T031 needs T030+T006 — READY. T028 needs T027+T023+T007 — blocked on T027/T007. Dependency-ready now: T007, T027, T031.
+- Active implementation owner/task: none (T026 closed 2026-09-22).
 - T020 environment note (2026-09-22): PostgreSQL 16 service `postgresql-x64-16` is RUNNING; `psql.exe` at `C:\Program Files\PostgreSQL\16\bin\` (not on PATH). Superuser auth for a test database is T020's first step. T020 stays READY.
 - Existing upstream reference: `deepseek-harness/`, initially pinned to `ddefc45`; verify current HEAD and working tree before connector work.
 - Open setup blockers: none for keyless scaffolding. Paid evaluation, exact candidate choice, release license and credentials are handled by their explicit future tasks.
@@ -292,6 +292,21 @@ Limitations / untested paths:
 - Scope preserved: state projection and stage scheduling (T026), calibration (T042), credentialed smoke (optional, keyless correctness proven; no live spend authorized or performed).
 - Limitations / untested paths: no live Jev calls (no credentials, no spend); no HTTP transport test (T029+); Windows host only.
 
+### V-20260922-18 — T026 understanding service
+
+- Task(s): T026.
+- Source revision / working-tree state: Heimdall commit `37877c0` (on top of `cd92f4e`); `deepseek-harness/` at `ddefc45`, clean, untouched.
+- Commands and working directory (`C:\Users\User\Desktop\Heimdall`, via `pnpm.cmd`, gateway tests with `TEST_DATABASE_URL` set):
+  - `pnpm.cmd test` (workspace) — exit 0; 31 files, 269 tests (11 understanding-service, rest pre-existing).
+  - `pnpm.cmd typecheck` (root), gateway `typecheck` — exit 0.
+  - `pnpm.cmd lint`, `pnpm.cmd boundaries` (40 source files) — exit 0.
+  - Secret sweep across new code — no matches.
+- Artifact paths: `understanding/application/understanding.ts`; `test/understanding-service.test.ts`; PG test hardening (`WITH (FORCE)` drops, 60s hook timeouts).
+- Fixes during verification: port answer types carry no `kind` discriminator (unions discriminate by `probability` vs `distribution` presence) — mapping rewritten with shape-validating guards; `JudgeOutcome` reshaped to the adapter's exact envelope so structural compatibility holds, proven by a compile-time `toMatchTypeOf` test; nested non-empty tuple typing in projector tests.
+- Engineering choices (within accepted design, no product change): single `getOrCompute` call preserves single-flight coalescing across concurrent understands; any missing/misshaped answer degrades the whole bundle fail-safe; provisional 0.5 mapping explicitly owned by T042; binary blocks become `[modality]` placeholders with counts while refs and bytes never cross; tool batch stays deferred to shortlist-first ownership; classifier egress fail-closed to the safe path; PG hook hardening is test reliability, not product behavior.
+- Scope preserved: routing composition (T027), calibration (T042), caller-owned prompt/memory beyond the compact projector.
+- Limitations / untested paths: no HTTP transport test (T029+); Windows host only.
+
 ### V-20260922-08 — T013 continuity reducer + T014 tool selection
 
 - Task(s): T013, T014 (parallel work packages, distinct file ownership).
@@ -353,6 +368,19 @@ Verification record IDs: V-20260922-02
 Remaining limitations: no runtime behavior yet; CI file unexecuted remotely; Linux host check deferred to T049
 Decision changes: routine engineering choices only (TS 5.9.3 pin; prettier lint scoped to owned trees) — no product decision changed
 Next READY tasks: T002
+```
+
+```text
+Task ID / title: T026 — Request-understanding service
+Owner: implementation engineer
+Status transition and date: TODO -> IN_PROGRESS -> DONE, 2026-09-22
+Dependencies verified: T025 DONE, T024 DONE, T013 DONE
+Files / commit: commit 37877c0 (service + 11 tests + PG hook hardening)
+Behavior delivered: projectState (objective + bounded history + tool ids, binary placeholders with counts); understand() with classifier-egress fail-closed check, versioned feature-cache keys (tenant/input-digest/bucket/projector/rubrics/policy), single bounded batch-A stage, safe-default degradation preserving declared risk, provisional 0.5 mapping owned by T042; adapter-structural compatibility proven at compile time; 11 tests
+Verification record IDs: V-20260922-18
+Remaining limitations: calibration in T042; tool batch in T014 flow
+Decision changes: routine engineering choices only (listed in V-20260922-18) — no product decision changed
+Next READY tasks: T007, T027, T031
 ```
 
 ```text

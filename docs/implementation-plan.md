@@ -244,7 +244,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 **Acceptance/evidence:** Fake HTTP transport checks exact payload and abort/retry behavior; production core imports no TypeSafe types; SDK timeout cannot outlive total deadline. A small credentialed smoke is optional evidence and must report actual cost, not block keyless correctness.
 
 ### T026 — Request-understanding service
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-22; commit `37877c0`)
 **Depends on:** T025, T024, T013.
 **Owns:** state projector, feature lookup, semantic stage scheduling and degradation.
 **Work:** Combine deterministic modalities/context facts and caller declarations with Jev features. Fetch only relevant state, batch independent questions, defer tool shortlist-dependent batch, preserve uncertainty, and return an eligible safe-default path on classifier failure. No summarization generation, goal stage, or complexity estimator.
