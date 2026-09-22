@@ -260,7 +260,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 **Acceptance/evidence:** End-to-end keyless route requests reproduce golden scenarios through real module interfaces; fixed snapshots reproduce decisions; no network/database work occurs inside pure ranking code.
 
 ### T028 — Prepared-route tokens and finalization
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-22; commit `bde92e3`)
 **Depends on:** T027, T023, T007.
 **Owns:** route token signing, payload binding, expiry and invocation revalidation.
 **Work:** Implement tenant-bound request/config/tool digests and short-lived prepared token; finalize DSH's post-selection prompt through the proven mapping. Verify current hard policy at invocation and reject stale/replayed/modified preparations. Persist only minimal metadata.

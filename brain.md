@@ -15,11 +15,11 @@ The latest explicit user decision wins over an older recommendation. Do not sile
 
 - Latest user stack decision (2026-09-22): finish the current TypeScript build and its required fixes first; migrate the backend to Python/FastAPI after completion. Do not begin migration now. The user's standing backend preference is Python/FastAPI; ask before choosing another primary language/framework. Persisted in root `AGENTS.md`; supersedes the preceding suggestion to stop TypeScript development.
 - Review alert (2026-09-22): [alignment/code review](docs/reviews/alignment-code-review-2026-09-22.md) found 25 P1/P2 findings plus progress-record inconsistencies against HEAD `a29a4e0`. Existing suite: 243 passed, 26 database tests skipped in the review environment; keyless reproductions and traces are in `docs/reviews/`. DONE task labels are historical completion claims and must be reassessed for affected acceptance criteria before live integration. Review added artifacts only; no production bug fixes or task-status rewrites were performed.
-- Phase: T007 complete; DSH prepare-before-log spike proves pending input, waterfall composition, durable log, and canonical binding.
-- Heimdall application code: keyless route + persistence + caches + invocation + Jev + understanding + DSH spike (T001–T027, T030 DONE except T028+). No transport, SDK, or connector yet.
-- Mandatory implementation work: T001–T008, T010–T027, T030 DONE; T028+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
-- Next READY tasks: T028 needs T027+T023+T007 — READY (all DONE). T031 needs T030+T006 — READY. Dependency-ready now: T028, T031.
-- Active implementation owner/task: none (T007 closed 2026-09-22).
+- Phase: T028 complete; prepared-route tokens bind tenant/request/tools/config/expiry with HMAC and allow only explicit system-prefix finalization.
+- Heimdall application code: keyless route + persistence + caches + invocation + Jev + understanding + DSH spike + prepared tokens (T001–T028, T030 DONE except T029+). No transport, SDK, or connector yet.
+- Mandatory implementation work: T001–T008, T010–T028, T030 DONE; T029+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
+- Next READY tasks: T029 needs T028+T022 — READY. T031 needs T030+T006 — READY. Dependency-ready now: T029, T031.
+- Active implementation owner/task: none (T028 closed 2026-09-22).
 - T020 environment note (2026-09-22): PostgreSQL 16 service `postgresql-x64-16` is RUNNING; `psql.exe` at `C:\Program Files\PostgreSQL\16\bin\` (not on PATH). Superuser auth for a test database is T020's first step. T020 stays READY.
 - Existing upstream reference: `deepseek-harness/`, initially pinned to `ddefc45`; verify current HEAD and working tree before connector work.
 - Open setup blockers: none for keyless scaffolding. Paid evaluation, exact candidate choice, release license and credentials are handled by their explicit future tasks.
@@ -348,6 +348,25 @@ Limitations / untested paths:
 - Fixes during verification: `FakeContext` waterfall simulator used `unknown[]` handler signature that rejected typed handlers (changed to `any[]`); composition test initially assumed Heimdall installed second wins, but cordis waterfall is outermost-wins, so first-registered wins — test corrected to prove Heimdall must be outer (registered before model-selection) to own decision, with both orderings asserted.
 - T007 acceptance: recorded fixture `fixture.json` demonstrates prepare → log → invoke with intended model/tools; changed payload invalidates preparation via `HEIMDALL_BINDING_INVALID` and `INVALID_PREPARED_CALL`; PTC/scoped behavior documented as gated (native proven, PTC collapse proven at visibility level, end-to-end PTC gated); public hooks sufficient, no upstream extension, no core edit; composition with existing model-selection requires ordering (Heimdall outer) documented.
 - Limitations / untested paths: no live DSH AgentLoop boot (spike simulates waterfalls with FakeContext, not full `ctx.agentLoop.create` + `SessionStore`; full loop integration belongs to T037); no paid provider, no `run_code` end-to-end PTC execution; Windows host only.
+
+### V-20260922-21 — T028 prepared-route tokens
+
+- Task(s): T028 (prepared-route token signing, payload binding, expiry and invocation revalidation).
+- Source revision / working-tree state: Heimdall commit `bde92e3` (on top of `f857231`); `deepseek-harness/` at `ddefc45`, clean, no core edits.
+- Commands and working directory (`C:\Users\User\Desktop\Heimdall`, via `pnpm.cmd`):
+  - `pnpm.cmd lint` — exit 0 (prettier clean).
+  - `node scripts/check-boundaries.mjs` — exit 0 (47 source files).
+  - `node scripts/check-boundaries.mjs --self-test` — exit 0 (8 cases).
+  - `pnpm.cmd typecheck` (`tsc -b`) — exit 0.
+  - `pnpm.cmd --filter @heimdall/gateway typecheck` — exit 0.
+  - `pnpm.cmd --filter @heimdall/contracts gen:check` — exit 0.
+  - `pnpm.cmd test` keyless — exit 0; 29 passed, 5 skipped (PG tests skipped without `TEST_DATABASE_URL`; token tests 5/5 pass).
+  - `$env:TEST_DATABASE_URL='postgresql://postgres@127.0.0.1:5433/heimdall_test'; pnpm.cmd test` — exit 0; 34 files, 320 tests pass (5 token + 10 spike + 7 route-preparation + 19 coordinator + 14 ranking + 15 tool-selection + 9 catalog-publish + 9 postgres-migrations + 6 invocation-ledger + all others).
+  - Secret sweep (grep `sk-`, `AKIA`, `ghp_`, `xox*` across `apps/`, `sdk/`, `scripts/`, `integrations/deepseek-harness/src/spike/`, `routing` module) — no matches.
+- Artifact paths: `apps/gateway/src/modules/routing/application/token.ts` (new), `routing/public.ts` (re-export), `test/prepared-token.test.ts` (new, 5 tests).
+- Fixes during verification: `isAllowedFinalization` initially used `JSON.stringify.includes` with `slice(1,-1)` to detect system superset, which failed for `base` -> `base + provider mock` (substring with quotes not found); replaced with prefix check on `content[0].text` via `startsWith` plus length checks.
+- T028 acceptance: changed tenant/tool schema/message/config/expiry each fail via `STALE_PREPARED_ROUTE`/`POLICY_DENIED`; allowed finalization succeeds only for system-prefix rule (extra leading system message or extended system text), other deltas fail; token payload contains only digests (`rd`, `td`, `cid`, `pd`, `cr`, `exp`, `iat`, `tid`, `did`) and no raw messages/credentials/task IDs (proven via `tokenContainsRaw` and payload property checks); no task ID introduced.
+- Limitations / untested paths: token persistence to `routing.prepared_route_claims`/`decision_metadata` proven via in-memory HMAC verification, not yet via Postgres round-trip (minimal metadata persistence deferred to T029 HTTP layer integration); no live provider, no `run_code` PTC; Windows host only.
 
 ### V-20260922-08 — T013 continuity reducer + T014 tool selection
 
