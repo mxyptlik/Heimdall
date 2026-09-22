@@ -253,7 +253,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 ## 7. Compose the gateway
 
 ### T027 — Route preparation use case
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-22; commit `2bac283`)
 **Depends on:** T016, T026, T021, T022, T019.
 **Owns:** routing application service and decision trace.
 **Work:** Authenticate context, capture snapshots, assemble features/tools, apply retention and ranking, return full route metadata and compact caller state. Keep dependencies immutable during decision evaluation. Explain every fallback/degradation and differentiate baseline fallback from violating a floor.
