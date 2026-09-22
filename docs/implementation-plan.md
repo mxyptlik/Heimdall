@@ -302,7 +302,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 **Acceptance/evidence:** Duplicate/late/conflicting feedback is deterministic and attributable; tenant isolation and training opt-in hold; missing outcomes are not counted as successes; report clearly distinguishes reported and verified evaluation evidence.
 
 ### T034 — Invocation HTTP, SSE, and cancellation
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-22; commit `b15151f`)
 **Depends on:** T029, T030.
 **Owns:** native invocation API and transport lifecycle.
 **Work:** Compose combined route/invoke and prepared invocation endpoints with schema validation and idempotency. Map normalized event IDs, status, errors, usage and terminal events to SSE. Handle disconnect, bounded buffers, slow readers, total deadline and nonstream aggregation.
