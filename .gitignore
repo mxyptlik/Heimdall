@@ -1,5 +1,5 @@
 # Heimdall dependency stores, upstream reference, build output, secrets
-deepseek-harness/
+/deepseek-harness/
 .pnpm-store/
 node_modules/
 dist/

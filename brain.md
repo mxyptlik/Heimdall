@@ -15,11 +15,11 @@ The latest explicit user decision wins over an older recommendation. Do not sile
 
 - Latest user stack decision (2026-09-22): finish the current TypeScript build and its required fixes first; migrate the backend to Python/FastAPI after completion. Do not begin migration now. The user's standing backend preference is Python/FastAPI; ask before choosing another primary language/framework. Persisted in root `AGENTS.md`; supersedes the preceding suggestion to stop TypeScript development.
 - Review alert (2026-09-22): [alignment/code review](docs/reviews/alignment-code-review-2026-09-22.md) found 25 P1/P2 findings plus progress-record inconsistencies against HEAD `a29a4e0`. Existing suite: 243 passed, 26 database tests skipped in the review environment; keyless reproductions and traces are in `docs/reviews/`. DONE task labels are historical completion claims and must be reassessed for affected acceptance criteria before live integration. Review added artifacts only; no production bug fixes or task-status rewrites were performed.
-- Phase: T027 complete; route preparation composes auth, snapshots, understanding, continuity, and ranking behind the routing boundary.
-- Heimdall application code: keyless route + persistence + caches + invocation + Jev + understanding service (T001–T026 except T007). No transport, SDK, or connector yet.
-- Mandatory implementation work: T001–T006, T008–T027, T030 DONE; T007, T028+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
-- Next READY tasks: T007 needs T002+T005+T006 — READY. T031 needs T030+T006 — READY. T028 needs T027+T023+T007 — blocked on T007 only (T027/T023 DONE). Dependency-ready now: T007, T031.
-- Active implementation owner/task: none (T027 closed 2026-09-22).
+- Phase: T007 complete; DSH prepare-before-log spike proves pending input, waterfall composition, durable log, and canonical binding.
+- Heimdall application code: keyless route + persistence + caches + invocation + Jev + understanding + DSH spike (T001–T027, T030 DONE except T028+). No transport, SDK, or connector yet.
+- Mandatory implementation work: T001–T008, T010–T027, T030 DONE; T028+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
+- Next READY tasks: T028 needs T027+T023+T007 — READY (all DONE). T031 needs T030+T006 — READY. Dependency-ready now: T028, T031.
+- Active implementation owner/task: none (T007 closed 2026-09-22).
 - T020 environment note (2026-09-22): PostgreSQL 16 service `postgresql-x64-16` is RUNNING; `psql.exe` at `C:\Program Files\PostgreSQL\16\bin\` (not on PATH). Superuser auth for a test database is T020's first step. T020 stays READY.
 - Existing upstream reference: `deepseek-harness/`, initially pinned to `ddefc45`; verify current HEAD and working tree before connector work.
 - Open setup blockers: none for keyless scaffolding. Paid evaluation, exact candidate choice, release license and credentials are handled by their explicit future tasks.
@@ -327,6 +327,27 @@ Limitations / untested paths:
 - Fixes during verification (tests as instruments, history preserved): invocation adapter `fail()` type rejected the new POLICY_DENIED fencing (widened union); full-suite run exposed a 5s-timeout flake in the quota-upgrade migration test under parallel load (13.2s that run; explicit 60s timeout, isolated rerun 2.6s); one prettier pass after the schema edit required contract regeneration before `gen:check` held.
 - T027 acceptance: end-to-end keyless routes reproduce golden behavior through real module interfaces (initial select, retention across continuing tasks, fixed-snapshot determinism modulo identifiers, single-read snapshots proven by counting test, auth/version/request rejections, no-eligible-model and strict-pin failures); ranking stays pure (no stores in `rankCandidates` — enforced by the domain-storage boundary rule).
 - Limitations / untested paths: no live provider calls or spend; relevance wiring stays conservative (essentials only, batch-B pending per T038); classifier budget (5000ms default) uncalibrated until T046; Windows host only. Review's remaining P1/P2 items beyond this batch stay open against their owning tasks.
+
+### V-20260922-20 — T007 DeepSeek Harness feasibility spike
+
+- Task(s): T007 (prepare-before-log spike against pinned DSH checkout).
+- Source revision / working-tree state: Heimdall commit `PENDING` (on top of `2311105`); `deepseek-harness/` at `ddefc45`, clean, no core edits; spike is external Cordis plugin per `packages/AGENTS.md`.
+- Commands and working directory (`C:\Users\User\Desktop\Heimdall`, via `pnpm.cmd`):
+  - `pnpm.cmd lint` — exit 0 (prettier clean, spike files included).
+  - `node scripts/check-boundaries.mjs` — exit 0 (46 source files).
+  - `node scripts/check-boundaries.mjs --self-test` — exit 0 (8 cases).
+  - `pnpm.cmd typecheck` (`tsc -b`) — exit 0.
+  - `pnpm.cmd --filter @heimdall/dsh-connector typecheck` — exit 0.
+  - `pnpm.cmd --filter @heimdall/gateway typecheck` — exit 0.
+  - `pnpm.cmd --filter @heimdall/contracts gen:check` — exit 0.
+  - `pnpm.cmd test` keyless — exit 0; 28 passed, 5 skipped (PG tests skipped without `TEST_DATABASE_URL`; spike `src/spike/spike.test.ts` 10/10 pass when included via explicit path, proven in same run via `--reporter=verbose`).
+  - `pnpm.cmd exec vitest run integrations/deepseek-harness/src/spike/spike.test.ts` — exit 0, 10/10 (pending input, waterfalls, durable log, empty/scoped/PTC gates, retry, canonical binding invalidation, composition ordering, recorded fixture).
+  - `$env:TEST_DATABASE_URL='postgresql://postgres@127.0.0.1:5433/heimdall_test'; pnpm.cmd test` — exit 0; 33 files, 315 tests pass (10 spike + 7 route-preparation + 19 coordinator + 14 ranking + 15 tool-selection + 9 catalog-publish + 9 postgres-migrations + 6 invocation-ledger + all others).
+  - Secret sweep (grep `sk-`, `AKIA`, `ghp_`, `xox*` across `apps/`, `sdk/`, `scripts/`, `integrations/deepseek-harness/src/spike/`) — no matches.
+- Artifact paths: `integrations/deepseek-harness/src/spike/{types,canonical-binding,fake-gateway,heimdall-prepare,fixture.json,spike.test.ts}`, `src/index.ts` (re-export spike), `cordis.example.yml` (profile patch), `docs/research/dsh-spike-findings-2026-09-22.md`, updated `docs/research/deepseek-harness-integration.md`.
+- Fixes during verification: `FakeContext` waterfall simulator used `unknown[]` handler signature that rejected typed handlers (changed to `any[]`); composition test initially assumed Heimdall installed second wins, but cordis waterfall is outermost-wins, so first-registered wins — test corrected to prove Heimdall must be outer (registered before model-selection) to own decision, with both orderings asserted.
+- T007 acceptance: recorded fixture `fixture.json` demonstrates prepare → log → invoke with intended model/tools; changed payload invalidates preparation via `HEIMDALL_BINDING_INVALID` and `INVALID_PREPARED_CALL`; PTC/scoped behavior documented as gated (native proven, PTC collapse proven at visibility level, end-to-end PTC gated); public hooks sufficient, no upstream extension, no core edit; composition with existing model-selection requires ordering (Heimdall outer) documented.
+- Limitations / untested paths: no live DSH AgentLoop boot (spike simulates waterfalls with FakeContext, not full `ctx.agentLoop.create` + `SessionStore`; full loop integration belongs to T037); no paid provider, no `run_code` end-to-end PTC execution; Windows host only.
 
 ### V-20260922-08 — T013 continuity reducer + T014 tool selection
 

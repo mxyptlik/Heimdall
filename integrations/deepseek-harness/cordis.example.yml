@@ -1,0 +1,37 @@
+# T007 spike profile patch. Demonstrates external Cordis plugin wiring
+# without forking agent-loop internals. Apply as an overlay on a DSH
+# headless profile; do not commit secrets.
+#
+# Usage: pnpm dsh --profile headless --patch integrations/deepseek-harness/cordis.example.yml "task"
+# Secrets via !!js process.env.HEIMDALL_API_KEY (never committed).
+
+plugins:
+  # Heimdall prepare-before-log (spike). Owns model selection before
+  # the immutable DSH requestHeader is logged. Must be ordered before
+  # any existing model-selection plugin to own the decision (outermost
+  # waterfall wins; see spike test "composition with existing model-selection").
+  heimdall-prepare:
+    # Local file plugin (not a published package yet). The spike exports
+    # `name`, `inject`, `Config`, `apply` per packages/AGENTS.md.
+    source: ./src/spike/heimdall-prepare.ts
+    config:
+      tenantId: ten_spike001
+      policyVersion: pol_spike001
+      catalogRevision: rev_spike001
+      # In production the connector will resolve these from the gateway
+      # prepare route; the spike uses fake-gateway.ts.
+      gateway: fake
+
+  # Existing DSH model-selection (if present) should be ordered after
+  # heimdall-prepare so Heimdall can overwrite its provider/model.
+  # If Heimdall must coexist without overwriting, compose via explicit
+  # precedence: allow model-selection to set a pinned model that Heimdall
+  # respects (do not select on every iteration).
+
+llm:
+  adapters:
+    # Heimdall adapter (production) will register provider "heimdall"
+    # and forward via SDK to the gateway. The spike uses mock adapter.
+    mock:
+      provider: mock
+      model: mock
