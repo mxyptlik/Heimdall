@@ -148,6 +148,18 @@ for (const file of gatewayFiles) {
   }
 }
 
+// 4c. Only the Jev adapter may import the TypeSafe SDK: production core
+// stays vendor-independent behind the replaceable port.
+for (const file of gatewayFiles) {
+  const rel = relative(join(ROOT, 'apps/gateway/src'), file).replace(/\\/g, '/');
+  if (rel === 'modules/understanding/adapters/jev.ts') continue;
+  for (const spec of importsOf(file)) {
+    if (spec === '@typesafe-ai/sdk' || spec.startsWith('@typesafe-ai/')) {
+      fail(`typesafe import outside the Jev adapter: ${rel} -> '${spec}'`);
+    }
+  }
+}
+
 // 5. Cross-module gateway imports must go through the target's public.ts.
 for (const file of gatewayFiles) {
   const rel = relative(join(ROOT, 'apps/gateway/src'), file).replace(/\\/g, '/');
