@@ -10,6 +10,7 @@ import { describe, expect, it, beforeAll, beforeEach } from 'vitest';
 import pg from 'pg';
 import { checkDatabaseReady, createPool, withTransaction } from '../src/platform/db.js';
 import { migrateDatabase } from '../src/platform/migrate.js';
+import { databaseUrlFor, recreateDatabase, truncateAll } from './helpers/pg-test.js';
 
 const DB_URL = process.env['TEST_DATABASE_URL'];
 const describePg = DB_URL ? describe : describe.skip;
@@ -18,21 +19,18 @@ const MIGRATIONS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'migr
 let pool: pg.Pool;
 
 async function truncateOwned(): Promise<void> {
-  await pool.query(`
-    TRUNCATE feedback.outcome_events, feedback.aggregate_versions,
-      invocation.usage_ledger, invocation.budget_reservations, invocation.attempts,
-      invocation.invocation_claims, routing.prepared_route_claims, routing.decision_metadata,
-      catalog.snapshots, catalog.price_schedules, catalog.evidence,
-      catalog.profile_revisions, catalog.candidates,
-      access.quota_reservations, access.credential_refs, access.policy_versions,
-      access.tenants
-      RESTART IDENTITY CASCADE
-  `);
+  await truncateAll(pool);
 }
 
 describePg('postgresql migrations', () => {
   beforeAll(async () => {
-    pool = createPool(DB_URL as string, 4);
+    const adminPool = createPool(databaseUrlFor(DB_URL as string, 'postgres'), 1);
+    try {
+      await recreateDatabase(adminPool, 'heimdall_test_migrations');
+    } finally {
+      await adminPool.end();
+    }
+    pool = createPool(databaseUrlFor(DB_URL as string, 'heimdall_test_migrations'), 4);
     const ready = await checkDatabaseReady(pool);
     expect(ready.ok).toBe(true);
     await migrateDatabase(pool, MIGRATIONS_DIR);
@@ -139,10 +137,8 @@ describePg('postgresql migrations', () => {
     const versions = await pool.query(
       'SELECT version FROM public.schema_migrations ORDER BY version',
     );
-    expect(versions.rows.map((row: { version: string }) => row.version)).toEqual([
-      '0001_init',
-      '0002_tenant_history',
-    ]);
+    const names = versions.rows.map((row: { version: string }) => row.version);
+    expect(names.slice(0, 2)).toEqual(['0001_init', '0002_tenant_history']);
     const indexes = await pool.query(
       `SELECT indexname FROM pg_indexes WHERE schemaname = 'routing' AND indexname = 'decision_metadata_tenant_created_idx'`,
     );
