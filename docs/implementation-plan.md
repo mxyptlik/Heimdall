@@ -107,7 +107,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 **Acceptance/evidence:** Contract fixtures cover interleaved tool calls, empty finish, late usage, malformed frames, abort, provider error, and tool deltas as commit events. No provider HTTP library enters core types.
 
 ### T007 — DeepSeek integration feasibility spike
-- [x] Status: DONE (owner: implementation engineer, 2026-09-22; commit `PENDING`)
+- [x] Status: DONE (owner: implementation engineer, 2026-09-22; commit `9345985`)
 **Depends on:** T002, T005, T006.
 **Owns:** a keyless external plugin spike, profile patch, findings and adapter contract refinement.
 **Work:** Against the pinned DSH checkout, prove access to pending input before history commitment; connect preparation to `system-prompt/assemble`, `agent/request`, and `prepareCall`; verify exact route/capabilities/tool definitions in durable logs. Test empty tools, scoped tools, native tool mode, and retry signals. Work out canonical payload binding when model selection affects prompt rendering. Identify how DSH existing model selection and Heimdall ownership compose. Use fake streams, no paid provider.

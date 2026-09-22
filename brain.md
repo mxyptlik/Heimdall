@@ -331,7 +331,7 @@ Limitations / untested paths:
 ### V-20260922-20 — T007 DeepSeek Harness feasibility spike
 
 - Task(s): T007 (prepare-before-log spike against pinned DSH checkout).
-- Source revision / working-tree state: Heimdall commit `PENDING` (on top of `2311105`); `deepseek-harness/` at `ddefc45`, clean, no core edits; spike is external Cordis plugin per `packages/AGENTS.md`.
+- Source revision / working-tree state: Heimdall commit `9345985` (on top of `2311105`); `deepseek-harness/` at `ddefc45`, clean, no core edits; spike is external Cordis plugin per `packages/AGENTS.md`.
 - Commands and working directory (`C:\Users\User\Desktop\Heimdall`, via `pnpm.cmd`):
   - `pnpm.cmd lint` — exit 0 (prettier clean, spike files included).
   - `node scripts/check-boundaries.mjs` — exit 0 (46 source files).
