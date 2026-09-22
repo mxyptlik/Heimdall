@@ -15,11 +15,11 @@ The latest explicit user decision wins over an older recommendation. Do not sile
 
 - Latest user stack decision (2026-09-22): finish the current TypeScript build and its required fixes first; migrate the backend to Python/FastAPI after completion. Do not begin migration now. The user's standing backend preference is Python/FastAPI; ask before choosing another primary language/framework. Persisted in root `AGENTS.md`; supersedes the preceding suggestion to stop TypeScript development.
 - Review alert (2026-09-22): [alignment/code review](docs/reviews/alignment-code-review-2026-09-22.md) found 25 P1/P2 findings plus progress-record inconsistencies against HEAD `a29a4e0`. Existing suite: 243 passed, 26 database tests skipped in the review environment; keyless reproductions and traces are in `docs/reviews/`. DONE task labels are historical completion claims and must be reassessed for affected acceptance criteria before live integration. Review added artifacts only; no production bug fixes or task-status rewrites were performed.
-- Phase: T028 complete; prepared-route tokens bind tenant/request/tools/config/expiry with HMAC and allow only explicit system-prefix finalization.
-- Heimdall application code: keyless route + persistence + caches + invocation + Jev + understanding + DSH spike + prepared tokens (T001–T028, T030 DONE except T029+). No transport, SDK, or connector yet.
-- Mandatory implementation work: T001–T008, T010–T028, T030 DONE; T029+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
-- Next READY tasks: T029 needs T028+T022 — READY. T031 needs T030+T006 — READY. Dependency-ready now: T029, T031.
-- Active implementation owner/task: none (T028 closed 2026-09-22).
+- Phase: T031 complete; OpenRouter transport constrains provider, disables hidden fallback, and normalizes stream.
+- Heimdall application code: keyless route + persistence + caches + invocation (with OpenRouter) + Jev + understanding + DSH spike + prepared tokens (T001–T028, T030–T031 DONE except T029+). No SDK or connector yet.
+- Mandatory implementation work: T001–T008, T010–T028, T030–T031 DONE; T029+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
+- Next READY tasks: T029 needs T028+T022 — READY. Dependency-ready now: T029.
+- Active implementation owner/task: none (T031 closed 2026-09-22).
 - T020 environment note (2026-09-22): PostgreSQL 16 service `postgresql-x64-16` is RUNNING; `psql.exe` at `C:\Program Files\PostgreSQL\16\bin\` (not on PATH). Superuser auth for a test database is T020's first step. T020 stays READY.
 - Existing upstream reference: `deepseek-harness/`, initially pinned to `ddefc45`; verify current HEAD and working tree before connector work.
 - Open setup blockers: none for keyless scaffolding. Paid evaluation, exact candidate choice, release license and credentials are handled by their explicit future tasks.
@@ -367,6 +367,25 @@ Limitations / untested paths:
 - Fixes during verification: `isAllowedFinalization` initially used `JSON.stringify.includes` with `slice(1,-1)` to detect system superset, which failed for `base` -> `base + provider mock` (substring with quotes not found); replaced with prefix check on `content[0].text` via `startsWith` plus length checks.
 - T028 acceptance: changed tenant/tool schema/message/config/expiry each fail via `STALE_PREPARED_ROUTE`/`POLICY_DENIED`; allowed finalization succeeds only for system-prefix rule (extra leading system message or extended system text), other deltas fail; token payload contains only digests (`rd`, `td`, `cid`, `pd`, `cr`, `exp`, `iat`, `tid`, `did`) and no raw messages/credentials/task IDs (proven via `tokenContainsRaw` and payload property checks); no task ID introduced.
 - Limitations / untested paths: token persistence to `routing.prepared_route_claims`/`decision_metadata` proven via in-memory HMAC verification, not yet via Postgres round-trip (minimal metadata persistence deferred to T029 HTTP layer integration); no live provider, no `run_code` PTC; Windows host only.
+
+### V-20260922-22 — T031 OpenRouter transport
+
+- Task(s): T031 (OpenRouter adapter and endpoint control).
+- Source revision / working-tree state: Heimdall commit `73ba728` (on top of `88009bd`); `deepseek-harness/` at `ddefc45`, clean, no core edits.
+- Commands and working directory (`C:\Users\User\Desktop\Heimdall`, via `pnpm.cmd`):
+  - `pnpm.cmd lint` — exit 0 (prettier clean).
+  - `node scripts/check-boundaries.mjs` — exit 0 (48 source files).
+  - `node scripts/check-boundaries.mjs --self-test` — exit 0 (8 cases).
+  - `pnpm.cmd typecheck` (`tsc -b`) — exit 0.
+  - `pnpm.cmd --filter @heimdall/gateway typecheck` — exit 0.
+  - `pnpm.cmd --filter @heimdall/contracts gen:check` — exit 0.
+  - `pnpm.cmd test` keyless — exit 0; 30 passed, 5 skipped (PG tests skipped without `TEST_DATABASE_URL`; openrouter 7/7 pass).
+  - `$env:TEST_DATABASE_URL='postgresql://postgres@127.0.0.1:5433/heimdall_test'; pnpm.cmd test` — exit 0; 35 files, 327 tests pass (7 openrouter + 5 token + 10 spike + 7 route-preparation + 19 coordinator + all others).
+  - Secret sweep (grep `sk-`, `AKIA`, `ghp_`, `xox*` across `apps/`, `sdk/`, `scripts/`, `invocation` module) — no matches.
+- Artifact paths: `apps/gateway/src/modules/invocation/adapters/openrouter.ts` (new), `test/openrouter-adapter.test.ts` (new, 7 tests).
+- Fixes during verification: `makeError` retryable override rejected by types (removed; catalog default used); `FinishReason` values `tool_calls`/`max_tokens` invalid per contracts (`tool_calls`→`completed`, `length`→`truncated`); `BodyInit` DOM type missing in Node (changed to `never`); mismatch test initially checked immediate `actual` before stream, but `actual` is captured from SSE during streaming — changed to expect stream error on mismatch, not silent relabel; `controller.error` in ReadableStream caused unhandled rejection — replaced with mock `getReader` that rejects second read.
+- T031 acceptance: fake HTTP streams prove exact payload (`model`, `messages`, `tools`, `response_format`, `max_tokens`, `provider:{allow_fallbacks:false}`) and no hidden `models` fallback; mismatch in `model` is `PROVIDER_PROTOCOL_ERROR` not silent relabel (proven by stream error on `model` divergence); malformed (`data: not-json`), empty (no terminal), and interrupted (socket hang up) streams each map to `PROVIDER_PROTOCOL_ERROR`/`STREAM_INTERRUPTED`; abort propagates as `CANCELLED` without secret leak; second terminal emits `PROVIDER_PROTOCOL_ERROR`; tool fragments preserve `tool_call` deltas and `usage` before `finish`.
+- Limitations / untested paths: no live OpenRouter spend (fake transport only; budgeted live test isolated per plan); endpoint provider `order` is fixed to `allow_fallbacks:false` without dynamic region-constrained ordering (policy egress already enforced at eligibility, not yet at transport `order`); Windows host only.
 
 ### V-20260922-08 — T013 continuity reducer + T014 tool selection
 

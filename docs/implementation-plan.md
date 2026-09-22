@@ -281,7 +281,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 **Acceptance/evidence:** Fake streams verify pre-content fallback, no post-content splice, raw tool JSON fragments, single terminal event, late usage reconciliation, uncertain dispatch and abort. Maximum attempts and total deadline hold across every retry layer.
 
 ### T031 — OpenRouter adapter and endpoint control
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-22; commit `73ba728`)
 **Depends on:** T030, T006.
 **Owns:** OpenRouter transport and protocol mappings.
 **Work:** Invoke explicit selected models, constrain provider endpoints when needed, disable hidden model fallback and server-side tool execution, normalize structured output/tool calls/errors/usage and record actual model/provider. Preserve supported replay information and explicitly reject unsupported fields. Do not leak secrets through returned upstream errors.
