@@ -13,11 +13,11 @@ The latest explicit user decision wins over an older recommendation. Do not sile
 
 ## Current checkpoint
 
-- Phase: T030 complete; provider-neutral invocation with sequential recovery committed.
-- Heimdall application code: keyless route + persistence + caches + invocation coordinator (T001–T025 except T007/T025). No transport, SDK, or connector yet.
-- Mandatory implementation work: T001–T006, T008–T025, T030 DONE; T007, T026–T029, T031+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
-- Next READY tasks: T007 needs T002+T005+T006 — READY. T025 needs T008+T018 — READY. T026 needs T025+T024+T013 — blocked on T025. T031 needs T030+T006 — READY now (T030 DONE). T034 needs T029+T030 — blocked on T029. T039 needs T038+T030 — blocked on T038. Dependency-ready now: T007, T025, T031.
-- Active implementation owner/task: none (T030 closed 2026-09-22).
+- Phase: T025 complete; real Jev adapter proven keyless behind the port.
+- Heimdall application code: keyless route + persistence + caches + invocation + Jev adapter (T001–T025 except T007). No transport, SDK, or connector yet.
+- Mandatory implementation work: T001–T006, T008–T025, T030 DONE; T007, T026+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
+- Next READY tasks: T007 needs T002+T005+T006 — READY. T026 needs T025+T024+T013 — READY now (T025 DONE). T031 needs T030+T006 — READY. T027 needs T016+T026+T021+T022+T019 — blocked on T026. Dependency-ready now: T007, T026, T031.
+- Active implementation owner/task: none (T025 closed 2026-09-22).
 - T020 environment note (2026-09-22): PostgreSQL 16 service `postgresql-x64-16` is RUNNING; `psql.exe` at `C:\Program Files\PostgreSQL\16\bin\` (not on PATH). Superuser auth for a test database is T020's first step. T020 stays READY.
 - Existing upstream reference: `deepseek-harness/`, initially pinned to `ddefc45`; verify current HEAD and working tree before connector work.
 - Open setup blockers: none for keyless scaffolding. Paid evaluation, exact candidate choice, release license and credentials are handled by their explicit future tasks.
@@ -276,6 +276,22 @@ Limitations / untested paths:
 - Scope preserved: provider transport (T031), HTTP/SSE mapping (T034), connector coordination (T039), SDK retries policy (T035).
 - Limitations / untested paths: no live provider streams (budgeted T031 test); no HTTP transport test (T029+); Windows host only.
 
+### V-20260922-17 — T025 Jev adapter
+
+- Task(s): T025.
+- Source revision / working-tree state: Heimdall commit `850701d` (on top of `86cbe16`); `deepseek-harness/` at `ddefc45`, clean, untouched.
+- Pinned versions rechecked 2026-09-22: `@typesafe-ai/sdk@0.6.0` (installed, exact; ESM+CJS+types verified in dist), model `jev-1.13.0` (explicit versioned ID per live https://docs.typesafe.ai/models — still current, still $0.042/MTok in / free out, 64k total / 32k state-plus-longest, text-only; rate limits noted dynamic). SDK default `jev-latest` alias deliberately not used.
+- Commands and working directory (`C:\Users\User\Desktop\Heimdall`, via `pnpm.cmd`):
+  - `pnpm.cmd test` (workspace) — exit 0; 30 files, 258 tests (7 Jev adapter, rest pre-existing).
+  - `pnpm.cmd typecheck` (root), gateway `typecheck` — exit 0.
+  - `pnpm.cmd lint`, `pnpm.cmd boundaries` (39 source files, incl. new SDK-isolation rule) — exit 0.
+  - Secret sweep across adapter and tests — no real keys (fake `test-key` only).
+- Artifact paths: `understanding/adapters/jev.ts`; `test/jev-adapter.test.ts`; SDK-isolation rule in `scripts/check-boundaries.mjs`.
+- Fixes during verification (tests as instruments, history preserved): score probabilities are keyed by rubric index, not level text — the adapter initially validated against level text and the new score test caught it; hanging fake transports must honor abort like real fetch (the SDK relies on fetch rejecting — a never-settling fake hung both abort and timeout paths); the timeout test asserted dispatch on a non-recording fake — recording fixed.
+- Engineering choices (within accepted design, no product change): SDK logLevel forced off (debug/info log bodies unredacted upstream); retries forced to zero at client and per request so one gateway attempt is one HTTP attempt; per-attempt timeout is min(sdkTimeout, remaining deadline) with combined AbortSignal; text-only and dual token bounds enforced before dispatch with caller token estimates; strict unknown-safe response mapping with actual model + usage recorded; raw state/question text never enters errors; transport errors map to CLASSIFIER_UNAVAILABLE (retryable), timeouts to DEADLINE_EXCEEDED, caller aborts to CANCELLED.
+- Scope preserved: state projection and stage scheduling (T026), calibration (T042), credentialed smoke (optional, keyless correctness proven; no live spend authorized or performed).
+- Limitations / untested paths: no live Jev calls (no credentials, no spend); no HTTP transport test (T029+); Windows host only.
+
 ### V-20260922-08 — T013 continuity reducer + T014 tool selection
 
 - Task(s): T013, T014 (parallel work packages, distinct file ownership).
@@ -337,6 +353,19 @@ Verification record IDs: V-20260922-02
 Remaining limitations: no runtime behavior yet; CI file unexecuted remotely; Linux host check deferred to T049
 Decision changes: routine engineering choices only (TS 5.9.3 pin; prettier lint scoped to owned trees) — no product decision changed
 Next READY tasks: T002
+```
+
+```text
+Task ID / title: T025 — Real Jev adapter
+Owner: implementation engineer
+Status transition and date: TODO -> IN_PROGRESS -> DONE, 2026-09-22
+Dependencies verified: T008 DONE, T018 DONE
+Files / commit: commit 850701d (adapter + 7 tests + SDK dep + isolation rule)
+Behavior delivered: pinned SDK 0.6.0 + model jev-1.13.0 (live-doc rechecked); systemOne behind the port with injected transport; exact payload/pinned-model assertions; retries forced to zero (single HTTP attempt proven); timeout bounded by remaining deadline with combined AbortSignal; text-only + dual-bound enforcement pre-dispatch; strict response mapping with model/usage recording; redacted errors with CANCELLED/DEADLINE/UNAVAILABLE mapping
+Verification record IDs: V-20260922-17
+Remaining limitations: no live calls (keyless proven; smoke optional and unblocked on credentials)
+Decision changes: routine engineering choices only (listed in V-20260922-17) — no product decision changed
+Next READY tasks: T007, T026, T031
 ```
 
 ```text

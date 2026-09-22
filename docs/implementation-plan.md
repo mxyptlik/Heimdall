@@ -237,7 +237,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 **Acceptance/evidence:** Version/policy/permission changes invalidate relevant reuse; no negative/no-route/provider-error entry is cached; concurrent identical requests share safe work; memory remains bounded; coarse context buckets never skip exact eligibility checks.
 
 ### T025 — Real Jev adapter
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-22; commit `850701d`)
 **Depends on:** T008, T018.
 **Owns:** `understanding/adapters/jev` only.
 **Work:** Pin SDK/model, implement `systemOne`, validate answers, record actual model/usage, enforce both context bounds, serialize compact textual state, and translate errors. Propagate total deadline/cancellation; explicitly configure retries to avoid layered retry amplification. Redact raw content from telemetry.
