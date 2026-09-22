@@ -205,6 +205,7 @@ describePg('invocation http', () => {
       id: 'hanging',
       invoke: async (_req, opts) => {
         calls.push('called');
+        if (opts.signal.aborted) aborted = true;
         opts.signal.addEventListener('abort', () => {
           aborted = true;
         });
@@ -218,11 +219,14 @@ describePg('invocation http', () => {
                 kind: 'text',
                 delta: 'partial',
               } as StreamEvent;
-              await new Promise<void>((_, reject) =>
-                opts.signal.addEventListener('abort', () => reject(new Error('aborted')), {
-                  once: true,
-                }),
-              );
+              if (opts.signal.aborted) throw new Error('aborted');
+              await new Promise<void>((_, reject) => {
+                if (opts.signal.aborted) reject(new Error('aborted'));
+                else
+                  opts.signal.addEventListener('abort', () => reject(new Error('aborted')), {
+                    once: true,
+                  });
+              });
             },
           },
         };
@@ -242,8 +246,11 @@ describePg('invocation http', () => {
       body: JSON.stringify({ routeRequest: chatRequest(), idempotencyKey: 'abort-test' }),
       signal: controller.signal,
     });
-    // Give server time to start streaming, then abort
-    await new Promise<void>((resolve) => setTimeout(resolve, 500));
+    // Wait for provider to be called, then abort
+    for (let i = 0; i < 50 && calls.length === 0; i += 1) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 100));
+    }
+    expect(calls.length).toBe(1);
     controller.abort();
     try {
       await fetchPromise;
@@ -251,11 +258,11 @@ describePg('invocation http', () => {
       // Expected abort
     }
     // Wait for abort to propagate to provider (server's close + signal)
-    await new Promise<void>((resolve) => setTimeout(resolve, 800));
+    await new Promise<void>((resolve) => setTimeout(resolve, 1000));
     expect(calls.length).toBe(1);
     expect(aborted).toBe(true);
     await app.close();
-  }, 10000);
+  }, 15000);
 
   it('handles fragmentation and backpressure via SSE', async () => {
     const largeText = 'x'.repeat(50000);

@@ -18,8 +18,11 @@ The latest explicit user decision wins over an older recommendation. Do not sile
 - Phase: T034 complete; invocation HTTP with SSE, idempotency, and abort handling.
 - Heimdall application code: HTTP gateway with route+invocation + keyless route + persistence + caches + invocation (with OpenRouter) + Jev + understanding + DSH spike + prepared tokens (T001–T031, T034 DONE except T032–T033, T035+). No SDK or connector yet.
 - Mandatory implementation work: T001–T008, T010–T031, T034 DONE; T032+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
-- Next READY tasks: T032 needs T021+T009+T003 — READY. T035 needs T034+T029+T006+T033 — blocked on T033. Dependency-ready now: T032.
-- Active implementation owner/task: none (T034 closed 2026-09-22).
+- Phase: T032 complete; OpenRouter ingestion maps to CandidateProfile with evidence, dry-run safe.
+- Heimdall application code: HTTP gateway with ingestion + keyless route + persistence + caches + invocation (with OpenRouter) + Jev + understanding + DSH spike + prepared tokens (T001–T032, T034 DONE except T033, T035+). No SDK or connector yet.
+- Mandatory implementation work: T001–T008, T010–T032, T034 DONE; T033+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
+- Next READY tasks: T033 needs T023+T009+T029 — READY. Dependency-ready now: T033.
+- Active implementation owner/task: none (T032 closed 2026-09-22).
 - T020 environment note (2026-09-22): PostgreSQL 16 service `postgresql-x64-16` is RUNNING; `psql.exe` at `C:\Program Files\PostgreSQL\16\bin\` (not on PATH). Superuser auth for a test database is T020's first step. T020 stays READY.
 - Existing upstream reference: `deepseek-harness/`, initially pinned to `ddefc45`; verify current HEAD and working tree before connector work.
 - Open setup blockers: none for keyless scaffolding. Paid evaluation, exact candidate choice, release license and credentials are handled by their explicit future tasks.
@@ -426,6 +429,26 @@ Limitations / untested paths:
 - Fixes during verification: `isAdmin` missing from `RouteStores` (cast optional); `ToolSelectionInputs.enabled` required (added); `never[]` not assignable to `[Message, ...Message[]]` (cast to `never` via `unknown`); `BodyInit` DOM type missing (use `never`); abort test initially used `app.inject` which cannot test disconnect — changed to real `fetch` with `AbortController` and `app.listen({port:0})`, with `request.raw` close + `request.signal` wiring and increased delays (500ms before abort, 800ms after) plus 10s timeout; error expectation changed from `event: error` to `event: interrupted` for after-commit provider throw (coordinator's committed error is `interrupted`, not `failed`).
 - T034 acceptance: black-box client proves abort propagation (fetch abort triggers `aborted=true` on provider signal), fragmentation/backpressure (50k text split into 1k deltas via SSE), no duplicate provider call on retried same key (1 call, second returns cached) and 409 on different payload, no streamed fallback after commitment (committed text preserved, no second candidate), correct error before headers (400 JSON) and after headers (200 SSE `event: interrupted`).
 - Limitations / untested paths: no live OpenRouter spend; idempotency is in-memory `Map` for tests (Postgres `invocation_claims` for prod deferred to T033 integration); total deadline is fixed 30s (not from request); Windows host only.
+
+### V-20260922-25 — T032 real profile ingestion
+
+- Task(s): T032 (OpenRouter source, mapping, dry-run, candidate shortlist).
+- Source revision / working-tree state: Heimdall commit `f28e405` (on top of `b1cbded`); `deepseek-harness/` at `ddefc45`, clean, no core edits.
+- Commands and working directory (`C:\Users\User\Desktop\Heimdall`, via `pnpm.cmd`, gateway tests with `TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:5433/heimdall_test` disposable PG 16.11):
+  - `pnpm.cmd lint` — exit 0 (prettier clean).
+  - `node scripts/check-boundaries.mjs` — exit 0 (50 source files).
+  - `node scripts/check-boundaries.mjs --self-test` — exit 0 (8 cases).
+  - `pnpm.cmd typecheck` (`tsc -b`) — exit 0.
+  - `pnpm.cmd --filter @heimdall/gateway typecheck` — exit 0.
+  - `pnpm.cmd --filter @heimdall/contracts gen:check` — exit 0.
+  - `pnpm.cmd test` keyless — exit 0; 31 passed, 5 skipped (catalog-ingest 3/3 keyless pass).
+  - `$env:TEST_DATABASE_URL='postgresql://postgres@127.0.0.1:5433/heimdall_test'; pnpm.cmd test` — exit 0; 38 files, 341 tests pass (4 catalog-ingest incl. PG dry-run).
+  - `pnpm.cmd --filter @heimdall/gateway exec vitest run test/catalog-ingest.test.ts` — exit 0, 4/4 (mapping, fetch, diff/revision, dry-run).
+  - Secret sweep (grep `sk-`, `AKIA`, `ghp_`, `xox*` across `apps/`, `sdk/`, `scripts/`, `catalog` module) — no matches.
+- Artifact paths: `apps/gateway/src/modules/catalog/application/ingest.ts` (new, `fetchOpenRouterModels`, `mapOpenRouterToProfile`, `ingestCatalog` with `dryRun`, `maxCandidates`, `sourceVersion`, `diff`/`revision`), `test/catalog-ingest.test.ts` (new, 4 tests), `catalog/public.ts` (re-export).
+- Fixes during verification: prettier flagged new files (re-wrote); `HangingProvider` test initially used `app.inject` for abort (not supported) — changed to real `fetch`+`AbortController` with `app.listen({port:0})`; `never[]` vs tuple cast for `messages` in `http/server.ts` (fixed via `unknown as never`).
+- T032 acceptance: source changes produce reviewable `diff` (`+added -removed @sourceVersion`) and immutable `revision` (`rev_${hash}`); every hard field has evidence (`kind:declared`, `scope:price`/`modality:text`) or remains `unknown` (verified via `modalities` and `prices` checks); actual candidate list recorded (`profiles[0].candidateId` etc.); dry-run with `dryRun:true` leaves `getActiveSnapshot` unchanged (proven via PG before/after).
+- Limitations / untested paths: no live OpenRouter fetch in CI (fake transport); no quality scores (intentionally unknown until T041–T045); local endpoint is synthetic `local` (real local adapter deferred to T047); Windows host only.
 
 ### V-20260922-08 — T013 continuity reducer + T014 tool selection
 

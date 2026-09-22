@@ -288,7 +288,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 **Acceptance/evidence:** Recorded/fake HTTP streams pass the provider conformance suite; mismatch in actual model becomes a protocol/policy failure, not a silently relabelled response; malformed/empty/interrupted streams are handled. A budgeted live test is isolated from routine CI.
 
 ### T032 — Real profile ingestion and candidate shortlist
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-22; commit `f28e405`)
 **Depends on:** T021, T009, T003.
 **Owns:** source adapters, data manifests, first candidate/evidence set.
 **Work:** Fetch OpenRouter metadata/prices; reference official provider capability sources; map units/configs and stage conflicts; choose the initial hosted families/local endpoint. Attach licenses and source versions. Produce real profiles with unknown quality until evaluated; never fill gaps with fabricated scores.
