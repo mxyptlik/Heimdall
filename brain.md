@@ -13,11 +13,11 @@ The latest explicit user decision wins over an older recommendation. Do not sile
 
 ## Current checkpoint
 
-- Phase: T023+T024 complete; durable invocation ledger and bounded caches proven.
-- Heimdall application code: keyless route + persistence + caches (T001–T024 except T007). No transport, SDK, or connector yet.
-- Mandatory implementation work: T001–T006, T008–T024 DONE; T007, T025+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
-- Next READY tasks: T007 needs T002+T005+T006 — READY. T025 needs T008+T018 — READY. T026 needs T025+T024+T013 — blocked on T025. T027 needs T016+T026+T021+T022+T019 — blocked on T026. T030 needs T023+T006+T017+T011+T012+T010 — READY now (all DONE). T031 needs T030+T006 — blocked on T030. Dependency-ready now: T007, T025, T030.
-- Active implementation owner/task: none (T023+T024 closed 2026-09-22).
+- Phase: T030 complete; provider-neutral invocation with sequential recovery committed.
+- Heimdall application code: keyless route + persistence + caches + invocation coordinator (T001–T025 except T007/T025). No transport, SDK, or connector yet.
+- Mandatory implementation work: T001–T006, T008–T025, T030 DONE; T007, T026–T029, T031+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
+- Next READY tasks: T007 needs T002+T005+T006 — READY. T025 needs T008+T018 — READY. T026 needs T025+T024+T013 — blocked on T025. T031 needs T030+T006 — READY now (T030 DONE). T034 needs T029+T030 — blocked on T029. T039 needs T038+T030 — blocked on T038. Dependency-ready now: T007, T025, T031.
+- Active implementation owner/task: none (T030 closed 2026-09-22).
 - T020 environment note (2026-09-22): PostgreSQL 16 service `postgresql-x64-16` is RUNNING; `psql.exe` at `C:\Program Files\PostgreSQL\16\bin\` (not on PATH). Superuser auth for a test database is T020's first step. T020 stays READY.
 - Existing upstream reference: `deepseek-harness/`, initially pinned to `ddefc45`; verify current HEAD and working tree before connector work.
 - Open setup blockers: none for keyless scaffolding. Paid evaluation, exact candidate choice, release license and credentials are handled by their explicit future tasks.
@@ -261,6 +261,21 @@ Limitations / untested paths:
 - Scope preserved: invocation state machine and retry sequencing (T030), cache benchmarks (T046), semantic-prior experiment (T054).
 - Limitations / untested paths: crash recovery proven at the repository primitive level; process-crash drills deferred to T050; no HTTP transport test (T029+); Windows host only.
 
+### V-20260922-16 — T030 invocation coordinator
+
+- Task(s): T030.
+- Source revision / working-tree state: Heimdall commit `19bb434` (on top of `1758736`); `deepseek-harness/` at `ddefc45`, clean, untouched.
+- Commands and working directory (`C:\Users\User\Desktop\Heimdall`, via `pnpm.cmd`, gateway tests with `TEST_DATABASE_URL` set):
+  - `pnpm.cmd test` (workspace) — exit 0; 29 files, 251 tests (12 coordinator, rest pre-existing).
+  - `pnpm.cmd typecheck` (root), gateway `typecheck` — exit 0.
+  - `pnpm.cmd lint`, `pnpm.cmd boundaries` (38 source files) — exit 0.
+  - Secret sweep across new code — no matches.
+- Artifact paths: `invocation/application/coordinator.ts`; `test/invocation-coordinator.test.ts`; shared `fitsCapacity` extraction in selection domain (compose refactored onto it, behavior preserved per golden/two-pass suites).
+- Fixes during verification (tests as instruments, history preserved): `{...attempt}` spread produced result objects with `kind` instead of `status`, so every outcome fell through to the generic failure — replaced with explicit result construction (the tsc union error and the runtime symptom had one root cause); recovery actions now name the next dispatchable candidate probed against the post-failure ledger instead of the failed one; abort-truncated drains classify as cancelled interruptions rather than provider errors; post-commit disconnects interrupt with the prefix preserved instead of retrying (no splice, no lost content); `DispatchOutcome` is now a real discriminated union.
+- Engineering choices (within accepted design, no product change): same-model retries run internally in both modes (attribution unchanged); caller-coordinated mode returns `fallback_next` actions for the connector to dispatch; strict pins prefilter the ranked list; pin-ineligible strict pins already fail at ranking (T019 fix); budget ledger threads through every path with priced usage confirming and unpriced settling uncertain; backpressure and bounded buffers stay transport-layer concerns (T034); `fitsCapacity` shared between eligibility, two-pass, and dispatch rechecks.
+- Scope preserved: provider transport (T031), HTTP/SSE mapping (T034), connector coordination (T039), SDK retries policy (T035).
+- Limitations / untested paths: no live provider streams (budgeted T031 test); no HTTP transport test (T029+); Windows host only.
+
 ### V-20260922-08 — T013 continuity reducer + T014 tool selection
 
 - Task(s): T013, T014 (parallel work packages, distinct file ownership).
@@ -322,6 +337,19 @@ Verification record IDs: V-20260922-02
 Remaining limitations: no runtime behavior yet; CI file unexecuted remotely; Linux host check deferred to T049
 Decision changes: routine engineering choices only (TS 5.9.3 pin; prettier lint scoped to owned trees) — no product decision changed
 Next READY tasks: T002
+```
+
+```text
+Task ID / title: T030 — Invocation and sequential recovery coordinator
+Owner: implementation engineer
+Status transition and date: TODO -> IN_PROGRESS -> DONE, 2026-09-22
+Dependencies verified: T023 DONE, T006 DONE, T017 DONE, T011 DONE, T012 DONE, T010 DONE
+Files / commit: commit 19bb434 (coordinator + 12 tests + shared fitsCapacity extraction)
+Behavior delivered: provider-neutral invokeRoute with CompletionProvider port; dispatch-time policy/fit/provider/budget rechecks; same-model retry then ranked fallback inside one deadline/budget/attempt bound; commitment enforcement with prefix-preserving interruptions; internal auto-recovery plus caller-coordinated fallback_next actions against post-failure ledger; strict-pin prefiltering; threaded budget ledger with priced-confirmed vs uncertain settlement
+Verification record IDs: V-20260922-16
+Remaining limitations: live transport in T031; HTTP/SSE mapping in T034; connector coordination in T039
+Decision changes: routine engineering choices only (listed in V-20260922-16) — no product decision changed
+Next READY tasks: T007, T025, T031
 ```
 
 ```text

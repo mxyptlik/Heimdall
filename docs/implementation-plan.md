@@ -274,7 +274,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 **Acceptance/evidence:** HTTP injection tests prove status/error schemas, tenant isolation, malformed request rejection and route-only behavior; generated OpenAPI matches actual endpoints; no business selection logic exists in handlers.
 
 ### T030 — Invocation and sequential recovery coordinator
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-22; commit `19bb434`)
 **Depends on:** T023, T006, T017, T011, T012, T010.
 **Owns:** provider-neutral attempt state machine.
 **Work:** Revalidate exact payload fit/current hard policy, reserve spend, dispatch one attempt, normalize events, enforce commitment, cancellation/backpressure and deadline. Bound same-model retry then next-ranked fallback. Provide internal and caller-coordinated recovery modes using the same budget/recovery state. Strict pins cannot silently switch.
