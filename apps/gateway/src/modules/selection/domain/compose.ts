@@ -18,7 +18,12 @@ import {
   type RouteRequest,
   type ToolDefinition,
 } from '@heimdall/contracts';
-import { filterEligible, type CandidateMeasurements, type TokenNeeds } from './eligibility.js';
+import {
+  filterEligible,
+  fitsCapacity,
+  type CandidateMeasurements,
+  type TokenNeeds,
+} from './eligibility.js';
 import { rankCandidates, type RankCosts, type RankingTrace } from './ranking.js';
 import { selectTools, type Omission } from '../../tool-selection/public.js';
 
@@ -83,11 +88,7 @@ function fitsExactly(
   schemaTokens: number,
   requiredOutputTokens: number,
 ): boolean {
-  return (
-    inputTokens + schemaTokens <= candidate.capacity.safeInputTokens &&
-    requiredOutputTokens + candidate.capacity.outputReserveTokens <=
-      candidate.capacity.safeOutputTokens
-  );
+  return fitsCapacity(candidate.capacity, inputTokens, schemaTokens, requiredOutputTokens);
 }
 
 function sumTokens(

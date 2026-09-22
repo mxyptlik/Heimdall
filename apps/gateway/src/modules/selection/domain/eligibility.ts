@@ -89,6 +89,19 @@ function overlaps(a: readonly string[], b: readonly string[]): boolean {
   return a.some((v) => b.includes(v));
 }
 
+/** Exact token fit against one candidate's safe capacity including its output reserve. */
+export function fitsCapacity(
+  capacity: CandidateProfile['capacity'],
+  inputTokens: number,
+  schemaTokens: number,
+  requiredOutputTokens: number,
+): boolean {
+  return (
+    inputTokens + schemaTokens <= capacity.safeInputTokens &&
+    requiredOutputTokens + capacity.outputReserveTokens <= capacity.safeOutputTokens
+  );
+}
+
 function verdictFor(
   candidate: CandidateProfile,
   inputs: EligibilityInputs,
@@ -110,9 +123,12 @@ function verdictFor(
     }
   }
   if (
-    tokenNeeds.inputTokens + tokenNeeds.toolSchemaTokens > candidate.capacity.safeInputTokens ||
-    tokenNeeds.requiredOutputTokens + candidate.capacity.outputReserveTokens >
-      candidate.capacity.safeOutputTokens
+    !fitsCapacity(
+      candidate.capacity,
+      tokenNeeds.inputTokens,
+      tokenNeeds.toolSchemaTokens,
+      tokenNeeds.requiredOutputTokens,
+    )
   ) {
     rejections.push('context_exceeds_safe_capacity');
   }
