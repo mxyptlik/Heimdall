@@ -223,14 +223,14 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 **Acceptance/evidence:** Cross-tenant requests/prepared tokens/catalog data fail; secrets never appear in errors or traces; platform denies survive all overrides; classifier egress is checked. Quota reservations are safe under concurrency.
 
 ### T023 — Durable invocation claims and budget ledger
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-22; commit `fa0ee97`)
 **Depends on:** T020, T012, T006.
 **Owns:** invocation repository, idempotency leases, usage reconciliation.
 **Work:** Persist pre-dispatch intent, unique claims and reservations; handle same-key/same-payload retries, conflicts, concurrent requests, expired leases, crashes and possibly-started outcomes. Separate result metadata from opt-in transient content replay.
 **Acceptance/evidence:** Two concurrent requests dispatch at most one provider attempt; database crash windows yield explicit uncertainty instead of silent duplicate billing; unknown spend is retained; opt-out content is not stored. No exactly-once claim exceeds the evidence.
 
 ### T024 — Catalog and feature caches
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-22; commit `fa0ee97`)
 **Depends on:** T021, T005, T018.
 **Owns:** bounded process caches behind interfaces.
 **Work:** Implement byte/entry limits, versioned keys, field-specific expiry, single-flight coalescing, tenant isolation and invalidation. Catalog read-through cache and successful feature cache are separate. A cancelled waiter must not abort work still needed by another authorized waiter.

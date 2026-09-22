@@ -13,11 +13,11 @@ The latest explicit user decision wins over an older recommendation. Do not sile
 
 ## Current checkpoint
 
-- Phase: T021+T022 complete; catalog and access storage proven against real PostgreSQL.
-- Heimdall application code: keyless route + platform + catalog/access persistence (T001–T022 except T007). No transport, SDK, or connector yet.
-- Mandatory implementation work: T001–T006, T008–T022 DONE; T007, T023+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
-- Next READY tasks: T007 needs T002+T005+T006 — READY. T023 needs T020+T012+T006 — READY. T024 needs T021+T005+T018 — READY now (T021 DONE). T025 needs T008+T018 — READY. T027 needs T016+T026+T021+T022+T019 — blocked on T026. Dependency-ready now: T007, T023, T024, T025.
-- Active implementation owner/task: none (T021+T022 closed 2026-09-22).
+- Phase: T023+T024 complete; durable invocation ledger and bounded caches proven.
+- Heimdall application code: keyless route + persistence + caches (T001–T024 except T007). No transport, SDK, or connector yet.
+- Mandatory implementation work: T001–T006, T008–T024 DONE; T007, T025+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
+- Next READY tasks: T007 needs T002+T005+T006 — READY. T025 needs T008+T018 — READY. T026 needs T025+T024+T013 — blocked on T025. T027 needs T016+T026+T021+T022+T019 — blocked on T026. T030 needs T023+T006+T017+T011+T012+T010 — READY now (all DONE). T031 needs T030+T006 — blocked on T030. Dependency-ready now: T007, T025, T030.
+- Active implementation owner/task: none (T023+T024 closed 2026-09-22).
 - T020 environment note (2026-09-22): PostgreSQL 16 service `postgresql-x64-16` is RUNNING; `psql.exe` at `C:\Program Files\PostgreSQL\16\bin\` (not on PATH). Superuser auth for a test database is T020's first step. T020 stays READY.
 - Existing upstream reference: `deepseek-harness/`, initially pinned to `ddefc45`; verify current HEAD and working tree before connector work.
 - Open setup blockers: none for keyless scaffolding. Paid evaluation, exact candidate choice, release license and credentials are handled by their explicit future tasks.
@@ -246,6 +246,21 @@ Limitations / untested paths:
 - Scope preserved: invocation ledger (T023), cache layers (T024), Jev adapter (T025), admin UX/ops (T049).
 - Limitations / untested paths: no HTTP transport test (T029+); production key distribution and rotation deferred to T022-follow-ups/ops; Windows host only.
 
+### V-20260922-15 — T023 invocation ledger + T024 caches
+
+- Task(s): T023, T024 (parallel work packages, distinct module ownership).
+- Source revision / working-tree state: Heimdall commit `fa0ee97` (on top of `38f58a8`); `deepseek-harness/` at `ddefc45`, clean, untouched.
+- Commands and working directory (`C:\Users\User\Desktop\Heimdall`, via `pnpm.cmd`, gateway tests with `TEST_DATABASE_URL` set):
+  - `pnpm.cmd test` (workspace) — exit 0; 28 files, 239 tests (5 invocation-ledger, 6 caches, 7 cache-bounds, rest pre-existing).
+  - `pnpm.cmd typecheck` (root), gateway `typecheck` — exit 0.
+  - `pnpm.cmd lint`, `pnpm.cmd boundaries` (37 source files, incl. domain-storage rule) — exit 0.
+  - Secret sweep across new code and migration — no matches.
+- Artifact paths: `migrations/0005_invocation_replay.sql`; `invocation/adapters/postgres.ts`; `platform/cache.ts`; `catalog/application/cache.ts`; `understanding/application/cache.ts`; `test/{invocation-ledger,cache-bounds,caches}.test.ts`.
+- Fixes during verification (tests as instruments, history preserved): shared-database runs deadlocked truncates and contaminated rows across files — each PG test file now recreates its own database with locked truncates inside files (kept for T023+); snapshot activation raced under concurrency (insert-then-deactivate violated the partial-unique index) — reordered to deactivate-first inside the locked transaction; lease predicate compared the wrong timestamp (would steal active leases) — corrected pre-green; two-vs-three-level relative import mistakes in new nested files — corrected, and the pattern is now checked by reading, not memory.
+- Engineering choices (within accepted design, no product change): claim-or-join atomicity with payload-hash conflicts and lease-bounded recovery marking possibly-started without redispatch; usage history append-only with latest-wins accounting deferred to T030; result content opt-in with TTL while metadata always persists; caches strictly separated with versioned tenant-prefixed keys, LRU entry+byte bounds, per-field TTL, single-flight sharing with abort detachment, and failures never populating; TTL/config numbers are operator-tunable behavior parameters, not product claims.
+- Scope preserved: invocation state machine and retry sequencing (T030), cache benchmarks (T046), semantic-prior experiment (T054).
+- Limitations / untested paths: crash recovery proven at the repository primitive level; process-crash drills deferred to T050; no HTTP transport test (T029+); Windows host only.
+
 ### V-20260922-08 — T013 continuity reducer + T014 tool selection
 
 - Task(s): T013, T014 (parallel work packages, distinct file ownership).
@@ -307,6 +322,32 @@ Verification record IDs: V-20260922-02
 Remaining limitations: no runtime behavior yet; CI file unexecuted remotely; Linux host check deferred to T049
 Decision changes: routine engineering choices only (TS 5.9.3 pin; prettier lint scoped to owned trees) — no product decision changed
 Next READY tasks: T002
+```
+
+```text
+Task ID / title: T023 — Durable invocation claims and budget ledger
+Owner: implementation engineer
+Status transition and date: TODO -> IN_PROGRESS -> DONE, 2026-09-22
+Dependencies verified: T020 DONE, T012 DONE, T006 DONE
+Files / commit: commit fa0ee97 (shared with T024; distinct files: migration 0005 + invocation adapter + invocation-ledger tests)
+Behavior delivered: atomic claim-or-join with payload-hash conflicts; single-dispatch concurrency proof; lease-bounded recovery to possibly-started without redispatch; append-only usage history; opt-in TTL result content with metadata/content separation; budget reserve/settle rows; 5 PG tests
+Verification record IDs: V-20260922-15
+Remaining limitations: state machine and sequencing in T030; crash drills in T050
+Decision changes: routine engineering choices only (listed in V-20260922-15) — no product decision changed
+Next READY tasks: T007, T025, T030
+```
+
+```text
+Task ID / title: T024 — Catalog and feature caches
+Owner: implementation engineer
+Status transition and date: TODO -> IN_PROGRESS -> DONE, 2026-09-22
+Dependencies verified: T021 DONE, T005 DONE, T018 DONE
+Files / commit: commit fa0ee97 (shared with T023; distinct files: platform cache + catalog/feature caches + bounds/caches tests)
+Behavior delivered: bounded LRU caches (entries+bytes+TTL+stats) with tenant-prefixed versioned keys; single-flight sharing with abort detachment; catalog read-through and feature caches with exact-digest keys (buckets never substitute); failures never populate; tenant-scoped invalidation; 13 tests
+Verification record IDs: V-20260922-15
+Remaining limitations: benchmarks in T046; semantic-prior experiment stays T054
+Decision changes: routine engineering choices only (listed in V-20260922-15) — no product decision changed
+Next READY tasks: T007, T025, T030
 ```
 
 ```text
