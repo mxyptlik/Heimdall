@@ -15,11 +15,11 @@ The latest explicit user decision wins over an older recommendation. Do not sile
 
 - Latest user stack decision (2026-09-22): finish the current TypeScript build and its required fixes first; migrate the backend to Python/FastAPI after completion. Do not begin migration now. The user's standing backend preference is Python/FastAPI; ask before choosing another primary language/framework. Persisted in root `AGENTS.md`; supersedes the preceding suggestion to stop TypeScript development.
 - Review alert (2026-09-22): [alignment/code review](docs/reviews/alignment-code-review-2026-09-22.md) found 25 P1/P2 findings plus progress-record inconsistencies against HEAD `a29a4e0`. Existing suite: 243 passed, 26 database tests skipped in the review environment; keyless reproductions and traces are in `docs/reviews/`. DONE task labels are historical completion claims and must be reassessed for affected acceptance criteria before live integration. Review added artifacts only; no production bug fixes or task-status rewrites were performed.
-- Phase: T031 complete; OpenRouter transport constrains provider, disables hidden fallback, and normalizes stream.
-- Heimdall application code: keyless route + persistence + caches + invocation (with OpenRouter) + Jev + understanding + DSH spike + prepared tokens (T001–T028, T030–T031 DONE except T029+). No SDK or connector yet.
-- Mandatory implementation work: T001–T008, T010–T028, T030–T031 DONE; T029+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
-- Next READY tasks: T029 needs T028+T022 — READY. Dependency-ready now: T029.
-- Active implementation owner/task: none (T031 closed 2026-09-22).
+- Phase: T029 complete; HTTP route-only API with auth, validation, and OpenAPI.
+- Heimdall application code: HTTP gateway + keyless route + persistence + caches + invocation (with OpenRouter) + Jev + understanding + DSH spike + prepared tokens (T001–T029, T030–T031 DONE except T032+). No SDK or connector yet.
+- Mandatory implementation work: T001–T008, T010–T029, T030–T031 DONE; T032+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
+- Next READY tasks: T032 needs T021+T009+T003 — READY. T034 needs T029+T030 — READY. Dependency-ready now: T032, T034.
+- Active implementation owner/task: none (T029 closed 2026-09-22).
 - T020 environment note (2026-09-22): PostgreSQL 16 service `postgresql-x64-16` is RUNNING; `psql.exe` at `C:\Program Files\PostgreSQL\16\bin\` (not on PATH). Superuser auth for a test database is T020's first step. T020 stays READY.
 - Existing upstream reference: `deepseek-harness/`, initially pinned to `ddefc45`; verify current HEAD and working tree before connector work.
 - Open setup blockers: none for keyless scaffolding. Paid evaluation, exact candidate choice, release license and credentials are handled by their explicit future tasks.
@@ -386,6 +386,26 @@ Limitations / untested paths:
 - Fixes during verification: `makeError` retryable override rejected by types (removed; catalog default used); `FinishReason` values `tool_calls`/`max_tokens` invalid per contracts (`tool_calls`→`completed`, `length`→`truncated`); `BodyInit` DOM type missing in Node (changed to `never`); mismatch test initially checked immediate `actual` before stream, but `actual` is captured from SSE during streaming — changed to expect stream error on mismatch, not silent relabel; `controller.error` in ReadableStream caused unhandled rejection — replaced with mock `getReader` that rejects second read.
 - T031 acceptance: fake HTTP streams prove exact payload (`model`, `messages`, `tools`, `response_format`, `max_tokens`, `provider:{allow_fallbacks:false}`) and no hidden `models` fallback; mismatch in `model` is `PROVIDER_PROTOCOL_ERROR` not silent relabel (proven by stream error on `model` divergence); malformed (`data: not-json`), empty (no terminal), and interrupted (socket hang up) streams each map to `PROVIDER_PROTOCOL_ERROR`/`STREAM_INTERRUPTED`; abort propagates as `CANCELLED` without secret leak; second terminal emits `PROVIDER_PROTOCOL_ERROR`; tool fragments preserve `tool_call` deltas and `usage` before `finish`.
 - Limitations / untested paths: no live OpenRouter spend (fake transport only; budgeted live test isolated per plan); endpoint provider `order` is fixed to `allow_fallbacks:false` without dynamic region-constrained ordering (policy egress already enforced at eligibility, not yet at transport `order`); Windows host only.
+
+### V-20260922-23 — T029 native route HTTP API
+
+- Task(s): T029 (Fastify route-only/tool-selection/catalog/admin HTTP adapters).
+- Source revision / working-tree state: Heimdall commit `d7ed415` (on top of `5c8234e`); `deepseek-harness/` at `ddefc45`, clean, no core edits.
+- Commands and working directory (`C:\Users\User\Desktop\Heimdall`, via `pnpm.cmd`, gateway tests with `TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:5433/heimdall_test` disposable PG 16.11):
+  - `pnpm.cmd lint` — exit 0 (prettier clean).
+  - `node scripts/check-boundaries.mjs` — exit 0 (49 source files).
+  - `node scripts/check-boundaries.mjs --self-test` — exit 0 (8 cases).
+  - `pnpm.cmd typecheck` (`tsc -b`) — exit 0.
+  - `pnpm.cmd --filter @heimdall/gateway typecheck` — exit 0.
+  - `pnpm.cmd --filter @heimdall/contracts gen:check` — exit 0.
+  - `pnpm.cmd test` keyless — exit 0; 30 passed, 5 skipped (PG tests skipped without `TEST_DATABASE_URL`; http-routes 5/5 pass via inject).
+  - `$env:TEST_DATABASE_URL='postgresql://postgres@127.0.0.1:5433/heimdall_test'; pnpm.cmd test` — exit 0; 36 files, 332 tests pass (5 http-routes + 7 openrouter + 5 token + 10 spike + 315 prior).
+  - `pnpm.cmd --filter @heimdall/gateway exec vitest run test/http-routes.test.ts` — exit 0, 5/5 (prepare via HTTP, 400 malformed, 401/403 isolation, OpenAPI match, admin/health, dry-run no provider).
+  - Secret sweep (grep `sk-`, `AKIA`, `ghp_`, `xox*` across `apps/`, `sdk/`, `scripts/`, `http` module) — no matches.
+- Artifact paths: `apps/gateway/src/http/server.ts` (new, Fastify with requestId, bodyLimit 1MB, auth via `verifyApiKey`, `validatorFor` schema, error translation, `x-request-id`, OpenAPI from `components.json` plus paths), `test/http-routes.test.ts` (new, 5 injection tests).
+- Fixes during verification: `isAdmin` missing from `RouteStores` type (cast optional, admin check via separate flag); `ToolSelectionInputs.enabled` required but omitted (added `enabled` from body); prettier flagged `server.ts` CRLF (re-wrote with `prettier --write` then `lint` passed).
+- T029 acceptance: HTTP injection proves 200 route prepare with `RouteResult` and `x-request-id`, 400 on `messages:[]` via `validatorFor`, 401 missing key, 403 tenant isolation and admin (`/v1/admin/*` 403 for non-admin, 200 for admin), `GET /openapi.json` contains `paths./v1/routes` and `components.schemas.routeRequest`, `GET /health/live`/`/health/ready` 200, dry-run never invokes provider (prepareRoute only, no CompletionProvider called).
+- Limitations / untested paths: no live provider spend; no SSE invocation yet (T034); admin publish is stub validation (real T021 publication not wired); Windows host only.
 
 ### V-20260922-08 — T013 continuity reducer + T014 tool selection
 

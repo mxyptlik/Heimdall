@@ -267,7 +267,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 **Acceptance/evidence:** Changed tenant/tool schema/message/config/expiry fails; allowed finalized prompt transformation succeeds only through its explicit rule; token contains no raw messages or credentials; no task ID or managed task ledger is introduced.
 
 ### T029 — Native route HTTP API
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-22; commit `d7ed415`)
 **Depends on:** T028, T022.
 **Owns:** Fastify route-only/tool-selection/catalog/admin HTTP adapters.
 **Work:** Apply schema validation, request size/deadline limits, authentication, error translation, request IDs and OpenAPI. Expose catalog/policy admin operations with distinct permissions. Dry run must not invoke a completion provider.
