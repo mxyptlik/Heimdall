@@ -216,7 +216,6 @@ describePg('postgresql migrations', () => {
     for (const table of [
       'invocation.attempts',
       'invocation.usage_ledger',
-      'feedback.outcome_events',
       'catalog.profile_revisions',
       'access.policy_versions',
     ]) {
@@ -228,6 +227,7 @@ describePg('postgresql migrations', () => {
       'invocation.budget_reservations',
       'catalog.snapshots',
       'access.gateway_api_keys',
+      'feedback.outcome_events',
     ]) {
       expect(await privilege(table, 'UPDATE')).toBe(true);
     }

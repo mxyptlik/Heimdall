@@ -295,7 +295,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 **Acceptance/evidence:** Source changes produce a reviewable diff and immutable revision; every hard field has evidence or remains unknown; actual candidate list and reasons are recorded; dry-run import works without changing production active catalog.
 
 ### T033 — Outcome feedback and aggregate evidence
-- [ ] Status: TODO
+- [ ] Status: IN_PROGRESS (owner: implementation engineer, 2026-09-22)
 **Depends on:** T023, T009, T029.
 **Owns:** feedback endpoint/application/storage and versioned aggregate jobs.
 **Work:** Accept caller-reported tests, typecheck/lint, accepted patches, corrections, completion and failure attribution. Link by decision/attempt IDs; deduplicate events; preserve delayed outcome and consent state. Aggregate offline quality/cost summaries through reviewed catalog publication, never auto-promote raw production feedback.

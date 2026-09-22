@@ -21,8 +21,8 @@ The latest explicit user decision wins over an older recommendation. Do not sile
 - Phase: T032 complete; OpenRouter ingestion maps to CandidateProfile with evidence, dry-run safe.
 - Heimdall application code: HTTP gateway with ingestion + keyless route + persistence + caches + invocation (with OpenRouter) + Jev + understanding + DSH spike + prepared tokens (T001–T032, T034 DONE except T033, T035+). No SDK or connector yet.
 - Mandatory implementation work: T001–T008, T010–T032, T034 DONE; T033+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
-- Next READY tasks: T033 needs T023+T009+T029 — READY. Dependency-ready now: T033.
-- Active implementation owner/task: none (T032 closed 2026-09-22).
+- Next READY tasks: T033 needs T023+T009+T029 — READY (claimed). Dependency-ready now: none (T033 IN_PROGRESS).
+- Active implementation owner/task: implementation engineer / T033 (outcome feedback), IN_PROGRESS 2026-09-22.
 - T020 environment note (2026-09-22): PostgreSQL 16 service `postgresql-x64-16` is RUNNING; `psql.exe` at `C:\Program Files\PostgreSQL\16\bin\` (not on PATH). Superuser auth for a test database is T020's first step. T020 stays READY.
 - Existing upstream reference: `deepseek-harness/`, initially pinned to `ddefc45`; verify current HEAD and working tree before connector work.
 - Open setup blockers: none for keyless scaffolding. Paid evaluation, exact candidate choice, release license and credentials are handled by their explicit future tasks.
