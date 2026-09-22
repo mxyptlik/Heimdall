@@ -7,15 +7,21 @@
 // only with explicit development opt-in. Snapshot usability honors
 // field-specific freshness; enforcement stays with eligibility (T010).
 import { detectConflicts, validateCatalogUpload } from '../domain/profiles.js';
+import { digestCanonical, makeError } from '@heimdall/contracts';
 import type { CandidateId, CandidateProfile, HeimdallError, RevisionId } from '@heimdall/contracts';
-import { makeError } from '@heimdall/contracts';
 import type pg from 'pg';
 import { withTransaction } from '../../../platform/db.js';
+
+function digestOf(profile: CandidateProfile): string {
+  return digestCanonical(profile);
+}
 
 export interface SnapshotPayload {
   readonly revision: RevisionId;
   readonly records: CandidateProfile[];
   readonly createdAt: string;
+  /** Reviewed resolutions that overrode conflict quarantine, with reasons. */
+  readonly approvals?: { revision: RevisionId; approvedAt: string; reason: string }[];
 }
 
 export type CatalogResult<T> =
@@ -30,30 +36,52 @@ export function createCatalogStore(pool: pg.Pool) {
   async function stageRevision(profile: CandidateProfile): Promise<CatalogResult<void>> {
     const upload = validateCatalogUpload([profile], { allowFixture: true });
     if (!upload.ok) return upload;
-    await pool.query(
-      `INSERT INTO catalog.candidates (id, provider_family, model)
-       VALUES ($1, $2, $3)
-       ON CONFLICT (id) DO UPDATE SET provider_family = EXCLUDED.provider_family, model = EXCLUDED.model`,
-      [profile.candidateId, profile.providerFamily, JSON.stringify(profile.model)],
-    );
-    await pool.query(
-      `INSERT INTO catalog.profile_revisions (id, candidate_id, profile)
-       VALUES ($1, $2, $3)
-       ON CONFLICT (id) DO NOTHING`,
-      [profile.revision, profile.candidateId, JSON.stringify(profile)],
-    );
-    for (const record of profile.evidence) {
-      await pool.query(
-        `INSERT INTO catalog.evidence (candidate_id, record, observed_at)
-         VALUES ($1, $2, $3)`,
-        [profile.candidateId, JSON.stringify(record), record.observedAt],
-      );
+    // One transaction: a partial failure stages nothing. A colliding revision
+    // id with a different payload is rejected instead of mixing old profile
+    // rows with new evidence and prices.
+    try {
+      await withTransaction(pool, async (client) => {
+        const existing = await client.query(
+          `SELECT profile FROM catalog.profile_revisions WHERE id = $1`,
+          [profile.revision],
+        );
+        const row = existing.rows[0] as { profile: CandidateProfile } | undefined;
+        if (row && digestOf(row.profile) !== digestOf(profile)) {
+          throw new Error(`revision collision for ${profile.revision}`);
+        }
+        await client.query(
+          `INSERT INTO catalog.candidates (id, provider_family, model)
+           VALUES ($1, $2, $3)
+           ON CONFLICT (id) DO UPDATE SET provider_family = EXCLUDED.provider_family, model = EXCLUDED.model`,
+          [profile.candidateId, profile.providerFamily, JSON.stringify(profile.model)],
+        );
+        const inserted = await client.query(
+          `INSERT INTO catalog.profile_revisions (id, candidate_id, profile)
+           VALUES ($1, $2, $3)
+           ON CONFLICT (id) DO NOTHING
+           RETURNING id`,
+          [profile.revision, profile.candidateId, JSON.stringify(profile)],
+        );
+        if ((inserted.rowCount ?? 0) === 0) return;
+        for (const record of profile.evidence) {
+          await client.query(
+            `INSERT INTO catalog.evidence (candidate_id, record, observed_at)
+             VALUES ($1, $2, $3)`,
+            [profile.candidateId, JSON.stringify(record), record.observedAt],
+          );
+        }
+        await client.query(
+          `INSERT INTO catalog.price_schedules (candidate_id, schedule, effective_at)
+           VALUES ($1, $2, $3)`,
+          [profile.candidateId, JSON.stringify(profile.prices), profile.prices.effectiveAt],
+        );
+      });
+    } catch (error) {
+      if ((error as Error).message.startsWith('revision collision')) {
+        return fail('INVALID_REQUEST', (error as Error).message);
+      }
+      throw error;
     }
-    await pool.query(
-      `INSERT INTO catalog.price_schedules (candidate_id, schedule, effective_at)
-       VALUES ($1, $2, $3)`,
-      [profile.candidateId, JSON.stringify(profile.prices), profile.prices.effectiveAt],
-    );
     return { ok: true, value: undefined };
   }
 
@@ -62,6 +90,17 @@ export function createCatalogStore(pool: pg.Pool) {
       `SELECT profile FROM catalog.profile_revisions ORDER BY created_at, id`,
     );
     return (rows.rows as { profile: CandidateProfile }[]).map((row) => row.profile);
+  }
+
+  /** Latest staged revision per candidate: the only set publishable as one snapshot. */
+  async function latestStagedRecords(): Promise<CandidateProfile[]> {
+    const rows = await pool.query(
+      `SELECT DISTINCT ON (candidate_id) candidate_id, profile FROM catalog.profile_revisions
+       ORDER BY candidate_id, created_at DESC, id DESC`,
+    );
+    return (rows.rows as { candidate_id: string; profile: CandidateProfile }[]).map(
+      (row) => row.profile,
+    );
   }
 
   async function getActiveSnapshot(): Promise<SnapshotPayload | null> {
@@ -140,6 +179,7 @@ export function createCatalogStore(pool: pg.Pool) {
   return {
     stageRevision,
     stagedRecords,
+    latestStagedRecords,
     getActiveSnapshot,
     activateSnapshot,
     rollbackSnapshot,
@@ -174,12 +214,19 @@ export interface PublishOptions {
   /** Development opt-in for fixture records. Production always passes false. */
   readonly allowFixture: boolean;
   readonly createdAt: string;
+  /**
+   * Reviewed resolutions promoting conflicting revisions. Each approval
+   * carries its reason into the snapshot payload for audit. Absent approvals
+   * quarantine as before.
+   */
+  readonly approvals?: { revision: RevisionId; approvedAt: string; reason: string }[];
 }
 
 /**
  * Publish staged revisions as one atomic snapshot. Conflicts against the
- * active snapshot quarantine the publish (previous snapshot preserved);
- * fixture records require explicit opt-in.
+ * active snapshot quarantine the publish (previous snapshot preserved) unless
+ * the conflicting revision carries a reviewed approval; fixture records
+ * require explicit opt-in.
  */
 export async function publishStagedCatalog(
   store: CatalogStore,
@@ -188,10 +235,12 @@ export async function publishStagedCatalog(
 ): Promise<CatalogResult<SnapshotPayload>> {
   const upload = validateCatalogUpload(records, { allowFixture: options.allowFixture });
   if (!upload.ok) return upload;
+  const approved = new Set((options.approvals ?? []).map((approval) => approval.revision));
   const active = await store.getActiveSnapshot();
   if (active) {
     const conflicts: string[] = [];
     for (const record of upload.records) {
+      if (approved.has(record.revision)) continue;
       const previous = active.records.find((r) => r.candidateId === record.candidateId);
       if (previous) conflicts.push(...detectConflicts(previous, record));
     }
@@ -199,10 +248,24 @@ export async function publishStagedCatalog(
       return fail('POLICY_DENIED', `quarantined by conflicts: ${conflicts.join('; ')}`);
     }
   }
+  for (const approval of options.approvals ?? []) {
+    if (approval.reason.length === 0) {
+      return fail('INVALID_REQUEST', 'approvals require a recorded reason');
+    }
+  }
   const payload: SnapshotPayload = {
     revision: options.snapshotId,
     records: upload.records,
     createdAt: options.createdAt,
+    ...(options.approvals === undefined || options.approvals.length === 0
+      ? {}
+      : {
+          approvals: options.approvals.map((approval) => ({
+            revision: approval.revision,
+            approvedAt: approval.approvedAt,
+            reason: approval.reason,
+          })),
+        }),
   };
   await store.activateSnapshot(options.snapshotId, payload);
   return { ok: true, value: payload };

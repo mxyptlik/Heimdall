@@ -32,5 +32,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm boundaries
+      - run: pnpm boundaries:self-test
       - run: pnpm typecheck
+      - run: pnpm --filter @heimdall/contracts gen:check
+      - run: pnpm test
+      - run: pnpm lint
       - run: pnpm test

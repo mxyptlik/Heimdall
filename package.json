@@ -14,7 +14,8 @@
     "lint": "prettier --check apps packages sdk integrations scripts data evaluation README.md vitest.config.ts package.json pnpm-workspace.yaml tsconfig.base.json tsconfig.json .prettierrc .github/workflows/ci.yml",
     "format": "prettier --write apps packages sdk integrations scripts data evaluation README.md vitest.config.ts package.json pnpm-workspace.yaml tsconfig.base.json tsconfig.json .prettierrc .github/workflows/ci.yml",
     "boundaries": "node scripts/check-boundaries.mjs",
-    "ci": "pnpm install --frozen-lockfile && pnpm boundaries && pnpm typecheck"
+    "boundaries:self-test": "node scripts/check-boundaries.mjs --self-test",
+    "ci": "pnpm install --frozen-lockfile && pnpm boundaries && pnpm boundaries:self-test && pnpm typecheck && pnpm --filter @heimdall/contracts gen:check && pnpm test && pnpm lint"
   },
   "devDependencies": {
     "@types/node": "24.11.1",

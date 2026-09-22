@@ -26,6 +26,27 @@ describe('bounded cache', () => {
     expect(cache.get('a')).toBeUndefined();
   });
 
+  it('rejects oversized entries and invalid budgets', () => {
+    let now = 0;
+    const cache = new BoundedCache<string>({ maxEntries: 10, maxBytes: 10, now: () => now });
+    expect(cache.set('k', 'x'.repeat(100), 1000)).toEqual({
+      stored: false,
+      reason: 'entry_exceeds_budget',
+    });
+    expect(cache.get('k')).toBeUndefined();
+    expect(cache.snapshot().entries).toBe(0);
+    expect(() => new BoundedCache<string>({ maxEntries: 0, maxBytes: 10 })).toThrow();
+    expect(() => new BoundedCache<string>({ maxEntries: 10, maxBytes: 0 })).toThrow();
+  });
+
+  it('counts encoded bytes including keys and unicode', () => {
+    let now = 0;
+    const cache = new BoundedCache<string>({ maxEntries: 10, maxBytes: 1000, now: () => now });
+    expect(cache.set('kéy', '✓✓✓', 1000)).toEqual({ stored: true });
+    const bytes = Buffer.byteLength('"kéy"', 'utf8') + Buffer.byteLength('"✓✓✓"', 'utf8');
+    expect(cache.snapshot().bytes).toBe(bytes);
+  });
+
   it('bounds memory by bytes with stats to prove it', () => {
     let now = 0;
     const cache = new BoundedCache<string>({ maxEntries: 1000, maxBytes: 100, now: () => now });
@@ -95,5 +116,22 @@ describe('single flight', () => {
     await expect(flights.load('k', loader)).rejects.toThrow();
     await expect(flights.load('k', loader)).rejects.toThrow();
     expect(calls).toBe(2);
+  });
+
+  it('bounds concurrent in-flight loads', async () => {
+    const flights = new SingleFlight<string>(1);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const loader = async (): Promise<{ ok: true; value: string } | { ok: false }> => {
+      await gate;
+      return { ok: true, value: 'v' };
+    };
+    const first = flights.load('a', loader);
+    await expect(flights.load('b', loader)).rejects.toThrow('single-flight bound');
+    release();
+    expect(await first).toBe('v');
+    expect(() => new SingleFlight<string>(0)).toThrow();
   });
 });

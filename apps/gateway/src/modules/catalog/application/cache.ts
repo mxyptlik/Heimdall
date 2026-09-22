@@ -45,7 +45,8 @@ export function createCatalogCache(store: CatalogStore, options: CatalogCacheOpt
       );
       cache.set(key, loaded, options.ttlMs);
       return loaded;
-    } catch {
+    } catch (error) {
+      if (signal?.aborted === true) throw error;
       return null;
     }
   }

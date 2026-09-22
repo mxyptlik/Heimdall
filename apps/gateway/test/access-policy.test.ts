@@ -188,6 +188,72 @@ describe('policy resolution', () => {
     expect(classifierOnly.effective.rule.egress).toEqual(platformRule().egress);
   });
 
+  it('merges latency fields without dropping sibling bounds', () => {
+    const withTtft = {
+      ...platformRule(),
+      latency: { maxP99Ms: 30000, maxTimeToFirstTokenMs: 100 },
+    };
+    const narrowed = resolvePolicy({
+      ...inputs(),
+      platform: withTtft,
+      tenant: { version: 'pol_tenant00001', override: { latency: { maxP99Ms: 20000 } } },
+    });
+    expect(narrowed.ok).toBe(true);
+    if (!narrowed.ok) return;
+    expect(narrowed.effective.rule.latency).toEqual({
+      maxP99Ms: 20000,
+      maxTimeToFirstTokenMs: 100,
+    });
+
+    const introduced = resolvePolicy({
+      ...inputs(),
+      tenant: {
+        version: 'pol_tenant00001',
+        override: { latency: { maxP99Ms: 30000, maxTimeToFirstTokenMs: 50 } },
+      },
+    });
+    expect(introduced.ok).toBe(true);
+    if (!introduced.ok) return;
+    expect(introduced.effective.rule.latency).toEqual({
+      maxP99Ms: 30000,
+      maxTimeToFirstTokenMs: 50,
+    });
+
+    const loosened = resolvePolicy({
+      ...inputs(),
+      platform: withTtft,
+      tenant: {
+        version: 'pol_tenant00001',
+        override: { latency: { maxP99Ms: 20000, maxTimeToFirstTokenMs: 500 } },
+      },
+    });
+    expect(loosened.ok).toBe(false);
+  });
+
+  it('inherits omitted soft targets instead of dropping them', () => {
+    const withSoft = {
+      ...platformRule(),
+      budgets: {
+        hardCap: { currency: 'USD', amount: '100.00' },
+        softTarget: { currency: 'USD', amount: '60.00' },
+      },
+    };
+    const result = resolvePolicy({
+      ...inputs(),
+      platform: withSoft,
+      tenant: {
+        version: 'pol_tenant00001',
+        override: { budgets: { hardCap: { currency: 'USD', amount: '80.00' } } },
+      },
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.effective.rule.budgets).toEqual({
+      hardCap: { currency: 'USD', amount: '80.00' },
+      softTarget: { currency: 'USD', amount: '60.00' },
+    });
+  });
+
   it('lowers hard caps but never raises or reprices them', () => {
     expect(
       resolvePolicy(inputs({ budgets: { hardCap: { currency: 'USD', amount: '50.00' } } })).ok,

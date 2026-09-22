@@ -65,6 +65,9 @@ function featureKey(partial: Partial<FeatureCacheKey> = {}): FeatureCacheKey {
     projectorVersion: 'v1',
     rubricVersions: 'continuity:v1',
     policyDigest: 'policy-1',
+    toolSelectionEnabled: false,
+    toolCatalogDigest: 'tools-empty',
+    judgeVersion: 'test-judge:v1',
     ...partial,
   };
 }

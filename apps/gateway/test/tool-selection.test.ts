@@ -112,6 +112,47 @@ describe('tool selection', () => {
     expect(result.selectedIds).toEqual(['one', 'two']);
   });
 
+  it('fails visibly when essentials exceed the shortlist bound', () => {
+    const catalog = Array.from({ length: TOOL_SHORTLIST_MAX + 1 }, (_, i) =>
+      tool(`e${i}`, { essential: true }),
+    );
+    const result = selectTools(inputs({ catalog }));
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('ESSENTIAL_TOOLS_DO_NOT_FIT');
+  });
+
+  it('emits each bundled definition once', () => {
+    const catalog = [tool('one', { bundle: 'pair' }), tool('two', { bundle: 'pair' })];
+    const result = selectTools(inputs({ catalog, relevance: { one: 1, two: 1 } }));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.selectedIds).toEqual(['one', 'two']);
+    expect(result.selected).toHaveLength(2);
+  });
+
+  it('admits bundles atomically or not at all', () => {
+    const catalog = [
+      tool('one', { bundle: 'pair', description: 'x'.repeat(4000) }),
+      tool('two', { bundle: 'pair', description: 'x'.repeat(4000) }),
+    ];
+    const cost = (def: ToolDefinition): number => JSON.stringify(def).length;
+    const oneCost = cost(catalog[0] as ToolDefinition);
+    const result = selectTools(
+      inputs({
+        catalog,
+        relevance: { one: 1, two: 1 },
+        tokenBudget: oneCost,
+        estimateTokens: cost,
+      }),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    // The pair cannot fit together: neither is selected, never just one.
+    expect(result.selectedIds).toEqual([]);
+    expect(result.omitted.map((o) => o.id).sort()).toEqual(['one', 'two']);
+  });
+
   it('bounds the shortlist below the engine ceiling with logged omissions', () => {
     const catalog = Array.from({ length: TOOL_SHORTLIST_MAX + 5 }, (_, i) => tool(`t${i}`));
     const result = selectTools(inputs({ catalog }));

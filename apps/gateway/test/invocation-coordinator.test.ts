@@ -13,6 +13,7 @@ import type {
 import {
   invokeRoute,
   type CompletionProvider,
+  type CompletionRequest,
   type CoordinatorInputs,
   type RankedAttempt,
 } from '../src/modules/invocation/public.js';
@@ -77,12 +78,14 @@ function scriptedProvider(
   scenarios: FakeScenario[],
   calls: string[],
   reportModel?: ActualModel,
+  seenRequests: CompletionRequest[] = [],
 ): CompletionProvider {
   let index = 0;
   return {
     id: 'test-scripted',
     invoke: async (request, opts) => {
       calls.push(request.candidateId);
+      seenRequests.push(request);
       const scenario = scenarios[Math.min(index, scenarios.length - 1)];
       index += 1;
       const fakeRequest: FakeInvokeRequest = {
@@ -476,6 +479,214 @@ describe('invocation coordinator', () => {
     expect(result.status).toBe('completed');
     if (result.status !== 'completed') return;
     expect(result.candidateId).toBe('cand_aaaa0001');
+    expect(calls).toEqual(['cand_aaaa0001']);
+  });
+
+  it('falls back to an affordable model when the primary exceeds budget', async () => {
+    const calls: string[] = [];
+    const providers = {
+      cand_aaaa0001: scriptedProvider(
+        [{ name: 'ok', steps: [{ kind: 'events', events: textFinish('expensive') }] }],
+        calls,
+      ),
+      cand_bbbb0002: scriptedProvider(
+        [{ name: 'ok', steps: [{ kind: 'events', events: textFinish('cheap') }] }],
+        calls,
+      ),
+    };
+    const bounds: Record<string, Money> = {
+      cand_aaaa0001: USD('11.00'),
+      cand_bbbb0002: USD('1.00'),
+    };
+    const result = await invokeRoute({
+      ...baseInputs(['cand_aaaa0001', 'cand_bbbb0002'], providers),
+      attemptCostBound: (id) => bounds[id],
+      ledger: {
+        hardCap: USD('10.00'),
+        reservedActive: USD('0'),
+        confirmedTotal: USD('0'),
+        uncertainTotal: USD('0'),
+      },
+    });
+    expect(result.status).toBe('completed');
+    if (result.status !== 'completed') return;
+    expect(result.candidateId).toBe('cand_bbbb0002');
+    expect(calls).toEqual(['cand_bbbb0002']);
+  });
+
+  it('refuses dispatch on a pre-aborted signal without spending', async () => {
+    const calls: string[] = [];
+    const providers = {
+      cand_aaaa0001: scriptedProvider(
+        [{ name: 'ok', steps: [{ kind: 'events', events: textFinish('x') }] }],
+        calls,
+      ),
+    };
+    const controller = new AbortController();
+    controller.abort();
+    const result = await invokeRoute({
+      ...baseInputs(['cand_aaaa0001'], providers),
+      signal: controller.signal,
+    });
+    expect(result.status).toBe('interrupted');
+    if (result.status !== 'interrupted') return;
+    expect(result.reason).toBe('cancelled');
+    expect(result.events).toEqual([]);
+    expect(calls).toEqual([]);
+    expect(result.ledger).toMatchObject({
+      reservedActive: USD('0'),
+      confirmedTotal: USD('0'),
+      uncertainTotal: USD('0'),
+    });
+  });
+
+  it('interrupts committed errors with the prefix instead of retrying', async () => {
+    for (const retryable of [true, false]) {
+      const calls: string[] = [];
+      const providers = {
+        cand_aaaa0001: scriptedProvider(
+          [
+            {
+              name: 'late-error',
+              steps: [
+                {
+                  kind: 'events',
+                  events: [
+                    { attempt: ATTEMPT, seq: 0, kind: 'text', delta: 'prefix' },
+                    {
+                      attempt: ATTEMPT,
+                      seq: 1,
+                      kind: 'error',
+                      error: {
+                        code: 'PROVIDER_UNAVAILABLE',
+                        message: 'late',
+                        retryable,
+                        certainty: 'started',
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+          calls,
+        ),
+        cand_bbbb0002: scriptedProvider(
+          [{ name: 'ok', steps: [{ kind: 'events', events: textFinish('other') }] }],
+          calls,
+        ),
+      };
+      const result = await invokeRoute(baseInputs(['cand_aaaa0001', 'cand_bbbb0002'], providers));
+      expect(result.status).toBe('interrupted');
+      if (result.status !== 'interrupted') return;
+      // The delivered prefix keeps both the text and the terminal error event.
+      expect(
+        result.events.map((e) => (e.kind === 'text' ? (e as { delta: string }).delta : e.kind)),
+      ).toEqual(['prefix', 'error']);
+      expect(calls).toEqual(['cand_aaaa0001']);
+    }
+  });
+
+  it('rejects invalid terminal sequences without splicing', async () => {
+    const calls: string[] = [];
+    const providers = {
+      cand_aaaa0001: scriptedProvider(
+        [
+          {
+            name: 'double-finish',
+            steps: [
+              {
+                kind: 'events',
+                events: [
+                  { attempt: ATTEMPT, seq: 0, kind: 'finish', reason: 'completed' },
+                  { attempt: ATTEMPT, seq: 1, kind: 'finish', reason: 'completed' },
+                ],
+              },
+            ],
+          },
+        ],
+        calls,
+      ),
+    };
+    const doubleFinish = await invokeRoute(baseInputs(['cand_aaaa0001'], providers));
+    expect(doubleFinish.status).toBe('failed');
+    if (doubleFinish.status !== 'failed') return;
+    expect(doubleFinish.error.code).toBe('PROVIDER_PROTOCOL_ERROR');
+  });
+
+  it('survives iterator exceptions with commitment intact', async () => {
+    const calls: string[] = [];
+    const exploding: CompletionProvider = {
+      id: 'exploding',
+      invoke: async (request) => {
+        calls.push(request.candidateId);
+        async function* events(): AsyncGenerator<StreamEvent> {
+          yield { attempt: ATTEMPT, seq: 0, kind: 'text', delta: 'part' };
+          throw new Error('socket reset');
+        }
+        return {
+          actual: { provider: 'testkit-fake', model: request.candidateId },
+          events: events(),
+        };
+      },
+    };
+    const result = await invokeRoute(baseInputs(['cand_aaaa0001'], { cand_aaaa0001: exploding }));
+    expect(result.status).toBe('interrupted');
+    if (result.status !== 'interrupted') return;
+    expect(result.events).toHaveLength(1);
+    expect(result.ledger.uncertainTotal).toEqual(USD('1'));
+  });
+
+  it('forwards output bounds and schema to the provider', async () => {
+    const calls: string[] = [];
+    const seen: CompletionRequest[] = [];
+    const providers = {
+      cand_aaaa0001: scriptedProvider(
+        [{ name: 'ok', steps: [{ kind: 'events', events: textFinish('x') }] }],
+        calls,
+        undefined,
+        seen,
+      ),
+    };
+    const schema = { type: 'object', properties: { answer: { type: 'string' } } };
+    const result = await invokeRoute({
+      ...baseInputs(['cand_aaaa0001'], providers),
+      outputSchema: schema,
+    });
+    expect(result.status).toBe('completed');
+    // requiredOutput 100 + alpha output reserve 4000.
+    expect(seen[0]?.maxOutputTokens).toBe(4100);
+    expect(seen[0]?.outputSchema).toEqual(schema);
+  });
+
+  it('bounds stalled dispatches with the invoke timeout', async () => {
+    const calls: string[] = [];
+    const stalled: CompletionProvider = {
+      id: 'stalled',
+      invoke: async (request) => {
+        calls.push(request.candidateId);
+        async function* events(): AsyncGenerator<StreamEvent> {
+          await new Promise(() => {});
+          yield { attempt: ATTEMPT, seq: 0, kind: 'text', delta: 'never' };
+        }
+        return {
+          actual: { provider: 'testkit-fake', model: request.candidateId },
+          events: events(),
+        };
+      },
+    };
+    const started = Date.now();
+    const result = await invokeRoute({
+      ...baseInputs(['cand_aaaa0001'], { cand_aaaa0001: stalled }),
+      invokeTimeoutMs: 50,
+      maxAttempts: 1,
+      maxSameModelRetries: 0,
+      deadlineAtMs: 600000,
+      now: () => 0,
+    });
+    const elapsed = Date.now() - started;
+    expect(['failed', 'interrupted']).toContain(result.status);
+    expect(elapsed).toBeLessThan(5000);
     expect(calls).toEqual(['cand_aaaa0001']);
   });
 });

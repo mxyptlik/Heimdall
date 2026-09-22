@@ -1,7 +1,7 @@
 // T001 boundary check: module imports, SDK isolation, workspace exclusion.
 // Usage: node scripts/check-boundaries.mjs (exit 0 clean, exit 1 violations).
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
-import { join, relative, dirname } from 'node:path';
+import { join, relative, dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -160,17 +160,134 @@ for (const file of gatewayFiles) {
   }
 }
 
-// 5. Cross-module gateway imports must go through the target's public.ts.
-for (const file of gatewayFiles) {
-  const rel = relative(join(ROOT, 'apps/gateway/src'), file).replace(/\\/g, '/');
-  const owner = rel.startsWith('modules/') ? rel.split('/')[1] : null;
-  if (!owner) continue;
-  for (const spec of importsOf(file)) {
-    const m = spec.match(/modules\/([^/'"]+)\//);
-    if (m && m[1] !== owner && !spec.includes('/public')) {
-      fail(`gateway deep import: ${rel} -> '${spec}' (use modules/${m[1]}/public)`);
+// 5. Resolved cross-module ownership: relative imports resolve to canonical
+// paths, so ordinary `../../catalog/domain/...` traversal cannot bypass the
+// public-entry rule and `../../../deepseek-harness/...` cannot reach upstream.
+function slash(rel) {
+  return rel.split(sep).join('/');
+}
+
+function ownerOf(rootRel) {
+  const path = slash(rootRel);
+  let m = path.match(/^apps\/gateway\/src\/modules\/([^/]+)\/(.*)$/);
+  if (m) return { area: 'gateway-module', module: m[1], rest: m[2] };
+  if (path.startsWith('apps/gateway/src/platform/')) return { area: 'gateway-platform' };
+  if (path.startsWith('apps/gateway/src/')) return { area: 'gateway-root' };
+  if (path.startsWith('sdk/')) return { area: 'sdk' };
+  if (path.startsWith('packages/contracts/')) return { area: 'contracts' };
+  if (path.startsWith('packages/testkit/')) return { area: 'testkit' };
+  if (path.startsWith('integrations/')) return { area: 'connector' };
+  if (path.startsWith('deepseek-harness/')) return { area: 'upstream' };
+  if (path.includes('.pnpm-store/') || path.includes('node_modules/')) return { area: 'external' };
+  return { area: 'outside' };
+}
+
+function resolveTarget(fromAbs, spec) {
+  if (!spec.startsWith('.')) return null;
+  const base = spec.replace(/\.js$/, '');
+  for (const candidate of [
+    resolve(dirname(fromAbs), `${base}.ts`),
+    resolve(dirname(fromAbs), base),
+  ]) {
+    if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
+  }
+  return null;
+}
+
+function classifyResolvedImport(fromRootRel, toRootRel) {
+  const from = ownerOf(fromRootRel);
+  const to = ownerOf(toRootRel);
+  if (to.area === 'upstream' || to.area === 'external' || to.area === 'outside') {
+    return `source reaches forbidden tree: ${fromRootRel} -> ${toRootRel}`;
+  }
+  if (from.area === 'gateway-module' && to.area === 'gateway-module' && from.module !== to.module) {
+    if (!to.rest.startsWith('public.ts')) {
+      return `gateway deep import: ${fromRootRel} -> ${toRootRel} (use modules/${to.module}/public)`;
     }
   }
+  if (from.area === 'gateway-platform' && to.area === 'gateway-module') {
+    return `platform depends on module code: ${fromRootRel} -> ${toRootRel}`;
+  }
+  if (
+    from.area === 'sdk' &&
+    (to.area.startsWith('gateway') || to.area === 'testkit' || to.area === 'connector')
+  ) {
+    return `sdk escapes isolation: ${fromRootRel} -> ${toRootRel}`;
+  }
+  if (from.area === 'contracts' && to.area !== 'contracts') {
+    return `contracts escapes its package: ${fromRootRel} -> ${toRootRel}`;
+  }
+  if (from.area === 'testkit' && to.area.startsWith('gateway')) {
+    return `testkit imports app internals: ${fromRootRel} -> ${toRootRel}`;
+  }
+  return null;
+}
+
+for (const file of [...contractsFiles, ...sdkFiles, ...connectorFiles, ...gatewayFiles]) {
+  for (const spec of importsOf(file)) {
+    if (!spec.startsWith('.')) continue;
+    const target = resolveTarget(file, spec);
+    if (!target) continue;
+    const violation = classifyResolvedImport(
+      slash(relative(ROOT, file)),
+      slash(relative(ROOT, target)),
+    );
+    if (violation) fail(violation);
+  }
+}
+
+// Self-test: committed negative fixtures for the ownership classifier.
+// Usage: node scripts/check-boundaries.mjs --self-test.
+function runSelfTests() {
+  const cases = [
+    [
+      'apps/gateway/src/modules/routing/application/route.ts',
+      'apps/gateway/src/modules/catalog/domain/profiles.ts',
+      true,
+    ],
+    [
+      'apps/gateway/src/modules/routing/application/route.ts',
+      'apps/gateway/src/modules/catalog/public.ts',
+      false,
+    ],
+    [
+      'apps/gateway/src/modules/catalog/application/publish.ts',
+      'apps/gateway/src/platform/db.ts',
+      false,
+    ],
+    ['sdk/typescript/src/index.ts', 'apps/gateway/src/main.ts', true],
+    [
+      'apps/gateway/src/modules/access/domain/policy.ts',
+      'deepseek-harness/packages/core/index.ts',
+      true,
+    ],
+    ['packages/contracts/src/index.ts', 'packages/contracts/src/validate.ts', false],
+    ['packages/contracts/src/index.ts', 'apps/gateway/src/main.ts', true],
+    [
+      'packages/testkit/src/semantic.ts',
+      'apps/gateway/src/modules/understanding/domain/semantic.ts',
+      true,
+    ],
+  ];
+  let failed = 0;
+  for (const [from, to, expectViolation] of cases) {
+    const violation = classifyResolvedImport(from, to);
+    const pass = (violation !== null) === expectViolation;
+    if (!pass) {
+      console.error(`self-test FAILED: ${from} -> ${to} (expected violation: ${expectViolation})`);
+      failed += 1;
+    }
+  }
+  if (failed > 0) {
+    console.error(`boundary self-test: ${failed} case(s) failed`);
+    process.exit(1);
+  }
+  console.log(`boundary self-test passed (${cases.length} cases)`);
+}
+
+if (process.argv.includes('--self-test')) {
+  runSelfTests();
+  process.exit(0);
 }
 
 if (failures.length > 0) {

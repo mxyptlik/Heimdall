@@ -65,20 +65,31 @@ describePg('invocation ledger', () => {
     expect(first.value.claimId).toBe(second.value.claimId);
 
     const winner = first.value.status === 'claimed' ? first.value : second.value;
+    const lease = { owner: 'worker', nowIso: NOW };
     expect(
       (
-        await store.recordAttempt(winner.claimId, {
-          attemptId: 'att_race000001',
-          ordinal: 0,
-          state: 'dispatched',
-        })
+        await store.recordAttempt(
+          winner.claimId,
+          'ten_inv00000001',
+          {
+            attemptId: 'att_race000001',
+            ordinal: 0,
+            state: 'dispatched',
+          },
+          lease,
+        )
       ).ok,
     ).toBe(true);
-    const loser = await store.recordAttempt(winner.claimId, {
-      attemptId: 'att_race000002',
-      ordinal: 0,
-      state: 'dispatched',
-    });
+    const loser = await store.recordAttempt(
+      winner.claimId,
+      'ten_inv00000001',
+      {
+        attemptId: 'att_race000002',
+        ordinal: 0,
+        state: 'dispatched',
+      },
+      lease,
+    );
     expect(loser.ok).toBe(false);
     const attempts = await pool.query('SELECT count(*)::int AS n FROM invocation.attempts');
     expect((attempts.rows[0] as { n: number }).n).toBe(1);
@@ -153,7 +164,9 @@ describePg('invocation ledger', () => {
     expect(recovered).not.toContain(
       (live as { ok: true; value: { claimId: number } }).value.claimId,
     );
-    expect(await store.getClaimStatus(claimed.value.claimId)).toBe('possibly_started');
+    expect(await store.getClaimStatus(claimed.value.claimId, 'ten_inv00000001')).toBe(
+      'possibly_started',
+    );
     const attempts = await pool.query('SELECT count(*)::int AS n FROM invocation.attempts');
     expect((attempts.rows[0] as { n: number }).n).toBe(0);
   });
@@ -165,7 +178,7 @@ describePg('invocation ledger', () => {
       { currency: 'USD', amount: '1.00' },
       'reserved',
     );
-    await store.settleBudgetReservation(reservation, 'uncertain');
+    await store.settleBudgetReservation(reservation, 'ten_inv00000001', 'uncertain');
     const rows = await pool.query(
       `SELECT amount, state FROM invocation.budget_reservations WHERE id = $1`,
       [reservation],
@@ -184,14 +197,26 @@ describePg('invocation ledger', () => {
     });
     expect(claimed.ok).toBe(true);
     if (!claimed.ok) return;
-    await store.recordAttempt(claimed.value.claimId, {
-      attemptId: 'att_usage000001',
-      ordinal: 0,
-      state: 'completed',
-    });
-    await store.reconcileUsage('att_usage000001', { inputTokens: 10 }, undefined, 'completed');
+    await store.recordAttempt(
+      claimed.value.claimId,
+      'ten_inv00000001',
+      {
+        attemptId: 'att_usage000001',
+        ordinal: 0,
+        state: 'completed',
+      },
+      { owner: 'worker', nowIso: NOW },
+    );
     await store.reconcileUsage(
       'att_usage000001',
+      'ten_inv00000001',
+      { inputTokens: 10 },
+      undefined,
+      'completed',
+    );
+    await store.reconcileUsage(
+      'att_usage000001',
+      'ten_inv00000001',
       { inputTokens: 10, outputTokens: 5 },
       { currency: 'USD', amount: '0.01' },
       'completed',
@@ -214,17 +239,29 @@ describePg('invocation ledger', () => {
     });
     expect(claimed.ok).toBe(true);
     if (!claimed.ok) return;
-    await store.recordAttempt(claimed.value.claimId, {
-      attemptId: 'att_content00001',
-      ordinal: 0,
-      state: 'completed',
-    });
+    await store.recordAttempt(
+      claimed.value.claimId,
+      'ten_inv00000001',
+      {
+        attemptId: 'att_content00001',
+        ordinal: 0,
+        state: 'completed',
+      },
+      { owner: 'worker', nowIso: NOW },
+    );
 
-    await store.storeResultContent('att_content00001', { text: 'cached' }, false, NOW);
+    await store.storeResultContent(
+      'att_content00001',
+      'ten_inv00000001',
+      { text: 'cached' },
+      false,
+      NOW,
+    );
     expect(await store.readResultContent('att_content00001', NOW)).toBeNull();
 
     await store.storeResultContent(
       'att_content00001',
+      'ten_inv00000001',
       { text: 'cached' },
       true,
       '2027-01-01T00:00:00.000Z',
@@ -233,5 +270,97 @@ describePg('invocation ledger', () => {
     expect(
       await store.readResultContent('att_content00001', '2028-01-01T00:00:00.000Z'),
     ).toBeNull();
+  });
+
+  it('fences writes by tenant, lease, claim state, and transition', async () => {
+    const store = createInvocationStore(pool);
+    await pool.query(
+      `INSERT INTO access.tenants (id) VALUES ('ten_fence0000001') ON CONFLICT DO NOTHING`,
+    );
+    const claimed = await store.claimAttempt({
+      tenantId: 'ten_inv00000001',
+      endpoint: '/v1/invocations',
+      idempotencyKey: 'fence-key',
+      payloadHash: PAYLOAD_A,
+      leaseOwner: 'worker',
+      leaseTtlMs: 60000,
+      nowIso: NOW,
+    });
+    expect(claimed.ok).toBe(true);
+    if (!claimed.ok) return;
+    const live = { owner: 'worker', nowIso: NOW };
+
+    const foreign = await store.recordAttempt(
+      claimed.value.claimId,
+      'ten_fence0000001',
+      { attemptId: 'att_fence000001', ordinal: 0, state: 'dispatched' },
+      live,
+    );
+    expect(foreign.ok).toBe(false);
+
+    const stale = await store.recordAttempt(
+      claimed.value.claimId,
+      'ten_inv00000001',
+      { attemptId: 'att_fence000002', ordinal: 0, state: 'dispatched' },
+      { owner: 'other-worker', nowIso: NOW },
+    );
+    expect(stale.ok).toBe(false);
+
+    const expiredClaim = await store.claimAttempt({
+      tenantId: 'ten_inv00000001',
+      endpoint: '/v1/invocations',
+      idempotencyKey: 'fence-expired',
+      payloadHash: PAYLOAD_A,
+      leaseOwner: 'worker',
+      leaseTtlMs: 1,
+      nowIso: '2026-01-01T00:00:00.000Z',
+    });
+    expect(expiredClaim.ok).toBe(true);
+    if (!expiredClaim.ok) return;
+    const expired = await store.recordAttempt(
+      expiredClaim.value.claimId,
+      'ten_inv00000001',
+      { attemptId: 'att_fence000005', ordinal: 0, state: 'dispatched' },
+      live,
+    );
+    expect(expired.ok).toBe(false);
+
+    const valid = await store.recordAttempt(
+      claimed.value.claimId,
+      'ten_inv00000001',
+      { attemptId: 'att_fence000003', ordinal: 0, state: 'dispatched' },
+      live,
+    );
+    expect(valid.ok).toBe(true);
+
+    expect(
+      (await store.updateClaimStatus(claimed.value.claimId, 'ten_inv00000001', 'completed')).ok,
+    ).toBe(true);
+    const closed = await store.recordAttempt(
+      claimed.value.claimId,
+      'ten_inv00000001',
+      { attemptId: 'att_fence000004', ordinal: 1, state: 'dispatched' },
+      live,
+    );
+    expect(closed.ok).toBe(false);
+
+    const reopened = await store.updateClaimStatus(
+      claimed.value.claimId,
+      'ten_inv00000001',
+      'claimed',
+    );
+    expect(reopened.ok).toBe(false);
+
+    const foreignSettle = await store.settleBudgetReservation(1, 'ten_fence0000001', 'confirmed');
+    expect(foreignSettle.ok).toBe(false);
+
+    const foreignUsage = await store.reconcileUsage(
+      'att_fence000003',
+      'ten_fence0000001',
+      {},
+      undefined,
+      'completed',
+    );
+    expect(foreignUsage.ok).toBe(false);
   });
 });

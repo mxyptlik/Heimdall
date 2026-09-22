@@ -49,6 +49,10 @@ export interface TwoPassInputs {
   readonly compound: boolean;
   readonly baseline?: CandidateId;
   readonly minSavingsToSwitch: Money;
+  /** Measured baseline quality for baseline-relative floors. Set by evaluation-backed ingestion. */
+  readonly baselineQuality?: string;
+  /** Maximum tolerated regression from baseline quality. From the effective policy. */
+  readonly maxRegression?: string;
 }
 
 export interface TwoPassDecision {
@@ -100,6 +104,24 @@ function sumTokens(
   return total;
 }
 
+/** Group tools by declared bundle; unbundled tools form solo groups. Order follows first appearance. */
+function groupByBundle(tools: ToolDefinition[]): { key: string; members: ToolDefinition[] }[] {
+  const groups: { key: string; members: ToolDefinition[] }[] = [];
+  const seen = new Set<string>();
+  for (const tool of tools) {
+    if (seen.has(tool.id)) continue;
+    if (tool.bundle === undefined) {
+      groups.push({ key: tool.id, members: [tool] });
+      seen.add(tool.id);
+    } else {
+      const mates = tools.filter((mate) => mate.bundle === tool.bundle);
+      for (const mate of mates) seen.add(mate.id);
+      groups.push({ key: `bundle:${tool.bundle}`, members: mates });
+    }
+  }
+  return groups;
+}
+
 /**
  * Run the bounded two-pass selection. Deterministic: identical inputs yield
  * identical decisions. Network-free and side-effect-free.
@@ -140,6 +162,8 @@ export function composeRoute(inputs: TwoPassInputs): TwoPassResult {
     compound: inputs.compound,
     ...(inputs.baseline === undefined ? {} : { baseline: inputs.baseline }),
     minSavingsToSwitch: inputs.minSavingsToSwitch,
+    maxRegression: inputs.policy.quality.maxRegression,
+    ...(inputs.baselineQuality === undefined ? {} : { baselineQuality: inputs.baselineQuality }),
   });
   if (!ranking.ok) return ranking;
 
@@ -180,14 +204,20 @@ function repairOnce(
   byId: Map<string, CandidateProfile>,
   rankingTrace: RankingTrace,
 ): TwoPassResult {
-  // Single repair round: trim non-essential tools, then re-walk the already
-  // ranked order. No new semantic judgments; essentials are never dropped.
-  const trimmed = selected.filter((tool) => tool.essential);
+  // Single repair round: drop whole non-essential bundles, then re-walk the
+  // already ranked order. No new semantic judgments; essential groups stay
+  // whole — bundles are never split to force a fit.
+  const keptGroups = groupByBundle(selected).filter((group) =>
+    group.members.some((tool) => tool.essential),
+  );
+  const trimmed = keptGroups.flatMap((group) => group.members);
   const trimmedOmissions: Omission[] = [
     ...omissions,
-    ...selected
-      .filter((tool) => !tool.essential)
-      .map((tool) => ({ id: tool.id, reason: 'compatibility_repair' })),
+    ...groupByBundle(selected)
+      .filter((group) => !group.members.some((tool) => tool.essential))
+      .flatMap((group) =>
+        group.members.map((tool) => ({ id: tool.id, reason: 'compatibility_repair' })),
+      ),
   ];
   const exactTokens = sumTokens(trimmed, inputs.estimateToolTokens);
   for (const candidateId of ordered) {
@@ -210,7 +240,7 @@ function repairOnce(
             ranking: rankingTrace,
             omissions: trimmedOmissions,
             repaired: true,
-            repairDetail: `trimmed to ${trimmed.length} essential tools`,
+            repairDetail: `kept ${trimmed.length} tools in essential bundles`,
           },
         },
       };

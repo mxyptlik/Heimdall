@@ -67,32 +67,33 @@ export function createAccessStore(pool: pg.Pool) {
   }
 
   async function verifyApiKey(presented: string): Promise<AccessResult<ApiKey>> {
-    const rows = await pool.query(
-      `SELECT key_hash, tenant_id, name, is_admin, revoked_at
-       FROM access.gateway_api_keys WHERE revoked_at IS NULL`,
-    );
+    // Indexed exact lookup on the digest: verification cost is constant in
+    // the number of installed keys. The constant-time comparison stays as
+    // defense in depth.
     const presentedHash = hashApiKey(presented);
-    for (const row of rows.rows as {
-      key_hash: string;
-      tenant_id: string;
-      name: string;
-      is_admin: boolean;
-    }[]) {
-      const stored = Buffer.from(row.key_hash, 'utf8');
-      const candidate = Buffer.from(presentedHash, 'utf8');
-      if (stored.length === candidate.length && timingSafeEqual(stored, candidate)) {
-        return {
-          ok: true,
-          value: {
-            keyHash: row.key_hash,
-            tenantId: row.tenant_id as TenantId,
-            name: row.name,
-            isAdmin: row.is_admin,
-          },
-        };
-      }
+    const rows = await pool.query(
+      `SELECT key_hash, tenant_id, name, is_admin
+       FROM access.gateway_api_keys WHERE key_hash = $1 AND revoked_at IS NULL`,
+      [presentedHash],
+    );
+    const row = rows.rows[0] as
+      | { key_hash: string; tenant_id: string; name: string; is_admin: boolean }
+      | undefined;
+    if (!row) return fail('POLICY_DENIED', 'unknown or revoked API key');
+    const stored = Buffer.from(row.key_hash, 'utf8');
+    const candidate = Buffer.from(presentedHash, 'utf8');
+    if (stored.length !== candidate.length || !timingSafeEqual(stored, candidate)) {
+      return fail('POLICY_DENIED', 'unknown or revoked API key');
     }
-    return fail('POLICY_DENIED', 'unknown or revoked API key');
+    return {
+      ok: true,
+      value: {
+        keyHash: row.key_hash,
+        tenantId: row.tenant_id as TenantId,
+        name: row.name,
+        isAdmin: row.is_admin,
+      },
+    };
   }
 
   async function revokeApiKey(keyHash: string): Promise<void> {
@@ -180,7 +181,7 @@ export function createAccessStore(pool: pg.Pool) {
     await pool.query(
       `INSERT INTO access.quota_reservations (tenant_id, window_start, window_end, granted)
        VALUES ($1, $2, $3, $4)
-       ON CONFLICT DO NOTHING`,
+       ON CONFLICT (tenant_id, window_start, window_end) DO NOTHING`,
       [tenantId, windowStart, windowEnd, granted],
     );
   }

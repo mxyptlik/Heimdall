@@ -32,6 +32,14 @@ import { createFeatureCache, type FeatureCache } from './cache.js';
 /** Provisional Noul affirmation threshold. T042 calibrates the real values. */
 export const PROVISIONAL_NOUL_THRESHOLD = 0.5;
 
+/**
+ * Provisional uncertainty band half-width around the threshold. Judgments
+ * landing inside the band are successful but uncertain, so continuity
+ * retains instead of flipping on a near-balanced response. T042 calibrates
+ * the real policy; until then the band is explicit, not hidden.
+ */
+export const PROVISIONAL_UNCERTAINTY_MARGIN = 0.1;
+
 /** Stages of semantic work; the bound is one. */
 export type StageCount = 0 | 1;
 
@@ -53,7 +61,11 @@ export interface JudgeTokenEstimates {
 export type JudgeOutcome =
   | {
       readonly ok: true;
-      readonly result: { readonly answers: Record<string, NoulAnswer | ChoiceAnswer> };
+      readonly result: {
+        readonly answers: Record<string, NoulAnswer | ChoiceAnswer>;
+        readonly model: string;
+        readonly usage: { readonly inputTokens: number; readonly outputTokens: number };
+      };
     }
   | { readonly ok: false; readonly error: HeimdallError };
 
@@ -71,6 +83,14 @@ export type JudgeFn = (
 export interface FeatureBundle {
   readonly continues: boolean;
   readonly uncertain: boolean;
+  /** Mapped continuity probability, or null when degraded. Retained for audit and calibration. */
+  readonly continuityProbability: number | null;
+  /** Classifier attribution for cost auditing. Null when degraded; persisted with the bundle otherwise. */
+  readonly classifier: {
+    readonly model: string;
+    readonly inputTokens: number;
+    readonly outputTokens: number;
+  } | null;
   readonly intent: string;
   readonly riskEscalated: boolean;
   readonly declaredRisk: RiskTier;
@@ -94,6 +114,8 @@ export interface UnderstandInputs {
   readonly tenantId: TenantId;
   readonly policy: PolicyRule;
   readonly classifierEndpoints: { regions: string[]; providers: string[] };
+  /** Judge identity for cache keys (for example the adapter pinned model). Callers provide it. */
+  readonly judgeVersion: string;
   readonly estimateTokens: (text: string) => number;
   readonly cache: FeatureCache<FeatureBundle>;
   readonly judge: JudgeFn;
@@ -154,6 +176,8 @@ function safeDefaultBundle(
   return {
     continues: true,
     uncertain: true,
+    continuityProbability: null,
+    classifier: null,
     intent: 'other',
     riskEscalated: false,
     declaredRisk: policy.riskMinimum,
@@ -176,6 +200,9 @@ function classifierEgressAllowed(
   policy: PolicyRule,
   endpoints: { regions: string[]; providers: string[] },
 ): boolean {
+  // Empty endpoint metadata establishes nothing: unknown destinations fail
+  // closed rather than passing a vacuous subset check.
+  if (endpoints.regions.length === 0 || endpoints.providers.length === 0) return false;
   return (
     endpoints.regions.every((region) => policy.classifierEgress.regions.includes(region)) &&
     endpoints.providers.every((provider) => policy.classifierEgress.providers.includes(provider))
@@ -234,13 +261,21 @@ export async function understand(inputs: UnderstandInputs): Promise<FeatureBundl
       modalities,
     };
   }
+  // A cancelled caller needs nothing: degrade without spending a judgment.
+  if (inputs.signal.aborted) {
+    return {
+      ...safeDefaultBundle(inputs.request, inputs.policy, false),
+      modalities,
+    };
+  }
 
+  const toolCatalog = inputs.request.toolSelection?.catalog ?? [];
   const key = {
     tenantScope: inputs.tenantId,
     inputDigest: digestCanonical({
       messages: inputs.request.messages,
       routingState: inputs.priorState ?? null,
-      tools: (inputs.request.toolSelection?.catalog ?? []).map((tool) => [tool.id, tool.version]),
+      tools: toolCatalog.map((tool) => [tool.id, tool.version]),
     }),
     contextBucket: tokenBucket(projected.estimatedTokens),
     projectorVersion: PROJECTOR_SPEC.version,
@@ -249,33 +284,48 @@ export async function understand(inputs: UnderstandInputs): Promise<FeatureBundl
       riskMinimum: inputs.policy.riskMinimum,
       quality: inputs.policy.quality.reference,
     }),
+    toolSelectionEnabled: inputs.request.toolSelection?.enabled ?? false,
+    toolCatalogDigest: digestCanonical(toolCatalog.map((tool) => [tool.id, tool.version])),
+    judgeVersion: inputs.judgeVersion,
   };
 
   let servedFromCache = true;
-  const computed = await inputs.cache.getOrCompute(key, async () => {
-    servedFromCache = false;
-    const questions = buildBatchA(inputs.priorState?.objective ?? 'new work');
-    const longestQuestionTokens = questions.reduce(
-      (max, question) => Math.max(max, inputs.estimateTokens(question.instructions)),
-      0,
-    );
-    const outcome = await inputs.judge(
-      projected.text,
-      questions,
-      {
-        stateTokens: projected.estimatedTokens,
-        longestQuestionTokens,
-        totalTokens:
-          projected.estimatedTokens +
-          questions.reduce((sum, q) => sum + inputs.estimateTokens(q.instructions), 0),
+  let computed: FeatureBundle | null;
+  try {
+    computed = await inputs.cache.getOrCompute(
+      key,
+      async () => {
+        servedFromCache = false;
+        const questions = buildBatchA(inputs.priorState?.objective ?? 'new work');
+        const longestQuestionTokens = questions.reduce(
+          (max, question) => Math.max(max, inputs.estimateTokens(question.instructions)),
+          0,
+        );
+        const outcome = await inputs.judge(
+          projected.text,
+          questions,
+          {
+            stateTokens: projected.estimatedTokens,
+            longestQuestionTokens,
+            totalTokens:
+              projected.estimatedTokens +
+              questions.reduce((sum, q) => sum + inputs.estimateTokens(q.instructions), 0),
+          },
+          { signal: inputs.signal, deadlineAtMs: inputs.deadlineAtMs, now: inputs.now },
+        );
+        if (!outcome.ok) return { ok: false as const };
+        const bundle = mapToBundle(inputs, modalities, questions, outcome.result);
+        if (!bundle) return { ok: false as const };
+        return { ok: true as const, value: bundle };
       },
-      { signal: inputs.signal, deadlineAtMs: inputs.deadlineAtMs, now: inputs.now },
+      inputs.signal,
     );
-    if (!outcome.ok) return { ok: false as const };
-    const bundle = mapToBundle(inputs, projected, modalities, questions, outcome.result.answers);
-    if (!bundle) return { ok: false as const };
-    return { ok: true as const, value: bundle };
-  });
+  } catch (error) {
+    // A caller that went away propagates cancellation; anything else
+    // degrades safely. Loader-reported failures arrive as null below.
+    if (inputs.signal.aborted) throw error;
+    return { ...safeDefaultBundle(inputs.request, inputs.policy, false), modalities };
+  }
   if (!computed) {
     return { ...safeDefaultBundle(inputs.request, inputs.policy, false), modalities };
   }
@@ -287,12 +337,15 @@ export async function understand(inputs: UnderstandInputs): Promise<FeatureBundl
 
 function mapToBundle(
   inputs: UnderstandInputs,
-  projected: ProjectedState,
   modalities: string[],
   questions: JudgeQuestion[],
-  answers: Record<string, NoulAnswer | ChoiceAnswer>,
+  result: {
+    answers: Record<string, NoulAnswer | ChoiceAnswer>;
+    model: string;
+    usage: { inputTokens: number; outputTokens: number };
+  },
 ): FeatureBundle | undefined {
-  void projected;
+  const answers = result.answers;
   const continuity = asNoul(answers['continuity']);
   const intent = asChoice(answers['intent']);
   const risk = asNoul(answers['riskEscalation']);
@@ -315,7 +368,10 @@ function mapToBundle(
   }
   return {
     continues: affirmed(continuity),
-    uncertain: false,
+    uncertain:
+      Math.abs(continuity.probability - PROVISIONAL_NOUL_THRESHOLD) <
+      PROVISIONAL_UNCERTAINTY_MARGIN,
+    continuityProbability: continuity.probability,
     intent: choiceTop1(intent) ?? 'other',
     riskEscalated: affirmed(risk),
     declaredRisk: inputs.policy.riskMinimum,
@@ -325,6 +381,11 @@ function mapToBundle(
     generationNeed: affirmed(generationNeed),
     outputCategory: choiceTop1(outputCategory) ?? 'other',
     modalities,
+    classifier: {
+      model: result.model,
+      inputTokens: result.usage.inputTokens,
+      outputTokens: result.usage.outputTokens,
+    },
     degraded: false,
     fromCache: false,
     stagesUsed: 1,

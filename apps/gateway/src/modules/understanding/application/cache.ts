@@ -15,6 +15,9 @@ export interface FeatureCacheKey {
   readonly projectorVersion: string;
   readonly rubricVersions: string;
   readonly policyDigest: string;
+  readonly toolSelectionEnabled: boolean;
+  readonly toolCatalogDigest: string;
+  readonly judgeVersion: string;
 }
 
 export function featureCacheKey(key: FeatureCacheKey): string {
@@ -26,6 +29,9 @@ export function featureCacheKey(key: FeatureCacheKey): string {
     projector: key.projectorVersion,
     rubrics: key.rubricVersions,
     policy: key.policyDigest,
+    toolsEnabled: key.toolSelectionEnabled,
+    toolCatalog: key.toolCatalogDigest,
+    judge: key.judgeVersion,
   });
   return `features-v1:${key.tenantScope}:${digest}`;
 }
@@ -57,7 +63,10 @@ export function createFeatureCache<T>(options: FeatureCacheOptions) {
       const value = await flights.load(cacheKey, loader, signal);
       cache.set(cacheKey, value, options.ttlMs);
       return value;
-    } catch {
+    } catch (error) {
+      // A waiter that went away propagates cancellation; loader-reported
+      // failures degrade to null instead.
+      if (signal?.aborted === true) throw error;
       return null;
     }
   }

@@ -35,6 +35,7 @@ export interface CompletionRequest {
   readonly messages: RouteRequest['messages'];
   readonly tools: ToolDefinition[];
   readonly maxOutputTokens?: number;
+  readonly outputSchema?: object;
 }
 
 export interface ProviderResponse {
@@ -77,7 +78,13 @@ export interface CoordinatorInputs {
   readonly now: () => number;
   readonly signal: AbortSignal;
   readonly attemptId: AttemptId;
+  /** Real-time backstop per dispatch. Operator-tunable; calibrated in load benchmarks. */
+  readonly invokeTimeoutMs?: number;
+  readonly outputSchema?: object;
 }
+
+/** Default real-time stall bound per dispatch. Tests override it downward. */
+export const DEFAULT_INVOKE_TIMEOUT_MS = 30000;
 
 export interface CompletedResult {
   readonly status: 'completed';
@@ -318,6 +325,22 @@ async function runAttempts(
   let sameModelRetries = 0;
   let lastError: HeimdallError | undefined;
   for (;;) {
+    if (signal.aborted) {
+      return {
+        result: {
+          status: 'interrupted',
+          candidateId: entry.candidateId,
+          events: [],
+          reason: 'cancelled',
+          ledger,
+          attemptsUsed,
+        },
+        ledger,
+        attemptsUsed,
+        fatal: false,
+        fallbackEligible: false,
+      };
+    }
     if (inputs.now() >= inputs.deadlineAtMs) {
       return {
         result: {
@@ -350,11 +373,13 @@ async function runAttempts(
     }
     const admission = admitAttempt(ledger, bound);
     if (!admission.ok) {
+      // Unaffordable for this candidate: cheaper ranked fallbacks may still
+      // fit the same pool, so this is not fatal to the sequence.
       return {
         result: { status: 'failed', error: admission.error, ledger, attemptsUsed },
         ledger,
         attemptsUsed,
-        fatal: true,
+        fatal: false,
         fallbackEligible: false,
       };
     }
@@ -451,6 +476,32 @@ async function dispatchOnce(
   ledger: BudgetLedger,
   signal: AbortSignal,
 ): Promise<DispatchOutcome> {
+  // Linked signal: caller cancellation plus a real-time stall backstop. The
+  // backstop bounds provider work that never yields (stalled invoke or
+  // iterator); fake-clock deadlines bound everything else. Always cleaned up.
+  const linked = new AbortController();
+  const onCallerAbort = (): void => linked.abort(signal.reason);
+  if (signal.aborted) linked.abort(signal.reason);
+  else signal.addEventListener('abort', onCallerAbort, { once: true });
+  const backstopMs = inputs.invokeTimeoutMs ?? DEFAULT_INVOKE_TIMEOUT_MS;
+  const backstop = setTimeout(() => linked.abort(new Error('invoke stall bound')), backstopMs);
+  const linkedSignal = linked.signal;
+  try {
+    return await dispatchWithSignal(inputs, entry, held, ledger, signal, linkedSignal);
+  } finally {
+    clearTimeout(backstop);
+    signal.removeEventListener('abort', onCallerAbort);
+  }
+}
+
+async function dispatchWithSignal(
+  inputs: CoordinatorInputs,
+  entry: RankedAttempt,
+  held: Money,
+  ledger: BudgetLedger,
+  signal: AbortSignal,
+  linkedSignal: AbortSignal,
+): Promise<DispatchOutcome> {
   const provider = inputs.providers[entry.candidateId];
   if (!provider) {
     const settled = reconcileReservation(ledger, held, {
@@ -474,8 +525,11 @@ async function dispatchOnce(
         model: entry.model,
         messages: inputs.messages,
         tools: inputs.tools,
+        maxOutputTokens:
+          inputs.tokenNeeds.requiredOutputTokens + entry.capability.capacity.outputReserveTokens,
+        ...(inputs.outputSchema === undefined ? {} : { outputSchema: inputs.outputSchema }),
       },
-      { signal },
+      { signal: linkedSignal },
     );
   } catch {
     const settled = reconcileReservation(ledger, held, { certain: false });
@@ -494,23 +548,102 @@ async function dispatchOnce(
   let usage: UsageRecord | undefined;
   let finished = false;
   let brokeEarly = false;
-  for await (const event of response.events) {
-    if (signal.aborted || inputs.now() >= inputs.deadlineAtMs) {
-      brokeEarly = true;
-      break;
+  let grammarError: HeimdallError | undefined;
+  let hasTerminal = false;
+  // Manual iteration raced against the linked signal: a provider that never
+  // yields (and ignores abort) cannot hang the coordinator past the stall
+  // bound. Providers MUST still settle promptly on abort; the race is the
+  // backstop, not the contract.
+  const iterator = response.events[Symbol.asyncIterator]();
+  try {
+    for (;;) {
+      if (linkedSignal.aborted || inputs.now() >= inputs.deadlineAtMs) {
+        brokeEarly = true;
+        break;
+      }
+      const next = await raceAbort(iterator.next(), linkedSignal);
+      if (next === ABORTED) {
+        brokeEarly = true;
+        break;
+      }
+      if (next.done) break;
+      const event = next.value;
+      if (hasTerminal && event.kind !== 'usage') {
+        grammarError = errorOf(
+          'PROVIDER_PROTOCOL_ERROR',
+          'provider emitted content after a terminal event',
+          true,
+        );
+        break;
+      }
+      events.push(event);
+      if (isCommitEvent(event)) committed = true;
+      if (event.kind === 'usage') usage = event.usage;
+      if (event.kind === 'finish') {
+        if (event.usage) usage = event.usage;
+        finished = true;
+        hasTerminal = true;
+        continue;
+      }
+      if (event.kind === 'error') {
+        if (hasTerminal) {
+          grammarError = errorOf(
+            'PROVIDER_PROTOCOL_ERROR',
+            'provider emitted a second terminal event',
+            true,
+          );
+          break;
+        }
+        terminalError = event.error;
+        hasTerminal = true;
+        break;
+      }
     }
-    events.push(event);
-    if (isCommitEvent(event)) committed = true;
-    if (event.kind === 'usage') usage = event.usage;
-    if (event.kind === 'finish') {
-      if (event.usage) usage = event.usage;
-      finished = true;
-      continue;
+  } catch {
+    // Iterator failure mid-stream: commitment and prefix decide the outcome.
+    if (committed) {
+      const settled = settleWithUsage(ledger, held, usage, inputs.priceUsage);
+      return {
+        kind: 'interrupted',
+        candidateId: entry.candidateId,
+        actualModel: response.actual,
+        events,
+        interruptReason: 'provider_error',
+        usage,
+        ledger: settled,
+      };
     }
-    if (event.kind === 'error') {
-      terminalError = event.error;
-      break;
+    const settled = reconcileReservation(ledger, held, { certain: false });
+    return {
+      kind: 'failed',
+      candidateId: entry.candidateId,
+      events,
+      error: errorOf('STREAM_INTERRUPTED', 'provider stream threw mid-iteration', true),
+      ledger: settled.ok ? settled.value : ledger,
+    };
+  }
+
+  if (grammarError) {
+    if (committed) {
+      const settled = settleWithUsage(ledger, held, usage, inputs.priceUsage);
+      return {
+        kind: 'interrupted',
+        candidateId: entry.candidateId,
+        actualModel: response.actual,
+        events,
+        interruptReason: 'provider_error',
+        usage,
+        ledger: settled,
+      };
     }
+    const settled = reconcileReservation(ledger, held, { certain: false });
+    return {
+      kind: 'failed',
+      candidateId: entry.candidateId,
+      events,
+      error: grammarError,
+      ledger: settled.ok ? settled.value : ledger,
+    };
   }
 
   // A naturally drained stream is classified by what it carried, even if an
@@ -518,6 +651,20 @@ async function dispatchOnce(
   // An abort that truncates the stream explains a missing terminal event.
   if (!brokeEarly) {
     if (terminalError) {
+      // A provider error after visible output interrupts with the delivered
+      // prefix: never retry or fall back past a commitment.
+      if (committed) {
+        const settled = settleWithUsage(ledger, held, usage, inputs.priceUsage);
+        return {
+          kind: 'interrupted',
+          candidateId: entry.candidateId,
+          actualModel: response.actual,
+          events,
+          interruptReason: 'provider_error',
+          usage,
+          ledger: settled,
+        };
+      }
       const settled = reconcileReservation(ledger, held, { certain: false });
       return {
         kind: 'failed',
@@ -600,16 +747,56 @@ async function dispatchOnce(
       ledger: settled,
     };
   }
+  if (inputs.now() >= inputs.deadlineAtMs) {
+    const settled = reconcileReservation(ledger, held, { certain: false });
+    return {
+      kind: 'interrupted',
+      candidateId: entry.candidateId,
+      actualModel: response.actual,
+      events,
+      interruptReason: 'deadline_exceeded',
+      usage,
+      ledger: settled.ok ? settled.value : ledger,
+    };
+  }
+  // Stall backstop fired with time remaining: retryable transport failure.
   const settled = reconcileReservation(ledger, held, { certain: false });
   return {
-    kind: 'interrupted',
+    kind: 'failed',
     candidateId: entry.candidateId,
-    actualModel: response.actual,
     events,
-    interruptReason: 'deadline_exceeded',
-    usage,
+    error: errorOf('STREAM_INTERRUPTED', 'provider stalled with time remaining', true),
     ledger: settled.ok ? settled.value : ledger,
   };
+}
+
+/** Sentinel for an iteration wait resolved by abort instead of a value. */
+const ABORTED = Symbol('aborted');
+
+/** Resolve the next iterator result, ABORTED on signal fire, or propagate iterator failures. */
+function raceAbort<T>(
+  pending: Promise<IteratorResult<T>>,
+  signal: AbortSignal,
+): Promise<IteratorResult<T> | typeof ABORTED> {
+  if (signal.aborted) return Promise.resolve(ABORTED);
+  return new Promise<IteratorResult<T> | typeof ABORTED>((resolve, reject) => {
+    const onAbort = (): void => {
+      signal.removeEventListener('abort', onAbort);
+      resolve(ABORTED);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    pending.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        if (signal.aborted) resolve(ABORTED);
+        else reject(error instanceof Error ? error : new Error('iterator failed'));
+      },
+    );
+  });
 }
 
 /** Settle a held bound: priced usage confirms exactly, otherwise the bound stays uncertain. */

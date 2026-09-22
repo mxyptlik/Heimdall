@@ -22,7 +22,7 @@ export type InvocationResult<T> =
   | { readonly ok: false; readonly error: HeimdallError };
 
 function fail<T>(
-  code: 'INVALID_REQUEST' | 'IDEMPOTENCY_CONFLICT',
+  code: 'INVALID_REQUEST' | 'IDEMPOTENCY_CONFLICT' | 'POLICY_DENIED',
   message: string,
 ): InvocationResult<T> {
   return { ok: false, error: makeError(code, message) };
@@ -37,6 +37,47 @@ export interface ClaimInputs {
   readonly leaseOwner: string;
   readonly leaseTtlMs: number;
   readonly nowIso: string;
+}
+
+export interface ClaimLease {
+  readonly owner: string;
+  readonly nowIso: string;
+}
+
+/** Allowed claim status transitions. Terminal states never reopen. */
+const CLAIM_TRANSITIONS: Record<string, string[]> = {
+  claimed: ['dispatched', 'possibly_started', 'completed'],
+  dispatched: ['completed', 'possibly_started'],
+  possibly_started: ['dispatched', 'completed'],
+  completed: [],
+};
+
+async function scopedClaim(
+  pool: pg.Pool,
+  claimId: number,
+  tenantId: TenantId,
+): Promise<{ status: string; leaseOwner: string | null; leaseExpiresAt: string | null } | null> {
+  const rows = await pool.query(
+    `SELECT status, lease_owner, lease_expires_at FROM invocation.invocation_claims
+     WHERE id = $1 AND tenant_id = $2`,
+    [claimId, tenantId],
+  );
+  const row = rows.rows[0] as
+    | { status: string; lease_owner: string | null; lease_expires_at: string | null }
+    | undefined;
+  if (!row) return null;
+  return { status: row.status, leaseOwner: row.lease_owner, leaseExpiresAt: row.lease_expires_at };
+}
+
+function leaseLive(
+  claim: { leaseOwner: string | null; leaseExpiresAt: string | null },
+  lease: ClaimLease,
+): boolean {
+  return (
+    claim.leaseOwner === lease.owner &&
+    claim.leaseExpiresAt !== null &&
+    Date.parse(claim.leaseExpiresAt) > Date.parse(lease.nowIso)
+  );
 }
 
 export interface ClaimOutcome {
@@ -106,11 +147,29 @@ export function createInvocationStore(pool: pg.Pool) {
     });
   }
 
-  /** Record one attempt under a claim. Duplicate ordinals lose: at most one dispatch. */
+  /**
+   * Record one attempt under a live claim owned by the tenant. Duplicate
+   * ordinals lose (at most one dispatch); foreign claims, stale leases, and
+   * closed claims are refused before any row is written.
+   */
   async function recordAttempt(
     claimId: number,
+    tenantId: TenantId,
     record: AttemptRecord,
+    lease: ClaimLease,
   ): Promise<InvocationResult<void>> {
+    const claim = await scopedClaim(pool, claimId, tenantId);
+    if (!claim) return fail('POLICY_DENIED', 'unknown claim for tenant');
+    if (!leaseLive(claim, lease)) {
+      return fail('POLICY_DENIED', 'stale lease: re-claim before recording attempts');
+    }
+    if (
+      claim.status !== 'claimed' &&
+      claim.status !== 'possibly_started' &&
+      claim.status !== 'dispatched'
+    ) {
+      return fail('INVALID_REQUEST', `claim is ${claim.status}: attempts are closed`);
+    }
     try {
       await pool.query(
         `INSERT INTO invocation.attempts (id, claim_id, ordinal, actual_model, state)
@@ -132,19 +191,28 @@ export function createInvocationStore(pool: pg.Pool) {
     return { ok: true, value: undefined };
   }
 
-  async function updateClaimStatus(claimId: number, status: string): Promise<void> {
+  /** Move a claim through validated transitions scoped to its tenant. */
+  async function updateClaimStatus(
+    claimId: number,
+    tenantId: TenantId,
+    status: string,
+  ): Promise<InvocationResult<void>> {
+    const claim = await scopedClaim(pool, claimId, tenantId);
+    if (!claim) return fail('POLICY_DENIED', 'unknown claim for tenant');
+    const allowed = CLAIM_TRANSITIONS[claim.status];
+    if (!allowed || !allowed.includes(status)) {
+      return fail('INVALID_REQUEST', `claim cannot move from ${claim.status} to ${status}`);
+    }
     await pool.query(`UPDATE invocation.invocation_claims SET status = $2 WHERE id = $1`, [
       claimId,
       status,
     ]);
+    return { ok: true, value: undefined };
   }
 
-  async function getClaimStatus(claimId: number): Promise<string | null> {
-    const rows = await pool.query(`SELECT status FROM invocation.invocation_claims WHERE id = $1`, [
-      claimId,
-    ]);
-    const row = rows.rows[0] as { status: string } | undefined;
-    return row ? row.status : null;
+  async function getClaimStatus(claimId: number, tenantId: TenantId): Promise<string | null> {
+    const claim = await scopedClaim(pool, claimId, tenantId);
+    return claim ? claim.status : null;
   }
 
   /**
@@ -177,25 +245,42 @@ export function createInvocationStore(pool: pg.Pool) {
 
   async function settleBudgetReservation(
     id: number,
+    tenantId: TenantId,
     state: 'confirmed' | 'uncertain',
-  ): Promise<void> {
-    await pool.query(`UPDATE invocation.budget_reservations SET state = $2 WHERE id = $1`, [
-      id,
-      state,
-    ]);
+  ): Promise<InvocationResult<void>> {
+    const updated = await pool.query(
+      `UPDATE invocation.budget_reservations SET state = $3 WHERE id = $1 AND tenant_id = $2`,
+      [id, tenantId, state],
+    );
+    if ((updated.rowCount ?? 0) !== 1) {
+      return fail('POLICY_DENIED', 'unknown budget reservation for tenant');
+    }
+    return { ok: true, value: undefined };
   }
 
   async function reconcileUsage(
     attemptId: AttemptId,
+    tenantId: TenantId,
     usage: unknown,
     cost: Money | undefined,
     certainty: string,
-  ): Promise<void> {
+  ): Promise<InvocationResult<void>> {
+    const owner = await pool.query(
+      `SELECT c.tenant_id FROM invocation.attempts a
+       JOIN invocation.invocation_claims c ON c.id = a.claim_id
+       WHERE a.id = $1`,
+      [attemptId],
+    );
+    const row = owner.rows[0] as { tenant_id: string } | undefined;
+    if (!row || row.tenant_id !== tenantId) {
+      return fail('POLICY_DENIED', 'unknown attempt for tenant');
+    }
     await pool.query(
       `INSERT INTO invocation.usage_ledger (attempt_id, usage, cost, certainty)
        VALUES ($1, $2, $3, $4)`,
       [attemptId, JSON.stringify(usage), cost ? JSON.stringify(cost) : null, certainty],
     );
+    return { ok: true, value: undefined };
   }
 
   async function usageHistory(attemptId: AttemptId): Promise<unknown[]> {
@@ -213,11 +298,22 @@ export function createInvocationStore(pool: pg.Pool) {
    */
   async function storeResultContent(
     attemptId: AttemptId,
+    tenantId: TenantId,
     content: unknown,
     retain: boolean,
     expiresAt: string,
-  ): Promise<void> {
-    if (!retain) return;
+  ): Promise<InvocationResult<void>> {
+    if (!retain) return { ok: true, value: undefined };
+    const owner = await pool.query(
+      `SELECT c.tenant_id FROM invocation.attempts a
+       JOIN invocation.invocation_claims c ON c.id = a.claim_id
+       WHERE a.id = $1`,
+      [attemptId],
+    );
+    const row = owner.rows[0] as { tenant_id: string } | undefined;
+    if (!row || row.tenant_id !== tenantId) {
+      return fail('POLICY_DENIED', 'unknown attempt for tenant');
+    }
     await pool.query(
       `INSERT INTO invocation.result_content (attempt_id, content, expires_at)
        VALUES ($1, $2, $3)
@@ -225,6 +321,7 @@ export function createInvocationStore(pool: pg.Pool) {
          SET content = EXCLUDED.content, expires_at = EXCLUDED.expires_at`,
       [attemptId, JSON.stringify(content), expiresAt],
     );
+    return { ok: true, value: undefined };
   }
 
   async function readResultContent(attemptId: AttemptId, nowIso: string): Promise<unknown | null> {

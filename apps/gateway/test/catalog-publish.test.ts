@@ -104,6 +104,59 @@ describePg('catalog publication', () => {
     expect(active?.revision).toBe('rev_snapshot0001');
   });
 
+  it('promotes conflicting revisions only with reviewed approval', async () => {
+    const store = createCatalogStore(pool);
+    const first = await publishStagedCatalog(store, loadFixture(), {
+      snapshotId: 'rev_snapshot0001',
+      allowFixture: true,
+      createdAt: '2026-09-22T00:00:00Z',
+    });
+    expect(first.ok).toBe(true);
+
+    const conflicted = loadFixture();
+    const alpha = conflicted.find((r) => r.candidateId === 'cand_synthalpha01');
+    if (!alpha) throw new Error('fixture changed');
+    alpha.prices.input.perMillionUnits = '999.99';
+    const promoted = await publishStagedCatalog(store, conflicted, {
+      snapshotId: 'rev_snapshot0002',
+      allowFixture: true,
+      createdAt: '2026-09-23T00:00:00Z',
+      approvals: [
+        {
+          revision: alpha.revision,
+          approvedAt: '2026-09-23T00:00:00Z',
+          reason: 'verified provider price change',
+        },
+      ],
+    });
+    expect(promoted.ok).toBe(true);
+    if (!promoted.ok) return;
+    expect(promoted.value.approvals).toHaveLength(1);
+    expect((await store.getActiveSnapshot())?.revision).toBe('rev_snapshot0002');
+
+    const bare = await publishStagedCatalog(store, conflicted, {
+      snapshotId: 'rev_snapshot0003',
+      allowFixture: true,
+      createdAt: '2026-09-23T00:00:00Z',
+      approvals: [{ revision: alpha.revision, approvedAt: '2026-09-23T00:00:00Z', reason: '' }],
+    });
+    expect(bare.ok).toBe(false);
+  });
+
+  it('rejects same-revision collisions instead of mixing rows', async () => {
+    const store = createCatalogStore(pool);
+    const records = loadFixture();
+    const alpha = records.find((r) => r.candidateId === 'cand_synthalpha01');
+    if (!alpha) throw new Error('fixture changed');
+    expect((await store.stageRevision(alpha)).ok).toBe(true);
+    const altered = structuredClone(alpha);
+    altered.model.resolvedRevision = 'different-revision-same-id';
+    const collision = await store.stageRevision(altered);
+    expect(collision.ok).toBe(false);
+    const staged = await store.latestStagedRecords();
+    expect(staged.filter((r) => r.candidateId === alpha.candidateId)).toHaveLength(1);
+  });
+
   it('bars fixtures without explicit opt-in', async () => {
     const store = createCatalogStore(pool);
     const result = await publishStagedCatalog(store, loadFixture(), {

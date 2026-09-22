@@ -8,6 +8,7 @@ import {
   createFeatureCache,
   projectState,
   PROVISIONAL_NOUL_THRESHOLD,
+  PROVISIONAL_UNCERTAINTY_MARGIN,
   understand,
   type ChoiceAnswer,
   type FeatureBundle,
@@ -61,7 +62,14 @@ function scriptedJudge(
           ? { question: question.name, probability: answer.probability }
           : { question: question.name, distribution: answer.distribution };
     }
-    return { ok: true, result: { answers: mapped } };
+    return {
+      ok: true,
+      result: {
+        answers: mapped,
+        model: 'test-judge-model',
+        usage: { inputTokens: 10, outputTokens: 2 },
+      },
+    };
   }) as JudgeFn;
 }
 
@@ -95,6 +103,7 @@ function harness(judge: JudgeFn) {
         tenantId: 'ten_test000001',
         policy: policy(),
         classifierEndpoints: { regions: ['region-1'], providers: ['synthetic-hosted-alpha'] },
+        judgeVersion: 'test-judge:v1',
         estimateTokens: (text: string) => Math.ceil(text.length / 4),
         cache,
         judge,
@@ -155,6 +164,119 @@ describe('understanding service', () => {
     expect(calls.count).toBe(2);
   });
 
+  it('misses when tool selection toggles or the judge version changes', async () => {
+    const calls = { count: 0, states: [] as string[] };
+    const { run } = harness(scriptedJudge(fullAnswers(), calls));
+    await run();
+    await run({
+      request: {
+        ...request(),
+        toolSelection: {
+          enabled: true,
+          catalog: [
+            {
+              id: 'search',
+              description: 'search',
+              inputSchema: { type: 'object' },
+              sideEffect: 'read',
+              version: 'v1',
+              essential: false,
+            },
+          ],
+        },
+      },
+    });
+    expect(calls.count).toBe(2);
+    await run({ judgeVersion: 'test-judge:v2' });
+    expect(calls.count).toBe(3);
+  });
+
+  it('retains classifier attribution for cost auditing', async () => {
+    const calls = { count: 0, states: [] as string[] };
+    const { run } = harness(scriptedJudge(fullAnswers(), calls));
+    const bundle = await run();
+    expect(bundle.classifier).toEqual({
+      model: 'test-judge-model',
+      inputTokens: 10,
+      outputTokens: 2,
+    });
+    const cached = await run();
+    expect(cached.classifier).toEqual({
+      model: 'test-judge-model',
+      inputTokens: 10,
+      outputTokens: 2,
+    });
+  });
+
+  it('degrades immediately on a pre-aborted signal without judging', async () => {
+    const calls = { count: 0, states: [] as string[] };
+    const { run } = harness(scriptedJudge(fullAnswers(), calls));
+    const controller = new AbortController();
+    controller.abort();
+    const bundle = await run({ signal: controller.signal });
+    expect(bundle.degraded).toBe(true);
+    expect(calls.count).toBe(0);
+  });
+
+  it('detaches an aborted waiter while shared work serves the rest', async () => {
+    const calls = { count: 0, states: [] as string[] };
+    const cache = createFeatureCache<FeatureBundle>({
+      maxEntries: 100,
+      maxBytes: 1 << 20,
+      ttlMs: 60000,
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const judge: JudgeFn = (async (state, questions) => {
+      calls.count += 1;
+      calls.states.push(state);
+      await gate;
+      const answers: Record<string, NoulAnswer | ChoiceAnswer> = {};
+      for (const q of questions) {
+        if (q.kind === 'choice' && q.options !== undefined && q.options[0] !== undefined) {
+          answers[q.name] = {
+            question: q.name,
+            distribution: [{ option: q.options[0], probability: 1 }],
+          };
+        } else {
+          answers[q.name] = { question: q.name, probability: 0.9 };
+        }
+      }
+      return {
+        ok: true,
+        result: {
+          answers,
+          model: 'test-judge-model',
+          usage: { inputTokens: 1, outputTokens: 0 },
+        },
+      };
+    }) as JudgeFn;
+    const base = {
+      request: request(),
+      tenantId: 'ten_test000001',
+      policy: policy(),
+      classifierEndpoints: { regions: ['region-1'], providers: ['synthetic-hosted-alpha'] },
+      judgeVersion: 'test-judge:v1',
+      estimateTokens: (text: string) => Math.ceil(text.length / 4),
+      cache,
+      judge,
+      deadlineAtMs: 60000,
+      now: () => 0,
+    };
+    const first = new AbortController();
+    const pending = understand({ ...base, signal: first.signal });
+    const kept = understand({ ...base, signal: new AbortController().signal });
+    // Both joined the same shared flight before either could complete.
+    first.abort();
+    release();
+    await expect(pending).rejects.toThrow('waiter aborted');
+    const resolved = await kept;
+    expect(resolved.degraded).toBe(false);
+    expect(calls.count).toBe(1);
+  });
+
   it('degrades without relaxing policy on classifier failure', async () => {
     const failing: JudgeFn = (async () => ({
       ok: false,
@@ -210,8 +332,30 @@ describe('understanding service', () => {
     expect(bundle.riskEscalated).toBe(true);
   });
 
-  it('documents the provisional mapping threshold', () => {
+  it('retains uncertainty on near-boundary judgments instead of flipping', async () => {
+    const calls = { count: 0, states: [] as string[] };
+    const { run } = harness(
+      scriptedJudge({ ...fullAnswers(), continuity: { probability: 0.49 } }, calls),
+    );
+    const bundle = await run();
+    expect(bundle.degraded).toBe(false);
+    expect(bundle.continues).toBe(false);
+    expect(bundle.uncertain).toBe(true);
+    expect(bundle.continuityProbability).toBe(0.49);
+  });
+
+  it('documents the provisional mapping threshold and margin', () => {
     expect(PROVISIONAL_NOUL_THRESHOLD).toBe(0.5);
+    expect(PROVISIONAL_UNCERTAINTY_MARGIN).toBe(0.1);
+  });
+
+  it('denies egress on empty endpoint metadata', async () => {
+    const calls = { count: 0, states: [] as string[] };
+    const { run } = harness(scriptedJudge(fullAnswers(), calls));
+    const bundle = await run({ classifierEndpoints: { regions: [], providers: [] } });
+    expect(bundle.degraded).toBe(true);
+    expect(bundle.continuityProbability).toBeNull();
+    expect(calls.count).toBe(0);
   });
 
   it('projects compact text state with bounded history', () => {
@@ -243,7 +387,10 @@ describe('outcome mapping', () => {
     const wrongKind: JudgeFn = (async (_state, questions) => {
       const answers: Record<string, NoulAnswer> = {};
       for (const q of questions) answers[q.name] = { question: q.name, probability: 0.9 };
-      return { ok: true, result: { answers } };
+      return {
+        ok: true,
+        result: { answers, model: 'test-judge-model', usage: { inputTokens: 1, outputTokens: 0 } },
+      };
     }) as JudgeFn;
     const { run } = harness(wrongKind);
     // Choice questions answered as Nouls fail shape validation downstream.

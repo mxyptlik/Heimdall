@@ -146,6 +146,47 @@ describePg('postgresql migrations', () => {
     fs.rmSync(onlyV1, { recursive: true, force: true });
   });
 
+  it('reconciles duplicate quota windows on upgrade', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const adminPool = createPool(databaseUrlFor(DB_URL as string, 'postgres'), 1);
+    const upgradeDb = 'heimdall_test_quota_upgrade';
+    try {
+      await recreateDatabase(adminPool, upgradeDb);
+    } finally {
+      await adminPool.end();
+    }
+    const upgradePool = createPool(databaseUrlFor(DB_URL as string, upgradeDb), 2);
+    try {
+      const onlyOld = fs.mkdtempSync(join(os.tmpdir(), 'heimdall-mig-old-'));
+      for (const file of [
+        '0001_init.sql',
+        '0002_tenant_history.sql',
+        '0003_api_keys.sql',
+        '0004_refresh_leases.sql',
+        '0005_invocation_replay.sql',
+      ]) {
+        fs.copyFileSync(join(MIGRATIONS_DIR, file), join(onlyOld, file));
+      }
+      await migrateDatabase(upgradePool, onlyOld);
+      await upgradePool.query(`INSERT INTO access.tenants (id) VALUES ('ten_dupwin00001')`);
+      await upgradePool.query(
+        `INSERT INTO access.quota_reservations (tenant_id, window_start, window_end, granted, used)
+         VALUES ('ten_dupwin00001', '2026-09-22T00:00:00Z', '2026-09-23T00:00:00Z', 5, 2),
+                ('ten_dupwin00001', '2026-09-22T00:00:00Z', '2026-09-23T00:00:00Z', 8, 3)`,
+      );
+      await migrateDatabase(upgradePool, MIGRATIONS_DIR);
+      const rows = await upgradePool.query(
+        `SELECT granted, used FROM access.quota_reservations WHERE tenant_id = 'ten_dupwin00001'`,
+      );
+      expect(rows.rows).toHaveLength(1);
+      expect(rows.rows[0]).toMatchObject({ granted: '8', used: '5' });
+      fs.rmSync(onlyOld, { recursive: true, force: true });
+    } finally {
+      await upgradePool.end();
+    }
+  }, 60000);
+
   it('keeps migrations forward-only with no destructive statements', () => {
     const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql'));
     expect(files.length).toBeGreaterThan(0);
@@ -162,13 +203,33 @@ describePg('postgresql migrations', () => {
   it('grants the application role least privilege without delete rights', async () => {
     const role = await pool.query(`SELECT 1 FROM pg_roles WHERE rolname = 'heimdall_app'`);
     expect(role.rowCount).toBe(1);
-    const insert = await pool.query(
-      `SELECT has_table_privilege('heimdall_app', 'invocation.invocation_claims', 'INSERT') AS ok`,
-    );
-    const remove = await pool.query(
-      `SELECT has_table_privilege('heimdall_app', 'invocation.invocation_claims', 'DELETE') AS ok`,
-    );
-    expect((insert.rows[0] as { ok: boolean }).ok).toBe(true);
-    expect((remove.rows[0] as { ok: boolean }).ok).toBe(false);
+    const privilege = async (table: string, grant: string): Promise<boolean> => {
+      const rows = await pool.query(`SELECT has_table_privilege('heimdall_app', $1, $2) AS ok`, [
+        table,
+        grant,
+      ]);
+      return (rows.rows[0] as { ok: boolean }).ok;
+    };
+    expect(await privilege('invocation.invocation_claims', 'INSERT')).toBe(true);
+    expect(await privilege('invocation.invocation_claims', 'DELETE')).toBe(false);
+    // Append-only and immutable records accept no updates.
+    for (const table of [
+      'invocation.attempts',
+      'invocation.usage_ledger',
+      'feedback.outcome_events',
+      'catalog.profile_revisions',
+      'access.policy_versions',
+    ]) {
+      expect(await privilege(table, 'UPDATE')).toBe(false);
+    }
+    // Mutable workflow state keeps scoped updates.
+    for (const table of [
+      'invocation.invocation_claims',
+      'invocation.budget_reservations',
+      'catalog.snapshots',
+      'access.gateway_api_keys',
+    ]) {
+      expect(await privilege(table, 'UPDATE')).toBe(true);
+    }
   });
 });

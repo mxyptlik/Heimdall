@@ -602,7 +602,7 @@ export const ROOT_SCHEMA: SchemaObject = {
     evidenceRecord: {
       title: 'EvidenceRecord',
       description:
-        'One sourced claim with observation time, optional expiry and sample size, and uncertainty. No unattributed specialization labels.',
+        'One sourced claim with observation time, optional expiry, sample size, and uncertainty. An optional scope binds the claim to one fact family (for example modality:image, price, or quality:bug-fix); unscoped records cover every family but prove none specifically. No unattributed specialization labels.',
       type: 'object',
       properties: {
         kind: {
@@ -626,6 +626,11 @@ export const ROOT_SCHEMA: SchemaObject = {
         },
         uncertainty: {
           $ref: '#/$defs/fraction',
+        },
+        scope: {
+          type: 'string',
+          pattern: '^[a-z]+(:[A-Za-z0-9_-]{1,64})?$',
+          maxLength: 128,
         },
       },
       required: ['kind', 'source', 'observedAt'],

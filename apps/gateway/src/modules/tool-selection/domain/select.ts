@@ -88,6 +88,19 @@ export function selectTools(inputs: ToolSelectionInputs): ToolSelectionResult {
     if (a.essential !== b.essential) return a.essential ? -1 : 1;
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });
+  // Essentials sort first, so the slice below can only drop them when there
+  // are more essentials than the engine bound supports. That is an explicit
+  // failure, never a silent loss.
+  const essentialCount = ordered.filter((tool) => tool.essential).length;
+  if (essentialCount > TOOL_SHORTLIST_MAX) {
+    return {
+      ok: false,
+      error: makeError(
+        'ESSENTIAL_TOOLS_DO_NOT_FIT',
+        `essential tools exceed the supported shortlist bound of ${TOOL_SHORTLIST_MAX}`,
+      ),
+    };
+  }
   const shortlisted = ordered.slice(0, TOOL_SHORTLIST_MAX);
   for (const dropped of ordered.slice(TOOL_SHORTLIST_MAX)) {
     omitted.push({ id: dropped.id, reason: 'shortlist_bound' });
@@ -103,46 +116,71 @@ export function selectTools(inputs: ToolSelectionInputs): ToolSelectionResult {
     }
   }
 
-  const withBundles: ToolDefinition[] = [];
+  // Bundle groups admit atomically: mates join from the authorized catalog
+  // (bypassing the semantic shortlist, which they ride with their bundle),
+  // duplicates collapse, and a group that cannot fit is omitted whole —
+  // unless it carries essentials, which fail visibly instead.
+  interface BundleGroup {
+    readonly key: string;
+    readonly members: ToolDefinition[];
+    readonly essential: boolean;
+  }
+  const groups: BundleGroup[] = [];
+  const grouped = new Set<string>();
   for (const tool of wanted) {
-    withBundles.push(tool);
-    if (tool.bundle !== undefined) {
-      for (const mate of authorized) {
-        if (mate.bundle === tool.bundle && !withBundles.includes(mate)) withBundles.push(mate);
-      }
+    if (grouped.has(tool.id)) continue;
+    if (tool.bundle === undefined) {
+      groups.push({ key: tool.id, members: [tool], essential: tool.essential });
+      grouped.add(tool.id);
+    } else {
+      const mates = authorized.filter((mate) => mate.bundle === tool.bundle);
+      for (const mate of mates) grouped.add(mate.id);
+      groups.push({
+        key: `bundle:${tool.bundle}`,
+        members: mates,
+        essential: mates.some((mate) => mate.essential),
+      });
     }
   }
 
   const selected: ToolDefinition[] = [];
   let spent = 0;
-  for (const tool of withBundles) {
-    const cost = inputs.estimateTokens(tool);
-    if (!Number.isInteger(cost) || cost < 0) {
-      return {
-        ok: false,
-        error: makeError(
-          'INVALID_REQUEST',
-          `token estimator returned an invalid cost for ${tool.id}`,
-        ),
-      };
+  for (const group of groups) {
+    const costs: number[] = [];
+    for (const tool of group.members) {
+      const cost = inputs.estimateTokens(tool);
+      if (!Number.isInteger(cost) || cost < 0) {
+        return {
+          ok: false,
+          error: makeError(
+            'INVALID_REQUEST',
+            `token estimator returned an invalid cost for ${tool.id}`,
+          ),
+        };
+      }
+      costs.push(cost);
     }
-    const overBudget = spent + cost > inputs.tokenBudget;
-    const overCount = inputs.countCap !== undefined && selected.length >= inputs.countCap;
+    const groupCost = costs.reduce((sum, cost) => sum + cost, 0);
+    const overBudget = spent + groupCost > inputs.tokenBudget;
+    const overCount =
+      inputs.countCap !== undefined && selected.length + group.members.length > inputs.countCap;
     if (overBudget || overCount) {
-      if (tool.essential) {
+      if (group.essential) {
         return {
           ok: false,
           error: makeError(
             'ESSENTIAL_TOOLS_DO_NOT_FIT',
-            `essential tool ${tool.id} exceeds the definition budget`,
+            `essential bundle ${group.key} exceeds the definition budget`,
           ),
         };
       }
-      omitted.push({ id: tool.id, reason: overBudget ? 'token_budget' : 'count_cap' });
+      for (const tool of group.members) {
+        omitted.push({ id: tool.id, reason: overBudget ? 'token_budget' : 'count_cap' });
+      }
       continue;
     }
-    spent += cost;
-    selected.push(tool);
+    spent += groupCost;
+    selected.push(...group.members);
   }
 
   selected.sort((a, b) => authorized.indexOf(a) - authorized.indexOf(b));
