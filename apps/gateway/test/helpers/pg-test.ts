@@ -49,6 +49,6 @@ export function databaseUrlFor(baseUrl: string, dbName: string): string {
 /** Drop and recreate a disposable test database. Requires CREATEDB privilege. */
 export async function recreateDatabase(adminPool: pg.Pool, dbName: string): Promise<void> {
   if (!/^[a-z_][a-z0-9_]{1,62}$/.test(dbName)) throw new Error(`refusing database name: ${dbName}`);
-  await adminPool.query(`DROP DATABASE IF EXISTS "${dbName}"`);
+  await adminPool.query(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`);
   await adminPool.query(`CREATE DATABASE "${dbName}"`);
 }

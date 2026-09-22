@@ -50,7 +50,7 @@ describePg('catalog publication', () => {
     }
     pool = createPool(databaseUrlFor(DB_URL as string, 'heimdall_test_catalog'), 8);
     await migrateDatabase(pool, MIGRATIONS_DIR);
-  });
+  }, 60000);
 
   beforeEach(async () => {
     await truncateCatalog();

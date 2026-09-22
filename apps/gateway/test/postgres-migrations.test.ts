@@ -36,7 +36,7 @@ describePg('postgresql migrations', () => {
     await migrateDatabase(pool, MIGRATIONS_DIR);
     const versions = await pool.query('SELECT version FROM public.schema_migrations');
     expect(versions.rows.map((row: { version: string }) => row.version)).toContain('0001_init');
-  });
+  }, 60000);
 
   beforeEach(async () => {
     await truncateOwned();

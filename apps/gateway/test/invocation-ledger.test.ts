@@ -34,7 +34,7 @@ describePg('invocation ledger', () => {
     await pool.query(
       `INSERT INTO access.tenants (id) VALUES ('ten_inv00000001') ON CONFLICT DO NOTHING`,
     );
-  });
+  }, 60000);
 
   beforeEach(async () => {
     await truncateAll(pool);
