@@ -15,20 +15,11 @@ The latest explicit user decision wins over an older recommendation. Do not sile
 
 - Latest user stack decision (2026-09-22): finish the current TypeScript build and its required fixes first; migrate the backend to Python/FastAPI after completion. Do not begin migration now. The user's standing backend preference is Python/FastAPI; ask before choosing another primary language/framework. Persisted in root `AGENTS.md`; supersedes the preceding suggestion to stop TypeScript development.
 - Review alert (2026-09-22): [alignment/code review](docs/reviews/alignment-code-review-2026-09-22.md) found 25 P1/P2 findings plus progress-record inconsistencies against HEAD `a29a4e0`. Existing suite: 243 passed, 26 database tests skipped in the review environment; keyless reproductions and traces are in `docs/reviews/`. DONE task labels are historical completion claims and must be reassessed for affected acceptance criteria before live integration. Review added artifacts only; no production bug fixes or task-status rewrites were performed.
-- Phase: T034 complete; invocation HTTP with SSE, idempotency, and abort handling.
-- Heimdall application code: HTTP gateway with route+invocation + keyless route + persistence + caches + invocation (with OpenRouter) + Jev + understanding + DSH spike + prepared tokens (T001–T031, T034 DONE except T032–T033, T035+). No SDK or connector yet.
-- Mandatory implementation work: T001–T008, T010–T031, T034 DONE; T032+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
-- Phase: T032 complete; OpenRouter ingestion maps to CandidateProfile with evidence, dry-run safe.
-- Heimdall application code: HTTP gateway with ingestion + keyless route + persistence + caches + invocation (with OpenRouter) + Jev + understanding + DSH spike + prepared tokens (T001–T032, T034 DONE except T033, T035+). No SDK or connector yet.
-- Mandatory implementation work: T001–T008, T010–T032, T034 DONE; T033+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
-- Phase: T033 complete; feedback module with tenant-isolated deduped outcomes and consent-aware aggregation.
-- Heimdall application code: HTTP gateway with feedback + route+invocation + keyless route + persistence + caches + invocation (with OpenRouter) + Jev + understanding + DSH spike + prepared tokens + real profiles (T001–T033, T034 DONE except T035+). No SDK or connector yet.
-- Mandatory implementation work: T001–T008, T010–T034 DONE; T035+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
-- Phase: T035 complete; TypeScript SDK provides typed route/invoke/tool/outcome/catalog methods with cancellation and streaming.
-- Heimdall application code: HTTP gateway + SDK + keyless route + persistence + caches + invocation (with OpenRouter) + Jev + understanding + DSH spike + prepared tokens + real profiles (T001–T035, T034 DONE except T036+). No Python SDK, OpenAI adapters, or connector yet.
-- Mandatory implementation work: T001–T008, T010–T035, T034 DONE; T036+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
-- Next READY tasks: T036 needs T034+T035 — READY. T037 needs T007+T028+T035+T031 — READY. Dependency-ready now: T036, T037.
-- Active implementation owner/task: none (T035 closed 2026-09-22).
+- Phase: T036 complete; OpenAI-compatible Chat Completions and Responses adapters translate through the shared native invoke pipeline.
+- Heimdall application code: HTTP gateway (native + compat) + SDK + keyless route + persistence + caches + invocation (with OpenRouter) + Jev + understanding + DSH spike + prepared tokens + real profiles + feedback HTTP (T001–T036 DONE except T037+). No Python SDK or connector yet.
+- Mandatory implementation work: T001–T008, T010–T036 DONE (T009 DONE earlier); T037+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
+- Next READY tasks: T037 needs T007+T028+T035+T031 — READY. Dependency-ready now: T037.
+- Active implementation owner/task: none (T036 closed 2026-09-23).
 - T020 environment note (2026-09-22): PostgreSQL 16 service `postgresql-x64-16` is RUNNING; `psql.exe` at `C:\Program Files\PostgreSQL\16\bin\` (not on PATH). Superuser auth for a test database is T020's first step. T020 stays READY.
 - Existing upstream reference: `deepseek-harness/`, initially pinned to `ddefc45`; verify current HEAD and working tree before connector work.
 - Open setup blockers: none for keyless scaffolding. Paid evaluation, exact candidate choice, release license and credentials are handled by their explicit future tasks.
@@ -455,6 +446,26 @@ Limitations / untested paths:
 - Fixes during verification: prettier flagged new files (re-wrote); `HangingProvider` test initially used `app.inject` for abort (not supported) — changed to real `fetch`+`AbortController` with `app.listen({port:0})`; `never[]` vs tuple cast for `messages` in `http/server.ts` (fixed via `unknown as never`).
 - T032 acceptance: source changes produce reviewable `diff` (`+added -removed @sourceVersion`) and immutable `revision` (`rev_${hash}`); every hard field has evidence (`kind:declared`, `scope:price`/`modality:text`) or remains `unknown` (verified via `modalities` and `prices` checks); actual candidate list recorded (`profiles[0].candidateId` etc.); dry-run with `dryRun:true` leaves `getActiveSnapshot` unchanged (proven via PG before/after).
 - Limitations / untested paths: no live OpenRouter fetch in CI (fake transport); no quality scores (intentionally unknown until T041–T045); local endpoint is synthetic `local` (real local adapter deferred to T047); Windows host only.
+
+### V-20260923-01 — T036 OpenAI-compatible adapters
+
+- Task(s): T036 (Responses-style compatibility first; Chat Completions mapping second).
+- Source revision / working-tree state: Heimdall commit `5318c1a` (on top of `929d134`); `deepseek-harness/` at `ddefc45`, clean, no core edits; implementation and ledger committed separately.
+- Commands and working directory (`C:\Users\User\Desktop\Heimdall`, via `pnpm.cmd`, gateway tests with `TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:5433/heimdall_test` disposable PG 16.11):
+  - `pnpm.cmd lint` — exit 0 (prettier clean).
+  - `node scripts/check-boundaries.mjs` — exit 0 (56 source files).
+  - `node scripts/check-boundaries.mjs --self-test` — exit 0 (8 cases).
+  - `pnpm.cmd typecheck` (`tsc -b`) — exit 0.
+  - `pnpm.cmd --filter @heimdall/gateway typecheck` — exit 0.
+  - `pnpm.cmd --filter @heimdall/contracts gen:check` — exit 0.
+  - `pnpm.cmd test` keyless — exit 0 (compat-openai 14/14 pass).
+  - `$env:TEST_DATABASE_URL='postgresql://postgres@127.0.0.1:5433/heimdall_test'; pnpm.cmd test` — exit 0; 41 files, 377 tests pass (14 compat-openai + 8 compat-http + 355 prior).
+  - Focused rerun `vitest run test/compat-http.test.ts test/compat-openai.test.ts` — exit 0, 22/22.
+  - Secret sweep (grep `sk-`, `AKIA`, `ghp_`, `xox*` across compat/server sources) — no matches.
+- Artifact paths: `apps/gateway/src/http/compat.ts` (new, `COMPAT_MATRIX`, translators, assemblers, chunk/event mappers, error mapping), `http/server.ts` (shared `handleInvocation` with `InvokeResponder` boundary; `POST /v1/chat/completions`, `POST /v1/responses`; OpenAPI entries; explicit `compat` config), `test/compat-openai.test.ts` (new, 14 unit tests), `test/compat-http.test.ts` (new, 8 black-box tests), `docs/compat-openai.md` (new, matrix and limitations).
+- Fixes during verification (tests as instruments, history preserved): `json_schema` envelope not unwrapped (test caught `{name,schema}` passed through; now unwraps to nested schema); image parts erased modality as text fallback (new test caught 200 instead of 422; now emits native image blocks so eligibility fails closed); `RecoverResult` unhandled by new responder ternary (tsc; mapped to failedJson); `exactOptionalPropertyTypes` on `AssembledChat.usage` (declared `| undefined`).
+- T036 acceptance: official-client-shaped fixtures pass supported examples for both endpoints (JSON + SSE); cancellation reaches the provider through the shared pipeline (real-socket abort test); tool streaming preserves fragments with stable indexes; native outcome equivalence proven (same text yields same candidate natively and via compat); unsupported fields/stateful behavior fail as 400 `UNSUPPORTED_OPTION` naming the field; limitations documented (`docs/compat-openai.md`); auth (401/403) and hard eligibility (422 on image) not bypassed. No clean-room client project (noted as limitation; inject + real-socket black-box used instead).
+- Limitations / untested paths: no live provider spend; non-stream post-commit failures map to 502 (prefix not returned as completed); no separate SDK surface for compat; `temperature`-family parameters rejected rather than passed through; Windows host only.
 
 ### V-20260922-08 — T013 continuity reducer + T014 tool selection
 

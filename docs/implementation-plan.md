@@ -316,7 +316,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 **Acceptance/evidence:** Packed SDK installs in a clean external project, type inference/ESM exports work, stream cancellation reaches fake provider, no server dependencies or secrets ship, and chat/RAG/coding examples execute keylessly.
 
 ### T036 — OpenAI-compatible adapters
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-23; commit `5318c1a`)
 **Depends on:** T034, T035.
 **Owns:** Responses-style compatibility first; Chat Completions mapping second.
 **Work:** Publish supported-field/event matrix; translate roles/content/tools/usage/finish/errors through native use cases. Configure profile and advanced routing metadata explicitly. Unsupported stateful provider behavior or parameters fail clearly; no silent field dropping.
