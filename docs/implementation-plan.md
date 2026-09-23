@@ -325,7 +325,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 ## 8. DeepSeek Harness connector
 
 ### T037 — External DSH model connector
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-23; commit `07e2b0b`)
 **Depends on:** T007, T028, T035, T031.
 **Owns:** `integrations/deepseek-harness` provider plugin and versioned profile patch.
 **Work:** Implement prepare-before-log model routing and a provider adapter that invokes the prepared candidate through the SDK. Return actual candidate capabilities, preserve reasoning/defaults/replay rules, store caller routing state locally with revision checks. Respect explicit DSH model pin and do not select on every iteration.

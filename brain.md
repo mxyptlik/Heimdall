@@ -15,11 +15,11 @@ The latest explicit user decision wins over an older recommendation. Do not sile
 
 - Latest user stack decision (2026-09-22): finish the current TypeScript build and its required fixes first; migrate the backend to Python/FastAPI after completion. Do not begin migration now. The user's standing backend preference is Python/FastAPI; ask before choosing another primary language/framework. Persisted in root `AGENTS.md`; supersedes the preceding suggestion to stop TypeScript development.
 - Review alert (2026-09-22): [alignment/code review](docs/reviews/alignment-code-review-2026-09-22.md) found 25 P1/P2 findings plus progress-record inconsistencies against HEAD `a29a4e0`. Existing suite: 243 passed, 26 database tests skipped in the review environment; keyless reproductions and traces are in `docs/reviews/`. DONE task labels are historical completion claims and must be reassessed for affected acceptance criteria before live integration. Review added artifacts only; no production bug fixes or task-status rewrites were performed.
-- Phase: T036 complete; OpenAI-compatible Chat Completions and Responses adapters translate through the shared native invoke pipeline.
-- Heimdall application code: HTTP gateway (native + compat) + SDK + keyless route + persistence + caches + invocation (with OpenRouter) + Jev + understanding + DSH spike + prepared tokens + real profiles + feedback HTTP (T001–T036 DONE except T037+). No Python SDK or connector yet.
-- Mandatory implementation work: T001–T008, T010–T036 DONE (T009 DONE earlier); T037+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
-- Next READY tasks: T037 needs T007+T028+T035+T031 — READY. Dependency-ready now: T037.
-- Active implementation owner/task: none (T036 closed 2026-09-23).
+- Phase: T037 complete; external DSH model connector routes prepare-before-log through the gateway and invokes the prepared candidate via the SDK.
+- Heimdall application code: HTTP gateway (native + compat) + SDK + keyless route + persistence + caches + invocation (with OpenRouter) + Jev + understanding + DSH spike + prepared tokens + real profiles + feedback HTTP + DSH connector (T001–T037 DONE except T038+). No Python SDK yet.
+- Mandatory implementation work: T001–T008, T010–T037 DONE (T009 DONE earlier); T038+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
+- Next READY tasks: T038 needs T037+T014 — READY. Dependency-ready now: T038.
+- Active implementation owner/task: none (T037 closed 2026-09-23).
 - T020 environment note (2026-09-22): PostgreSQL 16 service `postgresql-x64-16` is RUNNING; `psql.exe` at `C:\Program Files\PostgreSQL\16\bin\` (not on PATH). Superuser auth for a test database is T020's first step. T020 stays READY.
 - Existing upstream reference: `deepseek-harness/`, initially pinned to `ddefc45`; verify current HEAD and working tree before connector work.
 - Open setup blockers: none for keyless scaffolding. Paid evaluation, exact candidate choice, release license and credentials are handled by their explicit future tasks.
@@ -466,6 +466,25 @@ Limitations / untested paths:
 - Fixes during verification (tests as instruments, history preserved): `json_schema` envelope not unwrapped (test caught `{name,schema}` passed through; now unwraps to nested schema); image parts erased modality as text fallback (new test caught 200 instead of 422; now emits native image blocks so eligibility fails closed); `RecoverResult` unhandled by new responder ternary (tsc; mapped to failedJson); `exactOptionalPropertyTypes` on `AssembledChat.usage` (declared `| undefined`).
 - T036 acceptance: official-client-shaped fixtures pass supported examples for both endpoints (JSON + SSE); cancellation reaches the provider through the shared pipeline (real-socket abort test); tool streaming preserves fragments with stable indexes; native outcome equivalence proven (same text yields same candidate natively and via compat); unsupported fields/stateful behavior fail as 400 `UNSUPPORTED_OPTION` naming the field; limitations documented (`docs/compat-openai.md`); auth (401/403) and hard eligibility (422 on image) not bypassed. No clean-room client project (noted as limitation; inject + real-socket black-box used instead).
 - Limitations / untested paths: no live provider spend; non-stream post-commit failures map to 502 (prefix not returned as completed); no separate SDK surface for compat; `temperature`-family parameters rejected rather than passed through; Windows host only.
+
+### V-20260923-02 — T037 external DSH model connector
+
+- Task(s): T037 (prepare-before-log model routing + provider adapter through the SDK).
+- Source revision / working-tree state: Heimdall commit `07e2b0b` (on top of `f778ba7`); `deepseek-harness/` at `ddefc45`, clean, no core edits; implementation and ledger committed separately.
+- Commands and working directory (`C:\Users\User\Desktop\Heimdall`, via `pnpm.cmd`, gateway tests with `TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:5433/heimdall_test` disposable PG 16.11):
+  - `pnpm.cmd lint` — exit 0 (prettier clean).
+  - `node scripts/check-boundaries.mjs` — exit 0 (61 source files).
+  - `node scripts/check-boundaries.mjs --self-test` — exit 0 (8 cases).
+  - `pnpm.cmd typecheck` (`tsc -b`) — exit 0.
+  - `pnpm.cmd --filter @heimdall/gateway typecheck`, `--filter @heimdall/sdk typecheck`, `--filter @heimdall/dsh-connector typecheck` — exit 0.
+  - `pnpm.cmd --filter @heimdall/contracts gen:check` — exit 0.
+  - `$env:TEST_DATABASE_URL='postgresql://postgres@127.0.0.1:5433/heimdall_test'; pnpm.cmd test` — exit 0; 42 files, 398 tests pass (20 connector + 14 SDK incl. new framing regression test + 377 prior).
+  - Focused reruns `vitest run src/connector.test.ts` (20/20) and `test/client.test.ts` (14/14) — exit 0.
+  - Secret sweep (grep `sk-`, `AKIA`, `ghp_`, `xox*` across new connector sources) — no matches.
+- Artifact paths: `integrations/deepseek-harness/src/{dsh-types,heimdall-adapter,routing,plugin}.ts` (new), `src/connector.test.ts` (new, 20 tests), `src/index.ts` (re-exports), `profiles/heimdall-v1.yml` (new, versioned patch), `README.md` (new, package contract); `sdk/typescript/src/client.ts` (SSE drain-loop fix) + `test/client.test.ts` (framing regression test).
+- Fixes during verification (tests as instruments, history preserved): swapped `heimdallFailure(code, message)` args at three call sites (code/message inverted); stale-state test asserted on message instead of `.code`; real SDK framing bug — buffered SSE frames sharing one read were dropped on early return/stream end — drain loop rewritten to retain the remainder (pinned by SDK regression test); follow-on assembler audit from the same failure — `block-end` is authoritative, so closes now carry assembled content (empty placeholders would have clobbered deltas) and the error path closes blocks too; abort-test hang diagnosed as a fake behaving unlike real fetch (async-generator deferred start always loses a synchronous-abort race; real fetch rejects upfront on aborted signals) — fake fixed, propagation proven.
+- T037 acceptance: prepare → log → invoke runs keylessly through the public adapter API with header/assistant source naming the prepared candidate; resumed/continuing tasks retain it (digest reuse, one route call; new sessions re-prepare); strict pin + routing state enforce identity (verified in invoke body; gateway fails loudly instead of switching); capabilities reported from the catalog with provider defaults preserved; no private loop imports (boundary checker + seam-scoping test); ordering documented (Heimdall outer).
+- Limitations / untested paths: no live DSH loop boot (faithful fake host per the T007 pattern); caller-coordinated fallback delegated (T039); tool-assembly narrowing deferred (T038); prepared-token invoke deferred (strict pin is the identity mechanism); no schemastery Config (documented deviation, manual validation); Windows host only.
 
 ### V-20260922-08 — T013 continuity reducer + T014 tool selection
 
