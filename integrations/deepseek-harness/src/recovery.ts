@@ -115,7 +115,6 @@ export class RecoveryTracker {
 }
 
 export interface RecoveryDeps {
-  readonly providerRoute: string;
   readonly getSessionKey: (agentId: string) => string;
   readonly currentDecision: (sessionKey: string) => PreparedDecision | undefined;
   readonly advanceDecision: (sessionKey: string, candidateId: string) => void;

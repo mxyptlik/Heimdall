@@ -327,19 +327,86 @@ describe('prepare-before-log routing', () => {
 
   it('rejects stale routing-state updates instead of overwriting', async () => {
     const store = new RoutingStateStore();
-    store.save('sess-1', routeResultFixture().routingState, { messages: 'm1', tools: 't1' });
+    const first = routeResultFixture().routingState;
+    store.save('sess-1', first, { messages: 'm1', tools: 't1' });
+    // A concurrent prepare that loaded the same parent may still save.
+    store.save(
+      'sess-1',
+      { ...routeResultFixture().routingState, parentRevision: 'pr_new000000000002' },
+      { messages: 'm1', tools: 't2' },
+      first.parentRevision,
+    );
+    expect(store.load('sess-1')?.digest).toEqual({ messages: 'm1', tools: 't2' });
+    // A prepare based on an older parent loses to the landed write.
     let code: string | undefined;
     try {
       store.save(
         'sess-1',
-        { ...routeResultFixture().routingState, parentRevision: 'pr_older00000000001' },
-        { messages: 'm1', tools: 't2' },
+        { ...routeResultFixture().routingState, parentRevision: 'pr_new000000000003' },
+        { messages: 'm1', tools: 't3' },
+        first.parentRevision,
       );
     } catch (error) {
       code = (error as { code?: string }).code;
     }
     expect(code).toBe('STALE_ROUTING_STATE');
-    expect(store.load('sess-1')?.digest).toEqual({ messages: 'm1', tools: 't1' });
+    expect(store.load('sess-1')?.digest).toEqual({ messages: 'm1', tools: 't2' });
+  });
+
+  it('saves sequential prepares with fresh gateway revisions', async () => {
+    // The live gateway issues a fresh parentRevision per route. The guard
+    // keys on the loaded parent (optimistic concurrency), so back-to-back
+    // prepares with distinct revisions must succeed.
+    const calls: RecordedCall[] = [];
+    let routes = 0;
+    const revisions = ['pr_0000000000000001', 'pr_0000000000000002'];
+    const fetch = (async (url: string, init?: RequestInit) => {
+      let body: unknown = undefined;
+      try {
+        body = init?.body ? JSON.parse(init.body as string) : undefined;
+      } catch {
+        body = undefined;
+      }
+      calls.push({ url, init: init ?? {}, body });
+      if (url.endsWith('/v1/routes')) {
+        const revision = revisions[routes] ?? `pr_000000000000000${routes + 1}`;
+        routes += 1;
+        return new Response(
+          JSON.stringify({ ...routeResultFixture(), routingState: { ...routeResultFixture().routingState, parentRevision: revision } }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ error: { code: 'INVALID_REQUEST', message: 'unknown path' } }), {
+        status: 404,
+      });
+    }) as typeof globalThis.fetch;
+    const client = new HeimdallClient({ baseUrl: 'http://heimdall.test', apiKey: 'test-key', fetch });
+    const store = new RoutingStateStore();
+    const decisions = new Map<string, PreparedDecision>();
+    let pending = pendingFixture();
+    const agent = testAgent();
+    const deps = {
+      client,
+      applicationProfile: 'coding-agent' as const,
+      policyRef: 'pol_test000001',
+      providerRoute: 'heimdall',
+      getPending: () => pending,
+      getSessionKey: () => 'sess-1',
+      store,
+      decisions,
+    };
+    await prepareIfNeeded(agent, deps);
+    pending = pendingFixture({
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'different task' }] }],
+    });
+    await prepareIfNeeded(agent, deps);
+    expect(calls.filter((call) => call.url.endsWith('/v1/routes'))).toHaveLength(2);
+    // Continuity chains: the second request carried the first revision back.
+    const secondBody = calls.filter((call) => call.url.endsWith('/v1/routes'))[1]?.body as {
+      routingState?: { parentRevision?: string };
+    };
+    expect(secondBody.routingState).toMatchObject({ parentRevision: 'pr_0000000000000001' });
+    expect(store.load('sess-1')?.parentRevision).toBe('pr_0000000000000002');
   });
 
   it('observes request errors and delegates recovery (T039 owns fallback)', async () => {

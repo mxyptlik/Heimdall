@@ -186,8 +186,7 @@ function requestError(host: FakeHost): ErrorHandler {
 describe('caller-coordinated fallback', () => {
   it('advances one logged next-eligible attempt on pre-content failure', async () => {
     const calls: RecordedCall[] = [];
-    const { deps, agent } = wiring(calls);
-    const host = new FakeHost();
+    const { deps, agent } = wiring(calls);    const host = new FakeHost();
     const dispose = installHeimdallRouting(host, agent, deps);
     await prepare(host);
     expect(deps.decisions.get('sess-1')?.candidateId).toBe(PRIMARY);
@@ -202,6 +201,10 @@ describe('caller-coordinated fallback', () => {
     expect(action).toEqual({ kind: 'retry' });
     expect(delegated).toBe(false);
     expect(deps.decisions.get('sess-1')?.candidateId).toBe(FALLBACK);
+    // Continuity follows the serving candidate, or retention would flap back
+    // to the failed primary on the next turn.
+    expect(deps.decisions.get('sess-1')?.routingState.priorCandidate).toBe(FALLBACK);
+    expect(deps.store.load('sess-1')?.state.priorCandidate).toBe(FALLBACK);
 
     // The retry turn routes the fallback candidate: each actual candidate is
     // logged before its invocation.
@@ -381,7 +384,6 @@ describe('caller-coordinated fallback', () => {
       ],
     ]);
     const deps = {
-      providerRoute: 'heimdall',
       getSessionKey: () => 'sess-1',
       currentDecision: (key: string) => decisions.get(key),
       advanceDecision: (key: string, candidateId: string) => {
@@ -479,7 +481,6 @@ describe('caller-coordinated fallback', () => {
         return undefined;
       },
       {
-        providerRoute: 'heimdall',
         getSessionKey: () => 'sess-1',
         currentDecision: (key: string) =>
           key === 'sess-1'

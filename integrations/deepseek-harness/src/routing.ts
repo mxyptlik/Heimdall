@@ -66,8 +66,14 @@ export interface PreparedDigest {
 }
 
 /**
- * Local routing-state store with revision checks. Keyed by agent/session;
- * stale conditional updates are rejected and never overwrite newer state.
+ * Local routing-state store with revision checks. Keyed by agent/session.
+ *
+ * The guard is optimistic concurrency on load-then-save: callers pass the
+ * parent revision they loaded (the revision their request was based on), and
+ * the save is rejected only when another writer landed first. The gateway
+ * issues a fresh parentRevision per route, so comparing the NEW state's
+ * identity against the stored one would reject every legitimate second
+ * prepare — the expectation must ride along, not be re-derived.
  */
 export class RoutingStateStore {
   private readonly states = new Map<string, StoredRoutingState>();
@@ -77,20 +83,19 @@ export class RoutingStateStore {
   }
 
   /**
-   * Save state only when the expected parent revision still matches (or no
-   * state exists yet). A mismatch means a newer response already landed:
-   * reject instead of overwriting.
+   * Save state only when no concurrent writer landed since the caller loaded
+   * `expectedParent` (or when there is nothing stored yet). A mismatch means
+   * a newer prepare already won: reject instead of overwriting.
    */
-  save(sessionKey: string, state: RoutingState, digest: PreparedDigest): void {
-    const parentRevision = state.parentRevision ?? '';
+  save(sessionKey: string, state: RoutingState, digest: PreparedDigest, expectedParent?: string): void {
     const current = this.states.get(sessionKey);
-    if (current !== undefined && current.parentRevision !== parentRevision && parentRevision !== '') {
+    if (current !== undefined && expectedParent !== undefined && current.parentRevision !== expectedParent) {
       throw dshLlmError(
-        `stale routing state for ${sessionKey}: expected parent ${current.parentRevision}, got ${parentRevision}`,
+        `stale routing state for ${sessionKey}: expected parent ${expectedParent}, stored ${current.parentRevision}`,
         'STALE_ROUTING_STATE',
       );
     }
-    this.states.set(sessionKey, { state, parentRevision, digest });
+    this.states.set(sessionKey, { state, parentRevision: state.parentRevision ?? '', digest });
   }
 
   clear(sessionKey: string): void {
@@ -251,7 +256,9 @@ export async function prepareIfNeeded(
     selectedToolIds: [...route.selectedToolIds],
     fallbacks: [...route.rankedFallbacks],
   };
-  deps.store.save(sessionKey, route.routingState, digest);
+  // Guard the load-then-save race: the route was computed from the stored
+  // state loaded above, so its parent is the only acceptable predecessor.
+  deps.store.save(sessionKey, route.routingState, digest, stored?.parentRevision);
   deps.decisions.set(sessionKey, decision);
   return { kind: 'prepared', decision, reused: false };
 }
@@ -349,12 +356,23 @@ export function installHeimdallRouting(
         },
         next,
         {
-          providerRoute: deps.providerRoute,
           getSessionKey: (agentId) => (agentId === agent.id ? deps.getSessionKey(agent) : agentId),
           currentDecision: (sessionKey) => deps.decisions.get(sessionKey),
           advanceDecision: (sessionKey, candidateId) => {
             const current = deps.decisions.get(sessionKey);
-            if (current) deps.decisions.set(sessionKey, { ...current, candidateId });
+            if (current) {
+              // Continuity follows the actual serving candidate: the fallback
+              // invoke and the next turn's prepare must name the fallback as
+              // prior, or retention would flap back to the failed primary and
+              // contradict the durable log. Both the decision and the stored
+              // state move together; the digest is untouched (input unchanged).
+              const routingState = { ...current.routingState, priorCandidate: candidateId };
+              deps.decisions.set(sessionKey, { ...current, candidateId, routingState });
+              const stored = deps.store.load(sessionKey);
+              if (stored !== undefined) {
+                deps.store.save(sessionKey, routingState, stored.digest, stored.parentRevision);
+              }
+            }
           },
           tracker: deps.recovery,
         },
