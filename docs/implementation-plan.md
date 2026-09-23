@@ -309,7 +309,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 **Acceptance/evidence:** Black-box client tests verify abort propagation, fragmentation/backpressure, no duplicate provider call on retried key, no streamed fallback after commitment, and correct error before/after HTTP headers. Use fake provider first.
 
 ### T035 — TypeScript SDK in its own folder
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-22)
 **Depends on:** T034, T029, T006, T033.
 **Owns:** `sdk/typescript`, package exports and examples.
 **Work:** Implement typed route/invoke/tool/outcome/catalog methods, async stream iterator, cancellation, deadline and typed errors. Expose prepared-route flow and caller state. Default paid invocation retries off unless same-key server semantics guarantee safe recovery; make read-only retries bounded. Inject fetch for testing; import contracts only.

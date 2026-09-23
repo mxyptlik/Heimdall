@@ -24,8 +24,11 @@ The latest explicit user decision wins over an older recommendation. Do not sile
 - Phase: T033 complete; feedback module with tenant-isolated deduped outcomes and consent-aware aggregation.
 - Heimdall application code: HTTP gateway with feedback + route+invocation + keyless route + persistence + caches + invocation (with OpenRouter) + Jev + understanding + DSH spike + prepared tokens + real profiles (T001–T033, T034 DONE except T035+). No SDK or connector yet.
 - Mandatory implementation work: T001–T008, T010–T034 DONE; T035+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
-- Next READY tasks: T035 needs T034+T029+T006+T033 — READY. Dependency-ready now: T035.
-- Active implementation owner/task: none (T033 closed 2026-09-22).
+- Phase: T035 complete; TypeScript SDK provides typed route/invoke/tool/outcome/catalog methods with cancellation and streaming.
+- Heimdall application code: HTTP gateway + SDK + keyless route + persistence + caches + invocation (with OpenRouter) + Jev + understanding + DSH spike + prepared tokens + real profiles (T001–T035, T034 DONE except T036+). No Python SDK, OpenAI adapters, or connector yet.
+- Mandatory implementation work: T001–T008, T010–T035, T034 DONE; T036+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
+- Next READY tasks: T036 needs T034+T035 — READY. T037 needs T007+T028+T035+T031 — READY. Dependency-ready now: T036, T037.
+- Active implementation owner/task: none (T035 closed 2026-09-22).
 - T020 environment note (2026-09-22): PostgreSQL 16 service `postgresql-x64-16` is RUNNING; `psql.exe` at `C:\Program Files\PostgreSQL\16\bin\` (not on PATH). Superuser auth for a test database is T020's first step. T020 stays READY.
 - Existing upstream reference: `deepseek-harness/`, initially pinned to `ddefc45`; verify current HEAD and working tree before connector work.
 - Open setup blockers: none for keyless scaffolding. Paid evaluation, exact candidate choice, release license and credentials are handled by their explicit future tasks.
