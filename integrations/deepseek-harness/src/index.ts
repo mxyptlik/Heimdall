@@ -9,6 +9,8 @@ export { installHeimdallPrepare } from './spike/heimdall-prepare.js';
 export { payloadDigest, verifyBinding } from './spike/canonical-binding.js';
 export { HeimdallAdapter } from './heimdall-adapter.js';
 export type { CandidateCapabilities, HeimdallAdapterDeps, PreparedDecision } from './heimdall-adapter.js';
+export { assembleSelectedTools, guardEmittedToolCall } from './tools.js';
+export type { AssembledTools, ToolAssemblyMode } from './tools.js';
 export {
   RoutingStateStore,
   prepareIfNeeded,

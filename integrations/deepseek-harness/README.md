@@ -45,6 +45,29 @@ stream into DSH chunks.
 `heimdall`. No schemastery dependency: validation is manual (documented
 deviation). See `profiles/heimdall-v1.yml` for the versioned profile patch.
 
+## Selected-tool assembly (T038)
+
+Heimdall-selected definitions are applied before the log freeze by filtering
+the waterfall-transformed assembly tools to exactly the selected ids
+(`assembleSelectedTools`). The agent loop builds the durable header from that
+returned assembly, so the log reconstructs precisely the model-visible set;
+the same schema objects flow through, keeping descriptions consistent with
+visibility. Empty selection is a valid firewall (no tools visible).
+
+Deliberately not done via `ctx.tools.restrict()`: restrictions intersect
+monotonically (reselection would need disposer juggling), there is no public
+scoped-names accessor (scope-owned names throw as unknown globals), the
+reserved `run_code` transport cannot be named, and empty allow-lists sit on
+an undocumented edge. DSH execution validation (`resolveExecution`) is
+untouched; instead the adapter refuses emitted names outside the selected
+set (`HEIMDALL_UNSELECTED_TOOL`), so generated unselected names never reach
+execution. Set `toolFiltering: 'passthrough'` to leave DSH visibility alone.
+
+Reselection on tool-only change keeps the model: identical messages reuse
+the stored candidate through a permissive pin (the gateway falls through to
+normal ranking when it is ineligible). Non-native presentations are
+mechanically filtered but recorded as gated: end-to-end PTC remains unproven.
+
 ## Known limitations and deferred work
 
 - Caller-coordinated fallback on `agent/request-error` is observed and

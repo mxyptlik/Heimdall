@@ -24,6 +24,7 @@ import type {
   ToolDefinition,
 } from '@heimdall/contracts';
 import { dshLlmError } from './dsh-types.js';
+import { assembleSelectedTools } from './tools.js';
 import type {
   DshAgentOptions,
   DshHostContext,
@@ -54,7 +55,13 @@ export interface RoutingAgent {
 export interface StoredRoutingState {
   readonly state: RoutingState;
   readonly parentRevision: string;
-  readonly digest: string;
+  readonly digest: PreparedDigest;
+}
+
+/** Split digest: messages drive selection, tools drive reselection only. */
+export interface PreparedDigest {
+  readonly messages: string;
+  readonly tools: string;
 }
 
 /**
@@ -73,7 +80,7 @@ export class RoutingStateStore {
    * state exists yet). A mismatch means a newer response already landed:
    * reject instead of overwriting.
    */
-  save(sessionKey: string, state: RoutingState, digest: string): void {
+  save(sessionKey: string, state: RoutingState, digest: PreparedDigest): void {
     const parentRevision = state.parentRevision ?? '';
     const current = this.states.get(sessionKey);
     if (current !== undefined && current.parentRevision !== parentRevision && parentRevision !== '') {
@@ -100,23 +107,34 @@ export interface HeimdallRoutingDeps {
   readonly store: RoutingStateStore;
   /** Prepared decisions visible to the adapter, keyed by session key. */
   readonly decisions: Map<string, PreparedDecision>;
+  /**
+   * Tool filtering mode. 'heimdall' narrows the assembly to the selected
+   * set; 'passthrough' leaves DSH visibility untouched (Heimdall still
+   * selects, but nothing is applied). Defaults to 'heimdall'.
+   */
+  readonly toolFiltering?: 'heimdall' | 'passthrough';
 }
 
-function digestOf(messages: DshMessage[], tools: DshToolSchema[]): string {
-  return digestCanonical({
-    scope: 'heimdall-connector-prepare-v1',
-    messages: messages.map((message) => ({
-      role: message.role,
-      content: message.content.map((block) =>
-        block.type === 'text'
-          ? { type: 'text', text: block.text }
-          : block.type === 'tool-result'
-            ? { type: 'tool-result', toolCallId: block.toolCallId }
-            : { type: block.type },
-      ),
-    })),
-    tools: tools.map((tool) => [tool.name, tool.description]),
-  });
+function digestOf(messages: DshMessage[], tools: DshToolSchema[]): PreparedDigest {
+  return {
+    messages: digestCanonical({
+      scope: 'heimdall-connector-messages-v1',
+      messages: messages.map((message) => ({
+        role: message.role,
+        content: message.content.map((block) =>
+          block.type === 'text'
+            ? { type: 'text', text: block.text }
+            : block.type === 'tool-result'
+              ? { type: 'tool-result', toolCallId: block.toolCallId }
+              : { type: block.type },
+        ),
+      })),
+    }),
+    tools: digestCanonical({
+      scope: 'heimdall-connector-tools-v1',
+      tools: tools.map((tool) => [tool.name, tool.description]),
+    }),
+  };
 }
 
 function toNativeMessages(messages: DshMessage[]): Message[] {
@@ -183,10 +201,25 @@ export async function prepareIfNeeded(
   const digest = digestOf(pending.messages, pending.tools);
   const stored = deps.store.load(sessionKey);
   const current = deps.decisions.get(sessionKey);
-  if (stored !== undefined && current !== undefined && stored.digest === digest) {
+  if (
+    stored !== undefined &&
+    current !== undefined &&
+    stored.digest.messages === digest.messages &&
+    stored.digest.tools === digest.tools
+  ) {
     // Same input, same tools: retain without selecting again.
     return { kind: 'prepared', decision: current, reused: true };
   }
+
+  // Tool-only change on identical messages: reselect tools without switching
+  // models. The permissive pin keeps the stored candidate when still
+  // eligible; the gateway falls through to normal ranking otherwise.
+  const toolOnlyChange =
+    stored !== undefined && current !== undefined && stored.digest.messages === digest.messages;
+  const pin =
+    toolOnlyChange && current !== undefined
+      ? { candidate: current.candidateId as never, allowFallback: true }
+      : undefined;
 
   const request: RouteRequest = {
     applicationProfile: deps.applicationProfile,
@@ -194,6 +227,7 @@ export async function prepareIfNeeded(
     messages: toNativeMessages(pending.messages) as RouteRequest['messages'],
     toolSelection: { enabled: true, catalog: toNativeTools(pending.tools) },
     ...(stored === undefined ? {} : { routingState: stored.state }),
+    ...(pin === undefined ? {} : { modelPin: pin }),
   };
   const response = await deps.client.route(request);
   if (!response.ok) {
@@ -238,8 +272,18 @@ export function installHeimdallRouting(
       const outcome = await prepareIfNeeded(agent, deps);
       if (outcome.kind === 'pinned-passthrough') return base;
       prepared = outcome.decision;
+      // Apply the selected definitions before the log freeze: the loop
+      // builds the durable header from this waterfall's returned tools, so
+      // the header reconstructs exactly the model-visible set. Same object
+      // refs keep descriptions consistent with visibility.
+      let tools = base.tools as DshToolSchema[];
+      if ((deps.toolFiltering ?? 'heimdall') === 'heimdall') {
+        const mode = deps.getPending(agent).toolMode;
+        tools = [...assembleSelectedTools(outcome.decision.selectedToolIds, tools, mode).selected];
+      }
       return {
         ...base,
+        tools,
         variables: {
           ...base.variables,
           provider: deps.providerRoute,

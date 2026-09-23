@@ -148,6 +148,7 @@ export function installForAgent(
     readonly policyRef: string;
     readonly getPending: (agent: RoutingAgent) => PendingInput;
     readonly getSessionKey: (agent: RoutingAgent) => string;
+    readonly toolFiltering?: 'heimdall' | 'passthrough';
   },
 ): () => void {
   const deps: HeimdallRoutingDeps = {
@@ -159,6 +160,7 @@ export function installForAgent(
     getSessionKey: wiring.getSessionKey,
     store: handle.store,
     decisions: handle.decisions,
+    ...(wiring.toolFiltering === undefined ? {} : { toolFiltering: wiring.toolFiltering }),
   };
   // Point the shared adapter at this agent's decision. The adapter is
   // registered once per provider route; per-agent decisions ride the map.

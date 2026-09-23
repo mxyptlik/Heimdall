@@ -32,6 +32,7 @@ import {
   type DshTokenUsage,
   type DshToolResultBlock,
 } from './dsh-types.js';
+import { guardEmittedToolCall } from './tools.js';
 
 export interface CandidateCapabilities {
   readonly candidateId: string;
@@ -306,7 +307,12 @@ export class HeimdallAdapter {
           toolArguments[index] = '';
           yield { type: 'block-start', index, blockType: 'tool-call' };
         }
-        if (event.name !== undefined) toolNames.set(event.callId, event.name);
+        // Generated names outside the selected set never reach DSH
+        // execution: fail loudly instead of forwarding them.
+        if (event.name !== undefined) {
+          guardEmittedToolCall(event.name, decision.selectedToolIds);
+          toolNames.set(event.callId, event.name);
+        }
         toolArguments[index] = `${toolArguments[index] ?? ''}${event.argumentsFragment}`;
         yield {
           type: 'tool-call-delta',
@@ -338,13 +344,15 @@ export class HeimdallAdapter {
         }
         for (const [callId, index] of toolIndexes) {
           toolCallsEmitted = toolCallsEmitted || true;
+          const name = toolNames.get(callId) ?? '';
+          guardEmittedToolCall(name, decision.selectedToolIds);
           yield {
             type: 'block-end',
             index,
             block: {
               type: 'tool-call',
               id: callId,
-              name: toolNames.get(callId) ?? '',
+              name,
               arguments: toolArguments[index] ?? '',
             },
           };
@@ -393,13 +401,15 @@ export class HeimdallAdapter {
           reasoningIndex = undefined;
         }
         for (const [callId, index] of toolIndexes) {
+          const name = toolNames.get(callId) ?? '';
+          guardEmittedToolCall(name, decision.selectedToolIds);
           yield {
             type: 'block-end',
             index,
             block: {
               type: 'tool-call',
               id: callId,
-              name: toolNames.get(callId) ?? '',
+              name,
               arguments: toolArguments[index] ?? '',
             },
           };

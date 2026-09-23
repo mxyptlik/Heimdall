@@ -243,7 +243,7 @@ describe('prepare-before-log routing', () => {
       variables: {},
       sections: [{ name: 'main', text: 'persona {{provider}} {{model}}' }],
       contexts: [],
-      tools: [],
+      tools: [{ name: 'search', description: 'Search code', parameters: { type: 'object' } }],
     };
     const assembled = (await host.handler('system-prompt/assemble')(
       assembly,
@@ -327,19 +327,19 @@ describe('prepare-before-log routing', () => {
 
   it('rejects stale routing-state updates instead of overwriting', async () => {
     const store = new RoutingStateStore();
-    store.save('sess-1', routeResultFixture().routingState, 'digest-1');
+    store.save('sess-1', routeResultFixture().routingState, { messages: 'm1', tools: 't1' });
     let code: string | undefined;
     try {
       store.save(
         'sess-1',
         { ...routeResultFixture().routingState, parentRevision: 'pr_older00000000001' },
-        'digest-2',
+        { messages: 'm1', tools: 't2' },
       );
     } catch (error) {
       code = (error as { code?: string }).code;
     }
     expect(code).toBe('STALE_ROUTING_STATE');
-    expect(store.load('sess-1')?.digest).toBe('digest-1');
+    expect(store.load('sess-1')?.digest).toEqual({ messages: 'm1', tools: 't1' });
   });
 
   it('observes request errors and delegates recovery (T039 owns fallback)', async () => {
