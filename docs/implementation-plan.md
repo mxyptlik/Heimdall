@@ -332,7 +332,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 **Acceptance/evidence:** Pinned DSH package/checkout can run keylessly through the public adapter API; actual selected model matches request context and assistant metadata; resumed and continuing tasks retain the intended model; no private loop imports.
 
 ### T038 — DSH selected-tool assembly and permissions
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-23; commit `4d2dff2`)
 **Depends on:** T037, T014.
 **Owns:** connector tool projection and assembly integration.
 **Work:** Supply only DSH-authorized tool definitions to Heimdall, apply selected definitions before log freeze, and keep descriptions/instructions consistent with visibility. Preserve DSH execution validation and scoped restrictions. Implement native tool mode first; test and explicitly gate PTC/scoped exceptions rather than assert support.

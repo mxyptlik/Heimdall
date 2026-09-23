@@ -15,11 +15,11 @@ The latest explicit user decision wins over an older recommendation. Do not sile
 
 - Latest user stack decision (2026-09-22): finish the current TypeScript build and its required fixes first; migrate the backend to Python/FastAPI after completion. Do not begin migration now. The user's standing backend preference is Python/FastAPI; ask before choosing another primary language/framework. Persisted in root `AGENTS.md`; supersedes the preceding suggestion to stop TypeScript development.
 - Review alert (2026-09-22): [alignment/code review](docs/reviews/alignment-code-review-2026-09-22.md) found 25 P1/P2 findings plus progress-record inconsistencies against HEAD `a29a4e0`. Existing suite: 243 passed, 26 database tests skipped in the review environment; keyless reproductions and traces are in `docs/reviews/`. DONE task labels are historical completion claims and must be reassessed for affected acceptance criteria before live integration. Review added artifacts only; no production bug fixes or task-status rewrites were performed.
-- Phase: T037 complete; external DSH model connector routes prepare-before-log through the gateway and invokes the prepared candidate via the SDK.
-- Heimdall application code: HTTP gateway (native + compat) + SDK + keyless route + persistence + caches + invocation (with OpenRouter) + Jev + understanding + DSH spike + prepared tokens + real profiles + feedback HTTP + DSH connector (T001–T037 DONE except T038+). No Python SDK yet.
-- Mandatory implementation work: T001–T008, T010–T037 DONE (T009 DONE earlier); T038+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
-- Next READY tasks: T038 needs T037+T014 — READY. Dependency-ready now: T038.
-- Active implementation owner/task: none (T037 closed 2026-09-23).
+- Phase: T038 complete; DSH tool assembly narrows the model-visible set to Heimdall-selected definitions with adapter emission guards.
+- Heimdall application code: HTTP gateway (native + compat) + SDK + keyless route + persistence + caches + invocation (with OpenRouter) + Jev + understanding + DSH spike + prepared tokens + real profiles + feedback HTTP + DSH connector with tool assembly (T001–T038 DONE except T039+). No Python SDK yet.
+- Mandatory implementation work: T001–T008, T010–T038 DONE (T009 DONE earlier); T039+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
+- Next READY tasks: T039 needs T038+T030 — READY. Dependency-ready now: T039.
+- Active implementation owner/task: none (T038 closed 2026-09-23).
 - T020 environment note (2026-09-22): PostgreSQL 16 service `postgresql-x64-16` is RUNNING; `psql.exe` at `C:\Program Files\PostgreSQL\16\bin\` (not on PATH). Superuser auth for a test database is T020's first step. T020 stays READY.
 - Existing upstream reference: `deepseek-harness/`, initially pinned to `ddefc45`; verify current HEAD and working tree before connector work.
 - Open setup blockers: none for keyless scaffolding. Paid evaluation, exact candidate choice, release license and credentials are handled by their explicit future tasks.
@@ -485,6 +485,26 @@ Limitations / untested paths:
 - Fixes during verification (tests as instruments, history preserved): swapped `heimdallFailure(code, message)` args at three call sites (code/message inverted); stale-state test asserted on message instead of `.code`; real SDK framing bug — buffered SSE frames sharing one read were dropped on early return/stream end — drain loop rewritten to retain the remainder (pinned by SDK regression test); follow-on assembler audit from the same failure — `block-end` is authoritative, so closes now carry assembled content (empty placeholders would have clobbered deltas) and the error path closes blocks too; abort-test hang diagnosed as a fake behaving unlike real fetch (async-generator deferred start always loses a synchronous-abort race; real fetch rejects upfront on aborted signals) — fake fixed, propagation proven.
 - T037 acceptance: prepare → log → invoke runs keylessly through the public adapter API with header/assistant source naming the prepared candidate; resumed/continuing tasks retain it (digest reuse, one route call; new sessions re-prepare); strict pin + routing state enforce identity (verified in invoke body; gateway fails loudly instead of switching); capabilities reported from the catalog with provider defaults preserved; no private loop imports (boundary checker + seam-scoping test); ordering documented (Heimdall outer).
 - Limitations / untested paths: no live DSH loop boot (faithful fake host per the T007 pattern); caller-coordinated fallback delegated (T039); tool-assembly narrowing deferred (T038); prepared-token invoke deferred (strict pin is the identity mechanism); no schemastery Config (documented deviation, manual validation); Windows host only.
+
+### V-20260923-03 — T038 DSH selected-tool assembly and permissions
+
+- Task(s): T038 (connector tool projection + assembly integration).
+- Source revision / working-tree state: Heimdall commit `4d2dff2` (on top of `1d08eba`); `deepseek-harness/` at `ddefc45`, clean, no core edits; implementation and ledger committed separately.
+- Commands and working directory (`C:\Users\User\Desktop\Heimdall`, via `pnpm.cmd`, gateway tests with `TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:5433/heimdall_test` disposable PG 16.11):
+  - `pnpm.cmd lint` — exit 0 (prettier clean).
+  - `node scripts/check-boundaries.mjs` — exit 0 (63 source files).
+  - `node scripts/check-boundaries.mjs --self-test` — exit 0 (8 cases).
+  - `pnpm.cmd typecheck` (`tsc -b`) — exit 0.
+  - `pnpm.cmd --filter @heimdall/gateway typecheck`, `--filter @heimdall/sdk typecheck`, `--filter @heimdall/dsh-connector typecheck` — exit 0.
+  - `pnpm.cmd --filter @heimdall/contracts gen:check` — exit 0.
+  - `$env:TEST_DATABASE_URL='postgresql://postgres@127.0.0.1:5433/heimdall_test'; pnpm.cmd test` — exit 0; 43 files, 411 tests pass (13 tools + 20 connector + 378 prior).
+  - Focused reruns `vitest run src/tools.test.ts src/connector.test.ts` — exit 0, 33/33.
+  - Secret sweep (grep `sk-`, `AKIA`, `ghp_`, `xox*` across new connector sources) — no matches.
+- Artifact paths: `integrations/deepseek-harness/src/tools.ts` (new, `assembleSelectedTools`, `guardEmittedToolCall`), `src/tools.test.ts` (new, 13 tests), `src/routing.ts` (split digests, tool-only pin, assembly filter, passthrough mode), `src/heimdall-adapter.ts` (emission guard at first delta + block-end), `src/plugin.ts` (`toolFiltering` wiring), `src/index.ts` (re-exports), `README.md` (assembly section).
+- Design decisions (evidence, not shortcuts): assembly filtered on the authoritative waterfall return (loop builds the header from it: agent.ts:369-380; assembler treats the return as authoritative: index.ts:625-634) instead of `restrict()`, which would need disposer juggling across reselections, has no public scoped-names accessor, cannot name `run_code`, and sits on an undocumented empty-allow edge. DSH execution validation untouched; the adapter guard covers dispatch.
+- Fixes during verification (tests as instruments, history preserved): digest split broke `RoutingStateStore.save` typing and the stale-state test (updated to digest objects); new assembly filter correctly rejected the T037 test's empty-tools assembly against a `['search']` decision (fixture fixed to consistent visibility); guard-code assertions moved from message to `.code` properties.
+- T038 acceptance: durable header reconstructs exactly the filtered visible set (same refs/order); empty/enabled/disabled(passthrough) modes proven; unselected/unnamed emitted names throw `HEIMDALL_UNSELECTED_TOOL` before DSH execution; tool-only reselection pins the stored candidate (verified in route body, same candidate, no switch); PTC recorded as gated with mechanical filtering, scoped tools flow without special casing; DSH guards preserved (no execution path added).
+- Limitations / untested paths: no live DSH loop boot (faithful fake host); e2e PTC execution still gated (T007 gate stands); `allow:[]` empty-firewall behavior is code-established from DSH source, not executed against real DSH; Windows host only.
 
 ### V-20260922-08 — T013 continuity reducer + T014 tool selection
 
