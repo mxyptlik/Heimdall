@@ -73,10 +73,10 @@ export interface DshGenerateOptions extends DshLlmCallConfig {
   readonly purpose?: 'compaction' | 'session-title';
 }
 
-/** One durable message. Source: dsh-llm/src/message.ts:131. */
+/** One durable message. Source: dsh-llm/src/message.ts:131, plus the loop's request derivation, which projects tool results into role-tool text messages (proven by e2e request logs). */
 export interface DshMessage {
   readonly id?: string;
-  readonly role: 'system' | 'user' | 'assistant';
+  readonly role: 'system' | 'user' | 'assistant' | 'tool';
   readonly content: DshContentBlock[];
 }
 

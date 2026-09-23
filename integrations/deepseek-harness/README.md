@@ -126,6 +126,11 @@ through workspace node_modules under the DSH tsx hook.
 
 ## Known limitations and deferred work
 
+- Assistant history projection: native requests carry no reasoning or
+  tool-call blocks, so reasoning becomes text verbatim and each tool call
+  becomes its own correlated assistant message (raw arguments as text).
+  Content is preserved but structure is flattened; covered by unit tests and
+  the e2e matrix.
 - Selected-tool assembly narrowing (restrict/PTC) belongs to T038; the
   adapter passes visible tools through mapped 1:1.
 - Prepared-token invoke is deferred: identity is enforced by strict pin plus

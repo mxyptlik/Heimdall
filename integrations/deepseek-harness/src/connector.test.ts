@@ -522,6 +522,62 @@ describe('HeimdallAdapter', () => {
     expect(validatorFor('routeRequest')(routeRequest)).toBe(true);
   });
 
+  it('projects assistant history onto native content instead of failing the turn', async () => {
+    const calls: RecordedCall[] = [];
+    const { adapter } = adapterFixture({ events: textEvents('done'), calls });
+    await collect(
+      adapter.stream(
+        generateOptions({
+          messages: [
+            { role: 'user', content: [{ type: 'text', text: 'read it' }] },
+            {
+              role: 'assistant',
+              content: [
+                { type: 'reasoning', text: 'I will read first.' },
+                { type: 'tool-call', id: 'call_1', name: 'search', arguments: '{"q":"x"}' },
+              ],
+            },
+            {
+              role: 'user',
+              content: [
+                {
+                  type: 'tool-result',
+                  toolCallId: 'call_1',
+                  content: [{ type: 'text', text: 'found' }],
+                },
+              ],
+            },
+            // Loop-derived tool messages already carry projected text.
+            { role: 'tool', content: [{ type: 'text', text: 'derived tool text' }] },
+          ],
+        }),
+      ),
+    );
+    const invokeCall = calls.find((call) => call.url.endsWith('/v1/invocations'));
+    const routeRequest = (invokeCall?.body as { routeRequest: Record<string, unknown> }).routeRequest;
+    const messages = routeRequest['messages'] as {
+      role: string;
+      content: { type: string; text: string }[];
+      toolCallId?: string;
+      name?: string;
+    }[];
+    // Reasoning preserved verbatim as text; the tool call keeps its facts
+    // (id, name, raw arguments) on its own correlated message.
+    expect(messages).toMatchObject([
+      { role: 'user', content: [{ type: 'text', text: 'read it' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'I will read first.' }] },
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: '{"q":"x"}' }],
+        toolCallId: 'call_1',
+        name: 'search',
+      },
+      { role: 'tool', content: [{ type: 'text', text: 'found' }], toolCallId: 'call_1' },
+      { role: 'tool', content: [{ type: 'text', text: 'derived tool text' }] },
+    ]);
+    expect(validatorFor('routeRequest')(routeRequest)).toBe(true);
+  });
+
   it('streams fragmented tool calls with raw arguments and tool-calls finish', async () => {
     const { adapter } = adapterFixture({
       events: [

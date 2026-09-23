@@ -27,9 +27,11 @@ import {
   type DshLlmFailure,
   type DshLlmResolvedModelInfo,
   type DshPreparedAdapterCall,
+  type DshReasoningBlock,
   type DshStreamChunk,
   type DshTextBlock,
   type DshTokenUsage,
+  type DshToolCallBlock,
   type DshToolResultBlock,
 } from './dsh-types.js';
 import { guardEmittedToolCall } from './tools.js';
@@ -93,10 +95,51 @@ function toUsage(usage: {
   };
 }
 
-/** Map DSH content blocks to native messages. Text and tool results only; the rest fail clearly. */
+/**
+ * Map DSH conversation history to native messages. Text and prior tool
+ * results map structurally; assistant reasoning and tool calls are projected
+ * onto native modality content because the V1 contract carries no
+ * reasoning/tool-call blocks:
+ * - reasoning becomes text verbatim (content preserved exactly, same message);
+ * - each tool call becomes its own assistant message carrying the raw
+ *   arguments as text, correlated by the call id and name the schema allows.
+ * Failing here instead would break every multi-step tool turn; silently
+ * dropping would lose model-visible facts. Anything else still fails loudly.
+ */
 function mapMessages(messages: DshGenerateOptions['messages']): Message[] {
   const out: Message[] = [];
   for (const message of messages) {
+    if (message.role === 'assistant') {
+      const texts: { type: 'text'; text: string }[] = [];
+      const flushTexts = (): void => {
+        if (texts.length > 0) {
+          out.push({ role: 'assistant', content: texts.splice(0) } as Message);
+        }
+      };
+      for (const block of message.content) {
+        if (block.type === 'text') {
+          texts.push({ type: 'text', text: (block as DshTextBlock).text });
+        } else if (block.type === 'reasoning') {
+          texts.push({ type: 'text', text: (block as DshReasoningBlock).text });
+        } else if (block.type === 'tool-call') {
+          flushTexts();
+          const call = block as DshToolCallBlock;
+          out.push({
+            role: 'assistant',
+            content: [{ type: 'text', text: call.arguments.length > 0 ? call.arguments : '{}' }],
+            toolCallId: call.id,
+            name: call.name,
+          } as Message);
+        } else {
+          throw dshLlmError(
+            `unsupported content block type for Heimdall routing: ${block.type}`,
+            'UNSUPPORTED_OPTION',
+          );
+        }
+      }
+      flushTexts();
+      continue;
+    }
     const blocks: { type: 'text'; text: string }[] = [];
     for (const block of message.content) {
       if (block.type === 'text') {
@@ -115,7 +158,7 @@ function mapMessages(messages: DshGenerateOptions['messages']): Message[] {
         } as Message);
       } else {
         throw dshLlmError(
-          `unsupported content block type for Heimdall routing: ${block.type} (assistant tool calls must be sent as tool-result blocks)`,
+          `unsupported content block type for Heimdall routing: ${block.type}`,
           'UNSUPPORTED_OPTION',
         );
       }

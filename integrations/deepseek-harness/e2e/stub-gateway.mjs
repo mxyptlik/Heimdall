@@ -6,6 +6,7 @@
 // Env:
 //   STUB_PORT            port to listen on (default 8377)
 //   STUB_CANDIDATE       primary candidate id (default cand_live00000001)
+//   STUB_SELECTED_TOOLS  comma-separated selected tool ids (default read)
 //   STUB_REQUEST_LOG     path of the JSONL request log (default ./stub-requests.jsonl)
 //   STUB_SCENARIO        read-file (default) | no-eligible
 //   STUB_EXIT_AFTER      exit(0) this many ms after the last invocation (default 0 = stay up)
@@ -22,6 +23,10 @@ import { appendFileSync } from 'node:fs';
 
 const PORT = Number(process.env.STUB_PORT ?? 8377);
 const CANDIDATE = process.env.STUB_CANDIDATE ?? 'cand_live00000001';
+const SELECTED_TOOLS = (process.env.STUB_SELECTED_TOOLS ?? 'read')
+  .split(',')
+  .map((name) => name.trim())
+  .filter((name) => name.length > 0);
 const REQUEST_LOG = process.env.STUB_REQUEST_LOG ?? './stub-requests.jsonl';
 const SCENARIO = process.env.STUB_SCENARIO ?? 'read-file';
 const EXIT_AFTER_MS = Number(process.env.STUB_EXIT_AFTER ?? 0);
@@ -57,7 +62,7 @@ function routeFixture() {
     decisionId: `dec_live${String(routes).padStart(8, '0')}`,
     candidateId: CANDIDATE,
     candidateRevision: 'rev_live00000001',
-    selectedToolIds: ['read'],
+    selectedToolIds: SELECTED_TOOLS,
     rankedFallbacks: [],
     reasonCodes: ['model_selected'],
     dependencyVersions: { policy: 'pol_live000001', catalog: 'rev_live000001' },
@@ -155,7 +160,15 @@ const server = createServer(async (req, res) => {
       return;
     }
     const route = routeFixture();
-    log({ path: '/v1/routes', scenario: SCENARIO, modelPin: body?.modelPin, routingState: body?.routingState });
+    const messages = Array.isArray(body?.messages) ? body.messages : [];
+    const userTexts = messages
+      .filter((message) => message?.role === 'user')
+      .flatMap((message) =>
+        Array.isArray(message?.content)
+          ? message.content.filter((block) => block?.type === 'text').map((block) => block.text)
+          : [],
+      );
+    log({ path: '/v1/routes', scenario: SCENARIO, modelPin: body?.modelPin, routingState: body?.routingState, userTexts });
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify(route));
     return;
@@ -169,20 +182,20 @@ const server = createServer(async (req, res) => {
   if (url.pathname === '/v1/invocations' && req.method === 'POST') {
     invocations += 1;
     const routeRequest = body?.routeRequest;
-    const hasToolResult =
-      Array.isArray(routeRequest?.messages) &&
-      routeRequest.messages.some(
-        (message) =>
-          Array.isArray(message?.content) && message.content.some((block) => block?.type === 'tool-result'),
-      );
+    const messages = Array.isArray(routeRequest?.messages) ? routeRequest.messages : [];
+    // The loop derives tool results as role-tool text messages (projected),
+    // not as tool-result blocks: either shape counts as prior tool output.
+    const hasToolResult = messages.some(
+      (message) =>
+        message?.role === 'tool' ||
+        (Array.isArray(message?.content) && message.content.some((block) => block?.type === 'tool-result')),
+    );
     log({
       path: '/v1/invocations',
       scenario: SCENARIO,
       invocation: invocations,
       hasToolResult,
-      messageRoles: Array.isArray(routeRequest?.messages)
-        ? routeRequest.messages.map((message) => message?.role)
-        : undefined,
+      messageRoles: messages.map((message) => message?.role),
     });
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
     res.end(hasToolResult || invocations > 1 ? finalAnswerScript() : readFileScript());
