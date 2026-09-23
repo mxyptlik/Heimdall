@@ -169,19 +169,25 @@ export interface DshPreparedAdapterCall {
 
 /**
  * Structural provider-wire adapter. Mirrors the abstract LlmAdapter surface
- * (dsh-llm/src/index.ts:203): only `stream` is required; the rest carry
- * defaults. The connector class implements this interface; the real runtime
- * accepts any structurally compatible instance via registerAdapter.
+ * (dsh-llm/src/index.ts:203): `providerInfo`, `providerRetryPolicy`,
+ * `resolveModel`, `prepareCall`, and `stream` are required because the real
+ * runtime calls each of them unconditionally on the request path
+ * (registration, call resolution, dispatch); `imageRequestPricing` is
+ * required because the token meter resolves it through the serving adapter
+ * without a default guard. `listModels` stays optional (on-demand catalog
+ * reads only). The connector class implements this interface; the real
+ * runtime accepts any structurally compatible instance via registerAdapter.
  */
 export interface DshLlmAdapter {
-  readonly providerInfo?: (provider: string) => { readonly id: string; readonly name: string };
-  readonly providerRetryPolicy?: (provider: string) => unknown;
-  readonly resolveModel?: (
+  readonly providerInfo: (provider: string) => { readonly id: string; readonly name: string };
+  readonly providerRetryPolicy: (provider: string) => unknown;
+  readonly imageRequestPricing: (provider: string, model: string) => unknown;
+  readonly resolveModel: (
     provider: string,
     model: string,
     signal?: AbortSignal,
   ) => Promise<DshLlmResolvedModelInfo>;
-  readonly prepareCall?: (
+  readonly prepareCall: (
     provider: string,
     model: string,
     signal?: AbortSignal,

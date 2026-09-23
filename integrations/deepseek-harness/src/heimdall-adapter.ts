@@ -152,6 +152,28 @@ export class HeimdallAdapter {
     return { id: provider, name: 'Heimdall Gateway' };
   }
 
+  /**
+   * No adapter-owned retry policy: the serving registration captures the
+   * normal llm-retry defaults. Same-candidate transients stay with llm-retry
+   * when the connector delegates; cross-candidate fallback is owned at
+   * `agent/request-error` (T039). Must exist at runtime: the real
+   * `registerAdapter` calls it unconditionally during route preparation, so a
+   * missing method fails loader boot (proven by the T040 probe).
+   */
+  providerRetryPolicy(_provider: string): unknown {
+    return undefined;
+  }
+
+  /**
+   * No image pricing: the text-only route declares none, so the token meter
+   * falls back to its neutral estimate. Must exist at runtime: the meter
+   * resolves pricing through the serving adapter without a default guard, so
+   * a missing method throws on the first measured request.
+   */
+  imageRequestPricing(_provider: string, _model: string): unknown {
+    return undefined;
+  }
+
   async resolveModel(
     provider: string,
     model: string,

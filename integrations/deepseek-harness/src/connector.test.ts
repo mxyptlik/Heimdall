@@ -698,6 +698,20 @@ describe('plugin wiring', () => {
     expect(typeof dispose).toBe('function');
   });
 
+  it('satisfies the real registerAdapter route-preparation contract', () => {
+    // The loader calls providerInfo/providerRetryPolicy unconditionally at
+    // registration (llm/src/index.ts prepareRoutes). A missing method fails
+    // boot, which the fake host would never catch.
+    const handle = createConnector({
+      baseUrl: 'http://heimdall.test',
+      apiKey: 'test-key',
+      policyRef: 'pol_test000001',
+    });
+    expect(handle.adapter.providerInfo('heimdall')).toEqual({ id: 'heimdall', name: 'Heimdall Gateway' });
+    expect(handle.adapter.providerRetryPolicy('heimdall')).toBeUndefined();
+    expect(handle.adapter.imageRequestPricing('heimdall', 'cand_test00000001')).toBeUndefined();
+  });
+
   it('validates config instead of accepting silent gaps', () => {
     expect(() => createConnector({ baseUrl: '', apiKey: 'k', policyRef: 'p' })).toThrow();
     expect(() => createConnector({ baseUrl: 'http://x', apiKey: '', policyRef: 'p' })).toThrow();
