@@ -13,11 +13,23 @@ import { prepareRoute, type RouteServiceDeps } from '../modules/routing/public.j
 import { selectTools } from '../modules/tool-selection/public.js';
 import {
   invokeRoute,
+  type CompletedResult,
   type CompletionProvider,
   type CoordinatorInputs,
+  type InterruptedResult,
 } from '../modules/invocation/public.js';
-import { digestCanonical } from '@heimdall/contracts';
+import { digestCanonical, type StreamEvent } from '@heimdall/contracts';
 import { recordOutcome, type FeedbackStore } from '../modules/feedback/public.js';
+import {
+  assembleChat,
+  toChatChunks,
+  toChatCompletionResponse,
+  toCompatError,
+  toResponsesEvents,
+  toResponsesResponse,
+  translateChatCompletions,
+  translateResponses,
+} from './compat.js';
 
 type AuthenticatedRequest = FastifyRequest & { tenantId?: TenantId; isAdmin?: boolean };
 
@@ -30,6 +42,11 @@ export interface HttpServerDeps {
   readonly idempotencyStore?: Map<string, unknown> | undefined;
   /** Feedback store for outcomes. In-memory for tests, Postgres for prod. */
   readonly feedbackStore?: FeedbackStore | undefined;
+  /**
+   * Explicit routing metadata for OpenAI-compatible endpoints (compat has no
+   * policy concept). When absent, compat routes fail instead of guessing.
+   */
+  readonly compat?: { policyRef: string; applicationProfile?: 'coding-agent' | 'chat' | 'rag' };
 }
 
 function httpStatusFor(error: HeimdallError): number {
@@ -162,6 +179,12 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
       },
       '/v1/outcomes': {
         post: { summary: 'Record outcome feedback', operationId: 'recordOutcome' },
+      },
+      '/v1/chat/completions': {
+        post: { summary: 'OpenAI-compatible chat completions', operationId: 'chatCompletions' },
+      },
+      '/v1/responses': {
+        post: { summary: 'OpenAI-compatible responses', operationId: 'createResponse' },
       },
       '/v1/tools/select': { post: { summary: 'Select tools' } },
       '/v1/models': { get: { summary: 'List models' } },
@@ -301,24 +324,260 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
     },
   );
 
+  // Shared invoke pipeline (native + compat). Handlers translate to a native
+  // body, then delegate here, so authentication, eligibility, idempotency,
+  // deadlines, abort, and budgets can never be bypassed. Responders only
+  // change serialization: native envelopes vs official-client shapes.
+  interface InvokeResponder {
+    readonly namespace: string;
+    routeErrorJson(error: HeimdallError, requestId: string): { status: number; body: unknown };
+    completedJson(result: CompletedResult, requestId: string): { status: number; body: unknown };
+    failedJson(error: HeimdallError, requestId: string): { status: number; body: unknown };
+    interruptedJson(
+      result: InterruptedResult,
+      requestId: string,
+    ): { status: number; body: unknown };
+    eventFrames(event: StreamEvent): string[];
+    failedFrame(error: HeimdallError): string;
+    interruptedFrames(events: StreamEvent[], reason: string): string[];
+    completedCacheBody(result: CompletedResult, requestId: string): unknown;
+    finalFrames(): string[];
+  }
+
+  const nativeResponder: InvokeResponder = {
+    namespace: 'invocations',
+    routeErrorJson: (error, requestId) => ({
+      status: httpStatusFor(error),
+      body: errorEnvelope(error, requestId),
+    }),
+    completedJson: (result) => ({
+      status: 200,
+      body: { status: result.status, candidateId: result.candidateId, events: result.events },
+    }),
+    failedJson: (error, requestId) => ({
+      status: httpStatusFor(error),
+      body: errorEnvelope(error, requestId),
+    }),
+    interruptedJson: (result) => ({
+      status: 200,
+      body: { status: result.status, events: result.events },
+    }),
+    eventFrames: (event) => [`data: ${JSON.stringify(event)}\n\n`],
+    failedFrame: (error) => `event: error\ndata: ${JSON.stringify({ error })}\n\n`,
+    interruptedFrames: (events, reason) => [
+      ...events.map((event) => `data: ${JSON.stringify(event)}\n\n`),
+      `event: interrupted\ndata: ${JSON.stringify({ interrupted: true, reason })}\n\n`,
+    ],
+    completedCacheBody: (result) => ({ status: 'completed', events: result.events }),
+    finalFrames: () => [],
+  };
+
+  function chatResponder(model: string): InvokeResponder {
+    const id = `chatcmpl_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+    const created = Math.floor(Date.now() / 1000);
+    const toolState = { toolIndexes: new Map<string, number>(), nextToolIndex: 0 };
+    const compatFailed = (error: HeimdallError): { status: number; body: unknown } => {
+      const mapped = toCompatError(error);
+      return { status: mapped.status, body: mapped.body };
+    };
+    return {
+      namespace: 'compat-chat',
+      routeErrorJson: (error) => compatFailed(error),
+      completedJson: (result, _requestId) => {
+        const assembly = assembleChat(result.events);
+        if (assembly.failed) return compatFailed(assembly.failed);
+        return {
+          status: 200,
+          body: toChatCompletionResponse({
+            id,
+            created,
+            model,
+            candidateId: result.candidateId,
+            assembly,
+          }),
+        };
+      },
+      failedJson: (error) => compatFailed(error),
+      interruptedJson: (_result) =>
+        compatFailed(makeError('PROVIDER_PROTOCOL_ERROR', 'invocation interrupted after commit')),
+      eventFrames: (event) =>
+        toChatChunks(event, toolState).map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`),
+      failedFrame: (error) => {
+        const mapped = toCompatError(error);
+        return `event: error\ndata: ${JSON.stringify(mapped.body)}\n\n`;
+      },
+      interruptedFrames: (events, reason) => [
+        ...events.flatMap((event) =>
+          toChatChunks(event, toolState).map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`),
+        ),
+        `event: error\ndata: ${JSON.stringify({ error: { message: `interrupted: ${reason}`, type: 'interrupted' } })}\n\n`,
+      ],
+      completedCacheBody: (result) => {
+        const assembly = assembleChat(result.events);
+        if (assembly.failed) {
+          const mapped = toCompatError(assembly.failed);
+          return mapped.body;
+        }
+        return toChatCompletionResponse({
+          id,
+          created,
+          model,
+          candidateId: result.candidateId,
+          assembly,
+        });
+      },
+      finalFrames: () => ['data: [DONE]\n\n'],
+    };
+  }
+
+  function responsesResponder(model: string): InvokeResponder {
+    const id = `resp_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+    const created = Math.floor(Date.now() / 1000);
+    const itemState = { itemId: `msg_${id}`, outputIndex: 0 };
+    const compatFailed = (error: HeimdallError): { status: number; body: unknown } => {
+      const mapped = toCompatError(error);
+      return { status: mapped.status, body: mapped.body };
+    };
+    return {
+      namespace: 'compat-responses',
+      routeErrorJson: (error) => compatFailed(error),
+      completedJson: (result, _requestId) => {
+        const assembly = assembleChat(result.events);
+        if (assembly.failed) return compatFailed(assembly.failed);
+        return {
+          status: 200,
+          body: toResponsesResponse({
+            id,
+            created,
+            model,
+            candidateId: result.candidateId,
+            assembly,
+          }),
+        };
+      },
+      failedJson: (error) => compatFailed(error),
+      interruptedJson: (_result) =>
+        compatFailed(makeError('PROVIDER_PROTOCOL_ERROR', 'invocation interrupted after commit')),
+      eventFrames: (event) =>
+        toResponsesEvents(event, itemState).map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`),
+      failedFrame: (error) => {
+        const mapped = toCompatError(error);
+        return `event: error\ndata: ${JSON.stringify(mapped.body)}\n\n`;
+      },
+      interruptedFrames: (events, reason) => [
+        ...events.flatMap((event) =>
+          toResponsesEvents(event, itemState).map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`),
+        ),
+        `event: error\ndata: ${JSON.stringify({ error: { message: `interrupted: ${reason}`, type: 'interrupted' } })}\n\n`,
+      ],
+      completedCacheBody: (result) => {
+        const assembly = assembleChat(result.events);
+        if (assembly.failed) {
+          const mapped = toCompatError(assembly.failed);
+          return mapped.body;
+        }
+        return toResponsesResponse({
+          id,
+          created,
+          model,
+          candidateId: result.candidateId,
+          assembly,
+        });
+      },
+      finalFrames: () => ['data: [DONE]\n\n'],
+    };
+  }
+
+  function buildInvokeArgs(params: {
+    candidateId: string;
+    selectedTools: string[];
+    routeRequest: { messages: unknown } | undefined;
+    abortSignal: AbortSignal;
+    deadlineAtMs: number;
+    attemptId: never;
+    providers: Record<string, CompletionProvider>;
+  }): Parameters<typeof invokeRoute>[0] {
+    return {
+      ranked: [
+        {
+          candidateId: params.candidateId as never,
+          capability: {
+            candidate: params.candidateId as never,
+            revision: 'rev_test' as never,
+            modalities: {
+              text: 'verified',
+              image: 'unknown',
+              audio: 'unknown',
+              video: 'unknown',
+              file: 'unknown',
+              mixed: 'unknown',
+            },
+            tools: { genericToolCalling: 'verified', structuredOutput: 'verified' },
+            capacity: {
+              safeInputTokens: 100000,
+              safeOutputTokens: 100000,
+              outputReserveTokens: 2000,
+            },
+            policyVersion: 'pol_test' as never,
+          },
+          model: params.candidateId,
+        },
+      ],
+      policy: platformRuleForTest() as unknown as never,
+      tools: params.selectedTools.map(
+        (id) =>
+          ({
+            id,
+            description: 'tool',
+            inputSchema: {},
+            sideEffect: 'read',
+            version: 'v1',
+            essential: false,
+          }) as never,
+      ),
+      messages: (params.routeRequest?.messages ?? [
+        { role: 'user', content: [{ type: 'text', text: 'hi' }] },
+      ]) as unknown as never,
+      tokenNeeds: { inputTokens: 100, toolSchemaTokens: 0, requiredOutputTokens: 100 },
+      ledger: {
+        hardCap: { currency: 'USD', amount: '10.00' },
+        reservedActive: { currency: 'USD', amount: '0' },
+        confirmedTotal: { currency: 'USD', amount: '0' },
+        uncertainTotal: { currency: 'USD', amount: '0' },
+      },
+      attemptCostBound: () => ({ currency: 'USD', amount: '1.00' }),
+      providers: params.providers,
+      maxAttempts: 3,
+      maxSameModelRetries: 1,
+      mode: 'internal',
+      deadlineAtMs: params.deadlineAtMs,
+      now: () => Date.now(),
+      signal: params.abortSignal,
+      attemptId: params.attemptId,
+    };
+  }
+
   // POST /v1/invocations — combined or prepared, idempotent, SSE with bounded buffers
   const idempotencyMemory = deps.idempotencyStore ?? new Map<string, unknown>();
-  app.post(
-    '/v1/invocations',
-    { preHandler: authenticate },
-    async (request: AuthenticatedRequest, reply) => {
-      const body = request.body as {
-        routeRequest?: unknown;
-        preparedToken?: unknown;
-        stream?: unknown;
-        idempotencyKey?: unknown;
-      };
+  async function handleInvocation(
+    request: AuthenticatedRequest,
+    reply: FastifyReply,
+    rawBody: {
+      routeRequest?: unknown;
+      preparedToken?: unknown;
+      stream?: unknown;
+      idempotencyKey?: unknown;
+    },
+    responder: InvokeResponder,
+  ): Promise<unknown> {
+    {
+      const body = rawBody;
       const idempotencyKey =
         (request.headers['idempotency-key'] as string | undefined) ??
         (typeof body?.idempotencyKey === 'string' ? body.idempotencyKey : undefined) ??
         (request.id as string);
       const tenantId = request.tenantId as string;
-      const key = `${tenantId}:invocations:${idempotencyKey}`;
+      const key = `${tenantId}:${responder.namespace}:${idempotencyKey}`;
 
       // Idempotency: same key + same payload hash returns prior result without second provider call.
       const payloadHash = digestCanonical(body ?? {});
@@ -348,12 +607,14 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
         const token = body.preparedToken as string;
         if (!token.startsWith('dec_') && !token.includes('.')) {
           const error = makeError('STALE_PREPARED_ROUTE', 'invalid prepared token');
-          return reply.code(410).send(errorEnvelope(error, request.id as string));
+          const mapped = responder.routeErrorJson(error, request.id as string);
+          return reply.code(mapped.status).send(mapped.body);
         }
       }
       if (routeRequest !== undefined && !validatorFor('routeRequest')(routeRequest)) {
         const error = makeError('INVALID_REQUEST', 'routeRequest fails validation');
-        return reply.code(400).send(errorEnvelope(error, request.id as string));
+        const mapped = responder.routeErrorJson(error, request.id as string);
+        return reply.code(mapped.status).send(mapped.body);
       }
 
       // For dry-run vs invoke distinction: this endpoint always invokes. But we need route info first.
@@ -371,9 +632,8 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
           deps.routeDeps,
         );
         if (!prep.ok) {
-          return reply
-            .code(httpStatusFor(prep.error))
-            .send(errorEnvelope(prep.error, request.id as string));
+          const mapped = responder.routeErrorJson(prep.error, request.id as string);
+          return reply.code(mapped.status).send(mapped.body);
         }
         invokeViaRoute = prep;
         candidateId = prep.route.candidateId;
@@ -424,7 +684,8 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
       if (Object.keys(providers).length === 0) {
         const error = makeError('PROVIDER_UNAVAILABLE', 'no provider available');
         if (wantsJson) {
-          return reply.code(502).send(errorEnvelope(error, request.id as string));
+          const mapped = responder.failedJson(error, request.id as string);
+          return reply.code(mapped.status).send(mapped.body);
         }
         // For SSE, send headers first then error event.
         reply.raw.writeHead(200, {
@@ -433,8 +694,7 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
           connection: 'keep-alive',
           'x-request-id': request.id as string,
         });
-        const payload = JSON.stringify({ error });
-        reply.raw.write(`event: error\ndata: ${payload}\n\n`);
+        reply.raw.write(responder.failedFrame(error));
         reply.raw.end();
         return;
       }
@@ -442,90 +702,40 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
       // Non-stream aggregation path
       if (wantsJson) {
         try {
-          const result = await invokeRoute({
-            ranked: [
-              {
-                candidateId: candidateId as never,
-                capability: {
-                  candidate: candidateId as never,
-                  revision: 'rev_test' as never,
-                  modalities: {
-                    text: 'verified',
-                    image: 'unknown',
-                    audio: 'unknown',
-                    video: 'unknown',
-                    file: 'unknown',
-                    mixed: 'unknown',
-                  },
-                  tools: { genericToolCalling: 'verified', structuredOutput: 'verified' },
-                  capacity: {
-                    safeInputTokens: 100000,
-                    safeOutputTokens: 100000,
-                    outputReserveTokens: 2000,
-                  },
-                  policyVersion: 'pol_test' as never,
-                },
-                model: candidateId,
-              },
-            ],
-            policy: platformRuleForTest() as unknown as never,
-            tools: selectedTools.map(
-              (id) =>
-                ({
-                  id,
-                  description: 'tool',
-                  inputSchema: {},
-                  sideEffect: 'read',
-                  version: 'v1',
-                  essential: false,
-                }) as never,
-            ),
-            messages: ((routeRequest as { messages: unknown } as { messages: never })?.messages ?? [
-              { role: 'user', content: [{ type: 'text', text: 'hi' }] },
-            ]) as unknown as never,
-            tokenNeeds: { inputTokens: 100, toolSchemaTokens: 0, requiredOutputTokens: 100 },
-            ledger: {
-              hardCap: { currency: 'USD', amount: '10.00' },
-              reservedActive: { currency: 'USD', amount: '0' },
-              confirmedTotal: { currency: 'USD', amount: '0' },
-              uncertainTotal: { currency: 'USD', amount: '0' },
-            },
-            attemptCostBound: () => ({ currency: 'USD', amount: '1.00' }),
-            providers,
-            maxAttempts: 3,
-            maxSameModelRetries: 1,
-            mode: 'internal',
-            deadlineAtMs,
-            now: () => Date.now(),
-            signal: abortController.signal,
-            attemptId,
-          });
-          const status =
+          const result = await invokeRoute(
+            buildInvokeArgs({
+              candidateId,
+              selectedTools,
+              routeRequest: routeRequest as { messages: unknown } | undefined,
+              abortSignal: abortController.signal,
+              deadlineAtMs,
+              attemptId,
+              providers,
+            }),
+          );
+          const mapped =
             result.status === 'completed'
-              ? 200
+              ? responder.completedJson(result, request.id as string)
               : result.status === 'failed'
-                ? httpStatusFor(result.error)
-                : 200;
-          const responseBody =
-            result.status === 'completed'
-              ? { status: result.status, candidateId: result.candidateId, events: result.events }
-              : result.status === 'failed'
-                ? errorEnvelope(result.error, request.id as string)
-                : { status: result.status, events: (result as { events: unknown[] }).events };
+                ? responder.failedJson(result.error, request.id as string)
+                : result.status === 'interrupted'
+                  ? responder.interruptedJson(result, request.id as string)
+                  : responder.failedJson(result.action.error, request.id as string);
           // Cache for idempotency
           idempotencyMemory.set(key, {
             hash: payloadHash,
-            status,
-            body: responseBody,
+            status: mapped.status,
+            body: mapped.body,
             headers: { 'x-request-id': request.id as string },
           });
           request.raw.off('close', onClose);
-          return reply.code(status).send(responseBody);
+          return reply.code(mapped.status).send(mapped.body);
         } catch (error) {
           const he = (error as HeimdallError).code
             ? (error as HeimdallError)
             : makeError('PROVIDER_PROTOCOL_ERROR', 'invoke failed');
-          return reply.code(httpStatusFor(he)).send(errorEnvelope(he, request.id as string));
+          const mapped = responder.failedJson(he, request.id as string);
+          return reply.code(mapped.status).send(mapped.body);
         }
       }
 
@@ -548,90 +758,46 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
       };
 
       try {
-        const result = await invokeRoute({
-          ranked: [
-            {
-              candidateId: candidateId as never,
-              capability: {
-                candidate: candidateId as never,
-                revision: 'rev_test' as never,
-                modalities: {
-                  text: 'verified',
-                  image: 'unknown',
-                  audio: 'unknown',
-                  video: 'unknown',
-                  file: 'unknown',
-                  mixed: 'unknown',
-                },
-                tools: { genericToolCalling: 'verified', structuredOutput: 'verified' },
-                capacity: {
-                  safeInputTokens: 100000,
-                  safeOutputTokens: 100000,
-                  outputReserveTokens: 2000,
-                },
-                policyVersion: 'pol_test' as never,
-              },
-              model: candidateId,
-            },
-          ],
-          policy: platformRuleForTest() as unknown as never,
-          tools: selectedTools.map(
-            (id) =>
-              ({
-                id,
-                description: 'tool',
-                inputSchema: {},
-                sideEffect: 'read',
-                version: 'v1',
-                essential: false,
-              }) as never,
-          ),
-          messages:
-            (routeRequest as { messages: unknown } as { messages: never })?.messages ??
-            ([{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] as unknown as never),
-          tokenNeeds: { inputTokens: 100, toolSchemaTokens: 0, requiredOutputTokens: 100 },
-          ledger: {
-            hardCap: { currency: 'USD', amount: '10.00' },
-            reservedActive: { currency: 'USD', amount: '0' },
-            confirmedTotal: { currency: 'USD', amount: '0' },
-            uncertainTotal: { currency: 'USD', amount: '0' },
-          },
-          attemptCostBound: () => ({ currency: 'USD', amount: '1.00' }),
-          providers,
-          maxAttempts: 3,
-          maxSameModelRetries: 1,
-          mode: 'internal',
-          deadlineAtMs,
-          now: () => Date.now(),
-          signal: abortController.signal,
-          attemptId,
-        });
+        const result = await invokeRoute(
+          buildInvokeArgs({
+            candidateId,
+            selectedTools,
+            routeRequest: routeRequest as { messages: unknown } | undefined,
+            abortSignal: abortController.signal,
+            deadlineAtMs,
+            attemptId,
+            providers,
+          }),
+        );
 
         if (result.status === 'completed') {
           for (const event of result.events) {
             if (abortController.signal.aborted) break;
             // Fragmentation: each event is one SSE data frame; backpressure is honored via drain.
-            const data = JSON.stringify(event);
             // Bounded buffers: we limit event size (already bounded by contracts) and total buffered.
-            await writeWithBackpressure(`data: ${data}\n\n`);
+            for (const frame of responder.eventFrames(event)) {
+              await writeWithBackpressure(frame);
+            }
             // Slow reader simulation: if client is slow, drain will pause.
+          }
+          for (const frame of responder.finalFrames()) {
+            await writeWithBackpressure(frame);
           }
           // Cache aggregated SSE result for idempotency (store as JSON for re-play without second provider call).
           idempotencyMemory.set(key, {
             hash: payloadHash,
             status: 200,
-            body: { status: 'completed', events: result.events },
+            body: responder.completedCacheBody(result, request.id as string),
             headers: { 'content-type': 'text/event-stream', 'x-request-id': request.id as string },
           });
         } else if (result.status === 'failed') {
-          const payload = JSON.stringify({ error: result.error });
-          await writeWithBackpressure(`event: error\ndata: ${payload}\n\n`);
+          await writeWithBackpressure(responder.failedFrame(result.error));
         } else if (result.status === 'interrupted') {
-          for (const event of result.events) {
-            await writeWithBackpressure(`data: ${JSON.stringify(event)}\n\n`);
+          for (const frame of responder.interruptedFrames(result.events, result.reason)) {
+            await writeWithBackpressure(frame);
           }
-          const payload = JSON.stringify({ interrupted: true, reason: result.reason });
-          await writeWithBackpressure(`event: interrupted\ndata: ${payload}\n\n`);
+        } else {
+          await writeWithBackpressure(responder.failedFrame(result.action.error));
         }
       } catch (error) {
         const he = (error as HeimdallError).code
@@ -639,15 +805,87 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
           : makeError('PROVIDER_PROTOCOL_ERROR', 'invoke failed');
         // If headers already sent, error must be SSE event, not JSON status.
         if (reply.raw.headersSent) {
-          const payload = JSON.stringify({ error: he });
-          await writeWithBackpressure(`event: error\ndata: ${payload}\n\n`);
+          await writeWithBackpressure(responder.failedFrame(he));
         } else {
-          return reply.code(httpStatusFor(he)).send(errorEnvelope(he, request.id as string));
+          const mapped = responder.failedJson(he, request.id as string);
+          return reply.code(mapped.status).send(mapped.body);
         }
       } finally {
         request.raw.off('close', onClose);
         if (!reply.raw.writableEnded) reply.raw.end();
       }
+    }
+  }
+
+  app.post(
+    '/v1/invocations',
+    { preHandler: authenticate },
+    async (request: AuthenticatedRequest, reply) => {
+      const body = request.body as {
+        routeRequest?: unknown;
+        preparedToken?: unknown;
+        stream?: unknown;
+        idempotencyKey?: unknown;
+      };
+      return handleInvocation(request, reply, body, nativeResponder);
+    },
+  );
+
+  // POST /v1/chat/completions — OpenAI-compatible adapter over the native pipeline.
+  app.post(
+    '/v1/chat/completions',
+    { preHandler: authenticate },
+    async (request: AuthenticatedRequest, reply) => {
+      if (!deps.compat) {
+        const error = makeError('INVALID_REQUEST', 'compat routing metadata not configured');
+        return reply.code(400).send(errorEnvelope(error, request.id as string));
+      }
+      const translated = translateChatCompletions(request.body, {
+        policyRef: deps.compat.policyRef,
+        ...(deps.compat.applicationProfile === undefined
+          ? {}
+          : { applicationProfile: deps.compat.applicationProfile }),
+      });
+      if (!translated.ok) {
+        const mapped = toCompatError(translated.error);
+        return reply.code(mapped.status).send(mapped.body);
+      }
+      const model = (request.body as { model?: unknown }).model as string;
+      return handleInvocation(
+        request,
+        reply,
+        { routeRequest: translated.routeRequest, stream: translated.stream },
+        chatResponder(model),
+      );
+    },
+  );
+
+  // POST /v1/responses — OpenAI-compatible adapter over the native pipeline.
+  app.post(
+    '/v1/responses',
+    { preHandler: authenticate },
+    async (request: AuthenticatedRequest, reply) => {
+      if (!deps.compat) {
+        const error = makeError('INVALID_REQUEST', 'compat routing metadata not configured');
+        return reply.code(400).send(errorEnvelope(error, request.id as string));
+      }
+      const translated = translateResponses(request.body, {
+        policyRef: deps.compat.policyRef,
+        ...(deps.compat.applicationProfile === undefined
+          ? {}
+          : { applicationProfile: deps.compat.applicationProfile }),
+      });
+      if (!translated.ok) {
+        const mapped = toCompatError(translated.error);
+        return reply.code(mapped.status).send(mapped.body);
+      }
+      const model = (request.body as { model?: unknown }).model as string;
+      return handleInvocation(
+        request,
+        reply,
+        { routeRequest: translated.routeRequest, stream: translated.stream },
+        responsesResponder(model),
+      );
     },
   );
 
