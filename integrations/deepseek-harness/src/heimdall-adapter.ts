@@ -50,6 +50,8 @@ export interface PreparedDecision {
   readonly decisionId: string;
   readonly routingState: RoutingState;
   readonly selectedToolIds: readonly string[];
+  /** Ranked eligible fallbacks behind the primary, in order. */
+  readonly fallbacks: readonly string[];
 }
 
 export interface HeimdallAdapterDeps {
@@ -64,6 +66,8 @@ export interface HeimdallAdapterDeps {
    * key the prepare step stores under). Absent means prepare did not run.
    */
   readonly currentDecision: (sessionId: string | undefined) => PreparedDecision | undefined;
+  /** Called once per stream when the first content commits. Feeds the recovery tracker. */
+  readonly onFirstContent?: (sessionId: string | undefined) => void;
 }
 
 function heimdallFailure(code: string, message: string): DshLlmFailure {
@@ -242,13 +246,14 @@ export class HeimdallAdapter {
       throw dshLlmError('Heimdall invoke returned JSON for a stream request', 'INVARIANT');
     }
 
-    yield* this.translateStream(response, decision, options.signal);
+    yield* this.translateStream(response, decision, options.signal, options.sessionId);
   }
 
   private async *translateStream(
     stream: SdkStream,
     decision: PreparedDecision,
     signal: AbortSignal | undefined,
+    sessionId: string | undefined,
   ): AsyncIterable<DshStreamChunk> {
     let textIndex: number | undefined;
     let reasoningIndex: number | undefined;
@@ -260,6 +265,7 @@ export class HeimdallAdapter {
     let nextIndex = 0;
     let pendingUsage: DshTokenUsage | undefined;
     let toolCallsEmitted = false;
+    let firstContentSignalled = false;
 
     const finishWith = function* (reason: DshStreamChunk): Iterable<DshStreamChunk> {
       if (pendingUsage !== undefined) {
@@ -277,6 +283,10 @@ export class HeimdallAdapter {
       seenEvents += 1;
       const event = (next.value as SdkStreamChunk).event as StreamEvent;
       if (event.kind === 'text' || event.kind === 'reasoning') {
+        if (!firstContentSignalled) {
+          firstContentSignalled = true;
+          this.deps.onFirstContent?.(sessionId);
+        }
         let index: number;
         if (event.kind === 'text') {
           if (textIndex === undefined) {
@@ -299,6 +309,10 @@ export class HeimdallAdapter {
           ? { type: 'text-delta', index, text: event.delta }
           : { type: 'reasoning-delta', index, text: event.delta };
       } else if (event.kind === 'tool_call') {
+        if (!firstContentSignalled) {
+          firstContentSignalled = true;
+          this.deps.onFirstContent?.(sessionId);
+        }
         let index = toolIndexes.get(event.callId);
         if (index === undefined) {
           index = nextIndex;

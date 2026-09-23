@@ -25,4 +25,6 @@ export type {
 } from './routing.js';
 export { name, inject, apply, createConnector, installForAgent } from './plugin.js';
 export type { ConnectorHandle, HeimdallPluginConfig } from './plugin.js';
+export { RecoveryTracker, handleRequestError } from './recovery.js';
+export type { AttemptRecord, RecoveryAction, RecoveryDeps, RequestErrorPayload } from './recovery.js';
 export * from './dsh-types.js';

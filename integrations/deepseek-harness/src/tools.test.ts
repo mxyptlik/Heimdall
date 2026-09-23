@@ -170,6 +170,7 @@ function scriptedAdapter(selected: string[], events: StreamEvent[]): HeimdallAda
       decisionId: 'dec_test00000001',
       routingState: routeResultFixture(CANDIDATE, selected).routingState,
       selectedToolIds: selected,
+      fallbacks: [],
     }),
   });
 }

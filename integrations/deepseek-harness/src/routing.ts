@@ -25,6 +25,7 @@ import type {
 } from '@heimdall/contracts';
 import { dshLlmError } from './dsh-types.js';
 import { assembleSelectedTools } from './tools.js';
+import { handleRequestError, type RecoveryTracker } from './recovery.js';
 import type {
   DshAgentOptions,
   DshHostContext,
@@ -113,6 +114,12 @@ export interface HeimdallRoutingDeps {
    * selects, but nothing is applied). Defaults to 'heimdall'.
    */
   readonly toolFiltering?: 'heimdall' | 'passthrough';
+  /**
+   * Recovery tracker for caller-coordinated fallback. When present, the
+   * request-error seam advances through prepared fallbacks; when absent,
+   * errors only delegate (T037 behavior).
+   */
+  readonly recovery?: RecoveryTracker;
 }
 
 function digestOf(messages: DshMessage[], tools: DshToolSchema[]): PreparedDigest {
@@ -242,6 +249,7 @@ export async function prepareIfNeeded(
     decisionId: route.decisionId,
     routingState: route.routingState,
     selectedToolIds: [...route.selectedToolIds],
+    fallbacks: [...route.rankedFallbacks],
   };
   deps.store.save(sessionKey, route.routingState, digest);
   deps.decisions.set(sessionKey, decision);
@@ -251,7 +259,15 @@ export async function prepareIfNeeded(
 /**
  * Install prepare-before-log routing on an agent's scoped context. Must be
  * registered before any existing model-selection plugin: outermost waterfall
- * wins (proven by the T007 spike composition test).
+ * wins (proven by the T007 spike composition test). The same ordering gives
+ * the request-error seam first shot at fallback: when it advances it returns
+ * without delegating (inner llm-retry/compaction owners never see the
+ * failure); when it delegates, their budgets are untouched.
+ *
+ * Session-key contract: getSessionKey SHOULD return the DSH session id that
+ * arrives as GenerateOptions.sessionId, so the adapter's commit signals land
+ * in the same recovery bucket the request-error handler reads. A mismatch
+ * would misclassify post-commit failures as pre-commit.
  */
 export function installHeimdallRouting(
   agentCtx: DshHostContext,
@@ -297,11 +313,16 @@ export function installHeimdallRouting(
     'agent/request',
     async (_payload: unknown, next: () => Promise<DshLlmCallConfig>) => {
       const resolved = await next();
-      if (!prepared) {
-        const fallback = deps.decisions.get(deps.getSessionKey(agent));
-        if (!fallback) return resolved;
-        prepared = fallback;
-      }
+      // A committed turn that succeeds never reaches request-error, so clear
+      // any leftover commit flag before the new stream sets it again. Without
+      // this, a later turn's pre-content failure would look post-commit.
+      deps.recovery?.clearCommitted(deps.getSessionKey(agent));
+      // Refresh from the map every time: recovery may have advanced the
+      // decision after this closure captured it. The request always names
+      // the current prepared candidate, never a stale one.
+      const fresh = deps.decisions.get(deps.getSessionKey(agent));
+      if (fresh !== undefined) prepared = fresh;
+      if (!prepared) return resolved;
       return { ...resolved, provider: deps.providerRoute, model: prepared.candidateId };
     },
   );
@@ -309,12 +330,35 @@ export function installHeimdallRouting(
   const disposeError = agentCtx.on(
     'agent/request-error',
     async (
-      _payload: { failure: { code: string } },
+      payload: { failure: { code: string; message?: string }; turn: number; step: number; provider: string; signal: AbortSignal },
       next: () => Promise<{ kind: 'retry' } | undefined>,
     ) => {
-      // Observe only: caller-coordinated fallback belongs to T039. Delegating
-      // keeps llm-retry and compaction owners in charge of recovery.
-      return next();
+      if (!deps.recovery) {
+        // Observe only: caller-coordinated fallback belongs to T039. Delegating
+        // keeps llm-retry and compaction owners in charge of recovery.
+        return next();
+      }
+      return handleRequestError(
+        agent.id,
+        {
+          turn: payload.turn,
+          step: payload.step,
+          provider: payload.provider,
+          failure: { code: payload.failure.code, message: payload.failure.message ?? '' },
+          signal: payload.signal,
+        },
+        next,
+        {
+          providerRoute: deps.providerRoute,
+          getSessionKey: (agentId) => (agentId === agent.id ? deps.getSessionKey(agent) : agentId),
+          currentDecision: (sessionKey) => deps.decisions.get(sessionKey),
+          advanceDecision: (sessionKey, candidateId) => {
+            const current = deps.decisions.get(sessionKey);
+            if (current) deps.decisions.set(sessionKey, { ...current, candidateId });
+          },
+          tracker: deps.recovery,
+        },
+      );
     },
   );
 

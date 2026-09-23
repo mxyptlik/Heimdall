@@ -374,6 +374,7 @@ describe('HeimdallAdapter', () => {
       decisionId: DECISION,
       routingState: routeResultFixture().routingState,
       selectedToolIds: ['search'],
+      fallbacks: [],
     };
     const adapter = new HeimdallAdapter({
       client,
@@ -602,6 +603,7 @@ describe('HeimdallAdapter', () => {
         decisionId: DECISION,
         routingState: routeResultFixture().routingState,
         selectedToolIds: [],
+        fallbacks: [],
       }),
     });
     const chunks: DshStreamChunk[] = [];

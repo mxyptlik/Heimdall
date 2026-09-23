@@ -9,6 +9,9 @@
 # heimdall-routing is listed BEFORE any existing model-selection plugin.
 # Cordis waterfalls are outermost-wins, so the first-registered handler's
 # return overwrites inner ones; Heimdall must be outer to own the decision.
+# The same position gives the T039 request-error seam first shot at fallback:
+# it returns without delegating when it advances, and delegates untouched to
+# llm-retry/compaction otherwise. Keep this entry first.
 # If Heimdall must coexist without overwriting, set pin instead (see below).
 version: 1
 

@@ -68,10 +68,31 @@ the stored candidate through a permissive pin (the gateway falls through to
 normal ranking when it is ineligible). Non-native presentations are
 mechanically filtered but recorded as gated: end-to-end PTC remains unproven.
 
+## Caller-coordinated recovery (T039)
+
+`agent/request-error` advances through the prepared ranked fallbacks with one
+shared attempt sequence per session (`RecoveryTracker`). The install must be
+registered before llm-retry/compaction handlers (outermost waterfall wins):
+when the connector advances it returns `{kind:'retry'}` without delegating,
+so inner owners never see the failure; every other path delegates, so exactly
+one owner retries each failure:
+
+- Pre-commit failure with fallbacks left (including `TIMEOUT`, which llm-retry
+  treats as a retryable transient): advance, log the attempt, retry. No new
+  gateway route call; the fallback comes from the prepared ranking.
+- Committed prefix (adapter's first-content signal), cancellation (`ABORTED`,
+  `CANCELLED`, or an aborted turn signal), exhausted fallbacks, duplicate
+  delivery, or unknown decision: delegate, never retry. Post-content failures
+  therefore never restart the answer transparently and tool calls cannot
+  execute twice. A commit flag left by a successful turn is cleared at the
+  next request, so it cannot poison a later turn's pre-content failure.
+- Overflow (`CONTEXT_WINDOW_EXCEEDED`) and offload (`IMAGE_OFFLOAD_REQUIRED`)
+  failures belong to compaction-basic and the image-offload plugin: delegated
+  without recording, leaving their budgets and the fallback budget intact.
+- Bound: one attempt per ranked candidate, recorded in the attempt log.
+
 ## Known limitations and deferred work
 
-- Caller-coordinated fallback on `agent/request-error` is observed and
-  delegated; T039 owns recovery.
 - Selected-tool assembly narrowing (restrict/PTC) belongs to T038; the
   adapter passes visible tools through mapped 1:1.
 - Prepared-token invoke is deferred: identity is enforced by strict pin plus

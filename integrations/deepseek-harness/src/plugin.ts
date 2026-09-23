@@ -19,6 +19,7 @@ import {
   type PendingInput,
   type RoutingAgent,
 } from './routing.js';
+import { RecoveryTracker } from './recovery.js';
 import type { DshHostContext, DshLlmAdapter } from './dsh-types.js';
 import type { PreparedDecision } from './heimdall-adapter.js';
 
@@ -45,6 +46,7 @@ export interface ConnectorHandle {
   readonly adapter: HeimdallAdapter;
   readonly store: RoutingStateStore;
   readonly decisions: Map<string, PreparedDecision>;
+  readonly tracker: RecoveryTracker;
   readonly providerRoute: string;
   readonly dispose: () => void;
 }
@@ -96,6 +98,7 @@ export function createConnector(config: HeimdallPluginConfig): Omit<ConnectorHan
   });
   const store = new RoutingStateStore();
   const decisions = new Map<string, PreparedDecision>();
+  const tracker = new RecoveryTracker();
   let catalogCache: { at: number; byId: Map<string, CandidateCapabilities> } | undefined;
 
   const capabilitiesFor = async (candidateId: string): Promise<CandidateCapabilities | undefined> => {
@@ -121,6 +124,11 @@ export function createConnector(config: HeimdallPluginConfig): Omit<ConnectorHan
     policyRef: config.policyRef,
     capabilitiesFor,
     currentDecision: (sessionId) => (sessionId === undefined ? undefined : decisions.get(sessionId)),
+    // First content commits feed the recovery tracker: a later failure for
+    // the same session is post-commit and must never retry transparently.
+    onFirstContent: (sessionId) => {
+      if (sessionId !== undefined) tracker.noteCommitted(sessionId);
+    },
   });
 
   return {
@@ -128,6 +136,7 @@ export function createConnector(config: HeimdallPluginConfig): Omit<ConnectorHan
     adapter,
     store,
     decisions,
+    tracker,
     providerRoute,
     register: (ctx: DshHostContext) => ctx.llm.registerAdapter([providerRoute], adapter as DshLlmAdapter),
   };
@@ -138,11 +147,15 @@ export function createConnector(config: HeimdallPluginConfig): Omit<ConnectorHan
  * factory with the agent-scoped context (like installModelSelection), and
  * register this install before any existing model-selection plugin:
  * outermost waterfall wins.
+ *
+ * Session-key contract: getSessionKey SHOULD return the DSH session id that
+ * arrives as GenerateOptions.sessionId, so the adapter's commit signals land
+ * in the same recovery bucket the request-error handler reads.
  */
 export function installForAgent(
   agentCtx: DshHostContext,
   agent: RoutingAgent,
-  handle: Pick<ConnectorHandle, 'client' | 'store' | 'decisions' | 'providerRoute'>,
+  handle: Pick<ConnectorHandle, 'client' | 'store' | 'decisions' | 'tracker' | 'providerRoute'>,
   wiring: {
     readonly applicationProfile: 'coding-agent' | 'chat' | 'rag';
     readonly policyRef: string;
@@ -160,6 +173,7 @@ export function installForAgent(
     getSessionKey: wiring.getSessionKey,
     store: handle.store,
     decisions: handle.decisions,
+    recovery: handle.tracker,
     ...(wiring.toolFiltering === undefined ? {} : { toolFiltering: wiring.toolFiltering }),
   };
   // Point the shared adapter at this agent's decision. The adapter is
