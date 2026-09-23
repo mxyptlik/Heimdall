@@ -345,12 +345,26 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 **Work:** Integrate next-ranked fallback with `agent/request-error` and the established preparation flow. Ensure DSH logs each actual candidate before invocation, shares one invocation budget/attempt sequence, and does not multiply gateway/provider/SDK retries. Propagate interrupted prefix and cancellation faithfully.
 **Acceptance/evidence:** A fake pre-content failure triggers one logged next-eligible attempt; a post-content failure never restarts the answer transparently; retry accounting totals all attempts; tool calls cannot execute twice from duplicated stream recovery.
 
-### T040 — DSH end-to-end acceptance suite
-- [ ] Status: TODO
+### T040 — DSH end-to-end acceptance suite (milestone; see children)
+- [ ] Status: IN_PROGRESS (owner: implementation engineer, 2026-09-23)
 **Depends on:** T039, T033.
 **Owns:** bounded fixture workspace, recorded sessions and integration runbook.
 **Work:** Run a real DSH coding loop with fake model responses that reads/edits a fixture, runs a small test, and completes. Add new-task, continuation, explicit reevaluation, tool omission, context growth, no eligible model and resume cases. Use repo-supported launcher/profile and snapshot policy.
 **Acceptance/evidence:** Task outcome, tool effects, durable route/tool log and Heimdall trace agree. Run on Windows and a Linux CI fixture. This proves the connector, not quality improvement; paid coding comparisons belong to evaluation tasks.
+
+### T040a — Live-boot wiring for the connector
+- [x] Status: DONE (owner: implementation engineer, 2026-09-23; commit `05d0cad`)
+**Depends on:** T039.
+**Owns:** `integrations/deepseek-harness` loader-shaped live plugin (global install, live pending derivation).
+**Work:** Implement a loader-compatible plugin that registers the Heimdall adapter and installs prepare/request/request-error routing globally (outermost), deriving pending messages from the approved `agent/pre-step` batch, tool catalog from the assembly event, session key from the live agent/session id, and pins from live agent options with fail-safe request-time behavior. Prove with keyless fake-host tests plus a live-boot probe (real `dsh headless` boot with absolute insert paths and temp DSH_HOME). No upstream imports; structural types only.
+**Acceptance/evidence:** Fake-host tests prove pending capture/consume, pin fail-safe, and session-key derivation; a documented probe boots the real loader tree keylessly (exit 0, persisted session) with cross-tree `@heimdall/*` imports resolving and the full adapter surface (providerInfo/retryPolicy/imagePricing/resolveModel/prepareCall/stream) satisfying registration.
+
+### T040b — Subprocess end-to-end suite with stub gateway
+- [ ] Status: IN_PROGRESS (owner: implementation engineer, 2026-09-23)
+**Depends on:** T040a, T033.
+**Owns:** stub Heimdall gateway, per-case patch generation, e2e runner, recordings, runbook, CI fixture.
+**Work:** Build a stub gateway (routes/models/invocations SSE per scenario), a runner that boots real `dsh headless` with a generated patch against a fixture workspace, and the case matrix (new-task, continuation, explicit reevaluation, tool omission, context growth, no eligible model, resume). Assert task outcome, tool effects, durable request/header log, and trace agreement; record sessions and write the runbook.
+**Acceptance/evidence:** All cases pass keylessly on Windows with session-log evidence; a Linux CI fixture runs the same suite. This proves the connector, not quality improvement.
 
 ## 9. Evaluation, performance, portability, and release
 
