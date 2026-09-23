@@ -51,11 +51,16 @@ export interface ConnectorHandle {
   readonly dispose: () => void;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
-function validateConfig(config: HeimdallPluginConfig): void {
+/** Fail loudly on malformed connector config instead of guessing. Shared by the factory and live installs. */
+export function validateConnectorConfig(config: {
+  readonly baseUrl: unknown;
+  readonly apiKey: unknown;
+  readonly policyRef: unknown;
+}): void {
   if (!isRecord(config)) throw new Error('heimdall-connector Config must be an object');
   if (typeof config['baseUrl'] !== 'string' || !/^https?:\/\//.test(config['baseUrl'] as string)) {
     throw new Error('heimdall-connector Config.baseUrl must be an http(s) URL');
@@ -66,6 +71,10 @@ function validateConfig(config: HeimdallPluginConfig): void {
   if (typeof config['policyRef'] !== 'string' || (config['policyRef'] as string).length === 0) {
     throw new Error('heimdall-connector Config.policyRef must be a non-empty string');
   }
+}
+
+function validateConfig(config: HeimdallPluginConfig): void {
+  validateConnectorConfig(config);
 }
 
 function capabilitiesFromProfile(profile: CandidateProfile): CandidateCapabilities {
@@ -80,6 +89,33 @@ function capabilitiesFromProfile(profile: CandidateProfile): CandidateCapabiliti
     contextWindow: profile.capacity.safeInputTokens + profile.capacity.safeOutputTokens,
     inputModalities: modalities,
   };
+}
+
+/**
+ * Catalog-backed capability lookup with a 60s process-local cache. Shared by
+ * the factory and live installs so both report actual candidate capabilities.
+ */
+export function createCapabilitiesFetcher(client: HeimdallClient): {
+  capabilitiesFor: (candidateId: string) => Promise<CandidateCapabilities | undefined>;
+} {
+  let catalogCache: { at: number; byId: Map<string, CandidateCapabilities> } | undefined;
+  const capabilitiesFor = async (candidateId: string): Promise<CandidateCapabilities | undefined> => {
+    const now = Date.now();
+    if (catalogCache === undefined || now - catalogCache.at > 60000) {
+      const listed = await client.listModels();
+      if (listed.ok) {
+        const byId = new Map<string, CandidateCapabilities>();
+        for (const profile of listed.value.records) {
+          byId.set(profile.candidateId, capabilitiesFromProfile(profile));
+        }
+        catalogCache = { at: now, byId };
+      } else if (catalogCache === undefined) {
+        return undefined;
+      }
+    }
+    return catalogCache?.byId.get(candidateId);
+  };
+  return { capabilitiesFor };
 }
 
 /**
@@ -99,24 +135,7 @@ export function createConnector(config: HeimdallPluginConfig): Omit<ConnectorHan
   const store = new RoutingStateStore();
   const decisions = new Map<string, PreparedDecision>();
   const tracker = new RecoveryTracker();
-  let catalogCache: { at: number; byId: Map<string, CandidateCapabilities> } | undefined;
-
-  const capabilitiesFor = async (candidateId: string): Promise<CandidateCapabilities | undefined> => {
-    const now = Date.now();
-    if (catalogCache === undefined || now - catalogCache.at > 60000) {
-      const listed = await client.listModels();
-      if (listed.ok) {
-        const byId = new Map<string, CandidateCapabilities>();
-        for (const profile of listed.value.records) {
-          byId.set(profile.candidateId, capabilitiesFromProfile(profile));
-        }
-        catalogCache = { at: now, byId };
-      } else if (catalogCache === undefined) {
-        return undefined;
-      }
-    }
-    return catalogCache?.byId.get(candidateId);
-  };
+  const { capabilitiesFor } = createCapabilitiesFetcher(client);
 
   const adapter = new HeimdallAdapter({
     client,

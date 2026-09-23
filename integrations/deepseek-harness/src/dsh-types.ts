@@ -65,6 +65,12 @@ export interface DshGenerateOptions extends DshLlmCallConfig {
   readonly stop?: string[];
   readonly signal?: AbortSignal;
   readonly sessionId?: string;
+  /**
+   * Provider-neutral classification for an auxiliary model call. Ordinary
+   * conversation requests leave it unset; the loop sets it for compaction
+   * summaries and session titles, which the Heimdall adapter loudly declines.
+   */
+  readonly purpose?: 'compaction' | 'session-title';
 }
 
 /** One durable message. Source: dsh-llm/src/message.ts:131. */

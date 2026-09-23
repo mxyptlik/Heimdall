@@ -623,6 +623,13 @@ describe('HeimdallAdapter', () => {
     });
   });
 
+  it('declines auxiliary calls instead of serving them under a routing decision', async () => {
+    const { adapter } = adapterFixture({ events: textEvents('x') });
+    await expect(
+      collect(adapter.stream(generateOptions({ purpose: 'compaction' }))),
+    ).rejects.toMatchObject({ code: 'UNSUPPORTED_OPTION' });
+  });
+
   it('requires a prepared decision before streaming', async () => {
     const { adapter } = adapterFixture({ events: textEvents('x') });
     await expect(

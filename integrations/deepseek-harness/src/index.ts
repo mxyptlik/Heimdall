@@ -14,17 +14,27 @@ export type { AssembledTools, ToolAssemblyMode } from './tools.js';
 export {
   RoutingStateStore,
   prepareIfNeeded,
+  prepareWithPending,
+  advanceDecisionTo,
+  defaultSessionKey,
   installHeimdallRouting,
+  installHeimdallGlobal,
 } from './routing.js';
 export type {
+  GlobalRoutingDeps,
   HeimdallRoutingDeps,
+  LiveAgent,
+  LivePendingMessage,
   PendingInput,
+  PrepareDeps,
   PrepareOutcome,
   RoutingAgent,
   StoredRoutingState,
 } from './routing.js';
 export { name, inject, apply, createConnector, installForAgent } from './plugin.js';
 export type { ConnectorHandle, HeimdallPluginConfig } from './plugin.js';
+export { apply as applyLive } from './live.js';
+export type { HeimdallLiveConfig } from './live.js';
 export { RecoveryTracker, handleRequestError } from './recovery.js';
 export type { AttemptRecord, RecoveryAction, RecoveryDeps, RequestErrorPayload } from './recovery.js';
 export * from './dsh-types.js';

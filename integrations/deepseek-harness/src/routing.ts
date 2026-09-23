@@ -149,7 +149,8 @@ function digestOf(messages: DshMessage[], tools: DshToolSchema[]): PreparedDiges
   };
 }
 
-function toNativeMessages(messages: DshMessage[]): Message[] {
+/** Map DSH user content to native messages. Text and tool results only; the rest fail clearly. */
+export function toNativeMessages(messages: DshMessage[]): Message[] {
   const out: Message[] = [];
   for (const message of messages) {
     const blocks: { type: 'text'; text: string }[] = [];
@@ -176,7 +177,8 @@ function toNativeMessages(messages: DshMessage[]): Message[] {
   return out;
 }
 
-function toNativeTools(tools: DshToolSchema[]): ToolDefinition[] {
+/** Map visible tool schemas to the native catalog. Shared by per-agent and global installs. */
+export function toNativeTools(tools: DshToolSchema[]): ToolDefinition[] {
   return tools.map((tool) => ({
     id: tool.name,
     description: tool.description.length > 0 ? tool.description : `Function tool ${tool.name}`,
@@ -199,17 +201,43 @@ export async function prepareIfNeeded(
   agent: RoutingAgent,
   deps: HeimdallRoutingDeps,
 ): Promise<PrepareOutcome> {
-  const pending = deps.getPending(agent);
+  return prepareWithPending({
+    pending: deps.getPending(agent),
+    agentProvider: agent.options.provider,
+    sessionKey: deps.getSessionKey(agent),
+    deps,
+  });
+}
+
+/** Route dependencies shared by the per-agent and global installs. */
+export type PrepareDeps = Pick<
+  HeimdallRoutingDeps,
+  'client' | 'applicationProfile' | 'policyRef' | 'providerRoute' | 'store' | 'decisions'
+>;
+
+/**
+ * Prepare core over explicit pending input. The per-agent install resolves
+ * pending through its host callback; the global install resolves it per event
+ * (pre-step batch plus the assembly's visible tools). Behavior is identical
+ * once pending is fixed.
+ */
+export async function prepareWithPending(args: {
+  readonly pending: PendingInput;
+  /** Agent-options provider override, when the host exposes one. */
+  readonly agentProvider: string | undefined;
+  readonly sessionKey: string;
+  readonly deps: PrepareDeps;
+}): Promise<PrepareOutcome> {
+  const { pending, sessionKey, deps } = args;
   // An explicit non-Heimdall pin names its own route: pass through untouched,
   // without calling Heimdall at all.
   if (pending.explicitPin !== undefined && pending.explicitPin.provider !== deps.providerRoute) {
     return { kind: 'pinned-passthrough' };
   }
-  if (agent.options.provider !== undefined && agent.options.provider !== deps.providerRoute) {
+  if (args.agentProvider !== undefined && args.agentProvider !== deps.providerRoute) {
     return { kind: 'pinned-passthrough' };
   }
 
-  const sessionKey = deps.getSessionKey(agent);
   const digest = digestOf(pending.messages, pending.tools);
   const stored = deps.store.load(sessionKey);
   const current = deps.decisions.get(sessionKey);
@@ -261,6 +289,30 @@ export async function prepareIfNeeded(
   deps.store.save(sessionKey, route.routingState, digest, stored?.parentRevision);
   deps.decisions.set(sessionKey, decision);
   return { kind: 'prepared', decision, reused: false };
+}
+
+/**
+ * Shared fallback-advance writer: moves the decision AND the stored routing
+ * state to the fallback candidate, so the fallback invoke and the next turn's
+ * prepare both name it as prior. Retention would otherwise flap back to the
+ * failed primary and contradict the durable log.
+ */
+export function advanceDecisionTo(
+  decisions: Map<string, PreparedDecision>,
+  store: RoutingStateStore,
+  sessionKey: string,
+  candidateId: string,
+): void {
+  const current = decisions.get(sessionKey);
+  if (!current) return;
+  const routingState = { ...current.routingState, priorCandidate: candidateId };
+  decisions.set(sessionKey, { ...current, candidateId, routingState });
+  const stored = store.load(sessionKey);
+  if (stored !== undefined) {
+    // Same revision, new prior: the digest is untouched (input unchanged), so
+    // the loaded parent still matches and the guard below cannot trip.
+    store.save(sessionKey, routingState, stored.digest, stored.parentRevision);
+  }
 }
 
 /**
@@ -358,22 +410,8 @@ export function installHeimdallRouting(
         {
           getSessionKey: (agentId) => (agentId === agent.id ? deps.getSessionKey(agent) : agentId),
           currentDecision: (sessionKey) => deps.decisions.get(sessionKey),
-          advanceDecision: (sessionKey, candidateId) => {
-            const current = deps.decisions.get(sessionKey);
-            if (current) {
-              // Continuity follows the actual serving candidate: the fallback
-              // invoke and the next turn's prepare must name the fallback as
-              // prior, or retention would flap back to the failed primary and
-              // contradict the durable log. Both the decision and the stored
-              // state move together; the digest is untouched (input unchanged).
-              const routingState = { ...current.routingState, priorCandidate: candidateId };
-              deps.decisions.set(sessionKey, { ...current, candidateId, routingState });
-              const stored = deps.store.load(sessionKey);
-              if (stored !== undefined) {
-                deps.store.save(sessionKey, routingState, stored.digest, stored.parentRevision);
-              }
-            }
-          },
+          advanceDecision: (sessionKey, candidateId) =>
+            advanceDecisionTo(deps.decisions, deps.store, sessionKey, candidateId),
           tracker: deps.recovery,
         },
       );
@@ -381,6 +419,200 @@ export function installHeimdallRouting(
   );
 
   return () => {
+    disposeAssemble();
+    disposeRequest();
+    disposeError();
+  };
+}
+
+/**
+ * Live agent handle resolved per event. Structural mirror of the runtime face
+ * (agent-loop/src/agent.ts:98-100): the public id plus the options and
+ * session the loop itself reads. Everything is optional except the id, so
+ * hosts that expose less still route (pins degrade to the request-time
+ * fail-safe below).
+ */
+export interface LiveAgent {
+  readonly id: string;
+  readonly options?: {
+    readonly provider?: string;
+    readonly model?: string;
+    readonly maxTokens?: number;
+  };
+  readonly session?: { readonly id?: string };
+}
+
+/** Live pending batch stashed from the approved pre-step decision. */
+export type LivePendingMessage = Pick<DshMessage, 'role' | 'content'> & { readonly role: 'user' };
+
+export interface GlobalRoutingDeps {
+  readonly client: HeimdallClient;
+  readonly applicationProfile: 'coding-agent' | 'chat' | 'rag';
+  readonly policyRef: string;
+  readonly providerRoute: string;
+  readonly store: RoutingStateStore;
+  /** Prepared decisions visible to the adapter, keyed by session key. */
+  readonly decisions: Map<string, PreparedDecision>;
+  readonly toolFiltering?: 'heimdall' | 'passthrough';
+  readonly recovery?: RecoveryTracker;
+  /** Operator-declared tool presentation for the fleet (V1 text slice: 'native'). */
+  readonly toolMode: 'native' | 'ptc' | 'both';
+}
+
+/** Default session key: the live session id, falling back to the agent id. */
+export function defaultSessionKey(agent: LiveAgent): string {
+  return agent.session?.id ?? agent.id;
+}
+
+/**
+ * Install prepare-before-log routing globally for loader boots. Same three
+ * seams as the per-agent install, plus an observe-only `agent/inbox/claimed`
+ * accumulation: the loop claims the step's inbox batch (agent.ts) immediately
+ * before assembling the prompt, so each claim is followed by exactly its own
+ * assembly before any other claim can land (the driver is serial per agent).
+ * The assembly consumes and clears the accumulated batch.
+ *
+ * Differences from the per-agent install, all load-bearing for shared boots:
+ * assembly without an agent (diagnostics) or without a captured batch
+ * (auxiliary flows) passes through untouched instead of failing — failing
+ * there would break flows Heimdall does not own. The request seam additionally
+ * refuses to hijack a non-Heimdall resolved provider, so an operator pin (or
+ * unreadable options) always wins over a stale prepared decision.
+ */
+export function installHeimdallGlobal(
+  hostCtx: DshHostContext,
+  deps: GlobalRoutingDeps,
+  hooks: {
+    readonly sessionKeyOf?: (agent: LiveAgent) => string;
+    readonly agentProviderOf?: (agent: LiveAgent) => string | undefined;
+  } = {},
+): () => void {
+  const sessionKeyOf = hooks.sessionKeyOf ?? defaultSessionKey;
+  const agentProviderOf = hooks.agentProviderOf ?? ((agent) => agent.options?.provider);
+  const pendingBySession = new Map<string, DshMessage[]>();
+
+  const disposeClaimed = hostCtx.on(
+    'agent/inbox/claimed',
+    (payload: { agent: LiveAgent; message: LivePendingMessage }) => {
+      // Observe only: accumulate the claimed batch. The claim runs
+      // immediately before its assembly with no interleaving claim, so the
+      // assembly below always finds exactly its own step's batch.
+      const key = sessionKeyOf(payload.agent);
+      const batch = pendingBySession.get(key) ?? [];
+      batch.push({ role: 'user', content: [...payload.message.content] });
+      pendingBySession.set(key, batch);
+    },
+  );
+
+  const disposeAssemble = hostCtx.on(
+    'system-prompt/assemble',
+    async (
+      assembly: {
+        variables: Record<string, string | undefined>;
+        sections: unknown[];
+        contexts: unknown[];
+        tools: unknown[];
+      },
+      context: { agent?: LiveAgent } | undefined,
+      next: () => Promise<typeof assembly>,
+    ) => {
+      const base = await next();
+      const agent = context?.agent;
+      if (!agent) return base;
+      const sessionKey = sessionKeyOf(agent);
+      const stashed = pendingBySession.get(sessionKey);
+      pendingBySession.delete(sessionKey);
+      if (!stashed) return base;
+      const pending: PendingInput = {
+        messages: stashed,
+        tools: base.tools as DshToolSchema[],
+        toolMode: deps.toolMode,
+        ...(agentProviderOf(agent) === undefined
+          ? {}
+          : {
+              explicitPin: {
+                provider: agentProviderOf(agent) as string,
+                model: agent.options?.model ?? '',
+              },
+            }),
+      };
+      const outcome = await prepareWithPending({
+        pending,
+        agentProvider: agentProviderOf(agent),
+        sessionKey,
+        deps,
+      });
+      if (outcome.kind === 'pinned-passthrough') return base;
+      let tools = base.tools as DshToolSchema[];
+      if ((deps.toolFiltering ?? 'heimdall') === 'heimdall') {
+        tools = [...assembleSelectedTools(outcome.decision.selectedToolIds, tools, deps.toolMode).selected];
+      }
+      return {
+        ...base,
+        tools,
+        variables: {
+          ...base.variables,
+          provider: deps.providerRoute,
+          model: outcome.decision.candidateId,
+        },
+      };
+    },
+  );
+
+  const disposeRequest = hostCtx.on(
+    'agent/request',
+    async (payload: { agent: LiveAgent }, next: () => Promise<DshLlmCallConfig>) => {
+      const resolved = await next();
+      const sessionKey = sessionKeyOf(payload.agent);
+      deps.recovery?.clearCommitted(sessionKey);
+      const prepared = deps.decisions.get(sessionKey);
+      if (!prepared) return resolved;
+      // Fail-safe: never hijack another route. An operator pin (or options
+      // the host did not expose at assemble time) always wins over a
+      // prepared decision made for the Heimdall route.
+      if (resolved.provider !== deps.providerRoute) return resolved;
+      return { ...resolved, provider: deps.providerRoute, model: prepared.candidateId };
+    },
+  );
+
+  const disposeError = hostCtx.on(
+    'agent/request-error',
+    async (
+      payload: {
+        agent: LiveAgent;
+        failure: { code: string; message?: string };
+        turn: number;
+        step: number;
+        provider: string;
+        signal: AbortSignal;
+      },
+      next: () => Promise<{ kind: 'retry' } | undefined>,
+    ) => {
+      if (!deps.recovery) return next();
+      const agent = payload.agent;
+      return handleRequestError(
+        agent.id,
+        {
+          turn: payload.turn,
+          step: payload.step,
+          provider: payload.provider,
+          failure: { code: payload.failure.code, message: payload.failure.message ?? '' },
+          signal: payload.signal,
+        },
+        next,
+        {
+          getSessionKey: (agentId) => (agentId === agent.id ? sessionKeyOf(agent) : agentId),
+          currentDecision: (sessionKey) => deps.decisions.get(sessionKey),
+          advanceDecision: (sessionKey, candidateId) =>
+            advanceDecisionTo(deps.decisions, deps.store, sessionKey, candidateId),
+          tracker: deps.recovery,
+        },
+      );
+    },
+  );
+
+  return () => {
+    disposeClaimed();
     disposeAssemble();
     disposeRequest();
     disposeError();

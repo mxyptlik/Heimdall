@@ -1,54 +1,78 @@
-# Heimdall connector profile patch, version 1.
-# Applies the production Heimdall provider plugin as an overlay on a DSH
-# headless profile without forking agent-loop internals. Do not commit secrets.
+# Heimdall connector profile patch, version 2.
+# Applies the production Heimdall live plugin as an overlay on the shipped
+# DSH headless profile without forking agent-loop internals. Do not commit
+# secrets. List format mirrors the keyless smoke patch (cli.patch.yml), the
+# proven overlay shape at ddefc45.
 #
-# Usage: pnpm dsh --profile headless --patch integrations/deepseek-harness/profiles/heimdall-v1.yml "task"
-# Secrets via !!js process.env.HEIMDALL_API_KEY (never committed).
+# Usage: boot the headless profile with this patch (see e2e/run.mjs and the
+# integration runbook). Secrets via !!js process.env.HEIMDALL_API_KEY (never
+# committed). The gateway URL comes from !!js process.env.HEIMDALL_BASE_URL.
+# The agent workspace (cwd) comes from !!js process.env.HEIMDALL_WORKSPACE,
+# and the session root from !!js process.env.HEIMDALL_SESSIONS.
 #
-# Ordering (load-bearing, proven by the T007 spike composition test):
-# heimdall-routing is listed BEFORE any existing model-selection plugin.
-# Cordis waterfalls are outermost-wins, so the first-registered handler's
-# return overwrites inner ones; Heimdall must be outer to own the decision.
-# The same position gives the T039 request-error seam first shot at fallback:
-# it returns without delegating when it advances, and delegates untouched to
-# llm-retry/compaction otherwise. Keep this entry first.
-# If Heimdall must coexist without overwriting, set pin instead (see below).
-version: 1
+# Ordering (load-bearing, proven by the T007 spike composition test and the
+# T040a boot probes): the live plugin entry is inserted first, so its
+# waterfalls register outermost and its returns win. Keep it before any
+# model-selection, llm-retry, or compaction owners: fallback advances return
+# without delegating, while every other path delegates untouched.
+#
+# Boot note (T040a): use the driver boot (headless-driver.ts via e2e/run.mjs),
+# the same path CI's keyless smoke uses. Raw `dsh` CLI boots at ddefc45 break
+# ALL tool execution (even first-party mock adapters) with a tools-scheduler
+# identity split; driver boots execute tools correctly. See the runbook.
+- id: llm-deepseek
+  disabled: true
 
-plugins:
-  heimdall-routing:
-    # Production prepare-before-log routing (T037). Owns model selection
-    # before the immutable DSH requestHeader is logged.
-    source: ../src/routing.ts
-    config:
-      # Resolved by the host's installForAgent wiring, not here; these
-      # values document the gateway contract this patch version targets.
-      providerRoute: heimdall
-      policyRef: pol_production001
-      applicationProfile: coding-agent
+- id: agent-instructions
+  disabled: true
 
-  heimdall-adapter:
-    # Production provider adapter (T037). Forwards the prepared candidate
-    # through @heimdall/sdk and normalizes the stream. Registered on the
-    # heimdall provider route by the plugin apply(); no per-agent config.
-    source: ../src/plugin.ts
-    config:
-      baseUrl: https://heimdall.example.com
-      # Secrets via !!js process.env.HEIMDALL_API_KEY (never committed).
-      apiKey: !!js process.env.HEIMDALL_API_KEY
-      policyRef: pol_production001
-      applicationProfile: coding-agent
-      providerRoute: heimdall
+- id: agent-loop
+  config:
+    agents:
+      - id: main
+        provider: heimdall
+        model: cand_production001
+        cwd: !!js process.env.HEIMDALL_WORKSPACE
 
-  # To respect an explicit DSH model pin instead of Heimdall selection,
-  # configure the agent options provider/model to a non-heimdall route.
-  # The connector passes pinned requests through without calling Heimdall
-  # (proven by the pinned-passthrough test); it never selects every iteration
-  # (proven by the digest-reuse test).
+- id: agent-default-model
+  config:
+    provider: heimdall
+    model: cand_production001
 
-llm:
-  adapters:
-    heimdall:
-      provider: heimdall
-      # model is set per step by prepare-before-log routing to the prepared
-      # Heimdall candidate; do not pin a static model here.
+- id: shell-env
+  config:
+    dshHome: !!js process.env.HEIMDALL_DSH_HOME
+
+- id: skill-filesystem
+  config:
+    dshHome: !!js process.env.HEIMDALL_DSH_HOME
+    agentsHome: !!js process.env.HEIMDALL_AGENTS_HOME
+
+- id: session-persistence-jsonl
+  config:
+    root: !!js process.env.HEIMDALL_SESSIONS
+
+- insert:
+    - id: heimdall-live
+      # Production prepare-before-log routing + provider adapter
+      # (T037/T039/T040a). Owns model selection before the immutable DSH
+      # requestHeader is logged and caller-coordinated fallback on
+      # agent/request-error. Pending input is read from the claimed inbox
+      # batch before history commitment; identity is enforced by strict pin
+      # plus routing state. The e2e runner rewrites this path to an absolute
+      # location per run (the only proven form); keep it in sync with the
+      # installed live.ts when copying this patch elsewhere.
+      name: '../src/live.ts'
+      config:
+        baseUrl: !!js process.env.HEIMDALL_BASE_URL
+        # Secrets via !!js process.env.HEIMDALL_API_KEY (never committed).
+        apiKey: !!js process.env.HEIMDALL_API_KEY
+        policyRef: pol_production001
+        applicationProfile: coding-agent
+        providerRoute: heimdall
+        toolMode: native
+
+# To respect an explicit DSH model pin instead of Heimdall selection,
+# configure the agent options provider/model to a non-heimdall route.
+# The connector passes pinned requests through without calling Heimdall
+# (proven by unit tests); it never selects every iteration (digest reuse).

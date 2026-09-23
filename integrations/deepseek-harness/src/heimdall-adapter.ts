@@ -212,6 +212,16 @@ export class HeimdallAdapter {
   }
 
   async *stream(options: DshGenerateOptions): AsyncIterable<DshStreamChunk> {
+    if (options.purpose !== undefined) {
+      // Auxiliary model calls (compaction summaries, session titles) are
+      // DSH-owned flows with their own budgets and prompts. Serving them
+      // under a routing decision made for the conversation would misroute
+      // and misattribute: decline loudly instead of guessing.
+      throw dshLlmError(
+        `auxiliary model call purpose is not served by the Heimdall adapter: ${options.purpose}`,
+        'UNSUPPORTED_OPTION',
+      );
+    }
     if (options.stop !== undefined && options.stop.length > 0) {
       throw dshLlmError(
         'GenerateOptions.stop is not supported by the Heimdall adapter',
