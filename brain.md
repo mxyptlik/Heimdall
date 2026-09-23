@@ -15,11 +15,11 @@ The latest explicit user decision wins over an older recommendation. Do not sile
 
 - Latest user stack decision (2026-09-22): finish the current TypeScript build and its required fixes first; migrate the backend to Python/FastAPI after completion. Do not begin migration now. The user's standing backend preference is Python/FastAPI; ask before choosing another primary language/framework. Persisted in root `AGENTS.md`; supersedes the preceding suggestion to stop TypeScript development.
 - Review alert (2026-09-22): [alignment/code review](docs/reviews/alignment-code-review-2026-09-22.md) found 25 P1/P2 findings plus progress-record inconsistencies against HEAD `a29a4e0`. Existing suite: 243 passed, 26 database tests skipped in the review environment; keyless reproductions and traces are in `docs/reviews/`. DONE task labels are historical completion claims and must be reassessed for affected acceptance criteria before live integration. Review added artifacts only; no production bug fixes or task-status rewrites were performed.
-- Phase: T038 complete; DSH tool assembly narrows the model-visible set to Heimdall-selected definitions with adapter emission guards.
-- Heimdall application code: HTTP gateway (native + compat) + SDK + keyless route + persistence + caches + invocation (with OpenRouter) + Jev + understanding + DSH spike + prepared tokens + real profiles + feedback HTTP + DSH connector with tool assembly (T001–T038 DONE except T039+). No Python SDK yet.
-- Mandatory implementation work: T001–T008, T010–T038 DONE (T009 DONE earlier); T039+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
-- Next READY tasks: T039 needs T038+T030 — READY. Dependency-ready now: T039.
-- Active implementation owner/task: none (T038 closed 2026-09-23).
+- Phase: T039 complete; DSH caller-coordinated fallback advances prepared ranked fallbacks through `agent/request-error` with one shared attempt sequence.
+- Heimdall application code: HTTP gateway (native + compat) + SDK + keyless route + persistence + caches + invocation (with OpenRouter) + Jev + understanding + DSH spike + prepared tokens + real profiles + feedback HTTP + DSH connector with tool assembly and recovery (T001–T039 DONE except T040+). No Python SDK yet.
+- Mandatory implementation work: T001–T008, T010–T039 DONE (T009 DONE earlier); T040+ TODO. Optional later work: T054 and T055, both TODO and disabled by default.
+- Next READY tasks: T040 needs T039+T033 — READY. Dependency-ready now: T040.
+- Active implementation owner/task: none (T039 closed 2026-09-23).
 - T020 environment note (2026-09-22): PostgreSQL 16 service `postgresql-x64-16` is RUNNING; `psql.exe` at `C:\Program Files\PostgreSQL\16\bin\` (not on PATH). Superuser auth for a test database is T020's first step. T020 stays READY.
 - Existing upstream reference: `deepseek-harness/`, initially pinned to `ddefc45`; verify current HEAD and working tree before connector work.
 - Open setup blockers: none for keyless scaffolding. Paid evaluation, exact candidate choice, release license and credentials are handled by their explicit future tasks.
@@ -505,6 +505,25 @@ Limitations / untested paths:
 - Fixes during verification (tests as instruments, history preserved): digest split broke `RoutingStateStore.save` typing and the stale-state test (updated to digest objects); new assembly filter correctly rejected the T037 test's empty-tools assembly against a `['search']` decision (fixture fixed to consistent visibility); guard-code assertions moved from message to `.code` properties.
 - T038 acceptance: durable header reconstructs exactly the filtered visible set (same refs/order); empty/enabled/disabled(passthrough) modes proven; unselected/unnamed emitted names throw `HEIMDALL_UNSELECTED_TOOL` before DSH execution; tool-only reselection pins the stored candidate (verified in route body, same candidate, no switch); PTC recorded as gated with mechanical filtering, scoped tools flow without special casing; DSH guards preserved (no execution path added).
 - Limitations / untested paths: no live DSH loop boot (faithful fake host); e2e PTC execution still gated (T007 gate stands); `allow:[]` empty-firewall behavior is code-established from DSH source, not executed against real DSH; Windows host only.
+
+### V-20260923-04 — T039 DSH retries, fallback attribution, and budgets
+
+- Task(s): T039 (connector recovery coordination through `agent/request-error`).
+- Source revision / working-tree state: Heimdall commit `2ac8060` (on top of `e08c140`); `deepseek-harness/` at `ddefc45`, clean, no core edits; implementation and ledger committed separately; all 10 claimed files verified in the commit before this entry.
+- Commands and working directory (`C:\Users\User\Desktop\Heimdall`, via `pnpm.cmd`, gateway tests with `TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:5433/heimdall_test` disposable PG 16.11):
+  - `pnpm.cmd lint` — exit 0 (prettier clean).
+  - `node scripts/check-boundaries.mjs` — exit 0 (65 source files).
+  - `node scripts/check-boundaries.mjs --self-test` — exit 0 (8 cases).
+  - `pnpm.cmd typecheck` (`tsc -b`) — exit 0.
+  - `pnpm.cmd --filter @heimdall/gateway typecheck`, `--filter @heimdall/dsh-connector typecheck` — exit 0.
+  - `pnpm.cmd --filter @heimdall/contracts gen:check` — exit 0.
+  - `$env:TEST_DATABASE_URL='postgresql://postgres@127.0.0.1:5433/heimdall_test'; pnpm.cmd test` — exit 0; 44 files, 421 tests pass (10 recovery + 13 tools + 20 connector + 378 prior).
+  - Focused rerun `vitest run src/recovery.test.ts src/connector.test.ts src/tools.test.ts` — exit 0, 43/43.
+  - Secret sweep (grep `sk-`, `AKIA`, `ghp_`, `xox*` across touched connector sources) — no matches.
+- Artifact paths: `integrations/deepseek-harness/src/recovery.ts` (new, `RecoveryTracker` + `handleRequestError`), `src/recovery.test.ts` (new, 10 tests), `src/routing.ts` (fallbacks on decision, request-error seam, request-time commit clearing, outermost-ordering contract), `src/heimdall-adapter.ts` (`fallbacks` + `onFirstContent` commit signal), `src/plugin.ts` (shared tracker, session-key contract), `src/index.ts` (re-exports), `README.md` (recovery section; stale T039-delegated bullet removed), `profiles/heimdall-v1.yml` (request-error ordering note), `src/connector.test.ts` + `src/tools.test.ts` (`fallbacks: []` fixtures).
+- Fixes during verification against upstream DSH source (tests as instruments, history preserved): `TIMEOUT` was misclassified as terminal cancellation — llm-retry README names it a retryable transient, so it now advances (pinned by test); `ABORTED`/`CANCELLED` + aborted signal stay terminal. Commit flag was session-scoped with no clearing: a committed-but-successful turn would poison the next turn's pre-content failure into false post-commit delegation — `agent/request` now clears it before the new stream sets it (pinned by stale-commit regression test). `CONTEXT_WINDOW_EXCEEDED`/`IMAGE_OFFLOAD_REQUIRED` are owned by compaction-basic/image-offload (pruning/offload change the prepared input), so they delegate without recording, preserving both budgets (pinned by test). Removed the dead `requireTracker` helper (no consumers; optionality is the designed T037 fallback path).
+- T039 acceptance: fake pre-content failure advances exactly one logged next-eligible fallback with no new route call and the retry turn naming the fallback; post-content failure (text or committed tool delta) delegates with the prefix logged as `interrupted`, never restarting transparently; the attempt log totals every recovery attempt bounded at one per ranked candidate; duplicated same-turn/step delivery advances at most once, so committed tool calls cannot execute twice (single invocation proven); cancellation propagates without recording.
+- Limitations / untested paths: no live DSH loop boot (faithful fake host; retry-turn numbering follows the documented new-turn semantics); each fallback attempt is a separate SDK/gateway invocation with its own reservation (one shared attempt sequence, not one shared spend cap); success paths are not recorded (no success signal wired); Windows host only.
 
 ### V-20260922-08 — T013 continuity reducer + T014 tool selection
 

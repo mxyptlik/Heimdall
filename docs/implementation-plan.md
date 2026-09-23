@@ -339,7 +339,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 **Acceptance/evidence:** Durable request reconstructs the exact model-visible tool set; empty/enabled/disabled modes work; generated unselected tool names never bypass DSH guards; reselection does not cause a model switch by itself.
 
 ### T039 — DSH retries, fallback attribution, and budgets
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-23; commit `2ac8060`)
 **Depends on:** T038, T030.
 **Owns:** connector recovery coordination.
 **Work:** Integrate next-ranked fallback with `agent/request-error` and the established preparation flow. Ensure DSH logs each actual candidate before invocation, shares one invocation budget/attempt sequence, and does not multiply gateway/provider/SDK retries. Propagate interrupted prefix and cancellation faithfully.
