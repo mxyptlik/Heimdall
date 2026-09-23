@@ -360,7 +360,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 **Acceptance/evidence:** Fake-host tests prove pending capture/consume, pin fail-safe, and session-key derivation; a documented probe boots the real loader tree keylessly (exit 0, persisted session) with cross-tree `@heimdall/*` imports resolving and the full adapter surface (providerInfo/retryPolicy/imagePricing/resolveModel/prepareCall/stream) satisfying registration.
 
 ### T040b — Subprocess end-to-end suite with stub gateway
-- [ ] Status: IN_PROGRESS (owner: implementation engineer, 2026-09-23)
+- [x] Status: DONE (owner: implementation engineer, 2026-09-23; commit `3225eab`)
 **Depends on:** T040a, T033.
 **Owns:** stub Heimdall gateway, per-case patch generation, e2e runner, recordings, runbook, CI fixture.
 **Work:** Build a stub gateway (routes/models/invocations SSE per scenario), a runner that boots real `dsh headless` with a generated patch against a fixture workspace, and the case matrix (new-task, continuation, explicit reevaluation, tool omission, context growth, no eligible model, resume). Assert task outcome, tool effects, durable request/header log, and trace agreement; record sessions and write the runbook.
