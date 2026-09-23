@@ -1,0 +1,51 @@
+# Heimdall connector profile patch, version 1.
+# Applies the production Heimdall provider plugin as an overlay on a DSH
+# headless profile without forking agent-loop internals. Do not commit secrets.
+#
+# Usage: pnpm dsh --profile headless --patch integrations/deepseek-harness/profiles/heimdall-v1.yml "task"
+# Secrets via !!js process.env.HEIMDALL_API_KEY (never committed).
+#
+# Ordering (load-bearing, proven by the T007 spike composition test):
+# heimdall-routing is listed BEFORE any existing model-selection plugin.
+# Cordis waterfalls are outermost-wins, so the first-registered handler's
+# return overwrites inner ones; Heimdall must be outer to own the decision.
+# If Heimdall must coexist without overwriting, set pin instead (see below).
+version: 1
+
+plugins:
+  heimdall-routing:
+    # Production prepare-before-log routing (T037). Owns model selection
+    # before the immutable DSH requestHeader is logged.
+    source: ../src/routing.ts
+    config:
+      # Resolved by the host's installForAgent wiring, not here; these
+      # values document the gateway contract this patch version targets.
+      providerRoute: heimdall
+      policyRef: pol_production001
+      applicationProfile: coding-agent
+
+  heimdall-adapter:
+    # Production provider adapter (T037). Forwards the prepared candidate
+    # through @heimdall/sdk and normalizes the stream. Registered on the
+    # heimdall provider route by the plugin apply(); no per-agent config.
+    source: ../src/plugin.ts
+    config:
+      baseUrl: https://heimdall.example.com
+      # Secrets via !!js process.env.HEIMDALL_API_KEY (never committed).
+      apiKey: !!js process.env.HEIMDALL_API_KEY
+      policyRef: pol_production001
+      applicationProfile: coding-agent
+      providerRoute: heimdall
+
+  # To respect an explicit DSH model pin instead of Heimdall selection,
+  # configure the agent options provider/model to a non-heimdall route.
+  # The connector passes pinned requests through without calling Heimdall
+  # (proven by the pinned-passthrough test); it never selects every iteration
+  # (proven by the digest-reuse test).
+
+llm:
+  adapters:
+    heimdall:
+      provider: heimdall
+      # model is set per step by prepare-before-log routing to the prepared
+      # Heimdall candidate; do not pin a static model here.

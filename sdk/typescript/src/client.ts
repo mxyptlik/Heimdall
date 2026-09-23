@@ -540,6 +540,33 @@ export class HeimdallClient {
         }
 
         while (!this.cancelled && !this.finished) {
+          // Drain complete buffered frames before reading more: a single
+          // read may carry several SSE frames, and frames following a
+          // yielded one must be retained in the buffer — never dropped —
+          // for subsequent next() calls, including across stream end.
+          const lines = this.buffer.split('\n');
+          for (let i = 0; i < lines.length - 1; i++) {
+            const trimmed = (lines[i] as string).trim();
+            if (!trimmed || !trimmed.startsWith('data:')) continue;
+            const data = trimmed.slice(5).trim();
+            if (data === '[DONE]') {
+              this.finished = true;
+              this.buffer = lines.slice(i + 1).join('\n');
+              return { done: true, value: undefined as any };
+            }
+
+            try {
+              const event = JSON.parse(data);
+              this.buffer = lines.slice(i + 1).join('\n');
+              return { done: false, value: { event, raw: data } };
+            } catch {
+              // Skip malformed SSE frames, keep scanning the buffer.
+              continue;
+            }
+          }
+          // No event among the complete lines: retain only the trailing partial.
+          this.buffer = lines[lines.length - 1] ?? '';
+
           const { done, value } = await this.reader.read();
           if (done) {
             this.finished = true;
@@ -547,25 +574,6 @@ export class HeimdallClient {
           }
 
           this.buffer += this.decoder.decode(value, { stream: true });
-          const lines = this.buffer.split('\n');
-          this.buffer = lines.pop() ?? '';
-
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed || !trimmed.startsWith('data:')) continue;
-            const data = trimmed.slice(5).trim();
-            if (data === '[DONE]') {
-              this.finished = true;
-              return { done: true, value: undefined as any };
-            }
-
-            try {
-              const event = JSON.parse(data);
-              return { done: false, value: { event, raw: data } };
-            } catch {
-              // Skip malformed SSE frames
-            }
-          }
         }
 
         return { done: true, value: undefined as any };

@@ -208,6 +208,37 @@ describe('HeimdallClient', () => {
     expect(true).toBe(true);
   });
 
+  it('delivers every frame when one read carries several SSE frames', async () => {
+    // Regression test: frames sharing a single read must not be dropped when
+    // the iterator returns early or when the stream ends (T037 diagnosis).
+    const fetch = vi.fn(async () => {
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode(
+              'data: {"kind":"text","delta":"a"}\n\ndata: {"kind":"text","delta":"b"}\n\ndata: {"kind":"finish","reason":"completed"}\n\ndata: [DONE]\n\n',
+            ),
+          );
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    }) as typeof fetch;
+
+    const client = createClient(fetch);
+    const stream = await client.invoke(baseRouteRequest(), { stream: true });
+    const events: unknown[] = [];
+    for await (const chunk of stream) events.push(chunk.event);
+    expect(events).toHaveLength(3);
+    expect(events[0]).toMatchObject({ kind: 'text', delta: 'a' });
+    expect(events[1]).toMatchObject({ kind: 'text', delta: 'b' });
+    expect(events[2]).toMatchObject({ kind: 'finish', reason: 'completed' });
+  });
+
   it('selects tools and returns typed result', async () => {
     const fetch = createFakeFetch(
       new Map([

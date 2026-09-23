@@ -1,0 +1,282 @@
+// Production prepare-before-log routing for the DSH connector (T037).
+// Reads pending input before history commitment (system-prompt/assemble),
+// prepares one Heimdall route through @heimdall/sdk, and replaces the
+// provider/model at agent/request before prepareCall — the pattern proven by
+// the T007 spike (see spike/heimdall-prepare.ts and
+// docs/research/dsh-spike-findings-2026-09-22.md), here backed by the real
+// gateway instead of the fake.
+//
+// Two rules keep selection cheap and explicit:
+// 1. Digest reuse: identical pending input + visible tools reuse the stored
+//    decision. Heimdall does not select on every iteration.
+// 2. Explicit pin: when the agent carries a non-Heimdall provider/model pin,
+//    the connector passes through without calling Heimdall at all.
+
+import { digestCanonical } from '@heimdall/contracts';
+import type {
+  HeimdallClient,
+  SdkStream,
+} from '@heimdall/sdk';
+import type {
+  Message,
+  RouteRequest,
+  RoutingState,
+  ToolDefinition,
+} from '@heimdall/contracts';
+import { dshLlmError } from './dsh-types.js';
+import type {
+  DshAgentOptions,
+  DshHostContext,
+  DshLlmCallConfig,
+  DshMessage,
+  DshTextBlock,
+  DshToolResultBlock,
+  DshToolSchema,
+} from './dsh-types.js';
+import type { PreparedDecision } from './heimdall-adapter.js';
+
+/** Pending agent input as seen before history commitment. */
+export interface PendingInput {
+  readonly messages: DshMessage[];
+  readonly tools: DshToolSchema[];
+  readonly toolMode: 'native' | 'ptc' | 'both';
+  /** Explicit DSH model pin. When set to a non-Heimdall route, Heimdall is skipped. */
+  readonly explicitPin?: { readonly provider: string; readonly model: string };
+}
+
+/** Minimal agent handle for routing. Source: dsh-agent/src/types.ts:12. */
+export interface RoutingAgent {
+  readonly id: string;
+  readonly options: DshAgentOptions;
+}
+
+/** Caller-carried routing state with revision guard. */
+export interface StoredRoutingState {
+  readonly state: RoutingState;
+  readonly parentRevision: string;
+  readonly digest: string;
+}
+
+/**
+ * Local routing-state store with revision checks. Keyed by agent/session;
+ * stale conditional updates are rejected and never overwrite newer state.
+ */
+export class RoutingStateStore {
+  private readonly states = new Map<string, StoredRoutingState>();
+
+  load(sessionKey: string): StoredRoutingState | undefined {
+    return this.states.get(sessionKey);
+  }
+
+  /**
+   * Save state only when the expected parent revision still matches (or no
+   * state exists yet). A mismatch means a newer response already landed:
+   * reject instead of overwriting.
+   */
+  save(sessionKey: string, state: RoutingState, digest: string): void {
+    const parentRevision = state.parentRevision ?? '';
+    const current = this.states.get(sessionKey);
+    if (current !== undefined && current.parentRevision !== parentRevision && parentRevision !== '') {
+      throw dshLlmError(
+        `stale routing state for ${sessionKey}: expected parent ${current.parentRevision}, got ${parentRevision}`,
+        'STALE_ROUTING_STATE',
+      );
+    }
+    this.states.set(sessionKey, { state, parentRevision, digest });
+  }
+
+  clear(sessionKey: string): void {
+    this.states.delete(sessionKey);
+  }
+}
+
+export interface HeimdallRoutingDeps {
+  readonly client: HeimdallClient;
+  readonly applicationProfile: 'coding-agent' | 'chat' | 'rag';
+  readonly policyRef: string;
+  readonly providerRoute: string;
+  readonly getPending: (agent: RoutingAgent) => PendingInput;
+  readonly getSessionKey: (agent: RoutingAgent) => string;
+  readonly store: RoutingStateStore;
+  /** Prepared decisions visible to the adapter, keyed by session key. */
+  readonly decisions: Map<string, PreparedDecision>;
+}
+
+function digestOf(messages: DshMessage[], tools: DshToolSchema[]): string {
+  return digestCanonical({
+    scope: 'heimdall-connector-prepare-v1',
+    messages: messages.map((message) => ({
+      role: message.role,
+      content: message.content.map((block) =>
+        block.type === 'text'
+          ? { type: 'text', text: block.text }
+          : block.type === 'tool-result'
+            ? { type: 'tool-result', toolCallId: block.toolCallId }
+            : { type: block.type },
+      ),
+    })),
+    tools: tools.map((tool) => [tool.name, tool.description]),
+  });
+}
+
+function toNativeMessages(messages: DshMessage[]): Message[] {
+  const out: Message[] = [];
+  for (const message of messages) {
+    const blocks: { type: 'text'; text: string }[] = [];
+    for (const block of message.content) {
+      if (block.type === 'text') {
+        blocks.push({ type: 'text', text: (block as DshTextBlock).text });
+      } else if (block.type === 'tool-result') {
+        const result = block as DshToolResultBlock;
+        const text = result.content
+          .filter((part) => part.type === 'text')
+          .map((part) => (part as { text: string }).text)
+          .join('\n');
+        out.push({ role: 'tool', content: [{ type: 'text', text }], toolCallId: result.toolCallId } as Message);
+      } else {
+        throw dshLlmError(
+          `unsupported content block type for Heimdall routing: ${block.type}`,
+          'UNSUPPORTED_OPTION',
+        );
+      }
+    }
+    if (blocks.length > 0) out.push({ role: message.role, content: blocks } as Message);
+  }
+  if (out.length === 0) throw dshLlmError('no routable message content', 'INVALID_ARGS');
+  return out;
+}
+
+function toNativeTools(tools: DshToolSchema[]): ToolDefinition[] {
+  return tools.map((tool) => ({
+    id: tool.name,
+    description: tool.description.length > 0 ? tool.description : `Function tool ${tool.name}`,
+    inputSchema: tool.parameters,
+    sideEffect: 'read' as const,
+    version: 'v1',
+    essential: false,
+  }));
+}
+
+export type PrepareOutcome =
+  | { readonly kind: 'prepared'; readonly decision: PreparedDecision; readonly reused: boolean }
+  | { readonly kind: 'pinned-passthrough' };
+
+/**
+ * Prepare a Heimdall route when needed. Skips the gateway entirely for
+ * explicit non-Heimdall pins and for input identical to the stored decision.
+ */
+export async function prepareIfNeeded(
+  agent: RoutingAgent,
+  deps: HeimdallRoutingDeps,
+): Promise<PrepareOutcome> {
+  const pending = deps.getPending(agent);
+  // An explicit non-Heimdall pin names its own route: pass through untouched,
+  // without calling Heimdall at all.
+  if (pending.explicitPin !== undefined && pending.explicitPin.provider !== deps.providerRoute) {
+    return { kind: 'pinned-passthrough' };
+  }
+  if (agent.options.provider !== undefined && agent.options.provider !== deps.providerRoute) {
+    return { kind: 'pinned-passthrough' };
+  }
+
+  const sessionKey = deps.getSessionKey(agent);
+  const digest = digestOf(pending.messages, pending.tools);
+  const stored = deps.store.load(sessionKey);
+  const current = deps.decisions.get(sessionKey);
+  if (stored !== undefined && current !== undefined && stored.digest === digest) {
+    // Same input, same tools: retain without selecting again.
+    return { kind: 'prepared', decision: current, reused: true };
+  }
+
+  const request: RouteRequest = {
+    applicationProfile: deps.applicationProfile,
+    policyRef: deps.policyRef as RouteRequest['policyRef'],
+    messages: toNativeMessages(pending.messages) as RouteRequest['messages'],
+    toolSelection: { enabled: true, catalog: toNativeTools(pending.tools) },
+    ...(stored === undefined ? {} : { routingState: stored.state }),
+  };
+  const response = await deps.client.route(request);
+  if (!response.ok) {
+    throw dshLlmError(
+      `Heimdall route failed: ${response.error.message}`,
+      `HEIMDALL_${response.error.code}`,
+    );
+  }
+  const route = response.value;
+  const decision: PreparedDecision = {
+    candidateId: route.candidateId,
+    decisionId: route.decisionId,
+    routingState: route.routingState,
+    selectedToolIds: [...route.selectedToolIds],
+  };
+  deps.store.save(sessionKey, route.routingState, digest);
+  deps.decisions.set(sessionKey, decision);
+  return { kind: 'prepared', decision, reused: false };
+}
+
+/**
+ * Install prepare-before-log routing on an agent's scoped context. Must be
+ * registered before any existing model-selection plugin: outermost waterfall
+ * wins (proven by the T007 spike composition test).
+ */
+export function installHeimdallRouting(
+  agentCtx: DshHostContext,
+  agent: RoutingAgent,
+  deps: HeimdallRoutingDeps,
+): () => void {
+  let prepared: PreparedDecision | undefined;
+
+  const disposeAssemble = agentCtx.on(
+    'system-prompt/assemble',
+    async (assembly: {
+      variables: Record<string, string | undefined>;
+      sections: unknown[];
+      contexts: unknown[];
+      tools: unknown[];
+    }, _context: unknown, next: () => Promise<typeof assembly>) => {
+      const base = await next();
+      const outcome = await prepareIfNeeded(agent, deps);
+      if (outcome.kind === 'pinned-passthrough') return base;
+      prepared = outcome.decision;
+      return {
+        ...base,
+        variables: {
+          ...base.variables,
+          provider: deps.providerRoute,
+          model: outcome.decision.candidateId,
+        },
+      };
+    },
+  );
+
+  const disposeRequest = agentCtx.on(
+    'agent/request',
+    async (_payload: unknown, next: () => Promise<DshLlmCallConfig>) => {
+      const resolved = await next();
+      if (!prepared) {
+        const fallback = deps.decisions.get(deps.getSessionKey(agent));
+        if (!fallback) return resolved;
+        prepared = fallback;
+      }
+      return { ...resolved, provider: deps.providerRoute, model: prepared.candidateId };
+    },
+  );
+
+  const disposeError = agentCtx.on(
+    'agent/request-error',
+    async (
+      _payload: { failure: { code: string } },
+      next: () => Promise<{ kind: 'retry' } | undefined>,
+    ) => {
+      // Observe only: caller-coordinated fallback belongs to T039. Delegating
+      // keeps llm-retry and compaction owners in charge of recovery.
+      return next();
+    },
+  );
+
+  return () => {
+    disposeAssemble();
+    disposeRequest();
+    disposeError();
+  };
+}
