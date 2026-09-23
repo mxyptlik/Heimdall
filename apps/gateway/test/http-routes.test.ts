@@ -14,6 +14,7 @@ import { createPool } from '../src/platform/db.js';
 import { migrateDatabase } from '../src/platform/migrate.js';
 import { createAccessStore } from '../src/modules/access/adapters/postgres.js';
 import { createCatalogStore, publishStagedCatalog } from '../src/modules/catalog/public.js';
+import { createFeedbackStore } from '../src/modules/feedback/public.js';
 import { databaseUrlFor, recreateDatabase, truncateAll } from './helpers/pg-test.js';
 import pg from 'pg';
 
@@ -155,6 +156,7 @@ describePg('http routes', () => {
   async function createServer() {
     const access = createAccessStore(pool);
     const catalog = createCatalogStore(pool);
+    const feedback = createFeedbackStore(pool);
     const cache = createFeatureCache<FeatureBundle>({
       maxEntries: 100,
       maxBytes: 1 << 20,
@@ -180,7 +182,10 @@ describePg('http routes', () => {
       resolveCandidateInputs: candidateInputs(loadFixture()),
       allowFixture: true,
     };
-    const app = await createGatewayServer({ routeDeps: routeDeps as never });
+    const app = await createGatewayServer({
+      routeDeps: routeDeps as never,
+      feedbackStore: feedback,
+    });
     return app;
   }
 
@@ -238,6 +243,7 @@ describePg('http routes', () => {
       components: { schemas: Record<string, unknown> };
     };
     expect(spec.paths['/v1/routes']).toBeDefined();
+    expect(spec.paths['/v1/outcomes']).toBeDefined();
     expect(spec.paths['/health/live']).toBeDefined();
     // Verify that a known schema from components is present
     expect(spec.components.schemas['routeRequest']).toBeDefined();
@@ -281,6 +287,73 @@ describePg('http routes', () => {
     // No provider was invoked; the response is purely from prepareRoute.
     const body = JSON.parse(res.body) as { rankedFallbacks: unknown[] };
     expect(Array.isArray(body.rankedFallbacks)).toBe(true);
+    await app.close();
+  });
+
+  it('records outcome feedback with dedupe, conflict, and tenant isolation', async () => {
+    const app = await createServer();
+    const outcome = {
+      eventKey: 'evt_http00000001',
+      label: 'tests_passed',
+      payload: { suite: 'unit' },
+      consent: true,
+    };
+    const first = await app.inject({
+      method: 'POST',
+      url: '/v1/outcomes',
+      headers: { authorization: `Bearer ${apiKey}` },
+      payload: outcome,
+    });
+    expect(first.statusCode).toBe(201);
+    expect(JSON.parse(first.body)).toMatchObject({
+      ok: true,
+      eventKey: 'evt_http00000001',
+      isNew: true,
+    });
+
+    const duplicate = await app.inject({
+      method: 'POST',
+      url: '/v1/outcomes',
+      headers: { authorization: `Bearer ${apiKey}` },
+      payload: outcome,
+    });
+    expect(duplicate.statusCode).toBe(200);
+    expect(JSON.parse(duplicate.body)).toMatchObject({ isNew: false });
+
+    const conflict = await app.inject({
+      method: 'POST',
+      url: '/v1/outcomes',
+      headers: { authorization: `Bearer ${apiKey}` },
+      payload: { ...outcome, label: 'tests_failed' },
+    });
+    expect(conflict.statusCode).toBe(409);
+
+    const invalid = await app.inject({
+      method: 'POST',
+      url: '/v1/outcomes',
+      headers: { authorization: `Bearer ${apiKey}` },
+      payload: { eventKey: 'evt_http00000002', label: 'bogus', payload: {}, consent: false },
+    });
+    expect(invalid.statusCode).toBe(400);
+
+    const noAuth = await app.inject({
+      method: 'POST',
+      url: '/v1/outcomes',
+      payload: outcome,
+    });
+    expect(noAuth.statusCode).toBe(401);
+
+    // Cross-tenant reuse of the same eventKey is denied.
+    const access = createAccessStore(pool);
+    const other = await access.issueApiKey('ten_http00000002', 'http-other', false);
+    if (!other.ok) throw new Error('second key issuance failed');
+    const crossTenant = await app.inject({
+      method: 'POST',
+      url: '/v1/outcomes',
+      headers: { authorization: `Bearer ${other.value.key}` },
+      payload: outcome,
+    });
+    expect(crossTenant.statusCode).toBe(403);
     await app.close();
   });
 });

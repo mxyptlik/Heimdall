@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { validatorFor, makeError, type HeimdallError } from '@heimdall/contracts';
+import { validatorFor, makeError, type HeimdallError, type TenantId } from '@heimdall/contracts';
 import { prepareRoute, type RouteServiceDeps } from '../modules/routing/public.js';
 import { selectTools } from '../modules/tool-selection/public.js';
 import {
@@ -17,6 +17,9 @@ import {
   type CoordinatorInputs,
 } from '../modules/invocation/public.js';
 import { digestCanonical } from '@heimdall/contracts';
+import { recordOutcome, type FeedbackStore } from '../modules/feedback/public.js';
+
+type AuthenticatedRequest = FastifyRequest & { tenantId?: TenantId; isAdmin?: boolean };
 
 export interface HttpServerDeps {
   readonly routeDeps: RouteServiceDeps;
@@ -25,9 +28,9 @@ export interface HttpServerDeps {
   readonly providers?: Record<string, CompletionProvider>;
   /** In-memory idempotency for tests; production uses Postgres claims. */
   readonly idempotencyStore?: Map<string, unknown> | undefined;
+  /** Feedback store for outcomes. In-memory for tests, Postgres for prod. */
+  readonly feedbackStore?: FeedbackStore | undefined;
 }
-
-type AuthenticatedRequest = FastifyRequest & { tenantId?: string; isAdmin?: boolean };
 
 function httpStatusFor(error: HeimdallError): number {
   switch (error.code) {
@@ -156,6 +159,9 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
       '/v1/routes': { post: { summary: 'Prepare route (dry-run)', operationId: 'prepareRoute' } },
       '/v1/invocations': {
         post: { summary: 'Invoke (combined or prepared)', operationId: 'invoke' },
+      },
+      '/v1/outcomes': {
+        post: { summary: 'Record outcome feedback', operationId: 'recordOutcome' },
       },
       '/v1/tools/select': { post: { summary: 'Select tools' } },
       '/v1/models': { get: { summary: 'List models' } },
@@ -642,6 +648,30 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
         request.raw.off('close', onClose);
         if (!reply.raw.writableEnded) reply.raw.end();
       }
+    },
+  );
+
+  // POST /v1/outcomes — feedback, tenant-isolated, deduped, consent-aware
+  app.post(
+    '/v1/outcomes',
+    { preHandler: authenticate },
+    async (request: AuthenticatedRequest, reply) => {
+      const body = request.body as unknown;
+      const tenantId = request.tenantId as string;
+      const store = deps.feedbackStore;
+      if (!store) {
+        const error = makeError('INVALID_REQUEST', 'feedback store not configured');
+        return reply.code(500).send(errorEnvelope(error, request.id as string));
+      }
+      const result = await recordOutcome(store as never, body, tenantId);
+      if (!result.ok) {
+        return reply
+          .code(httpStatusFor(result.error))
+          .send(errorEnvelope(result.error, request.id as string));
+      }
+      return reply
+        .code(result.isNew ? 201 : 200)
+        .send({ ok: true, eventKey: result.value.eventKey, isNew: result.isNew });
     },
   );
 
