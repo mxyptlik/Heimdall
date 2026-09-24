@@ -369,7 +369,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 ## 9. Evaluation, performance, portability, and release
 
 ### T041 — Reproducible offline evaluation runner
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-24; commit `86f7162`)
 **Depends on:** T009, T033, T035, T032, T031.
 **Owns:** evaluation CLI, budgets, task runners and baseline reports.
 **Work:** Run fixed tasks/candidate configurations, isolate workspaces, freeze dataset versions, collect all attempts/spend/latency and caller success checks. Compare strongest, cheapest eligible, static rules and baseline. Enforce run-level spend/concurrency ceilings and stop controls; paid execution remains explicit.
