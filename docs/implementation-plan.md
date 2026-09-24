@@ -397,7 +397,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 **Acceptance/evidence:** Held-out estimates beat or justify the simple conservative estimator; no target leakage; units and double-counting checks pass; unsupported families remain baseline-only rather than invented estimates.
 
 ### T045 — Quality floor and launch-metric specification
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-24; commit `f1c33b1`; gate values provisional-fixture per user decision, live recalibration gated)
 **Depends on:** T042, T043, T044, T040.
 **Owns:** profile baseline, tolerated regression, confidence/sample-size plan and release gate configuration.
 **Work:** Set exact non-inferiority margin, cost-reduction target, latency/reliability/tool-recall/no-route limits and interval method using product priorities and measured data. Pre-register final held-out run and stopping rule before inspecting its result. Keep statistical uncertainty explicit.
