@@ -46,6 +46,11 @@ jobs:
       - run: node packages/eval-runner/dist/cli.js gates --config evaluation/gates/gates-config-underpowered.json
       - run: node packages/eval-runner/dist/cli.js gates --config evaluation/gates/gates-config-failing.json
       - run: pnpm --filter @heimdall/gateway exec vitest run test/load-benchmarks.test.ts
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install ./sdk/python
+      - run: python -m unittest discover -s sdk/python/tests -v
 
   e2e:
     strategy:

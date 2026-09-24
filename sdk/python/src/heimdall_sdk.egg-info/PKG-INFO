@@ -1,0 +1,13 @@
+Metadata-Version: 2.4
+Name: heimdall-sdk
+Version: 1.0.0
+Summary: Heimdall Python SDK: typed client for route, invoke, tools, outcomes, and health
+Author: Heimdall
+License: Apache-2.0
+Project-URL: Repository, https://github.com/heimdall/heimdall
+Keywords: heimdall,llm,routing,gateway,sdk
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3 :: Only
+Classifier: Typing :: Typed
+Requires-Python: >=3.10
+Description-Content-Type: text/markdown
