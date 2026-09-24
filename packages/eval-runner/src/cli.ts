@@ -21,6 +21,14 @@ import {
   renderThresholdsJson,
   validateCalibrationConfig,
 } from './calibration.js';
+import {
+  analyzeAblation,
+  loadAblationDataset,
+  loadAblationObservations,
+  renderAblationJson,
+  renderAblationMarkdown,
+  validateAblationConfig,
+} from './ablation.js';
 import { writeReportFiles } from './report.js';
 import { runEvaluation } from './runner.js';
 
@@ -28,11 +36,13 @@ function usage(): string {
   return [
     'heimdall-eval run --config <file> [--allow-test <reason>] [--live]',
     'heimdall-eval calibrate --config <file>',
+    'heimdall-eval ablate --config <file>',
     '',
     '  run --config       run configuration JSON (required)',
     '  run --allow-test   authorize the sealed test split with a recorded reason',
     '  run --live         confirm paid live execution (also requires mode: live)',
     '  calibrate --config classifier calibration configuration JSON (required)',
+    '  ablate --config    tool-selection ablation configuration JSON (required)',
     '',
     'Live mode reads HEIMDALL_BASE_URL and HEIMDALL_API_KEY from the',
     'environment and fails loudly when either is absent.',
@@ -54,15 +64,22 @@ export interface ParsedCalibrateArgs {
   readonly configPath: string;
 }
 
+export interface ParsedAblateArgs {
+  readonly configPath: string;
+}
+
 export type ParsedArgs =
   | { readonly ok: true; readonly command: 'run'; readonly args: ParsedRunArgs }
   | { readonly ok: true; readonly command: 'calibrate'; readonly args: ParsedCalibrateArgs }
+  | { readonly ok: true; readonly command: 'ablate'; readonly args: ParsedAblateArgs }
   | { readonly ok: false; readonly error: string };
 
 /** Parse CLI args without side effects. Unknown or incomplete input is an error value, never a throw. */
 export function parseArgs(argv: string[]): ParsedArgs {
   const [command, ...rest] = argv;
-  if (command !== 'run' && command !== 'calibrate') return { ok: false, error: usage() };
+  if (command !== 'run' && command !== 'calibrate' && command !== 'ablate') {
+    return { ok: false, error: usage() };
+  }
   let configPath: string | undefined;
   let allowTestReason: string | undefined;
   let live = false;
@@ -83,6 +100,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
   if (configPath === undefined) return { ok: false, error: `--config is required\n${usage()}` };
   if (command === 'calibrate') {
     return { ok: true, command: 'calibrate', args: { configPath } };
+  }
+  if (command === 'ablate') {
+    return { ok: true, command: 'ablate', args: { configPath } };
   }
   if (allowTestReason !== undefined && allowTestReason.trim().length === 0) {
     return { ok: false, error: '--allow-test needs a non-empty reason (recorded in the report)' };
@@ -199,11 +219,62 @@ function calibrateCommand(args: ParsedCalibrateArgs): void {
   );
 }
 
+function ablateCommand(args: ParsedAblateArgs): void {
+  const configPath = resolve(args.configPath);
+  const raw = readJsonFile(configPath);
+  if (!raw.ok) fail(`${raw.error.file}: ${raw.error.field}: ${raw.error.reason}`);
+  const validated = validateAblationConfig(raw.value, configPath);
+  if (!validated.ok) {
+    fail(
+      validated.errors.map((error) => `${error.file}: ${error.field}: ${error.reason}`).join('\n'),
+    );
+  }
+  const config = validated.value;
+  const configDir = dirname(configPath);
+  const dataset = loadAblationDataset(config, configDir);
+  if (!dataset.ok) {
+    fail(
+      dataset.errors.map((error) => `${error.file}: ${error.field}: ${error.reason}`).join('\n'),
+    );
+  }
+  const observations = loadAblationObservations(config, dataset.value, dataset.sha256, configDir);
+  if (!observations.ok) {
+    fail(
+      observations.errors
+        .map((error) => `${error.file}: ${error.field}: ${error.reason}`)
+        .join('\n'),
+    );
+  }
+  const generatedAt = config.fixedNow ?? new Date().toISOString();
+  const report = analyzeAblation({
+    ablationId: config.ablationId,
+    dataset: dataset.value,
+    observations: observations.value,
+    datasetSha256: dataset.sha256,
+    generatedAt,
+  });
+  const outDir = resolve(configDir, config.outDir);
+  mkdirSync(outDir, { recursive: true });
+  const jsonPath = resolve(outDir, 'tool-selection-report.json');
+  const mdPath = resolve(outDir, 'tool-selection-report.md');
+  writeFileSync(jsonPath, renderAblationJson(report));
+  writeFileSync(mdPath, renderAblationMarkdown(report));
+  const recommended = report.settings.recommendedConfig ?? 'none';
+  const rejected = report.verdicts.filter((verdict) => verdict.verdict === 'rejected').length;
+  console.log(
+    `ablate ${report.ablationId} ${report.status}: recommended ${recommended}, ${rejected} rejected config(s) (wrote ${jsonPath}, ${mdPath})`,
+  );
+}
+
 export async function main(argv: string[], env: Record<string, string | undefined>): Promise<void> {
   const parsed = parseArgs(argv);
   if (!parsed.ok) fail(parsed.error);
   if (parsed.command === 'calibrate') {
     calibrateCommand(parsed.args);
+    return;
+  }
+  if (parsed.command === 'ablate') {
+    ablateCommand(parsed.args);
     return;
   }
   await runCommand(parsed.args, env);

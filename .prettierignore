@@ -9,6 +9,14 @@ pnpm-lock.yaml
 
 # Generated report artifacts: byte-pinned by their regeneration tests, not
 # hand-formatted (the calibration markdown does not follow Prettier rules by
-# design; the JSON is canonical-sorted, also not Prettier's shape).
+# design; the JSON is canonical-sorted, also not Prettier's shape). Datasets
+# are byte-pinned too because their SHA-256 feeds observations and artifacts.
 evaluation/calibration/calibration-report.md
+evaluation/calibration/classifier-cases.v1.json
+evaluation/calibration/calibration-report.json
+evaluation/calibration/thresholds.json
+evaluation/ablations/tool-selection-report.md
+evaluation/ablations/tool-selection.v1.json
+evaluation/ablations/tool-selection.observations.v1.json
+evaluation/ablations/tool-selection-report.json
 evaluation/runs/out/

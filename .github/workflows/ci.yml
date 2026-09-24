@@ -40,6 +40,7 @@ jobs:
       - run: pnpm test
       - run: node packages/eval-runner/dist/cli.js run --config evaluation/runs/replay-smoke-config.json
       - run: node packages/eval-runner/dist/cli.js calibrate --config evaluation/calibration/calibration-config.json
+      - run: node packages/eval-runner/dist/cli.js ablate --config evaluation/ablations/ablation-config.json
 
   e2e:
     strategy:

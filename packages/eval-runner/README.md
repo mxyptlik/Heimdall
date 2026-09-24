@@ -17,6 +17,9 @@ node packages/eval-runner/dist/cli.js run --config evaluation/runs/replay-smoke-
 # Classifier calibration from committed fixture observations:
 node packages/eval-runner/dist/cli.js calibrate --config evaluation/calibration/calibration-config.json
 
+# Tool-selection ablation from committed observations:
+node packages/eval-runner/dist/cli.js ablate --config evaluation/ablations/ablation-config.json
+
 # Paid live run against a real gateway (explicit twice, credentials by name):
 HEIMDALL_BASE_URL=https://heimdall.example.com HEIMDALL_API_KEY=... \
   node packages/eval-runner/dist/cli.js run --config runs/live.json --live
@@ -101,3 +104,16 @@ artifact stale (`validateThresholdsArtifact`), and the feature cache keys
 bind the artifact version so recalibration invalidates cached mapped
 bundles rather than silently reinterpreting them. See
 [`evaluation/calibration/README.md`](../../evaluation/calibration/README.md).
+
+## Tool-selection ablation (`ablate`)
+
+Combines the committed ablation dataset with selection observations produced
+by the real gateway selection code and applies the T043 gates: essential
+recall first (a config that loses an essential tool is rejected regardless
+of token savings), observed outcomes second (a config whose runs failed
+tasks is rejected even when cheapest), then the savings bar; qualifying
+configs are ranked by cost per completed task. The report records verdicts,
+feature decisions with reasons, the settings proposal, and per-task detail.
+Fixture outcomes are labeled; excluded product features (complexity, goal,
+hedging, planning) are rejected by validation. See
+[`evaluation/ablations/README.md`](../../evaluation/ablations/README.md).

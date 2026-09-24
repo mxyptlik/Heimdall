@@ -39,6 +39,35 @@ export type {
   ThresholdsBinding,
 } from './calibration.js';
 export { enforceSplits, ranSplits } from './splits.js';
+export {
+  analyzeAblation,
+  FORBIDDEN_ABLATION_TERMS,
+  loadAblationDataset,
+  loadAblationObservations,
+  renderAblationJson,
+  renderAblationMarkdown,
+  validateAblationConfig,
+  validateAblationDataset,
+  validateAblationObservations,
+} from './ablation.js';
+export type {
+  AblationAggregate,
+  AblationCandidateFixture,
+  AblationConfig as AblationConfigEntry,
+  AblationConfigFile,
+  AblationDataset,
+  AblationFeatureDecision,
+  AblationMode,
+  AblationObservations,
+  AblationOutcome,
+  AblationReport,
+  AblationTargets,
+  AblationTask,
+  AblationTaskRow,
+  AblationVerdict,
+  RelevanceSource,
+  SelectionObservation,
+} from './ablation.js';
 export { addSpend, atOrAbove, divideTotals, renderTotals, spendForUsage } from './money.js';
 export type { SpendResult } from './money.js';
 export { executeCheck, materializeWorkspace, runCheck, checkLabel } from './checks.js';
@@ -54,7 +83,7 @@ export {
   writeReportFiles,
 } from './report.js';
 export { parseArgs, resolveLiveCreds } from './cli.js';
-export type { ParsedArgs, ParsedCalibrateArgs, ParsedRunArgs } from './cli.js';
+export type { ParsedAblateArgs, ParsedArgs, ParsedCalibrateArgs, ParsedRunArgs } from './cli.js';
 export type {
   AttemptRecord,
   ConfigAggregate,

@@ -1,0 +1,7 @@
+{
+  "ablationId": "tool-selection-fixture-2026-09-24",
+  "datasetFile": "tool-selection.v1.json",
+  "observationsFile": "tool-selection.observations.v1.json",
+  "outDir": ".",
+  "fixedNow": "2026-09-24T00:00:00.000Z"
+}
