@@ -29,6 +29,17 @@ import {
   renderAblationMarkdown,
   validateAblationConfig,
 } from './ablation.js';
+import {
+  evaluateEstimator,
+  fitEstimator,
+  loadTraceDataset,
+  renderEstimatorJson,
+  renderEstimatorMarkdown,
+  renderEvaluationJson,
+  renderEvaluationMarkdown,
+  splitTraceDataset,
+  validateEstimatorConfig,
+} from './task-estimator.js';
 import { writeReportFiles } from './report.js';
 import { runEvaluation } from './runner.js';
 
@@ -37,12 +48,14 @@ function usage(): string {
     'heimdall-eval run --config <file> [--allow-test <reason>] [--live]',
     'heimdall-eval calibrate --config <file>',
     'heimdall-eval ablate --config <file>',
+    'heimdall-eval estimate --config <file>',
     '',
     '  run --config       run configuration JSON (required)',
     '  run --allow-test   authorize the sealed test split with a recorded reason',
     '  run --live         confirm paid live execution (also requires mode: live)',
     '  calibrate --config classifier calibration configuration JSON (required)',
     '  ablate --config    tool-selection ablation configuration JSON (required)',
+    '  estimate --config  task-cost estimator configuration JSON (required)',
     '',
     'Live mode reads HEIMDALL_BASE_URL and HEIMDALL_API_KEY from the',
     'environment and fails loudly when either is absent.',
@@ -68,16 +81,26 @@ export interface ParsedAblateArgs {
   readonly configPath: string;
 }
 
+export interface ParsedEstimateArgs {
+  readonly configPath: string;
+}
+
 export type ParsedArgs =
   | { readonly ok: true; readonly command: 'run'; readonly args: ParsedRunArgs }
   | { readonly ok: true; readonly command: 'calibrate'; readonly args: ParsedCalibrateArgs }
   | { readonly ok: true; readonly command: 'ablate'; readonly args: ParsedAblateArgs }
+  | { readonly ok: true; readonly command: 'estimate'; readonly args: ParsedEstimateArgs }
   | { readonly ok: false; readonly error: string };
 
 /** Parse CLI args without side effects. Unknown or incomplete input is an error value, never a throw. */
 export function parseArgs(argv: string[]): ParsedArgs {
   const [command, ...rest] = argv;
-  if (command !== 'run' && command !== 'calibrate' && command !== 'ablate') {
+  if (
+    command !== 'run' &&
+    command !== 'calibrate' &&
+    command !== 'ablate' &&
+    command !== 'estimate'
+  ) {
     return { ok: false, error: usage() };
   }
   let configPath: string | undefined;
@@ -103,6 +126,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
   }
   if (command === 'ablate') {
     return { ok: true, command: 'ablate', args: { configPath } };
+  }
+  if (command === 'estimate') {
+    return { ok: true, command: 'estimate', args: { configPath } };
   }
   if (allowTestReason !== undefined && allowTestReason.trim().length === 0) {
     return { ok: false, error: '--allow-test needs a non-empty reason (recorded in the report)' };
@@ -266,6 +292,47 @@ function ablateCommand(args: ParsedAblateArgs): void {
   );
 }
 
+function estimateCommand(args: ParsedEstimateArgs): void {
+  const configPath = resolve(args.configPath);
+  const raw = readJsonFile(configPath);
+  if (!raw.ok) fail(`${raw.error.file}: ${raw.error.field}: ${raw.error.reason}`);
+  const validated = validateEstimatorConfig(raw.value, configPath);
+  if (!validated.ok) {
+    fail(
+      validated.errors.map((error) => `${error.file}: ${error.field}: ${error.reason}`).join('\n'),
+    );
+  }
+  const config = validated.value;
+  const configDir = dirname(configPath);
+  const dataset = loadTraceDataset(config, configDir);
+  if (!dataset.ok) {
+    fail(
+      dataset.errors.map((error) => `${error.file}: ${error.field}: ${error.reason}`).join('\n'),
+    );
+  }
+  const generatedAt = config.fixedNow ?? new Date().toISOString();
+  const split = splitTraceDataset(dataset.value);
+  const artifact = fitEstimator({
+    estimatorId: config.estimatorId,
+    dataset: split.fit,
+    params: config.params,
+    datasetSha256: dataset.sha256,
+    generatedAt,
+  });
+  const evaluation = evaluateEstimator({ artifact, dataset: split.holdout, generatedAt });
+  const outDir = resolve(configDir, config.outDir);
+  mkdirSync(outDir, { recursive: true });
+  const artifactPath = resolve(outDir, 'task-cost-estimator.json');
+  const evaluationJsonPath = resolve(outDir, 'task-cost-evaluation.json');
+  const evaluationMdPath = resolve(outDir, 'task-cost-evaluation.md');
+  writeFileSync(artifactPath, renderEstimatorJson(artifact));
+  writeFileSync(evaluationJsonPath, renderEvaluationJson(evaluation));
+  writeFileSync(evaluationMdPath, renderEvaluationMarkdown(evaluation));
+  console.log(
+    `estimate ${artifact.estimatorId} ${artifact.status}: ${evaluation.overall.beats} beat / ${evaluation.overall.doesNotBeat} does-not-beat / ${evaluation.overall.insufficient} insufficient (wrote ${artifactPath}, ${evaluationJsonPath}, ${evaluationMdPath})`,
+  );
+}
+
 export async function main(argv: string[], env: Record<string, string | undefined>): Promise<void> {
   const parsed = parseArgs(argv);
   if (!parsed.ok) fail(parsed.error);
@@ -275,6 +342,10 @@ export async function main(argv: string[], env: Record<string, string | undefine
   }
   if (parsed.command === 'ablate') {
     ablateCommand(parsed.args);
+    return;
+  }
+  if (parsed.command === 'estimate') {
+    estimateCommand(parsed.args);
     return;
   }
   await runCommand(parsed.args, env);

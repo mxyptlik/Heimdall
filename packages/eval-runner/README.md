@@ -20,6 +20,9 @@ node packages/eval-runner/dist/cli.js calibrate --config evaluation/calibration/
 # Tool-selection ablation from committed observations:
 node packages/eval-runner/dist/cli.js ablate --config evaluation/ablations/ablation-config.json
 
+# Task-cost estimator fit + holdout evaluation from committed traces:
+node packages/eval-runner/dist/cli.js estimate --config evaluation/estimator/estimator-config.json
+
 # Paid live run against a real gateway (explicit twice, credentials by name):
 HEIMDALL_BASE_URL=https://heimdall.example.com HEIMDALL_API_KEY=... \
   node packages/eval-runner/dist/cli.js run --config runs/live.json --live
@@ -117,3 +120,17 @@ feature decisions with reasons, the settings proposal, and per-task detail.
 Fixture outcomes are labeled; excluded product features (complexity, goal,
 hedging, planning) are rejected by validation. See
 [`evaluation/ablations/README.md`](../../evaluation/ablations/README.md).
+
+## Task-cost estimator (`estimate`)
+
+Fits transparent task-conditioned cost/success estimates from whole-task
+traces (fit split only), evaluates them on a held-out split against the
+conservative admission-bound estimator, and records fallback rules. Leakage
+is refused loudly in both directions; expected remaining cost, admission
+upper bound, and the observed bill stay separate fields; money is exact nanos
+arithmetic with each attempt, verification cost, and classifier overhead
+counted once. Thin candidates pool at the family level with a conservative
+family-wide bound; unsupported families and groups that lose their holdout
+evaluation stay baseline-only. Measured switch loss requires enough switched
+observations, otherwise callers use the T011 estimated switching cost. See
+[`evaluation/estimator/README.md`](../../evaluation/estimator/README.md).

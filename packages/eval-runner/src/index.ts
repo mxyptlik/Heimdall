@@ -82,8 +82,47 @@ export {
   renderReportMarkdown,
   writeReportFiles,
 } from './report.js';
+export {
+  ESTIMATOR_CONFIDENCE,
+  SWITCH_LOSS_MIN_SAMPLES,
+  estimateTaskCost,
+  evaluateEstimator,
+  fitEstimator,
+  loadTraceDataset,
+  observationsFromReport,
+  renderEstimatorJson,
+  renderEstimatorMarkdown,
+  renderEvaluationJson,
+  renderEvaluationMarkdown,
+  splitTraceDataset,
+  validateEstimatorConfig,
+  validateEstimatorParams,
+  validateTraceDataset,
+} from './task-estimator.js';
+export type {
+  EstimateOutcome,
+  EstimateQuery,
+  EstimatorArtifact,
+  EstimatorConfigFile,
+  EstimatorEvaluation,
+  EstimatorParams,
+  FamilyEstimate,
+  FittedGroup,
+  GroupEvaluation,
+  ReportConversionInputs,
+  TaskObservation,
+  TaskTraceDataset,
+  TraceAttempt,
+  TraceSplit,
+} from './task-estimator.js';
 export { parseArgs, resolveLiveCreds } from './cli.js';
-export type { ParsedAblateArgs, ParsedArgs, ParsedCalibrateArgs, ParsedRunArgs } from './cli.js';
+export type {
+  ParsedAblateArgs,
+  ParsedArgs,
+  ParsedCalibrateArgs,
+  ParsedEstimateArgs,
+  ParsedRunArgs,
+} from './cli.js';
 export type {
   AttemptRecord,
   ConfigAggregate,

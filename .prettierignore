@@ -19,4 +19,8 @@ evaluation/ablations/tool-selection-report.md
 evaluation/ablations/tool-selection.v1.json
 evaluation/ablations/tool-selection.observations.v1.json
 evaluation/ablations/tool-selection-report.json
+evaluation/estimator/task-traces.v1.json
+evaluation/estimator/task-cost-estimator.json
+evaluation/estimator/task-cost-evaluation.json
+evaluation/estimator/task-cost-evaluation.md
 evaluation/runs/out/
