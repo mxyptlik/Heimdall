@@ -15,6 +15,7 @@ import {
   PROJECTOR_SPEC,
   RUBRICS,
   understand,
+  validateThresholds,
   type ChoiceAnswer,
   type ClassifierThresholds,
   type FeatureBundle,
@@ -144,6 +145,8 @@ describe('committed calibration artifact binding', () => {
   it('drives the service directly through the thresholds dependency', async () => {
     const artifact = loadArtifact();
     const thresholds = thresholdsFromArtifact(artifact);
+    // The loader's output is valid by the service's own rules.
+    expect(validateThresholds(thresholds)).toEqual([]);
     const continuity = artifact.noul['continuity'];
     expect(continuity).toBeDefined();
     if (continuity === undefined) return;
@@ -174,6 +177,12 @@ describe('committed calibration artifact binding', () => {
     });
     expect(affirmedRun.continues).toBe(true);
     expect(affirmedRun.thresholdsVersion).toBe(thresholds.version);
+
+    // Invalid thresholds are rejected by the service's own validator, so a
+    // bad loader mapping cannot silently reinterpret judgments.
+    expect(validateThresholds({ ...thresholds, noulThreshold: 1.5 })).toEqual([
+      'noulThreshold must be in [0,1]',
+    ]);
 
     // Just below the threshold, with the calibrated margin, is uncertain:
     // continuity must retain rather than treat it as a definite change.
