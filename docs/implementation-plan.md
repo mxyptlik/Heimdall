@@ -432,7 +432,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 **Acceptance/evidence:** Clean machine/container startup serves a keyless example; missing required config fails clearly; SIGTERM drains or records cancellation; backup restores usable catalog/ledger; root artifact excludes upstream DSH and development fixtures where inappropriate.
 
 ### T050 — Security and failure-recovery verification
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-24; commit `47fbb70`) — one finding fixed (transport errors 500 → 413/400); one recorded limitation: HTTP idempotency is per-process until the durable claim store is wired into the HTTP path (blocks multi-replica hosted invocation, not the pilot).
 **Depends on:** T049, T034, T036, T028.
 **Owns:** threat-focused integration suite and operational recovery drills.
 **Work:** Test tenant isolation, token replay/tamper, malicious schemas/prompts/tool descriptions, credential redaction, classifier egress denial, provider endpoint injection, parser bounds, database outage, stale catalog, process crash and shutdown. Validate safe degraded mode without negative caching or hidden permission relaxation.
