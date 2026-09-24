@@ -376,7 +376,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 **Acceptance/evidence:** Keyless replay reproduces report outputs; failed spend and abandoned tasks remain visible; no train/test leakage; report identifies model aliases/version uncertainty and judge configuration. Record credentials needed without reading or printing them.
 
 ### T042 — Jev calibration and G7 batching review
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-24; commit `cfe4e37`)
 **Depends on:** T041, T025, T026.
 **Owns:** classifier calibration report and versioned thresholds.
 **Work:** Evaluate continuity/intent/tool-need/action/output features, uncertainty paths and language slices. Compare batched questions against a sequential baseline only where inputs are equivalent; test dependent stages separately. Measure actual routing overhead/tokens rather than importing vendor performance claims. Resolve G7's starred dependency/concurrency review.
