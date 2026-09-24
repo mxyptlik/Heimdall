@@ -390,7 +390,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 **Acceptance/evidence:** Thresholds/shortlist limits come from task outcomes; poor-recall subsets cannot pass solely on token savings; complexity is absent from feature ablations; removal of a feature is recorded with reasons.
 
 ### T044 — Calibrated task-cost estimator
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-24; commit `8ead314`)
 **Depends on:** T041, T011, T033.
 **Owns:** measured probability/cost model, versioned estimator artifact and fallback rules.
 **Work:** Fit transparent task-conditioned estimates from observed full-task traces and failed attempts. Separate expected remaining cost from admission upper bound and actual bill. Measure calibration and error by model/task family; define sparse-data fallback. Include cache-switch loss and classifier overhead.
