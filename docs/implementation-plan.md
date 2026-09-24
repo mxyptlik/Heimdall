@@ -439,7 +439,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 **Acceptance/evidence:** Each threat maps to a concrete assertion; no bypass of hard controls in fallback; uncertain paid execution survives restart; quotas/budgets remain correct across replicas. Findings are fixed or explicitly block release.
 
 ### T051 — Distribution and documentation readiness
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-24; commit `aa0d3a0`) — publication gated on the founder's license decision (reserved 2026-09-24) and release authorization; gateway-image rehearsal remains blocked on the local Docker engine.
 **Depends on:** T035, T036, T049.
 **Owns:** package release configuration, adoption docs, licenses/SBOM and self-host guide.
 **Work:** Validate SDK tarballs/wheels, gateway image and connector package independently. Document compatibility limits, data handling, error recovery, native/compatibility migration, seed-data licenses and attribution. Ask for an explicit project license decision before public distribution; commercial pricing remains deferred.
