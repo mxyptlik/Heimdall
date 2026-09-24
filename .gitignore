@@ -28,3 +28,10 @@ integrations/deepseek-harness/e2e/recordings/
 !.vscode/extensions.json
 .idea/
 *.tsbuildinfo
+
+# Python build and cache artifacts (the SDK is stdlib-only; nothing to commit)
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+venv/
