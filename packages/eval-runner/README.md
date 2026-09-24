@@ -1,0 +1,82 @@
+# @heimdall/eval-runner
+
+Reproducible offline evaluation runner (T041). Runs fixed tasks against
+candidate configurations, isolates workspaces, freezes dataset versions, and
+collects every attempt, spend figure, latency, and caller success check into
+a canonical report. Keyless replay is byte-identical; paid execution is
+explicit and isolated to live mode.
+
+## Run it
+
+```sh
+# Keyless replay of the committed smoke fixtures (no credentials, no network):
+pnpm --filter @heimdall/eval-runner typecheck
+node packages/eval-runner/dist/cli.js run --config evaluation/runs/replay-smoke-config.json
+
+# Paid live run against a real gateway (explicit twice, credentials by name):
+HEIMDALL_BASE_URL=https://heimdall.example.com HEIMDALL_API_KEY=... \
+  node packages/eval-runner/dist/cli.js run --config runs/live.json --live
+```
+
+Exit 0 means the run completed and the report was written; task failures
+are data, not run failures. Exit 1 means config, budget, credential, or
+infrastructure failure.
+
+## Run configuration
+
+One JSON file: `runId` (stable, required for replay determinism), `mode`
+(`replay` or `live`), `policyRef`, `tasksFile` (task-schema records),
+`scriptsFile` (replay only), `judgeVerdictsFile` (optional),
+`splitsFile` (optional, defaults to no seal information),
+`candidateConfigs` (named strategies pinning one candidate each, with a
+recorded rationale), `budgets`, and `fixedNow` (required in replay mode:
+every clock read uses it, so reports are byte-identical).
+
+## Modes
+
+- **Replay** (default, CI): the stub gateway serves scripted routes, catalog,
+  and per-attempt SSE from `scriptsFile` through the real SDK client. No
+  gateway, no providers, no spend. Missing scripts fail loudly; nothing is
+  invented.
+- **Live**: the same code path against a real gateway. Requires `--live`
+  plus `HEIMDALL_BASE_URL`/`HEIMDALL_API_KEY` in the environment; only the
+  names reach the report, values are never logged. Spend ceilings stop
+  scheduling (remaining tasks are `abandoned`, spend retained).
+
+## Candidate configurations
+
+Each config pins one candidate with a documented strategy
+(`strongest`, `cheapest-eligible`, `static-rule`, `baseline`) and a
+rationale recorded verbatim. The report compares them on identical tasks:
+success counts, spend including failed and abandoned attempts, cost per
+successful task, and median latency.
+
+## Success checks
+
+- **Executable** tasks materialize a fresh temp workspace (`TASK.md`, harness
+  files, `model-output.txt`) and run the check command with cwd isolation, a
+  scrubbed environment (no `*KEY*`/`*TOKEN*`/`*SECRET*`/`*PASSWORD*`), no
+  shell, and a kill timeout. Exit code maps to `tests_passed`/`tests_failed`
+  (or `completed`/`failed`). Networked tasks never execute checks.
+- **Rubric** tasks need a judge verdict (`pass`/`fail` with judge identity
+  and version) or they stay `missing` — missing outcomes are never successes.
+
+## Splits and leakage
+
+The sealed test split never runs without `--allow-test <reason>`, and the
+reason is recorded in the report. Train/tune/example run by default. The
+report states which splits ran and whether the test split ran.
+
+## Spend accounting
+
+Exact nanos math on usage × catalog prices. Attempts without usage or
+prices report unknown spend, never zero. Totals are per currency; failed and
+abandoned spend stays visible in every aggregate.
+
+## Reports
+
+`report.json` (canonical sorted-keys bytes) and `report.md` (human table)
+land in `outDir`, next to per-attempt `workspaces/`. The report records
+dataset hashes, dependency versions, candidate revisions and aliases (with
+explicit unknown flags when the transport does not report them), judge
+configuration, budgets, credential names, and the leakage statement.

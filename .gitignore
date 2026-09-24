@@ -17,6 +17,9 @@ coverage/
 .DS_Store
 Thumbs.db
 
+# Regenerable evaluation output (re-run `heimdall-eval` to reproduce)
+evaluation/runs/out/
+
 # E2E evidence (regenerable via `pnpm e2e`; CI uploads it as artifacts)
 integrations/deepseek-harness/e2e/recordings/
 

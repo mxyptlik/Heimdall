@@ -38,6 +38,7 @@ jobs:
       - run: pnpm test
       - run: pnpm lint
       - run: pnpm test
+      - run: node packages/eval-runner/dist/cli.js run --config evaluation/runs/replay-smoke-config.json
 
   e2e:
     strategy:
