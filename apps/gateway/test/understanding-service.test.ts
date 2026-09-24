@@ -11,6 +11,7 @@ import {
   PROVISIONAL_UNCERTAINTY_MARGIN,
   understand,
   type ChoiceAnswer,
+  type ClassifierThresholds,
   type FeatureBundle,
   type JudgeFn,
   type NoulAnswer,
@@ -396,5 +397,84 @@ describe('outcome mapping', () => {
     // Choice questions answered as Nouls fail shape validation downstream.
     const bundle = await run();
     expect(bundle.intent).toBe('other');
+  });
+});
+
+describe('calibrated thresholds (T042)', () => {
+  const calibrated = (partial: Partial<ClassifierThresholds>): ClassifierThresholds => ({
+    version: 'cal-test0001',
+    noulThreshold: 0.7,
+    uncertaintyMargin: 0.05,
+    ...partial,
+  });
+
+  it('applies the calibrated threshold and records its version', async () => {
+    const calls = { count: 0, states: [] as string[] };
+    const { run } = harness(
+      scriptedJudge({ ...fullAnswers(), continuity: { probability: 0.6 } }, calls),
+    );
+    const provisional = await run();
+    // Provisional: 0.6 >= 0.5 affirms; band 0.1 marks it uncertain.
+    expect(provisional.continues).toBe(true);
+    expect(provisional.uncertain).toBe(true);
+    expect(provisional.thresholdsVersion).toBe('provisional-v1');
+
+    const withCalibration = await run({ thresholds: calibrated({}) });
+    // Calibrated: 0.6 < 0.7 rejects and 0.1 >= margin 0.05 leaves it decided.
+    expect(withCalibration.continues).toBe(false);
+    expect(withCalibration.uncertain).toBe(false);
+    expect(withCalibration.continuityProbability).toBe(0.6);
+    expect(withCalibration.thresholdsVersion).toBe('cal-test0001');
+  });
+
+  it('honors per-question overrides over the global threshold', async () => {
+    const calls = { count: 0, states: [] as string[] };
+    const { run } = harness(
+      scriptedJudge({ ...fullAnswers(), continuity: { probability: 0.7 } }, calls),
+    );
+    const bundle = await run({
+      thresholds: calibrated({
+        noulThreshold: 0.5,
+        uncertaintyMargin: 0,
+        perQuestion: { continuity: { threshold: 0.9, margin: 0.3 } },
+      }),
+    });
+    // Continuity uses its own override: 0.7 < 0.9 rejects, |0.7-0.9| < 0.3 uncertain.
+    expect(bundle.continues).toBe(false);
+    expect(bundle.uncertain).toBe(true);
+    // Other questions keep the global threshold: toolNeed 0.9 affirms at 0.5.
+    expect(bundle.toolNeed).toBe(true);
+  });
+
+  it('invalidates cached bundles when the threshold artifact version changes', async () => {
+    const calls = { count: 0, states: [] as string[] };
+    const { run } = harness(scriptedJudge(fullAnswers(), calls));
+    await run({ thresholds: calibrated({ version: 'cal-aaa00001' }) });
+    // Same judge, same input, same rubric versions: only the interpretation
+    // policy changed, and that alone must miss.
+    const remapped = await run({
+      thresholds: calibrated({ version: 'cal-bbb00002', noulThreshold: 0.95 }),
+    });
+    expect(calls.count).toBe(2);
+    expect(remapped.fromCache).toBe(false);
+    expect(remapped.continues).toBe(false);
+    const cached = await run({
+      thresholds: calibrated({ version: 'cal-bbb00002', noulThreshold: 0.95 }),
+    });
+    expect(calls.count).toBe(2);
+    expect(cached.fromCache).toBe(true);
+    expect(cached.continues).toBe(false);
+  });
+
+  it('carries the artifact version on degraded bundles too', async () => {
+    const calls = { count: 0, states: [] as string[] };
+    const { run } = harness(scriptedJudge(fullAnswers(), calls));
+    const bundle = await run({
+      classifierEndpoints: { regions: [], providers: [] },
+      thresholds: calibrated({ version: 'cal-deny00003' }),
+    });
+    expect(bundle.degraded).toBe(true);
+    expect(bundle.thresholdsVersion).toBe('cal-deny00003');
+    expect(calls.count).toBe(0);
   });
 });

@@ -9,10 +9,16 @@ describe('parseArgs', () => {
       parseArgs(['run', '--config', 'run.json', '--allow-test', 'final gate', '--live']),
     ).toEqual({
       ok: true,
-      value: {
-        command: 'run',
-        args: { configPath: 'run.json', allowTestReason: 'final gate', live: true },
-      },
+      command: 'run',
+      args: { configPath: 'run.json', allowTestReason: 'final gate', live: true },
+    });
+  });
+
+  it('parses a calibrate invocation', () => {
+    expect(parseArgs(['calibrate', '--config', 'calibration.json'])).toEqual({
+      ok: true,
+      command: 'calibrate',
+      args: { configPath: 'calibration.json' },
     });
   });
 
@@ -22,6 +28,9 @@ describe('parseArgs', () => {
     expect(parseArgs(['run', '--live']).ok).toBe(false);
     expect(parseArgs(['run', '--config', 'run.json', '--allow-test', '  ']).ok).toBe(false);
     expect(parseArgs(['run', '--config', 'run.json', '--explode']).ok).toBe(false);
+    // Run-only flags are not silently accepted by calibrate.
+    expect(parseArgs(['calibrate', '--config', 'c.json', '--live']).ok).toBe(false);
+    expect(parseArgs(['calibrate', '--config', 'c.json', '--allow-test', 'x']).ok).toBe(false);
   });
 });
 

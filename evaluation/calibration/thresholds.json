@@ -1,0 +1,64 @@
+{
+  "artifactVersion": "classifier-thresholds.v1",
+  "binding": {
+    "engine": "typesafe-jev",
+    "model": "jev-1.13.0",
+    "projectorVersion": "v1",
+    "rubricVersions": {
+      "continuity": "v1",
+      "generationNeed": "v1",
+      "intent": "v1",
+      "outputCategory": "v1",
+      "retrievalNeed": "v1",
+      "riskEscalation": "v1",
+      "searchNeed": "v1",
+      "toolNeed": "v1",
+      "toolRelevance": "v1"
+    }
+  },
+  "calibrationId": "classifier-fixture-2026-09-24",
+  "datasetSha256": "d2b0be6aa6624a23390daf74618906276191f88e67df7c0d4657f6f6f86eb822",
+  "generatedAt": "2026-09-24T00:00:00.000Z",
+  "notes": "Fixture-derived calibration. Thresholds are provisional and must not be represented as live classifier accuracy; run the credentialed live calibration before enabling them in production.",
+  "noul": {
+    "continuity": {
+      "margin": 0.16,
+      "sampleSize": 26,
+      "threshold": 0.61
+    },
+    "generationNeed": {
+      "margin": 0,
+      "sampleSize": 19,
+      "threshold": 0.5
+    },
+    "retrievalNeed": {
+      "margin": 0,
+      "sampleSize": 19,
+      "threshold": 0.5
+    },
+    "toolNeed": {
+      "margin": 0,
+      "sampleSize": 21,
+      "threshold": 0.5
+    }
+  },
+  "observationKind": "fixture",
+  "status": "fixture-provisional",
+  "targets": {
+    "confidence": "0.90",
+    "maxAbstention": "0.35",
+    "minAffirmedCases": 5,
+    "minBandCases": 4,
+    "minPrecision": "0.85"
+  },
+  "unresolved": [
+    {
+      "question": "riskEscalation",
+      "reason": "no threshold in [0.5,0.95] reaches precision lower bound 0.85 with at least 5 affirmed cases"
+    },
+    {
+      "question": "searchNeed",
+      "reason": "no threshold in [0.5,0.95] reaches precision lower bound 0.85 with at least 5 affirmed cases"
+    }
+  ]
+}

@@ -14,6 +14,8 @@ export interface FeatureCacheKey {
   readonly contextBucket: string;
   readonly projectorVersion: string;
   readonly rubricVersions: string;
+  /** Decision-threshold artifact version: recalibration changes mapped booleans. */
+  readonly thresholdsVersion: string;
   readonly policyDigest: string;
   readonly toolSelectionEnabled: boolean;
   readonly toolCatalogDigest: string;
@@ -28,6 +30,7 @@ export function featureCacheKey(key: FeatureCacheKey): string {
     bucket: key.contextBucket,
     projector: key.projectorVersion,
     rubrics: key.rubricVersions,
+    thresholds: key.thresholdsVersion,
     policy: key.policyDigest,
     toolsEnabled: key.toolSelectionEnabled,
     toolCatalog: key.toolCatalogDigest,

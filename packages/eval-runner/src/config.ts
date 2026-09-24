@@ -42,7 +42,10 @@ function err(file: string, field: string, reason: string): ConfigError {
   return { file, field, reason };
 }
 
-function readJson(file: string): { ok: true; value: unknown } | { ok: false; error: ConfigError } {
+/** Read one JSON file, reporting read/parse failures as config errors. Shared by config loaders. */
+export function readJsonFile(
+  file: string,
+): { ok: true; value: unknown } | { ok: false; error: ConfigError } {
   let raw: string;
   try {
     raw = readFileSync(file, 'utf8');
@@ -414,7 +417,7 @@ function parseCandidate(
 export function loadInputs(
   configPath: string,
 ): { ok: true; value: LoadedInputs } | { ok: false; error: ConfigError } {
-  const loaded = readJson(configPath);
+  const loaded = readJsonFile(configPath);
   if (!loaded.ok) return loaded;
   if (!isRecord(loaded.value))
     return { ok: false, error: err(configPath, '$', 'config must be an object') };
@@ -491,7 +494,7 @@ export function loadInputs(
   if (!budgets.ok) return budgets;
 
   const tasksPath = at(raw['tasksFile'] as string);
-  const tasksRaw = readJson(tasksPath);
+  const tasksRaw = readJsonFile(tasksPath);
   if (!tasksRaw.ok) return tasksRaw;
   if (!isRecord(tasksRaw.value) || !Array.isArray(tasksRaw.value['tasks'])) {
     return { ok: false, error: err(tasksPath, 'tasks', 'tasks file must be {tasks: [...]})') };
@@ -526,7 +529,7 @@ export function loadInputs(
       return { ok: false, error: err(configPath, 'scriptsFile', 'scriptsFile must be non-empty') };
     }
     const scriptsPath = at(raw['scriptsFile'] as string);
-    const scriptsRaw = readJson(scriptsPath);
+    const scriptsRaw = readJsonFile(scriptsPath);
     if (!scriptsRaw.ok) return scriptsRaw;
     if (
       !isRecord(scriptsRaw.value) ||
@@ -553,7 +556,7 @@ export function loadInputs(
       };
     }
     const verdictsPath = at(raw['judgeVerdictsFile'] as string);
-    const verdictsRaw = readJson(verdictsPath);
+    const verdictsRaw = readJsonFile(verdictsPath);
     if (!verdictsRaw.ok) return verdictsRaw;
     if (!isRecord(verdictsRaw.value) || !Array.isArray(verdictsRaw.value['verdicts'])) {
       return {
@@ -594,7 +597,7 @@ export function loadInputs(
   let splits: SplitsFile | null = null;
   const splitsFile = typeof raw['splitsFile'] === 'string' ? at(raw['splitsFile'] as string) : null;
   if (splitsFile !== null) {
-    const splitsRaw = readJson(splitsFile);
+    const splitsRaw = readJsonFile(splitsFile);
     if (!splitsRaw.ok) return splitsRaw;
     if (!isRecord(splitsRaw.value) || typeof splitsRaw.value['sealed'] !== 'boolean') {
       return {

@@ -1,0 +1,371 @@
+{
+  "calibrationId": "classifier-fixture-2026-09-24",
+  "dataset": {
+    "datasetVersion": "classifier-cases.v1",
+    "engine": "typesafe-jev",
+    "model": "jev-1.13.0",
+    "projectorVersion": "v1",
+    "provenance": "Synthetic fixture for the T042 calibration pipeline: deliberate confident/labeled clusters, boundary noise, sample-size shortfalls, and four language slices. Fixture numbers are illustrative plumbing evidence, never classifier accuracy claims; live calibration replaces this with recorded observations.",
+    "rubricVersions": {
+      "continuity": "v1",
+      "generationNeed": "v1",
+      "intent": "v1",
+      "outputCategory": "v1",
+      "retrievalNeed": "v1",
+      "riskEscalation": "v1",
+      "searchNeed": "v1",
+      "toolNeed": "v1",
+      "toolRelevance": "v1"
+    },
+    "sha256": "d2b0be6aa6624a23390daf74618906276191f88e67df7c0d4657f6f6f86eb822"
+  },
+  "generatedAt": "2026-09-24T00:00:00.000Z",
+  "languages": [
+    {
+      "belowMinSlice": false,
+      "cases": 31,
+      "choice": {
+        "accuracy": "0.8571",
+        "cases": 7,
+        "correct": 6
+      },
+      "language": "de",
+      "noul": {
+        "cases": 24,
+        "fn": 1,
+        "fp": 0,
+        "precision": "1.0000",
+        "recall": "0.9500",
+        "tn": 4,
+        "tp": 19
+      }
+    },
+    {
+      "belowMinSlice": false,
+      "cases": 45,
+      "choice": {
+        "accuracy": "0.7778",
+        "cases": 9,
+        "correct": 7
+      },
+      "language": "en",
+      "noul": {
+        "cases": 36,
+        "fn": 0,
+        "fp": 1,
+        "precision": "0.9545",
+        "recall": "1.0000",
+        "tn": 14,
+        "tp": 21
+      }
+    },
+    {
+      "belowMinSlice": false,
+      "cases": 27,
+      "choice": {
+        "accuracy": "1.0000",
+        "cases": 5,
+        "correct": 5
+      },
+      "language": "es",
+      "noul": {
+        "cases": 22,
+        "fn": 0,
+        "fp": 0,
+        "precision": "1.0000",
+        "recall": "1.0000",
+        "tn": 7,
+        "tp": 15
+      }
+    },
+    {
+      "belowMinSlice": false,
+      "cases": 30,
+      "choice": {
+        "accuracy": "0.7143",
+        "cases": 7,
+        "correct": 5
+      },
+      "language": "zh",
+      "noul": {
+        "cases": 23,
+        "fn": 0,
+        "fp": 0,
+        "precision": "1.0000",
+        "recall": "1.0000",
+        "tn": 5,
+        "tp": 18
+      }
+    }
+  ],
+  "latency": {
+    "byLanguage": {
+      "de": {
+        "count": 31,
+        "p50Ms": 64,
+        "p95Ms": 85,
+        "p99Ms": 105
+      },
+      "en": {
+        "count": 45,
+        "p50Ms": 58,
+        "p95Ms": 88,
+        "p99Ms": 102
+      },
+      "es": {
+        "count": 27,
+        "p50Ms": 68,
+        "p95Ms": 96,
+        "p99Ms": 99
+      },
+      "zh": {
+        "count": 30,
+        "p50Ms": 66,
+        "p95Ms": 90,
+        "p99Ms": 90
+      }
+    },
+    "overall": {
+      "count": 133,
+      "p50Ms": 63,
+      "p95Ms": 90,
+      "p99Ms": 102
+    }
+  },
+  "notes": "Fixture-derived calibration. Thresholds are provisional and must not be represented as live classifier accuracy; run the credentialed live calibration before enabling them in production.",
+  "observationKind": "fixture",
+  "questions": [
+    {
+      "cases": 26,
+      "kind": "noul",
+      "noul": {
+        "abstained": 4,
+        "brier": "0.0592",
+        "cases": 26,
+        "coverage": "0.8462",
+        "decided": 22,
+        "ece": "0.1500",
+        "fn": 1,
+        "fp": 0,
+        "margin": 0.16,
+        "precision": "1.0000",
+        "precisionLowerBound": "0.8554",
+        "recall": "0.9412",
+        "threshold": 0.61,
+        "tn": 9,
+        "tp": 16
+      },
+      "proposal": {
+        "affirmed": 16,
+        "margin": 0.16,
+        "reason": "band ±0.16 holds 4 cases at 0.2500 precision",
+        "sampleSize": 26,
+        "threshold": 0.61
+      },
+      "question": "continuity"
+    },
+    {
+      "cases": 19,
+      "kind": "noul",
+      "noul": {
+        "abstained": 0,
+        "brier": "0.0193",
+        "cases": 19,
+        "coverage": "1.0000",
+        "decided": 19,
+        "ece": "0.1295",
+        "fn": 0,
+        "fp": 0,
+        "margin": 0,
+        "precision": "1.0000",
+        "precisionLowerBound": "0.8554",
+        "recall": "1.0000",
+        "threshold": 0.5,
+        "tn": 3,
+        "tp": 16
+      },
+      "proposal": {
+        "affirmed": 16,
+        "margin": 0,
+        "reason": "no unreliable band observed; margin stays 0.00",
+        "sampleSize": 19,
+        "threshold": 0.5
+      },
+      "question": "generationNeed"
+    },
+    {
+      "cases": 16,
+      "choice": {
+        "accuracy": "0.8125",
+        "cases": 16,
+        "correct": 13
+      },
+      "kind": "choice",
+      "question": "intent"
+    },
+    {
+      "cases": 12,
+      "choice": {
+        "accuracy": "0.8333",
+        "cases": 12,
+        "correct": 10
+      },
+      "kind": "choice",
+      "question": "outputCategory"
+    },
+    {
+      "cases": 19,
+      "kind": "noul",
+      "noul": {
+        "abstained": 0,
+        "brier": "0.0265",
+        "cases": 19,
+        "coverage": "1.0000",
+        "decided": 19,
+        "ece": "0.1537",
+        "fn": 0,
+        "fp": 0,
+        "margin": 0,
+        "precision": "1.0000",
+        "precisionLowerBound": "0.8554",
+        "recall": "1.0000",
+        "threshold": 0.5,
+        "tn": 3,
+        "tp": 16
+      },
+      "proposal": {
+        "affirmed": 16,
+        "margin": 0,
+        "reason": "no unreliable band observed; margin stays 0.00",
+        "sampleSize": 19,
+        "threshold": 0.5
+      },
+      "question": "retrievalNeed"
+    },
+    {
+      "cases": 10,
+      "kind": "noul",
+      "noul": {
+        "abstained": 0,
+        "brier": "0.0365",
+        "cases": 10,
+        "coverage": "1.0000",
+        "decided": 10,
+        "ece": "0.1430",
+        "fn": 0,
+        "fp": 1,
+        "margin": 0,
+        "precision": "0.7500",
+        "precisionLowerBound": "0.3562",
+        "recall": "1.0000",
+        "threshold": 0.5,
+        "tn": 6,
+        "tp": 3
+      },
+      "proposal": {
+        "affirmed": 0,
+        "margin": null,
+        "reason": "no threshold in [0.5,0.95] reaches precision lower bound 0.85 with at least 5 affirmed cases",
+        "sampleSize": 10,
+        "threshold": null
+      },
+      "question": "riskEscalation"
+    },
+    {
+      "cases": 10,
+      "kind": "noul",
+      "noul": {
+        "abstained": 0,
+        "brier": "0.0205",
+        "cases": 10,
+        "coverage": "1.0000",
+        "decided": 10,
+        "ece": "0.1350",
+        "fn": 0,
+        "fp": 0,
+        "margin": 0,
+        "precision": "1.0000",
+        "precisionLowerBound": "0.6892",
+        "recall": "1.0000",
+        "threshold": 0.5,
+        "tn": 4,
+        "tp": 6
+      },
+      "proposal": {
+        "affirmed": 0,
+        "margin": null,
+        "reason": "no threshold in [0.5,0.95] reaches precision lower bound 0.85 with at least 5 affirmed cases",
+        "sampleSize": 10,
+        "threshold": null
+      },
+      "question": "searchNeed"
+    },
+    {
+      "cases": 21,
+      "kind": "noul",
+      "noul": {
+        "abstained": 0,
+        "brier": "0.0214",
+        "cases": 21,
+        "coverage": "1.0000",
+        "decided": 21,
+        "ece": "0.1333",
+        "fn": 0,
+        "fp": 0,
+        "margin": 0,
+        "precision": "1.0000",
+        "precisionLowerBound": "0.8554",
+        "recall": "1.0000",
+        "threshold": 0.5,
+        "tn": 5,
+        "tp": 16
+      },
+      "proposal": {
+        "affirmed": 16,
+        "margin": 0,
+        "reason": "no unreliable band observed; margin stays 0.00",
+        "sampleSize": 21,
+        "threshold": 0.5
+      },
+      "question": "toolNeed"
+    }
+  ],
+  "reportVersion": "classifier-calibration.v1",
+  "status": "fixture-provisional",
+  "targets": {
+    "confidence": "0.90",
+    "maxAbstention": "0.35",
+    "minAffirmedCases": 5,
+    "minBandCases": 4,
+    "minPrecision": "0.85"
+  },
+  "totals": {
+    "byLanguage": {
+      "de": 31,
+      "en": 45,
+      "es": 27,
+      "zh": 30
+    },
+    "byQuestion": {
+      "continuity": 26,
+      "generationNeed": 19,
+      "intent": 16,
+      "outputCategory": 12,
+      "retrievalNeed": 19,
+      "riskEscalation": 10,
+      "searchNeed": 10,
+      "toolNeed": 21
+    },
+    "cases": 133
+  },
+  "unresolved": [
+    {
+      "question": "riskEscalation",
+      "reason": "no threshold in [0.5,0.95] reaches precision lower bound 0.85 with at least 5 affirmed cases"
+    },
+    {
+      "question": "searchNeed",
+      "reason": "no threshold in [0.5,0.95] reaches precision lower bound 0.85 with at least 5 affirmed cases"
+    }
+  ]
+}

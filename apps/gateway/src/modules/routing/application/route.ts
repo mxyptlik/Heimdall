@@ -30,6 +30,7 @@ import {
 } from '../../selection/public.js';
 import { reduceContinuity } from '../../understanding/public.js';
 import { understand, type FeatureBundle } from '../../understanding/public.js';
+import type { ClassifierThresholds } from '../../understanding/public.js';
 import type { FeatureCache } from '../../understanding/public.js';
 import type { JudgeFn } from '../../understanding/public.js';
 import type { SnapshotPayload } from '../../catalog/public.js';
@@ -57,6 +58,12 @@ export interface RouteServiceDeps {
   readonly judge: JudgeFn;
   /** Judge identity for feature-cache keys. The composition root takes it from the wired judge. */
   readonly judgeVersion: string;
+  /**
+   * Calibrated decision thresholds (T042 artifact), validated against the
+   * wired judge's model/projector/rubric binding by the composition root.
+   * Absent means the provisional thresholds stay in force.
+   */
+  readonly classifierThresholds?: ClassifierThresholds;
   readonly classifierEndpoints: { regions: string[]; providers: string[] };
   readonly estimateTokens: (text: string) => number;
   readonly estimateToolTokens: (definition: ToolDefinition) => number;
@@ -151,6 +158,7 @@ export async function prepareRoute(
     policy,
     classifierEndpoints: deps.classifierEndpoints,
     judgeVersion: deps.judgeVersion,
+    ...(deps.classifierThresholds === undefined ? {} : { thresholds: deps.classifierThresholds }),
     estimateTokens: deps.estimateTokens,
     cache: deps.cache,
     judge: deps.judge,

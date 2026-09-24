@@ -178,6 +178,52 @@ export interface ScoreAnswer {
 
 export type SemanticAnswer = NoulAnswer | ChoiceAnswer | ScoreAnswer;
 
+/**
+ * Calibration-produced decision thresholds, bound to one exact set of
+ * interpretation revisions (model, projector, rubrics). The artifact version
+ * participates in feature-cache keys, so a recalibration invalidates cached
+ * mapped bundles rather than silently reinterpreting them. T042 derives the
+ * values from held-out observations; until a live calibration exists the
+ * provisional constants below stay in force.
+ */
+export interface ClassifierThresholds {
+  /** Versioned artifact identity (calibration run id + dataset revision). */
+  readonly version: string;
+  /** Global Noul affirmation threshold; used when a question has no override. */
+  readonly noulThreshold: number;
+  /** Global uncertainty band half-width around the threshold. */
+  readonly uncertaintyMargin: number;
+  /** Per-question overrides keyed by rubric name. */
+  readonly perQuestion?: Readonly<
+    Record<string, { readonly threshold: number; readonly margin: number }>
+  >;
+}
+
+/** Validate thresholds structure and ranges. Returns human-readable violations. */
+export function validateThresholds(thresholds: ClassifierThresholds): string[] {
+  const errors: string[] = [];
+  if (thresholds.version.length === 0) errors.push('thresholds version must be non-empty');
+  const inUnit = (value: number): boolean => Number.isFinite(value) && value >= 0 && value <= 1;
+  if (!inUnit(thresholds.noulThreshold)) errors.push('noulThreshold must be in [0,1]');
+  if (!inUnit(thresholds.uncertaintyMargin)) errors.push('uncertaintyMargin must be in [0,1]');
+  for (const [question, override] of Object.entries(thresholds.perQuestion ?? {})) {
+    if (question.length === 0) errors.push('per-question override needs a name');
+    if (!inUnit(override.threshold)) errors.push(`${question}: threshold must be in [0,1]`);
+    if (!inUnit(override.margin)) errors.push(`${question}: margin must be in [0,1]`);
+  }
+  return errors;
+}
+
+/** Resolve the effective threshold and margin for one question. */
+export function thresholdsFor(
+  thresholds: ClassifierThresholds,
+  question: string,
+): { readonly threshold: number; readonly margin: number } {
+  const override = thresholds.perQuestion?.[question];
+  if (override !== undefined) return override;
+  return { threshold: thresholds.noulThreshold, margin: thresholds.uncertaintyMargin };
+}
+
 /** Engine and protocol limits. Dated documentation snapshot; T025 rechecks versions, models, and SDK behavior before shipping. */
 export const ENGINE_SPEC = {
   engine: 'typesafe-jev',
@@ -203,6 +249,17 @@ export const PROJECTOR_SPEC = {
   textOnly: true,
   includes: ['objective', 'recentTurns', 'toolContext'],
 } as const;
+
+/**
+ * Provisional decision thresholds in force until T042's calibration evidence
+ * replaces them. The version string participates in feature-cache keys, so
+ * swapping this object for a calibrated artifact misses stale mapped bundles.
+ */
+export const PROVISIONAL_THRESHOLDS: ClassifierThresholds = Object.freeze({
+  version: 'provisional-v1',
+  noulThreshold: 0.5,
+  uncertaintyMargin: 0.1,
+});
 
 /** Validate the registry. Returns human-readable violations, empty when clean. */
 export function validateRegistry(rubrics: readonly RubricEntry[]): string[] {

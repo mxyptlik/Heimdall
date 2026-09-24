@@ -22,15 +22,21 @@ import {
 import {
   choiceTop1,
   PROJECTOR_SPEC,
+  PROVISIONAL_THRESHOLDS,
   RUBRICS,
+  thresholdsFor,
   type ChoiceAnswer,
+  type ClassifierThresholds,
   type NoulAnswer,
 } from '../domain/semantic.js';
 import { requiredModalities } from '../../selection/public.js';
 import { createFeatureCache, type FeatureCache } from './cache.js';
 
-/** Provisional Noul affirmation threshold. T042 calibrates the real values. */
-export const PROVISIONAL_NOUL_THRESHOLD = 0.5;
+/**
+ * Provisional Noul affirmation threshold in force until T042's calibration
+ * replaces it. Kept as an exported alias of {@link PROVISIONAL_THRESHOLDS}.
+ */
+export const PROVISIONAL_NOUL_THRESHOLD = PROVISIONAL_THRESHOLDS.noulThreshold;
 
 /**
  * Provisional uncertainty band half-width around the threshold. Judgments
@@ -38,7 +44,7 @@ export const PROVISIONAL_NOUL_THRESHOLD = 0.5;
  * retains instead of flipping on a near-balanced response. T042 calibrates
  * the real policy; until then the band is explicit, not hidden.
  */
-export const PROVISIONAL_UNCERTAINTY_MARGIN = 0.1;
+export const PROVISIONAL_UNCERTAINTY_MARGIN = PROVISIONAL_THRESHOLDS.uncertaintyMargin;
 
 /** Stages of semantic work; the bound is one. */
 export type StageCount = 0 | 1;
@@ -91,6 +97,12 @@ export interface FeatureBundle {
     readonly inputTokens: number;
     readonly outputTokens: number;
   } | null;
+  /**
+   * Decision-threshold artifact behind the mapped booleans (provisional-v1 or
+   * a calibrated artifact). Cache keys bind it, and the report carries it so
+   * decisions can be traced to the exact interpretation policy.
+   */
+  readonly thresholdsVersion: string;
   readonly intent: string;
   readonly riskEscalated: boolean;
   readonly declaredRisk: RiskTier;
@@ -116,6 +128,14 @@ export interface UnderstandInputs {
   readonly classifierEndpoints: { regions: string[]; providers: string[] };
   /** Judge identity for cache keys (for example the adapter pinned model). Callers provide it. */
   readonly judgeVersion: string;
+  /**
+   * Decision thresholds for the semantic-to-boolean mapping. Defaults to
+   * {@link PROVISIONAL_THRESHOLDS}; the calibration artifact from T042
+   * (validated against the current model/projector/rubric binding) replaces
+   * it. Never widens policy: thresholds only decide affirmation and
+   * uncertainty.
+   */
+  readonly thresholds?: ClassifierThresholds;
   readonly estimateTokens: (text: string) => number;
   readonly cache: FeatureCache<FeatureBundle>;
   readonly judge: JudgeFn;
@@ -172,12 +192,14 @@ function safeDefaultBundle(
   request: RouteRequest,
   policy: PolicyRule,
   fromCache: boolean,
+  thresholdsVersion: string,
 ): FeatureBundle {
   return {
     continues: true,
     uncertain: true,
     continuityProbability: null,
     classifier: null,
+    thresholdsVersion,
     intent: 'other',
     riskEscalated: false,
     declaredRisk: policy.riskMinimum,
@@ -244,8 +266,8 @@ function asChoice(answer: NoulAnswer | ChoiceAnswer | undefined): ChoiceAnswer |
   return answer as ChoiceAnswer;
 }
 
-function affirmed(answer: NoulAnswer | undefined): boolean {
-  return answer !== undefined && answer.probability >= PROVISIONAL_NOUL_THRESHOLD;
+function affirmed(answer: NoulAnswer | undefined, threshold: number): boolean {
+  return answer !== undefined && answer.probability >= threshold;
 }
 
 /**
@@ -253,18 +275,19 @@ function affirmed(answer: NoulAnswer | undefined): boolean {
  * stage, with degradation that never relaxes hard policy.
  */
 export async function understand(inputs: UnderstandInputs): Promise<FeatureBundle> {
+  const thresholds = inputs.thresholds ?? PROVISIONAL_THRESHOLDS;
   const projected = projectState(inputs.request, inputs.priorState, inputs.estimateTokens);
   const modalities = requiredModalities(inputs.request);
   if (!classifierEgressAllowed(inputs.policy, inputs.classifierEndpoints)) {
     return {
-      ...safeDefaultBundle(inputs.request, inputs.policy, false),
+      ...safeDefaultBundle(inputs.request, inputs.policy, false, thresholds.version),
       modalities,
     };
   }
   // A cancelled caller needs nothing: degrade without spending a judgment.
   if (inputs.signal.aborted) {
     return {
-      ...safeDefaultBundle(inputs.request, inputs.policy, false),
+      ...safeDefaultBundle(inputs.request, inputs.policy, false, thresholds.version),
       modalities,
     };
   }
@@ -280,6 +303,9 @@ export async function understand(inputs: UnderstandInputs): Promise<FeatureBundl
     contextBucket: tokenBucket(projected.estimatedTokens),
     projectorVersion: PROJECTOR_SPEC.version,
     rubricVersions: RUBRICS.map((entry) => `${entry.name}:${entry.version}`).join(','),
+    // Interpretation policy: a recalibration changes mapped booleans, so
+    // cached bundles key on the exact threshold artifact, not just the judge.
+    thresholdsVersion: thresholds.version,
     policyDigest: digestCanonical({
       riskMinimum: inputs.policy.riskMinimum,
       quality: inputs.policy.quality.reference,
@@ -314,7 +340,7 @@ export async function understand(inputs: UnderstandInputs): Promise<FeatureBundl
           { signal: inputs.signal, deadlineAtMs: inputs.deadlineAtMs, now: inputs.now },
         );
         if (!outcome.ok) return { ok: false as const };
-        const bundle = mapToBundle(inputs, modalities, questions, outcome.result);
+        const bundle = mapToBundle(inputs, thresholds, modalities, questions, outcome.result);
         if (!bundle) return { ok: false as const };
         return { ok: true as const, value: bundle };
       },
@@ -324,10 +350,16 @@ export async function understand(inputs: UnderstandInputs): Promise<FeatureBundl
     // A caller that went away propagates cancellation; anything else
     // degrades safely. Loader-reported failures arrive as null below.
     if (inputs.signal.aborted) throw error;
-    return { ...safeDefaultBundle(inputs.request, inputs.policy, false), modalities };
+    return {
+      ...safeDefaultBundle(inputs.request, inputs.policy, false, thresholds.version),
+      modalities,
+    };
   }
   if (!computed) {
-    return { ...safeDefaultBundle(inputs.request, inputs.policy, false), modalities };
+    return {
+      ...safeDefaultBundle(inputs.request, inputs.policy, false, thresholds.version),
+      modalities,
+    };
   }
   if (servedFromCache) {
     return { ...computed, fromCache: true, cacheHits: 1, stagesUsed: 0, jevCalls: 0 };
@@ -337,6 +369,7 @@ export async function understand(inputs: UnderstandInputs): Promise<FeatureBundl
 
 function mapToBundle(
   inputs: UnderstandInputs,
+  thresholds: ClassifierThresholds,
   modalities: string[],
   questions: JudgeQuestion[],
   result: {
@@ -366,19 +399,20 @@ function mapToBundle(
   ) {
     return undefined;
   }
+  const continuityThreshold = thresholdsFor(thresholds, 'continuity');
   return {
-    continues: affirmed(continuity),
+    continues: affirmed(continuity, continuityThreshold.threshold),
     uncertain:
-      Math.abs(continuity.probability - PROVISIONAL_NOUL_THRESHOLD) <
-      PROVISIONAL_UNCERTAINTY_MARGIN,
+      Math.abs(continuity.probability - continuityThreshold.threshold) < continuityThreshold.margin,
     continuityProbability: continuity.probability,
+    thresholdsVersion: thresholds.version,
     intent: choiceTop1(intent) ?? 'other',
-    riskEscalated: affirmed(risk),
+    riskEscalated: affirmed(risk, thresholdsFor(thresholds, 'riskEscalation').threshold),
     declaredRisk: inputs.policy.riskMinimum,
-    toolNeed: affirmed(toolNeed),
-    searchNeed: affirmed(searchNeed),
-    retrievalNeed: affirmed(retrievalNeed),
-    generationNeed: affirmed(generationNeed),
+    toolNeed: affirmed(toolNeed, thresholdsFor(thresholds, 'toolNeed').threshold),
+    searchNeed: affirmed(searchNeed, thresholdsFor(thresholds, 'searchNeed').threshold),
+    retrievalNeed: affirmed(retrievalNeed, thresholdsFor(thresholds, 'retrievalNeed').threshold),
+    generationNeed: affirmed(generationNeed, thresholdsFor(thresholds, 'generationNeed').threshold),
     outputCategory: choiceTop1(outputCategory) ?? 'other',
     modalities,
     classifier: {

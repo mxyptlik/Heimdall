@@ -64,6 +64,7 @@ function featureKey(partial: Partial<FeatureCacheKey> = {}): FeatureCacheKey {
     contextBucket: 'bucket-s',
     projectorVersion: 'v1',
     rubricVersions: 'continuity:v1',
+    thresholdsVersion: 'provisional-v1',
     policyDigest: 'policy-1',
     toolSelectionEnabled: false,
     toolCatalogDigest: 'tools-empty',

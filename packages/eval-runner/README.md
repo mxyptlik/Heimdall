@@ -1,10 +1,11 @@
 # @heimdall/eval-runner
 
-Reproducible offline evaluation runner (T041). Runs fixed tasks against
-candidate configurations, isolates workspaces, freezes dataset versions, and
-collects every attempt, spend figure, latency, and caller success check into
-a canonical report. Keyless replay is byte-identical; paid execution is
-explicit and isolated to live mode.
+Reproducible offline evaluation runner (T041) and classifier calibration
+pipeline (T042). Runs fixed tasks against candidate configurations,
+isolates workspaces, freezes dataset versions, and collects every attempt,
+spend figure, latency, and caller success check into a canonical report.
+Keyless replay is byte-identical; paid execution is explicit and isolated to
+live mode.
 
 ## Run it
 
@@ -12,6 +13,9 @@ explicit and isolated to live mode.
 # Keyless replay of the committed smoke fixtures (no credentials, no network):
 pnpm --filter @heimdall/eval-runner typecheck
 node packages/eval-runner/dist/cli.js run --config evaluation/runs/replay-smoke-config.json
+
+# Classifier calibration from committed fixture observations:
+node packages/eval-runner/dist/cli.js calibrate --config evaluation/calibration/calibration-config.json
 
 # Paid live run against a real gateway (explicit twice, credentials by name):
 HEIMDALL_BASE_URL=https://heimdall.example.com HEIMDALL_API_KEY=... \
@@ -80,3 +84,20 @@ land in `outDir`, next to per-attempt `workspaces/`. The report records
 dataset hashes, dependency versions, candidate revisions and aliases (with
 explicit unknown flags when the transport does not report them), judge
 configuration, budgets, credential names, and the leakage statement.
+
+## Classifier calibration (`calibrate`)
+
+Turns held-out classifier observations into confusion/calibration metrics,
+latency distributions, and versioned decision thresholds bound to one exact
+engine/model/projector/rubric revision set. Honesty rules are enforced in
+code: a threshold is enabled only when the Wilson lower bound of its
+precision meets the target over a minimum number of affirmed cases and the
+abstention stays within bounds; the uncertainty margin comes only from
+observed under-performance of the band zone; anything else is reported
+unresolved with a reason — never an invented number. Fixture observations
+produce a `fixture-provisional` artifact; only recorded live observations
+produce a `live-calibrated` one. Rubric/model/projector changes make an
+artifact stale (`validateThresholdsArtifact`), and the feature cache keys
+bind the artifact version so recalibration invalidates cached mapped
+bundles rather than silently reinterpreting them. See
+[`evaluation/calibration/README.md`](../../evaluation/calibration/README.md).

@@ -18,9 +18,14 @@ function sortedKeys(value: unknown): unknown {
   return value;
 }
 
+/** Canonical JSON bytes: sorted keys at every depth, two-space indent, trailing newline. */
+export function canonicalJson(value: unknown): string {
+  return `${JSON.stringify(sortedKeys(value), null, 2)}\n`;
+}
+
 /** Canonical JSON bytes for a report. */
 export function renderReportJson(report: EvalReport): string {
-  return `${JSON.stringify(sortedKeys(report), null, 2)}\n`;
+  return canonicalJson(report);
 }
 
 /** Persist both report files under outDir. Returns the written paths. */
