@@ -404,7 +404,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 **Acceptance/evidence:** A checked-in gate file has no unset required value; the final report can pass/fail every gate mechanically; strongest/static baseline comparisons and cost per successful task are reproducible. Failure or insufficient power blocks production claims, not core development.
 
 ### T046 — Load, backpressure, and cache benchmarks
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-24; commit `77c5337`)
 **Depends on:** T045, T034, T024.
 **Owns:** repeatable benchmark scenarios and SLO proposals.
 **Work:** Measure cold/warm routes, pinned path, Jev miss/hit, large tools, long context, burst traffic, slow clients and multi-replica duplication. Attribute local overhead, queue time, classifier and completion latency separately. Validate memory bounds and deadline behavior.
