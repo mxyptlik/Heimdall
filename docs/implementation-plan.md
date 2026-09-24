@@ -383,7 +383,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 **Acceptance/evidence:** Held-out confusion/calibration metrics and latency distributions support each enabled threshold; unknown/low-confidence paths are tested; rubric/model changes invalidate prior calibration and feature-cache versions.
 
 ### T043 — Tool-selection and two-pass ablations
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-24; commit `50eb328`)
 **Depends on:** T041, T038, T016.
 **Owns:** tool recall/quality/latency report and shortlist settings.
 **Work:** Compare full authorized catalog, deterministic filtering, semantic filtering and two-pass compatibility. Measure essential-tool recall, successful task cost, schema tokens, recovery requests and added latency. Test tool descriptions as adversarial input and large catalogs.
