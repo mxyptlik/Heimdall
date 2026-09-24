@@ -29,4 +29,6 @@ evaluation/gates/gate-report-underpowered.json
 evaluation/gates/gate-report-underpowered.md
 evaluation/gates/gate-report-failing.json
 evaluation/gates/gate-report-failing.md
+evaluation/benchmarks/load-benchmarks.json
+evaluation/benchmarks/load-benchmarks.md
 evaluation/runs/out/
