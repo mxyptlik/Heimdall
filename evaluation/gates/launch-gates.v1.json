@@ -1,0 +1,155 @@
+{
+  "gateVersion": "launch-gates.v1",
+  "status": "provisional-fixture",
+  "createdAt": "2026-09-24T00:00:00.000Z",
+  "recalibrationRule": "Values are provisional, derived from the fixture evidence available before any live run (see each gate derivation). Recalibrate from the pre-registered held-out run before any production claim; a failed or underpowered run blocks production claims, not development.",
+  "profiles": {
+    "coding-agent": {
+      "baseline": {
+        "kind": "strongest-eligible",
+        "description": "Always-strongest eligible candidate on the same tasks, budgets, and tool policy."
+      },
+      "quality": {
+        "metric": "task-success-rate",
+        "nonInferiorityMargin": "0.03",
+        "confidence": "0.95",
+        "intervalMethod": "paired-wald-difference",
+        "discordanceAssumption": "0.15",
+        "power": "0.80",
+        "minPairedTasks": 1031,
+        "derivation": "Margin 3pp absolute at one-sided 95% bounds tolerable regression without hiding material degradation; required pairs computed as ceil((z0.95 + z0.80)^2 * 0.15 / 0.03^2) = 1031 with the discordance assumption recorded. Recalibrate with the observed discordance after the pre-registered run."
+      },
+      "cost": {
+        "metric": "cost-per-successful-task",
+        "maxRatioVsBaseline": "0.70",
+        "derivation": "Material cost-reduction target (>= 30% below baseline). Fixture evidence already below this bar: replay comparison 46% cheaper and ablation schema savings 85%; the target leaves headroom for live conditions."
+      },
+      "latency": {
+        "metric": "router-p95-ms-excluding-provider",
+        "maxMs": 500,
+        "derivation": "Provisional ceiling: the classifier working budget is 5000 ms and measured pure selection overhead stays under 50 ms; T046 measures the real distribution and recalibrates this value."
+      },
+      "reliability": {
+        "metric": "attempt-success-rate",
+        "minLowerBound": "0.99",
+        "minAttempts": 100,
+        "derivation": "Matches the standing policy floor (minSuccessRate 0.99) evaluated as a Wilson lower bound at the profile confidence; minimum sample 100 attempts."
+      },
+      "toolRecall": {
+        "metric": "essential-tool-recall",
+        "minRecall": "0.95",
+        "minTasks": 30,
+        "derivation": "The ablation invariant requires essential recall 1.0 for a recommendation; the live gate tolerates 5% measurement slack over at least 30 tool-bearing tasks."
+      },
+      "noRoute": {
+        "metric": "no-route-rate",
+        "maxRate": "0.05",
+        "minTasks": 100,
+        "derivation": "No-route behavior must stay exceptional under the conservative eligibility rules; 5% of at least 100 tasks."
+      },
+      "stoppingRule": {
+        "maxSpendUsd": "50.00",
+        "stopOnQualityFailure": true,
+        "description": "Stop when the quality lower bound is already below the tolerated margin at the required paired count, or when run spend reaches the cap. No interim stopping for promising results; the pre-registered run is not inspected before its completion."
+      }
+    },
+    "chat": {
+      "baseline": {
+        "kind": "strongest-eligible",
+        "description": "Always-strongest eligible candidate on the same tasks, budgets, and tool policy."
+      },
+      "quality": {
+        "metric": "task-success-rate",
+        "nonInferiorityMargin": "0.02",
+        "confidence": "0.95",
+        "intervalMethod": "paired-wald-difference",
+        "discordanceAssumption": "0.15",
+        "power": "0.80",
+        "minPairedTasks": 2319,
+        "derivation": "Chat conversations tolerate less answer-quality regression than coding tasks; 2pp absolute at one-sided 95%, required pairs computed from the same formula and discordance assumption (2319). Recalibrate per profile."
+      },
+      "cost": {
+        "metric": "cost-per-successful-task",
+        "maxRatioVsBaseline": "0.75",
+        "derivation": "Chat cost-reduction target >= 25%; fixture chat costs are not yet measured, so the target is provisional."
+      },
+      "latency": {
+        "metric": "router-p95-ms-excluding-provider",
+        "maxMs": 300,
+        "derivation": "Chat emphasizes responsiveness; 300 ms provisional router p95 excluding provider time."
+      },
+      "reliability": {
+        "metric": "attempt-success-rate",
+        "minLowerBound": "0.99",
+        "minAttempts": 100,
+        "derivation": "Matches the standing policy floor (minSuccessRate 0.99) evaluated as a Wilson lower bound at the profile confidence; minimum sample 100 attempts."
+      },
+      "toolRecall": {
+        "metric": "essential-tool-recall",
+        "minRecall": "0.95",
+        "minTasks": 30,
+        "derivation": "Chat may use retrieval tools; the same 0.95 essential recall floor applies when tools are enabled."
+      },
+      "noRoute": {
+        "metric": "no-route-rate",
+        "maxRate": "0.05",
+        "minTasks": 100,
+        "derivation": "No-route behavior must stay exceptional under the conservative eligibility rules; 5% of at least 100 tasks."
+      },
+      "stoppingRule": {
+        "maxSpendUsd": "50.00",
+        "stopOnQualityFailure": true,
+        "description": "Stop when the quality lower bound is already below the tolerated margin at the required paired count, or when run spend reaches the cap. No interim stopping for promising results; the pre-registered run is not inspected before its completion."
+      }
+    },
+    "rag": {
+      "baseline": {
+        "kind": "strongest-eligible",
+        "description": "Always-strongest eligible candidate on the same tasks, budgets, and tool policy."
+      },
+      "quality": {
+        "metric": "task-success-rate",
+        "nonInferiorityMargin": "0.02",
+        "confidence": "0.95",
+        "intervalMethod": "paired-wald-difference",
+        "discordanceAssumption": "0.15",
+        "power": "0.80",
+        "minPairedTasks": 2319,
+        "derivation": "RAG answer quality is retrieval-sensitive; 2pp absolute at one-sided 95% with the same formula and discordance assumption (2319). Recalibrate per profile."
+      },
+      "cost": {
+        "metric": "cost-per-successful-task",
+        "maxRatioVsBaseline": "0.75",
+        "derivation": "RAG cost-reduction target >= 25%; retrieval and classifier overhead included; provisional until measured."
+      },
+      "latency": {
+        "metric": "router-p95-ms-excluding-provider",
+        "maxMs": 800,
+        "derivation": "RAG latency includes retrieval round trips; 800 ms provisional router p95 excluding provider time."
+      },
+      "reliability": {
+        "metric": "attempt-success-rate",
+        "minLowerBound": "0.99",
+        "minAttempts": 100,
+        "derivation": "Matches the standing policy floor (minSuccessRate 0.99) evaluated as a Wilson lower bound at the profile confidence; minimum sample 100 attempts."
+      },
+      "toolRecall": {
+        "metric": "essential-tool-recall",
+        "minRecall": "0.95",
+        "minTasks": 30,
+        "derivation": "The ablation invariant requires essential recall 1.0 for a recommendation; the live gate tolerates 5% measurement slack over at least 30 tool-bearing tasks."
+      },
+      "noRoute": {
+        "metric": "no-route-rate",
+        "maxRate": "0.05",
+        "minTasks": 100,
+        "derivation": "No-route behavior must stay exceptional under the conservative eligibility rules; 5% of at least 100 tasks."
+      },
+      "stoppingRule": {
+        "maxSpendUsd": "50.00",
+        "stopOnQualityFailure": true,
+        "description": "Stop when the quality lower bound is already below the tolerated margin at the required paired count, or when run spend reaches the cap. No interim stopping for promising results; the pre-registered run is not inspected before its completion."
+      }
+    }
+  }
+}

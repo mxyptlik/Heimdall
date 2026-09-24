@@ -42,6 +42,9 @@ jobs:
       - run: node packages/eval-runner/dist/cli.js calibrate --config evaluation/calibration/calibration-config.json
       - run: node packages/eval-runner/dist/cli.js ablate --config evaluation/ablations/ablation-config.json
       - run: node packages/eval-runner/dist/cli.js estimate --config evaluation/estimator/estimator-config.json
+      - run: node packages/eval-runner/dist/cli.js gates --config evaluation/gates/gates-config.json
+      - run: node packages/eval-runner/dist/cli.js gates --config evaluation/gates/gates-config-underpowered.json
+      - run: node packages/eval-runner/dist/cli.js gates --config evaluation/gates/gates-config-failing.json
 
   e2e:
     strategy:

@@ -23,4 +23,10 @@ evaluation/estimator/task-traces.v1.json
 evaluation/estimator/task-cost-estimator.json
 evaluation/estimator/task-cost-evaluation.json
 evaluation/estimator/task-cost-evaluation.md
+evaluation/gates/gate-report.json
+evaluation/gates/gate-report.md
+evaluation/gates/gate-report-underpowered.json
+evaluation/gates/gate-report-underpowered.md
+evaluation/gates/gate-report-failing.json
+evaluation/gates/gate-report-failing.md
 evaluation/runs/out/

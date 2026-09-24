@@ -23,6 +23,11 @@ node packages/eval-runner/dist/cli.js ablate --config evaluation/ablations/ablat
 # Task-cost estimator fit + holdout evaluation from committed traces:
 node packages/eval-runner/dist/cli.js estimate --config evaluation/estimator/estimator-config.json
 
+# Launch gates against committed demonstration measurements:
+node packages/eval-runner/dist/cli.js gates --config evaluation/gates/gates-config.json
+node packages/eval-runner/dist/cli.js gates --config evaluation/gates/gates-config-underpowered.json
+node packages/eval-runner/dist/cli.js gates --config evaluation/gates/gates-config-failing.json
+
 # Paid live run against a real gateway (explicit twice, credentials by name):
 HEIMDALL_BASE_URL=https://heimdall.example.com HEIMDALL_API_KEY=... \
   node packages/eval-runner/dist/cli.js run --config runs/live.json --live
@@ -134,3 +139,14 @@ family-wide bound; unsupported families and groups that lose their holdout
 evaluation stay baseline-only. Measured switch loss requires enough switched
 observations, otherwise callers use the T011 estimated switching cost. See
 [`evaluation/estimator/README.md`](../../evaluation/estimator/README.md).
+
+## Launch gates (`gates`)
+
+Evaluates one measurement against the checked-in per-profile gate file: paired
+non-inferiority on task success (one-sided confidence), cost per successful
+task against the baseline, router p95 excluding provider time, attempt
+success, essential-tool recall, and no-route rate, plus the pre-registered
+stopping rule. Validation rejects any unset required value; `minPairedTasks`
+must match the recorded power inputs; a failed or underpowered run reports
+that production claims are blocked while development continues. See
+[`evaluation/gates/README.md`](../../evaluation/gates/README.md).

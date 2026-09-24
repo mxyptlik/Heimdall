@@ -1,0 +1,37 @@
+{
+  "measurementVersion": "gate-measurement.v1",
+  "runId": "fixture-underpowered-2026-09-24",
+  "profile": "coding-agent",
+  "baselineKind": "strongest-eligible",
+  "pairedTasks": 200,
+  "quality": {
+    "baselineOnlySuccesses": 7,
+    "candidateOnlySuccesses": 10
+  },
+  "cost": {
+    "currency": "USD",
+    "baselineCostPerSuccess": "0.222",
+    "candidateCostPerSuccess": "0.12"
+  },
+  "latency": {
+    "routerP95Ms": 180
+  },
+  "reliability": {
+    "attempts": 90,
+    "successes": 90
+  },
+  "toolRecall": {
+    "tasks": 12,
+    "essentialVisible": 12,
+    "essentialTotal": 12
+  },
+  "noRoute": {
+    "tasks": 80,
+    "noRoute": 2
+  },
+  "spend": {
+    "currency": "USD",
+    "total": "3.00"
+  },
+  "notes": "Fixture measurement demonstrating the insufficient-power path: observed values look acceptable but sample sizes are far below the pre-registered requirements, so production claims stay blocked while development continues."
+}

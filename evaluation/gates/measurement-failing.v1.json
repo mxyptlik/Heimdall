@@ -1,0 +1,37 @@
+{
+  "measurementVersion": "gate-measurement.v1",
+  "runId": "fixture-failing-2026-09-24",
+  "profile": "coding-agent",
+  "baselineKind": "strongest-eligible",
+  "pairedTasks": 1100,
+  "quality": {
+    "baselineOnlySuccesses": 80,
+    "candidateOnlySuccesses": 40
+  },
+  "cost": {
+    "currency": "USD",
+    "baselineCostPerSuccess": "0.20",
+    "candidateCostPerSuccess": "0.19"
+  },
+  "latency": {
+    "routerP95Ms": 700
+  },
+  "reliability": {
+    "attempts": 1000,
+    "successes": 985
+  },
+  "toolRecall": {
+    "tasks": 40,
+    "essentialVisible": 36,
+    "essentialTotal": 40
+  },
+  "noRoute": {
+    "tasks": 1100,
+    "noRoute": 88
+  },
+  "spend": {
+    "currency": "USD",
+    "total": "60.00"
+  },
+  "notes": "Fixture measurement demonstrating the failure path and the stopping rule: every gate fails on observed values and spend exceeds the pre-registered cap."
+}

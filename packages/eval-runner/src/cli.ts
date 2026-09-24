@@ -40,6 +40,14 @@ import {
   splitTraceDataset,
   validateEstimatorConfig,
 } from './task-estimator.js';
+import {
+  evaluateGates,
+  loadGateFile,
+  loadGateMeasurement,
+  renderGateReportJson,
+  renderGateReportMarkdown,
+  validateGatesConfig,
+} from './gates.js';
 import { writeReportFiles } from './report.js';
 import { runEvaluation } from './runner.js';
 
@@ -49,6 +57,7 @@ function usage(): string {
     'heimdall-eval calibrate --config <file>',
     'heimdall-eval ablate --config <file>',
     'heimdall-eval estimate --config <file>',
+    'heimdall-eval gates --config <file>',
     '',
     '  run --config       run configuration JSON (required)',
     '  run --allow-test   authorize the sealed test split with a recorded reason',
@@ -56,6 +65,7 @@ function usage(): string {
     '  calibrate --config classifier calibration configuration JSON (required)',
     '  ablate --config    tool-selection ablation configuration JSON (required)',
     '  estimate --config  task-cost estimator configuration JSON (required)',
+    '  gates --config     launch-gate evaluation configuration JSON (required)',
     '',
     'Live mode reads HEIMDALL_BASE_URL and HEIMDALL_API_KEY from the',
     'environment and fails loudly when either is absent.',
@@ -85,11 +95,16 @@ export interface ParsedEstimateArgs {
   readonly configPath: string;
 }
 
+export interface ParsedGatesArgs {
+  readonly configPath: string;
+}
+
 export type ParsedArgs =
   | { readonly ok: true; readonly command: 'run'; readonly args: ParsedRunArgs }
   | { readonly ok: true; readonly command: 'calibrate'; readonly args: ParsedCalibrateArgs }
   | { readonly ok: true; readonly command: 'ablate'; readonly args: ParsedAblateArgs }
   | { readonly ok: true; readonly command: 'estimate'; readonly args: ParsedEstimateArgs }
+  | { readonly ok: true; readonly command: 'gates'; readonly args: ParsedGatesArgs }
   | { readonly ok: false; readonly error: string };
 
 /** Parse CLI args without side effects. Unknown or incomplete input is an error value, never a throw. */
@@ -99,7 +114,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
     command !== 'run' &&
     command !== 'calibrate' &&
     command !== 'ablate' &&
-    command !== 'estimate'
+    command !== 'estimate' &&
+    command !== 'gates'
   ) {
     return { ok: false, error: usage() };
   }
@@ -129,6 +145,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
   }
   if (command === 'estimate') {
     return { ok: true, command: 'estimate', args: { configPath } };
+  }
+  if (command === 'gates') {
+    return { ok: true, command: 'gates', args: { configPath } };
   }
   if (allowTestReason !== undefined && allowTestReason.trim().length === 0) {
     return { ok: false, error: '--allow-test needs a non-empty reason (recorded in the report)' };
@@ -333,6 +352,49 @@ function estimateCommand(args: ParsedEstimateArgs): void {
   );
 }
 
+function gatesCommand(args: ParsedGatesArgs): void {
+  const configPath = resolve(args.configPath);
+  const raw = readJsonFile(configPath);
+  if (!raw.ok) fail(`${raw.error.file}: ${raw.error.field}: ${raw.error.reason}`);
+  const validated = validateGatesConfig(raw.value, configPath);
+  if (!validated.ok) {
+    fail(
+      validated.errors.map((error) => `${error.file}: ${error.field}: ${error.reason}`).join('\n'),
+    );
+  }
+  const config = validated.value;
+  const configDir = dirname(configPath);
+  const gateFile = loadGateFile(config, configDir);
+  if (!gateFile.ok) {
+    fail(
+      gateFile.errors.map((error) => `${error.file}: ${error.field}: ${error.reason}`).join('\n'),
+    );
+  }
+  const measurement = loadGateMeasurement(config, configDir);
+  if (!measurement.ok) {
+    fail(
+      measurement.errors
+        .map((error) => `${error.file}: ${error.field}: ${error.reason}`)
+        .join('\n'),
+    );
+  }
+  const generatedAt = config.fixedNow ?? new Date().toISOString();
+  const report = evaluateGates({
+    gateFile: gateFile.value,
+    measurement: measurement.value,
+    generatedAt,
+  });
+  const outDir = resolve(configDir, config.outDir);
+  mkdirSync(outDir, { recursive: true });
+  const jsonPath = resolve(outDir, `${config.reportBaseName}.json`);
+  const mdPath = resolve(outDir, `${config.reportBaseName}.md`);
+  writeFileSync(jsonPath, renderGateReportJson(report));
+  writeFileSync(mdPath, renderGateReportMarkdown(report));
+  console.log(
+    `gates ${report.runId} ${report.profile}: ${report.overall.status}${report.overall.productionClaimBlocked ? ' (production claims blocked)' : ''} (wrote ${jsonPath}, ${mdPath})`,
+  );
+}
+
 export async function main(argv: string[], env: Record<string, string | undefined>): Promise<void> {
   const parsed = parseArgs(argv);
   if (!parsed.ok) fail(parsed.error);
@@ -346,6 +408,10 @@ export async function main(argv: string[], env: Record<string, string | undefine
   }
   if (parsed.command === 'estimate') {
     estimateCommand(parsed.args);
+    return;
+  }
+  if (parsed.command === 'gates') {
+    gatesCommand(parsed.args);
     return;
   }
   await runCommand(parsed.args, env);
