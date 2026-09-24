@@ -951,12 +951,25 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
 
   // Global error handler translates HeimdallError and validation errors
   app.setErrorHandler((error, request, reply) => {
+    // Fastify transport errors (body limit, malformed JSON, …) carry FST_
+    // codes and their own statusCode; they must not be mistaken for Heimdall
+    // error codes, which would turn a 413 into a 500.
+    const fastifyCode = (error as { code?: string }).code;
+    const fastifyStatus = (error as { statusCode?: number }).statusCode;
+    if (typeof fastifyCode === 'string' && fastifyCode.startsWith('FST_')) {
+      if (fastifyStatus === 413) {
+        const he = makeError('CONTEXT_OVERFLOW', 'payload too large');
+        return reply.code(413).send(errorEnvelope(he, request.id as string));
+      }
+      const he = makeError('INVALID_REQUEST', (error as Error).message.slice(0, 500));
+      return reply.code(fastifyStatus ?? 400).send(errorEnvelope(he, request.id as string));
+    }
     if ((error as HeimdallError).code) {
       const he = error as HeimdallError;
       return reply.code(httpStatusFor(he)).send(errorEnvelope(he, request.id as string));
     }
     // Fastify validation or body limit errors
-    if ((error as { statusCode?: number }).statusCode === 413) {
+    if (fastifyStatus === 413) {
       const he = makeError('CONTEXT_OVERFLOW', 'payload too large');
       return reply.code(413).send(errorEnvelope(he, request.id as string));
     }
