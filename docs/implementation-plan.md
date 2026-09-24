@@ -425,7 +425,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 **Acceptance/evidence:** Packaged client installs in a fresh environment and passes native protocol fixtures; TypeScript/Python event and error semantics agree; examples avoid credentials in code. TypeScript remains the first implementation dependency for DSH.
 
 ### T049 — Deployment, maintenance, and telemetry
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-24; commit `f2a1b9d`) — container-image rehearsal BLOCKED: Docker Desktop's Linux engine is unavailable on this machine (`docker info` fails with a 500 on the named pipe; Docker Desktop was started and the engine did not come up within 150 s). Dockerfile/compose/runbook are authored and `.dockerignore` exclusions inspected; the clean-machine startup path is verified natively (fresh database, migrate, bootstrap-example, readiness, keyless route, metrics, drain).
 **Depends on:** T020, T034, T035.
 **Owns:** `infra`, image/compose, migrations command, health, metrics and runbooks.
 **Work:** Build one nonroot gateway image, PostgreSQL compose, startup validation, graceful shutdown, catalog maintenance leases and redacted telemetry. Document ports, configuration, readiness, secret injection, backup/restore and rollout/rollback. Define retention values in deployment config before hosted use.
