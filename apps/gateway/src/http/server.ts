@@ -30,6 +30,7 @@ import {
   translateChatCompletions,
   translateResponses,
 } from './compat.js';
+import type { MetricsRegistry } from '../platform/metrics.js';
 
 type AuthenticatedRequest = FastifyRequest & { tenantId?: TenantId; isAdmin?: boolean };
 
@@ -47,6 +48,12 @@ export interface HttpServerDeps {
    * policy concept). When absent, compat routes fail instead of guessing.
    */
   readonly compat?: { policyRef: string; applicationProfile?: 'coding-agent' | 'chat' | 'rag' };
+  /**
+   * Redacted telemetry (T049). When present, `/metrics` serves Prometheus text
+   * and HTTP-level counters/histograms are recorded; labels are route
+   * templates, methods, and status classes only.
+   */
+  readonly metrics?: MetricsRegistry;
 }
 
 function httpStatusFor(error: HeimdallError): number {
@@ -105,6 +112,21 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
     (request as AuthenticatedRequest).headers['x-request-id'] = id;
   });
 
+  // Redacted HTTP telemetry: route templates, methods, status classes only.
+  if (deps.metrics) {
+    const metrics = deps.metrics;
+    app.addHook('onResponse', async (request, reply) => {
+      const route = request.routeOptions?.url ?? 'unmatched';
+      const statusClass = `${Math.floor(reply.statusCode / 100)}xx`;
+      metrics.increment('heimdall_http_requests_total', {
+        route,
+        method: request.method,
+        status_class: statusClass,
+      });
+      metrics.observeMs('heimdall_http_request_duration_ms', reply.elapsedTime, { route });
+    });
+  }
+
   // Auth hook for protected routes: parse Bearer or x-api-key
   async function authenticate(request: AuthenticatedRequest, reply: FastifyReply): Promise<void> {
     const header = request.headers['authorization'] ?? request.headers['x-api-key'];
@@ -152,9 +174,23 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
   app.get('/health/ready', async (_request, _reply) => {
     // Ready checks: policy and catalog available.
     const snapshot = await deps.routeDeps.stores.getActiveSnapshot().catch(() => null);
-    if (!snapshot) return { status: 'not_ready', reason: 'catalog_stale' };
+    if (!snapshot) {
+      deps.metrics?.increment('heimdall_readiness_checks_total', { result: 'not_ready' });
+      return { status: 'not_ready', reason: 'catalog_stale' };
+    }
+    deps.metrics?.increment('heimdall_readiness_checks_total', { result: 'ready' });
     return { status: 'ready' };
   });
+
+  // Redacted metrics: no auth by design (bind to an internal interface) and no
+  // request data in labels; see platform/metrics.ts.
+  if (deps.metrics) {
+    const metrics = deps.metrics;
+    app.get('/metrics', async (_request, reply) => {
+      reply.header('content-type', 'text/plain; version=0.0.4; charset=utf-8');
+      return metrics.render();
+    });
+  }
 
   // OpenAPI
   const componentsPath =

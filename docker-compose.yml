@@ -1,0 +1,44 @@
+# Local example deployment (T049). One gateway, one PostgreSQL.
+# Example credentials are local-only; production injects secrets from a
+# secret manager (see infra/README.md) and never commits values.
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: heimdall-local-example
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - heimdall-pg:/var/lib/postgresql/data
+    ports:
+      - '127.0.0.1:55432:5432'
+
+  gateway:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://postgres:heimdall-local-example@postgres:5432/postgres
+      HEIMDALL_HOST: 0.0.0.0
+      PORT: '8080'
+      # Explicit operator decision: no classifier calls; routes degrade safely.
+      HEIMDALL_JUDGE: unavailable
+      # Development example only: the synthetic catalog is marked fixture.
+      HEIMDALL_ALLOW_FIXTURE: 'true'
+      HEIMDALL_AUTO_MIGRATE: 'true'
+      # Retention values are declared before hosted use; enforcement is a
+      # runbook step (infra/README.md).
+      HEIMDALL_RETENTION_USAGE_DAYS: '90'
+      HEIMDALL_RETENTION_FEEDBACK_DAYS: '180'
+      HEIMDALL_RETENTION_METRICS_DAYS: '30'
+      HEIMDALL_SHUTDOWN_GRACE_MS: '15000'
+    ports:
+      - '127.0.0.1:8080:8080'
+    stop_grace_period: 20s
+
+volumes:
+  heimdall-pg:

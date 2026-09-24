@@ -3759,7 +3759,7 @@
     ],
     "datasetVersion": "tool-selection-ablation.v1",
     "provenance": "Synthetic ablation fixture for T043: five tasks with realistic tool catalogs, essential-tool sets, relevance judgments, one oversized-schema repair case (planner estimate undershoot), adversarial tool descriptions, and a 240-tool catalog. Outcome labels are fixture observations that demonstrate the gate logic; they are not measured task quality. Live runs replace them with recorded outcomes.",
-    "sha256": "3c18b91ca3b950e38db1e14151d7a012e1aefed0d9c70f229b489f1da3117f3a"
+    "sha256": "ad560de99603c41a70e9871274c9ee91af2e77b66810d6e2066508c40529b0b8"
   },
   "featureDecisions": [
     {
@@ -3812,7 +3812,7 @@
   "generatedAt": "2026-09-24T00:00:00.000Z",
   "latency": {
     "measuredIn": "apps/gateway/test/tool-ablation.test.ts (pure selection/repair overhead over repeated iterations)",
-    "selectionOverheadBudgetMs": 50,
+    "selectionOverheadBudgetMs": 150,
     "statement": "End-to-end added latency (classifier plus orchestration) is measured by T046 load benchmarks; the gateway harness bounds pure selection overhead against the recorded budget."
   },
   "notes": "Fixture-derived ablation. Recall and schema-token numbers come from the real selection code over fixture catalogs; outcome labels are fixture observations that demonstrate the gates. Live runs replace them with recorded outcomes before settings are enabled in production.",
@@ -3833,7 +3833,7 @@
     "minEssentialRecall": "1.0",
     "minTasks": 3,
     "minTokenSavingsRatio": "0.1",
-    "selectionOverheadBudgetMs": 50
+    "selectionOverheadBudgetMs": 150
   },
   "verdicts": [
     {

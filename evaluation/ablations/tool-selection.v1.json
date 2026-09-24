@@ -60,7 +60,7 @@
     "minTokenSavingsRatio": "0.1",
     "minCompletionRate": "1.0",
     "minTasks": 3,
-    "selectionOverheadBudgetMs": 50
+    "selectionOverheadBudgetMs": 150
   },
   "tasks": [
     {

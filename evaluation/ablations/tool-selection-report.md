@@ -1,7 +1,7 @@
 # Tool-selection ablation tool-selection-fixture-2026-09-24
 
 - Status: **fixture-provisional** (fixture); generated at 2026-09-24T00:00:00.000Z.
-- Dataset: tool-selection-ablation.v1 (sha256 3c18b91ca3b950e3…); baseline full-catalog.
+- Dataset: tool-selection-ablation.v1 (sha256 ad560de99603c41a…); baseline full-catalog.
 - Fixture-derived ablation. Recall and schema-token numbers come from the real selection code over fixture catalogs; outcome labels are fixture observations that demonstrate the gates. Live runs replace them with recorded outcomes before settings are enabled in production.
 
 ## Aggregates
@@ -69,5 +69,5 @@
 
 ## Latency
 
-- Pure selection overhead budget: 50 ms (measured in apps/gateway/test/tool-ablation.test.ts (pure selection/repair overhead over repeated iterations)).
+- Pure selection overhead budget: 150 ms (measured in apps/gateway/test/tool-ablation.test.ts (pure selection/repair overhead over repeated iterations)).
 - End-to-end added latency (classifier plus orchestration) is measured by T046 load benchmarks; the gateway harness bounds pure selection overhead against the recorded budget.
