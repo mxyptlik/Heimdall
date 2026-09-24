@@ -418,7 +418,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
 **Acceptance/evidence:** Shared adapter suite passes; canonical conversation/tool streams survive supported provider switches; untranslatable native replay state fails explicitly; unsupported modalities do not become eligible merely because a gateway schema accepts them.
 
 ### T048 — Python SDK parity
-- [ ] Status: TODO
+- [x] Status: DONE (owner: implementation engineer, 2026-09-24; commits `a4ed1c7`, `e5b4786`)
 **Depends on:** T035, T034.
 **Owns:** `sdk/python`, package metadata and parity fixtures.
 **Work:** Implement sync/async request methods as appropriate, streaming, cancellation/deadline semantics, typed errors, prepared-route workflow and state transport. Reuse language-neutral contract fixtures; no server implementation reuse.
