@@ -6,3 +6,9 @@ build/
 coverage/
 pnpm-lock.yaml
 *.tsbuildinfo
+
+# Generated report artifacts: byte-pinned by their regeneration tests, not
+# hand-formatted (the calibration markdown does not follow Prettier rules by
+# design; the JSON is canonical-sorted, also not Prettier's shape).
+evaluation/calibration/calibration-report.md
+evaluation/runs/out/
