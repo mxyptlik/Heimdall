@@ -17,6 +17,9 @@ coverage/
 .DS_Store
 Thumbs.db
 
+# Packed distribution artifacts (rehearsal only; never committed)
+/heimdall-*.tgz
+
 # Regenerable evaluation output (re-run `heimdall-eval` to reproduce)
 evaluation/runs/out/
 
