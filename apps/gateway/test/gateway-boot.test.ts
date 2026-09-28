@@ -111,15 +111,18 @@ describe('configuration validation', () => {
     const ok = loadConfig({
       DATABASE_URL: 'postgresql://postgres@127.0.0.1:5434/heimdall_test',
       HEIMDALL_JUDGE: 'unavailable',
+      HEIMDALL_AUTH_CHALLENGE_SECRET: 'test-secret-that-is-at-least-thirty-two-characters',
       HEIMDALL_RETENTION_USAGE_DAYS: '30',
     });
     expect(ok.ok).toBe(true);
     expect(ok.value?.retention.usageDays).toBe(30);
     expect(ok.value?.judge.mode).toBe('unavailable');
+    expect(ok.value?.operatorBootstrapEmails).toEqual(['favoursam49@gmail.com']);
 
     const bad = loadConfig({
       DATABASE_URL: 'postgresql://postgres@127.0.0.1:5434/heimdall_test',
       HEIMDALL_JUDGE: 'unavailable',
+      HEIMDALL_AUTH_CHALLENGE_SECRET: 'test-secret-that-is-at-least-thirty-two-characters',
       PORT: 'not-a-port',
       HEIMDALL_RETENTION_USAGE_DAYS: '0',
     });
@@ -129,6 +132,28 @@ describe('configuration validation', () => {
     );
   });
 
+  it('allows the founder bootstrap email list to be disabled or replaced explicitly', () => {
+    const disabled = loadConfig({
+      DATABASE_URL: 'postgresql://postgres@127.0.0.1:5434/heimdall_test',
+      HEIMDALL_JUDGE: 'unavailable',
+      HEIMDALL_AUTH_CHALLENGE_SECRET: 'test-secret-that-is-at-least-thirty-two-characters',
+      HEIMDALL_OPERATOR_BOOTSTRAP_EMAILS: '',
+    });
+    expect(disabled.value?.operatorBootstrapEmails).toEqual([]);
+    const replaced = loadConfig({
+      DATABASE_URL: 'postgresql://postgres@127.0.0.1:5434/heimdall_test',
+      HEIMDALL_JUDGE: 'unavailable',
+      HEIMDALL_AUTH_CHALLENGE_SECRET: 'test-secret-that-is-at-least-thirty-two-characters',
+      HEIMDALL_OPERATOR_BOOTSTRAP_EMAILS: ' Admin@Example.test,second@example.test ',
+    });
+    expect(replaced.value?.operatorBootstrapEmails).toEqual([
+      'admin@example.test',
+      'second@example.test',
+    ]);
+  });
+
+  // Spawning a node process and waiting for it to exit needs headroom under
+  // parallel load; the assertion is the exit code and stderr, not the timing.
   it('fails the process clearly when required configuration is missing', async () => {
     const env = { ...(process.env as Record<string, string>) };
     delete env['DATABASE_URL'];
@@ -138,7 +163,7 @@ describe('configuration validation', () => {
     expect(result.stderr).toContain('invalid configuration:');
     expect(result.stderr).toContain('DATABASE_URL');
     expect(result.stderr).not.toContain('at Object.');
-  });
+  }, 30_000);
 });
 
 describePg('container-shaped startup (PostgreSQL)', () => {

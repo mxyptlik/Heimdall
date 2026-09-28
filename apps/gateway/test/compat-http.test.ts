@@ -503,5 +503,8 @@ describePg('compat http', () => {
     await new Promise<void>((resolve) => setTimeout(resolve, 800));
     expect(aborted).toBe(true);
     await app.close();
-  }, 15000);
+    // Real-socket abort with fixed delays plus a full server close; under
+    // parallel load this needs more than the 15 s budget. The assertion is that
+    // the abort propagated, not the wall-clock time.
+  }, 30_000);
 });

@@ -380,5 +380,7 @@ describe('selection overhead measurement', () => {
     // A full pass runs every task × config (25 selections including a 241-tool
     // catalog). The budget is deliberately generous.
     expect(Math.min(...passP95s)).toBeLessThan(budget);
-  });
+    // Best-of-3 p95 on a busy 2-core host still needs more than the default 5 s
+    // budget for 180 selections; the assertion above is the real invariant.
+  }, 30_000);
 });

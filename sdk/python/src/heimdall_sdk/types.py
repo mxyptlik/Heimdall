@@ -47,6 +47,22 @@ class RouteResult(TypedDict, total=False):
     retention: Mapping[str, Any]
 
 
+class InvocationResult(TypedDict, total=False):
+    """Aggregated JSON invocation envelope (native protocol).
+
+    ``status`` is ``completed`` or ``interrupted``. An ``interrupted`` result
+    preserves a delivered ``events`` prefix and must never be presented as a
+    successful completion. ``usage`` is present only when the provider reported
+    it.
+    """
+
+    status: str
+    candidateId: str
+    events: Sequence[Mapping[str, Any]]
+    usage: Mapping[str, Any]
+    attemptsUsed: int
+
+
 class ToolDefinition(TypedDict, total=False):
     id: str
     description: str

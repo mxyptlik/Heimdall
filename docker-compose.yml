@@ -5,7 +5,7 @@ services:
   postgres:
     image: postgres:16
     environment:
-      POSTGRES_PASSWORD: heimdall-local-example
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-heimdall-local-example}
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U postgres']
       interval: 5s
@@ -18,15 +18,20 @@ services:
 
   gateway:
     build: .
+    # Pass the local-only configuration and provider credentials into the
+    # gateway container. The database URL is overridden below so containers
+    # use the Compose service name rather than the host's localhost address.
+    env_file:
+      - .env
     depends_on:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://postgres:heimdall-local-example@postgres:5432/postgres
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-heimdall-local-example}@postgres:5432/postgres
       HEIMDALL_HOST: 0.0.0.0
       PORT: '8080'
-      # Explicit operator decision: no classifier calls; routes degrade safely.
-      HEIMDALL_JUDGE: unavailable
+      # Explicit local operator choice; override in .env to enable Jev.
+      HEIMDALL_JUDGE: ${HEIMDALL_JUDGE:-unavailable}
       # Development example only: the synthetic catalog is marked fixture.
       HEIMDALL_ALLOW_FIXTURE: 'true'
       HEIMDALL_AUTO_MIGRATE: 'true'

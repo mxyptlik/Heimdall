@@ -18,6 +18,7 @@ import { databaseUrlFor, recreateDatabase, truncateAll } from './helpers/pg-test
 import pg from 'pg';
 import type { CompletionProvider } from '../src/modules/invocation/public.js';
 import type { StreamEvent } from '@heimdall/contracts';
+import { validatorFor } from '@heimdall/contracts';
 
 const DB_URL = process.env['TEST_DATABASE_URL'];
 const describePg = DB_URL ? describe : describe.skip;
@@ -300,6 +301,36 @@ describePg('invocation http', () => {
     expect(res.headers['content-type']).toContain('text/event-stream');
     // Each event is one SSE frame; we check that at least one data frame exists
     expect(res.body).toContain('data:');
+    await app.close();
+  });
+
+  it('returns a contract-valid invocationResult envelope in JSON mode', async () => {
+    const provider: CompletionProvider = {
+      id: 'envelope',
+      invoke: async () => ({
+        actual: { provider: 'test', model: 'cand_synthalpha01' },
+        events: (async function* () {
+          yield* textStream('hello');
+        })(),
+      }),
+    };
+    const app = await serverWith({ cand_synthalpha01: provider });
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/invocations',
+      headers: { authorization: `Bearer ${apiKey}`, accept: 'application/json' },
+      payload: { routeRequest: chatRequest(), idempotencyKey: 'envelope-test' },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body) as {
+      status: string;
+      candidateId: string;
+      events: unknown[];
+    };
+    expect(body.status).toBe('completed');
+    expect(body.candidateId).toBe('cand_synthalpha01');
+    expect(Array.isArray(body.events)).toBe(true);
+    expect(validatorFor('invocationResult')(body)).toBe(true);
     await app.close();
   });
 

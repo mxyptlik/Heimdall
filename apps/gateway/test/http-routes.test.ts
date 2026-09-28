@@ -185,6 +185,23 @@ describePg('http routes', () => {
     const app = await createGatewayServer({
       routeDeps: routeDeps as never,
       feedbackStore: feedback,
+      // Real publication for the admin surface (R-06/R-07), so the route reports
+      // a revision from an actual write instead of a bare acknowledgement.
+      adminPublication: {
+        publishCatalog: async ({ snapshotId }) => {
+          const published = await publishStagedCatalog(catalog, loadFixture(), {
+            snapshotId,
+            allowFixture: true,
+            createdAt: '2026-09-22T00:00:00Z',
+          });
+          if (!published.ok) throw new Error(published.error.message);
+          return { snapshotId };
+        },
+        publishPolicy: async ({ tenantId, version, rule }) => {
+          await access.publishPolicy(tenantId as TenantId, version, rule as never, true);
+          return { version };
+        },
+      },
     });
     return app;
   }
@@ -239,14 +256,49 @@ describePg('http routes', () => {
     const res = await app.inject({ method: 'GET', url: '/openapi.json' });
     expect(res.statusCode).toBe(200);
     const spec = JSON.parse(res.body) as {
-      paths: Record<string, unknown>;
-      components: { schemas: Record<string, unknown> };
+      paths: Record<
+        string,
+        Record<
+          string,
+          {
+            security?: { bearerApiKey: unknown[] }[];
+            responses?: Record<string, { content?: Record<string, { schema?: { $ref: string } }> }>;
+          }
+        >
+      >;
+      components: {
+        schemas: Record<string, unknown>;
+        securitySchemes: Record<string, unknown>;
+      };
     };
     expect(spec.paths['/v1/routes']).toBeDefined();
     expect(spec.paths['/v1/outcomes']).toBeDefined();
     expect(spec.paths['/health/live']).toBeDefined();
     // Verify that a known schema from components is present
     expect(spec.components.schemas['routeRequest']).toBeDefined();
+    // FE011: the reference must describe the real behavior, not just path names.
+    expect(spec.paths['/v1/invocations']?.post?.security).toEqual([{ bearerApiKey: [] }]);
+    expect(
+      spec.paths['/v1/invocations']?.post?.responses?.['200']?.content?.['application/json']?.schema
+        ?.$ref,
+    ).toBe('#/components/schemas/invocationResult');
+    expect(
+      spec.paths['/v1/routes']?.post?.responses?.['200']?.content?.['application/json']?.schema
+        ?.$ref,
+    ).toBe('#/components/schemas/routeResult');
+    expect(spec.components.securitySchemes['bearerApiKey']).toBeDefined();
+    expect(spec.components.schemas['invocationResult']).toBeDefined();
+    expect(spec.components.schemas['errorEnvelope']).toBeDefined();
+    // Every /v1 operation except none declares the API-key scheme; health stays public.
+    for (const [path, methods] of Object.entries(spec.paths)) {
+      for (const [method, op] of Object.entries(methods)) {
+        if (path.startsWith('/v1/')) {
+          expect(op.security, `${method.toUpperCase()} ${path}`).toEqual([{ bearerApiKey: [] }]);
+        } else {
+          expect(op.security, `${method.toUpperCase()} ${path}`).toEqual([]);
+        }
+      }
+    }
     await app.close();
   });
 
@@ -269,7 +321,122 @@ describePg('http routes', () => {
       headers: { authorization: `Bearer ${adminKey}` },
       payload: { records: [], snapshotId: 'rev_x', createdAt: '2026-09-22T00:00:00Z' },
     });
+    // A real publication reports the snapshot it wrote (R-06), rather than a
+    // bare acknowledgement with no write behind it.
     expect(adminOk.statusCode).toBe(200);
+    expect((adminOk.json() as { snapshotId?: string }).snapshotId).toBe('rev_x');
+    await app.close();
+  });
+
+  it('refuses an admin publication when no publication dependency is configured', async () => {
+    // The stub defect R-06/R-07 was an acknowledgement that wrote nothing. With
+    // no publication dependency the route must refuse, never claim success.
+    const access = createAccessStore(pool);
+    const catalog = createCatalogStore(pool);
+    const app = await createGatewayServer({
+      routeDeps: {
+        stores: {
+          verifyApiKey: (key: string) => access.verifyApiKey(key),
+          getPolicy: (tenant: TenantId, version: string) =>
+            access.getPolicy(tenant, version as never),
+          latestPolicyVersion: (tenant: TenantId) => access.latestPolicyVersion(tenant),
+          getActiveSnapshot: () => catalog.getActiveSnapshot(),
+        },
+        cache: createFeatureCache<FeatureBundle>({
+          maxEntries: 10,
+          maxBytes: 1 << 16,
+          ttlMs: 1000,
+        }),
+        judge: scriptedJudge(fullAnswers()),
+        classifierEndpoints: {
+          regions: ['synthetic-region-1'],
+          providers: ['synthetic-hosted-alpha'],
+        },
+        judgeVersion: 'test-judge:v1',
+        estimateTokens: (text: string) => Math.ceil(text.length / 4),
+        estimateToolTokens: (def: unknown) => JSON.stringify(def).length,
+        resolveCandidateInputs: candidateInputs(loadFixture()),
+        allowFixture: true,
+      } as never,
+    });
+    const catalogResponse = await app.inject({
+      method: 'POST',
+      url: '/v1/admin/catalog/publish',
+      headers: { authorization: `Bearer ${adminKey}` },
+      payload: { records: [], snapshotId: 'rev_y', createdAt: '2026-09-22T00:00:00Z' },
+    });
+    expect(catalogResponse.statusCode).toBe(503);
+    const policyResponse = await app.inject({
+      method: 'POST',
+      url: '/v1/admin/policies/publish',
+      headers: { authorization: `Bearer ${adminKey}` },
+      payload: { tenantId: 'ten_example00001', version: 'v9', rule: {} },
+    });
+    expect(policyResponse.statusCode).toBe(503);
+    await app.close();
+  });
+
+  it('filters and paginates the tenant model projection', async () => {
+    const app = await createServer();
+    const fixture = loadFixture();
+    const ids = fixture.map((r) => r.candidateId).sort();
+    expect(ids.length).toBeGreaterThanOrEqual(2);
+    const allowed = ids[0] as string;
+
+    // A tenant policy that admits only one candidate must hide the rest.
+    const access = createAccessStore(pool);
+    await access.publishPolicy(
+      'ten_http00000001' as TenantId,
+      'pol_tenant000002',
+      { ...platformRule(), allowlist: [allowed] },
+      true,
+    );
+
+    const filtered = await app.inject({
+      method: 'GET',
+      url: '/v1/models',
+      headers: { authorization: `Bearer ${apiKey}` },
+    });
+    expect(filtered.statusCode).toBe(200);
+    const filteredBody = JSON.parse(filtered.body) as {
+      records: { candidateId: string }[];
+      total: number;
+      nextCursor: string | null;
+    };
+    expect(filteredBody.records.map((r) => r.candidateId)).toEqual([allowed]);
+    expect(filteredBody.total).toBe(1);
+
+    // An unconstrained policy exposes the full catalog with stable pagination.
+    await access.publishPolicy(
+      'ten_http00000001' as TenantId,
+      'pol_tenant000003',
+      { ...platformRule(), allowlist: [] },
+      true,
+    );
+    const page1 = await app.inject({
+      method: 'GET',
+      url: '/v1/models?limit=1',
+      headers: { authorization: `Bearer ${apiKey}` },
+    });
+    const p1 = JSON.parse(page1.body) as {
+      records: { candidateId: string }[];
+      nextCursor: string | null;
+      total: number;
+    };
+    expect(p1.records).toHaveLength(1);
+    expect(p1.total).toBe(ids.length);
+    expect(p1.nextCursor).toBe(ids[0]);
+    const page2 = await app.inject({
+      method: 'GET',
+      url: `/v1/models?limit=100&cursor=${encodeURIComponent(p1.nextCursor as string)}`,
+      headers: { authorization: `Bearer ${apiKey}` },
+    });
+    const p2 = JSON.parse(page2.body) as {
+      records: { candidateId: string }[];
+      nextCursor: string | null;
+    };
+    expect(p2.records.map((r) => r.candidateId)).toEqual(ids.slice(1));
+    expect(p2.nextCursor).toBeNull();
     await app.close();
   });
 

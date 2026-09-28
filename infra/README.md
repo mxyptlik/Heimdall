@@ -45,13 +45,21 @@ labels; configuration errors print variable *names* only.
 ## First start (compose example)
 
 ```sh
-docker compose up -d postgres
-docker compose build gateway
+test -f .env || cp .env.example .env
+docker compose --env-file .env up -d postgres
+docker compose --env-file .env build gateway
 # Seed the example tenant, policy, and fixture catalog; prints the key once.
-docker compose run --rm gateway node apps/gateway/dist/main.js bootstrap-example
-docker compose up -d gateway
+docker compose --env-file .env run --rm gateway node apps/gateway/dist/main.js bootstrap-example
+docker compose --env-file .env up -d gateway
 curl -s http://127.0.0.1:8080/health/ready
 ```
+
+The gateway service loads the local `.env`; Compose replaces its host-side
+`DATABASE_URL` with the internal `postgres` service URL. The host mapping is
+`127.0.0.1:55432`, so native tools can use that port without displacing a
+PostgreSQL service already bound to 5432. Set `HEIMDALL_JUDGE=unavailable`
+for the keyless example; set it to `jev` only after providing the Jev key and
+classifier egress values.
 
 Keyless route example (route-only; no provider credentials involved):
 
@@ -136,7 +144,18 @@ DELETE FROM feedback.outcome_events
 Metrics retention is enforced by the scraping system
 (`HEIMDALL_RETENTION_METRICS_DAYS`), not by the gateway.
 
-## Known gaps before hosted use
+## Known gaps before live invocation
+
+- `bootstrap-example` publishes only synthetic fixture profiles and a fixture
+  policy. They prove route selection but do not correspond to callable models;
+  a real model catalog/profile and supported provider connection are required
+  before invocation can reach a live provider.
+- The `$2.00` testing ledger exists, but its reservation API is not currently
+  wired around inference or Jev dispatch. Treat it as an administrative ledger,
+  not as an automatic spend guard, until that integration is completed.
+- The DSH connector's committed end-to-end matrix uses a stub gateway. It does
+  not establish a live model call; follow its runbook and resolve the recorded
+  raw-CLI tool-execution issue before relying on DSH tool calls.
 
 - Hosted invocation provider wiring (OpenRouter credentials per provider
   family) is deployment-specific and lands with the pilot task; the compose

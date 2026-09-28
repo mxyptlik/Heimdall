@@ -52,7 +52,7 @@ describePg('postgresql migrations', () => {
     expect(second).toEqual([]);
     const tables = await pool.query(
       `SELECT count(*)::int AS n FROM information_schema.tables
-       WHERE table_schema IN ('access','catalog','routing','invocation','feedback')`,
+       WHERE table_schema IN ('access','catalog','routing','invocation','feedback','support')`,
     );
     expect((tables.rows[0] as { n: number }).n).toBeGreaterThanOrEqual(15);
   });
@@ -197,6 +197,54 @@ describePg('postgresql migrations', () => {
         .join('\n');
       expect(sql).not.toMatch(/\bDROP\s+(TABLE|COLUMN|SCHEMA)\b/i);
       expect(sql).not.toMatch(/\bTRUNCATE\b/i);
+    }
+  });
+
+  it('uses only valid GRANT/REVOKE direction keywords', () => {
+    // A real defect this guards against: `REVOKE ... TO role` is a syntax error
+    // that only surfaces when a database runs the migration, so it poisoned every
+    // suite at once. GRANT takes TO; REVOKE takes FROM. Check it statically.
+    const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql'));
+    for (const file of files) {
+      const sql = readFileSync(join(MIGRATIONS_DIR, file), 'utf8')
+        .split('\n')
+        .filter((line) => !line.trimStart().startsWith('--'))
+        .join('\n');
+      expect(sql, `${file}: REVOKE must use FROM`).not.toMatch(/\bREVOKE\b[^;]*\bTO\b/i);
+      expect(sql, `${file}: GRANT must use TO`).not.toMatch(/\bGRANT\b[^;]*\bFROM\b/i);
+    }
+  });
+
+  it('creates any schema it references before using it', () => {
+    // A recurring defect (billing 0015, connections 0018): a migration created
+    // tables in a new schema without `CREATE SCHEMA`, which only fails at apply
+    // time. Every schema a migration names in a qualified object must be created
+    // in that same file or an earlier one.
+    const SYSTEM_SCHEMAS = new Set(['public', 'pg_catalog', 'information_schema']);
+    const files = readdirSync(MIGRATIONS_DIR)
+      .filter((f) => f.endsWith('.sql'))
+      .sort();
+    const created = new Set(SYSTEM_SCHEMAS);
+    for (const file of files) {
+      const sql = readFileSync(join(MIGRATIONS_DIR, file), 'utf8')
+        .split('\n')
+        .filter((line) => !line.trimStart().startsWith('--'))
+        .join('\n');
+      for (const match of sql.matchAll(
+        /CREATE\s+SCHEMA\s+(?:IF\s+NOT\s+EXISTS\s+)?"?([a-z_][a-z0-9_]*)"?/gi,
+      )) {
+        created.add((match[1] as string).toLowerCase());
+      }
+      for (const match of sql.matchAll(
+        /\b(?:FROM|INTO|UPDATE|TABLE|ON)\s+"?([a-z_][a-z0-9_]*)"?\./gi,
+      )) {
+        const schema = (match[1] as string).toLowerCase();
+        if (SYSTEM_SCHEMAS.has(schema)) continue;
+        expect(
+          created.has(schema),
+          `${file}: references schema "${schema}" before it is created`,
+        ).toBe(true);
+      }
     }
   });
 

@@ -234,13 +234,52 @@ export function createInvocationStore(pool: pg.Pool) {
     tenantId: TenantId,
     amount: Money,
     state: 'reserved' | 'confirmed' | 'uncertain',
+    cap?: Money,
   ): Promise<number> {
-    const rows = await pool.query(
-      `INSERT INTO invocation.budget_reservations (tenant_id, amount, state)
-       VALUES ($1, $2, $3) RETURNING id`,
-      [tenantId, JSON.stringify(amount), state],
-    );
-    return (rows.rows[0] as { id: number }).id;
+    // Without a cap this is the historical insert. With a cap (R-13) the
+    // comparison and the insert happen under one per-tenant advisory lock inside
+    // a transaction, so two concurrent callers — replicas included — cannot both
+    // observe headroom and both reserve. The arithmetic is Postgres `numeric`,
+    // which is exact for decimals, so no floating point is involved.
+    if (cap === undefined) {
+      const rows = await pool.query(
+        `INSERT INTO invocation.budget_reservations (tenant_id, amount, state)
+         VALUES ($1, $2, $3) RETURNING id`,
+        [tenantId, JSON.stringify(amount), state],
+      );
+      return (rows.rows[0] as { id: number }).id;
+    }
+    if (cap.currency !== amount.currency) {
+      throw new Error(
+        `INVALID_REQUEST: reservation currency ${amount.currency} does not match cap currency ${cap.currency}`,
+      );
+    }
+    return withTransaction(pool, async (client) => {
+      // Serialize reservations for this tenant for the life of the transaction.
+      await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [tenantId]);
+      const held = await client.query(
+        `SELECT COALESCE(SUM((amount->>'amount')::numeric), 0) AS held
+           FROM invocation.budget_reservations
+          WHERE tenant_id = $1 AND state IN ('reserved', 'confirmed', 'uncertain')`,
+        [tenantId],
+      );
+      const heldAmount = String((held.rows[0] as { held: string }).held);
+      const comparison = await client.query(
+        `SELECT ($1::numeric + $2::numeric) > $3::numeric AS exceeds`,
+        [heldAmount, amount.amount, cap.amount],
+      );
+      if ((comparison.rows[0] as { exceeds: boolean }).exceeds) {
+        throw new Error(
+          `BUDGET_EXCEEDED: reservation of ${amount.amount} ${amount.currency} would exceed the ${cap.amount} ${cap.currency} hard cap already holding ${heldAmount}`,
+        );
+      }
+      const rows = await client.query(
+        `INSERT INTO invocation.budget_reservations (tenant_id, amount, state)
+         VALUES ($1, $2, $3) RETURNING id`,
+        [tenantId, JSON.stringify(amount), state],
+      );
+      return (rows.rows[0] as { id: number }).id;
+    });
   }
 
   async function settleBudgetReservation(

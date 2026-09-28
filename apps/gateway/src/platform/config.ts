@@ -30,6 +30,49 @@ export interface GatewayConfig {
     readonly feedbackDays: number;
     readonly metricsDays: number;
   };
+  readonly environment: string;
+  readonly providers: {
+    readonly openrouterApiKey?: string;
+    readonly openaiApiKey?: string;
+    readonly openaiBaseUrl?: string;
+    readonly anthropicApiKey?: string;
+    readonly compatibleBaseUrl?: string;
+    readonly compatibleApiKey?: string;
+  };
+  /** Explicit compatibility metadata; when absent the compat endpoints refuse. */
+  readonly compat?: {
+    readonly policyRef: string;
+    readonly applicationProfile?: 'coding-agent' | 'chat' | 'rag';
+  };
+  /** Prepared-route token signing (FE026). Absent means prepared-token invocation refuses. */
+  readonly preparedTokenSecret?: string;
+  readonly preparedTokenTtlMs: number;
+  /** Explicit platform operator account IDs, in addition to verified bootstrap emails. */
+  readonly operatorAccountIds: readonly string[];
+  /** Verified identities allowed to create the initial platform operator account. */
+  readonly operatorBootstrapEmails: readonly string[];
+  /** Wrapping key for customer connection secrets (FE070). Names are config, never values. */
+  readonly connectionSecretKeyId: string;
+  readonly connectionSecretMaterial?: string;
+  /** Configured support mailbox (FE066). Absent means notifications are suppressed. */
+  readonly supportRecipient?: string;
+  /** Product analytics (FE059). Default off; first-party only. */
+  readonly analyticsEnabled: boolean;
+  readonly identity: {
+    readonly mode: 'disabled' | 'local-test' | 'oidc';
+    readonly issuer?: string;
+    readonly clientId?: string;
+    readonly clientSecret?: string;
+    readonly redirectUri?: string;
+    readonly callbackUri?: string;
+    readonly allowedReturnOrigins: readonly string[];
+    readonly cookieSecure: boolean;
+  };
+  readonly auth: {
+    readonly challengeSecret?: string;
+    readonly passwordEnabled: boolean;
+    readonly emailDelivery: 'console' | 'disabled';
+  };
 }
 
 export interface ConfigError {
@@ -137,6 +180,158 @@ export function loadConfig(env: Record<string, string | undefined>): LoadConfigR
     metricsDays: positiveInt(errors, env, 'HEIMDALL_RETENTION_METRICS_DAYS', 30),
   };
 
+  // Identity (FE015). Disabled unless explicitly configured; the local test
+  // issuer is rejected in production; a real OIDC adapter requires its settings.
+  const environment = env['HEIMDALL_ENVIRONMENT'] ?? 'development';
+  const identityModeRaw = env['HEIMDALL_IDENTITY'] ?? 'disabled';
+  if (
+    identityModeRaw !== 'disabled' &&
+    identityModeRaw !== 'local-test' &&
+    identityModeRaw !== 'oidc'
+  ) {
+    errors.push({
+      field: 'HEIMDALL_IDENTITY',
+      reason: "must be 'disabled', 'local-test' or 'oidc'",
+    });
+  }
+  const identityMode =
+    identityModeRaw === 'local-test' || identityModeRaw === 'oidc' ? identityModeRaw : 'disabled';
+  if (identityMode === 'local-test' && environment === 'production') {
+    errors.push({
+      field: 'HEIMDALL_IDENTITY',
+      reason: 'local-test is not allowed when HEIMDALL_ENVIRONMENT=production',
+    });
+  }
+  const identityIssuer = env['HEIMDALL_OIDC_ISSUER'];
+  const identityClientId = env['HEIMDALL_OIDC_CLIENT_ID'];
+  const identityRedirectUri = env['HEIMDALL_OIDC_REDIRECT_URI'];
+  const identityCallbackUri = env['HEIMDALL_OIDC_CALLBACK_URI'];
+  if (identityMode === 'oidc') {
+    if (!identityIssuer)
+      errors.push({
+        field: 'HEIMDALL_OIDC_ISSUER',
+        reason: 'is required when HEIMDALL_IDENTITY=oidc',
+      });
+    if (!identityClientId)
+      errors.push({
+        field: 'HEIMDALL_OIDC_CLIENT_ID',
+        reason: 'is required when HEIMDALL_IDENTITY=oidc',
+      });
+    if (!identityRedirectUri) {
+      errors.push({
+        field: 'HEIMDALL_OIDC_REDIRECT_URI',
+        reason: 'is required when HEIMDALL_IDENTITY=oidc',
+      });
+    }
+  }
+  const identity = {
+    mode: identityMode,
+    ...(identityIssuer === undefined ? {} : { issuer: identityIssuer }),
+    ...(identityClientId === undefined ? {} : { clientId: identityClientId }),
+    ...(env['HEIMDALL_OIDC_CLIENT_SECRET'] === undefined
+      ? {}
+      : { clientSecret: env['HEIMDALL_OIDC_CLIENT_SECRET'] }),
+    ...(identityRedirectUri === undefined ? {} : { redirectUri: identityRedirectUri }),
+    ...(identityCallbackUri === undefined ? {} : { callbackUri: identityCallbackUri }),
+    allowedReturnOrigins: listValue(env['HEIMDALL_ALLOWED_RETURN_ORIGINS']),
+    cookieSecure: booleanValue(errors, env, 'HEIMDALL_COOKIE_SECURE', environment === 'production'),
+  } as GatewayConfig['identity'];
+  const passwordEnabled = booleanValue(errors, env, 'HEIMDALL_PASSWORD_AUTH', true);
+  const challengeSecret = env['HEIMDALL_AUTH_CHALLENGE_SECRET'];
+  if (passwordEnabled && (!challengeSecret || challengeSecret.length < 32))
+    errors.push({
+      field: 'HEIMDALL_AUTH_CHALLENGE_SECRET',
+      reason: 'must contain at least 32 characters when password auth is enabled',
+    });
+  const emailDeliveryRaw = env['HEIMDALL_EMAIL_DELIVERY'] ?? 'console';
+  if (emailDeliveryRaw !== 'console' && emailDeliveryRaw !== 'disabled')
+    errors.push({
+      field: 'HEIMDALL_EMAIL_DELIVERY',
+      reason: "must be 'console' or 'disabled' until an email provider is implemented",
+    });
+  if (emailDeliveryRaw === 'console' && environment === 'production')
+    errors.push({
+      field: 'HEIMDALL_EMAIL_DELIVERY',
+      reason: 'console code delivery is not allowed in production',
+    });
+
+  // Completion providers (FE026). Absent keys mean no provider is wired: the
+  // gateway still starts and refuses invocation clearly rather than pretending.
+  const providers = {
+    ...(env['HEIMDALL_OPENROUTER_API_KEY'] === undefined
+      ? {}
+      : { openrouterApiKey: env['HEIMDALL_OPENROUTER_API_KEY'] }),
+    ...(env['HEIMDALL_OPENAI_API_KEY'] === undefined
+      ? {}
+      : { openaiApiKey: env['HEIMDALL_OPENAI_API_KEY'] }),
+    ...(env['HEIMDALL_OPENAI_BASE_URL'] === undefined
+      ? {}
+      : { openaiBaseUrl: env['HEIMDALL_OPENAI_BASE_URL'] }),
+    ...(env['HEIMDALL_ANTHROPIC_API_KEY'] === undefined
+      ? {}
+      : { anthropicApiKey: env['HEIMDALL_ANTHROPIC_API_KEY'] }),
+    ...(env['HEIMDALL_LOCAL_BASE_URL'] === undefined
+      ? {}
+      : { compatibleBaseUrl: env['HEIMDALL_LOCAL_BASE_URL'] }),
+    ...(env['HEIMDALL_LOCAL_API_KEY'] === undefined
+      ? {}
+      : { compatibleApiKey: env['HEIMDALL_LOCAL_API_KEY'] }),
+  };
+  // Compatibility endpoints need an explicit routing reference; they refuse
+  // when unset rather than guessing a policy.
+  const compatPolicyRef = env['HEIMDALL_COMPAT_POLICY_REF'];
+  const compatProfile = env['HEIMDALL_COMPAT_APPLICATION_PROFILE'];
+  if (compatProfile !== undefined && !['coding-agent', 'chat', 'rag'].includes(compatProfile)) {
+    errors.push({
+      field: 'HEIMDALL_COMPAT_APPLICATION_PROFILE',
+      reason: "must be 'coding-agent', 'chat' or 'rag'",
+    });
+  }
+  const compat =
+    compatPolicyRef === undefined
+      ? undefined
+      : {
+          policyRef: compatPolicyRef,
+          ...(compatProfile === undefined
+            ? {}
+            : { applicationProfile: compatProfile as 'coding-agent' | 'chat' | 'rag' }),
+        };
+
+  // Prepared-route token signing (FE026). Without a secret, prepared-token
+  // invocation is refused rather than trusted; the TTL is operator-tunable.
+  const preparedTokenSecret = env['HEIMDALL_PREPARED_TOKEN_SECRET'];
+  const preparedTokenTtlMs = positiveInt(
+    errors,
+    env,
+    'HEIMDALL_PREPARED_TOKEN_TTL_MS',
+    5 * 60 * 1000,
+  );
+
+  // The founder email is a bootstrap identity only when the provider asserts a
+  // verified address. Further platform operators can still be pinned by ID.
+  const operatorAccountIds = listValue(env['HEIMDALL_OPERATOR_ACCOUNT_IDS']);
+  const operatorBootstrapEmails = listValue(
+    env['HEIMDALL_OPERATOR_BOOTSTRAP_EMAILS'] ?? 'favoursam49@gmail.com',
+  ).map((email) => email.toLowerCase());
+
+  // Connection secret wrapping (FE070). The material is required only when a
+  // connection is created; absence is a clear error at that point, not a silent
+  // plaintext fallback.
+  const connectionSecretKeyId = env['HEIMDALL_CONNECTION_KEY_ID'] ?? 'k1';
+  const connectionSecretMaterial = env['HEIMDALL_CONNECTION_SECRET_MATERIAL'];
+
+  // Support notification recipient (FE066). The founder-nominated support
+  // mailbox lives in operator configuration, never in public site content, and
+  // the string alone grants no authority. Absent means notifications are
+  // suppressed rather than claimed as working.
+  const supportRecipient = env['HEIMDALL_SUPPORT_RECIPIENT'];
+
+  // Product analytics (FE059). Off unless explicitly enabled, first-party only,
+  // and never a third party by default. Consent is a per-workspace signal the
+  // service checks separately, so an operator enabling this does not override a
+  // workspace that declined.
+  const analyticsEnabled = booleanValue(errors, env, 'HEIMDALL_ANALYTICS_ENABLED', false);
+
   if (errors.length > 0) return { ok: false, errors };
   return {
     ok: true,
@@ -162,6 +357,25 @@ export function loadConfig(env: Record<string, string | undefined>): LoadConfigR
         owner,
       },
       retention,
+      environment,
+      identity,
+      auth: {
+        ...(challengeSecret === undefined ? {} : { challengeSecret }),
+        passwordEnabled,
+        emailDelivery: emailDeliveryRaw === 'disabled' ? 'disabled' : 'console',
+      },
+      providers,
+      ...(compat === undefined ? {} : { compat }),
+      ...(preparedTokenSecret === undefined || preparedTokenSecret.trim() === ''
+        ? {}
+        : { preparedTokenSecret }),
+      preparedTokenTtlMs,
+      operatorAccountIds,
+      operatorBootstrapEmails,
+      connectionSecretKeyId,
+      ...(connectionSecretMaterial === undefined ? {} : { connectionSecretMaterial }),
+      ...(supportRecipient === undefined ? {} : { supportRecipient }),
+      analyticsEnabled,
     },
   };
 }

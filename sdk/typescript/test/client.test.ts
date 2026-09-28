@@ -4,6 +4,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { HeimdallClient, createHeimdallClient, type HeimdallClientConfig } from '../src/client.js';
 import type { RouteRequest, RouteResult, StreamEvent } from '@heimdall/contracts';
+import { validatorFor, validationErrors } from '@heimdall/contracts';
 
 function createFakeFetch(
   responses: Map<string, { status: number; body: unknown }>,
@@ -59,6 +60,43 @@ function baseRouteResult(): RouteResult {
 }
 
 describe('HeimdallClient', () => {
+  it('decodes the native invocation envelope rather than a RouteResult', async () => {
+    // FE011: invoke()'s JSON branch returns the contract invocationResult
+    // envelope. Presenting it as a RouteResult was the parity defect.
+    const fetch = createFakeFetch(
+      new Map([
+        [
+          'http://localhost:8080/v1/invocations',
+          {
+            status: 200,
+            body: {
+              status: 'completed',
+              candidateId: 'cand_test0001',
+              events: [
+                { attempt: 'att_test000001', seq: 0, kind: 'text', delta: 'hi' },
+                { attempt: 'att_test000001', seq: 1, kind: 'finish', reason: 'completed' },
+              ],
+              attemptsUsed: 1,
+            },
+          },
+        ],
+      ]),
+    );
+    const client = createClient(fetch);
+
+    const result = await client.invoke(baseRouteRequest());
+
+    expect('ok' in result).toBe(true);
+    if (!('ok' in result) || !result.ok) throw new Error('expected a successful invocation');
+    expect(validationErrors('invocationResult', result.value)).toEqual([]);
+    expect(validatorFor('invocationResult')(result.value)).toBe(true);
+    expect(result.value.status).toBe('completed');
+    expect(result.value.candidateId).toBe('cand_test0001');
+    expect(result.value.events).toHaveLength(2);
+    // @ts-expect-error — an invocation envelope has no decisionId (it is not a RouteResult).
+    void result.value.decisionId;
+  });
+
   it('routes successfully and returns typed result', async () => {
     const calls: { url: string; init: RequestInit }[] = [];
     const expectedResult = baseRouteResult();

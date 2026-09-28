@@ -390,6 +390,36 @@
         "title": "ErrorCode",
         "type": "string"
       },
+      "errorEnvelope": {
+        "additionalProperties": false,
+        "description": "Uniform JSON error body for HTTP failures (FE011). `requestId` is always echoed so a caller can correlate a failure without exposing prompts, keys or provider internals.",
+        "properties": {
+          "error": {
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "$ref": "#/components/schemas/errorCode"
+              },
+              "message": {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "requestId": {
+                "$ref": "#/components/schemas/requestId"
+              },
+              "retryable": {
+                "type": "boolean"
+              }
+            },
+            "required": ["code", "message", "retryable", "requestId"],
+            "type": "object"
+          }
+        },
+        "required": ["error"],
+        "title": "ErrorEnvelope",
+        "type": "object"
+      },
       "errorEvent": {
         "additionalProperties": false,
         "description": "Terminal failure event carrying the typed envelope with retryability and execution certainty.",
@@ -609,6 +639,37 @@
           }
         },
         "title": "InvocationBudget",
+        "type": "object"
+      },
+      "invocationResult": {
+        "additionalProperties": false,
+        "description": "Native JSON invocation result envelope (FE011). This is the aggregated JSON form of an invocation; the streaming form emits the same StreamEvent payloads as SSE data frames with a terminal frame. `interrupted` is a committed-but-unfinished attempt whose delivered prefix must be preserved; it is never reported as a success. Provider usage is attached only when the provider reported it and is never fabricated.",
+        "properties": {
+          "attemptsUsed": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "candidateId": {
+            "$ref": "#/components/schemas/candidateId"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/streamEvent"
+            },
+            "maxItems": 1000000,
+            "type": "array"
+          },
+          "status": {
+            "enum": ["completed", "interrupted"],
+            "type": "string"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/usageRecord"
+          }
+        },
+        "required": ["status", "candidateId", "events"],
+        "title": "InvocationResult",
         "type": "object"
       },
       "latencyLimits": {

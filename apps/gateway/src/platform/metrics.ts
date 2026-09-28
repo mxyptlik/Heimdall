@@ -28,6 +28,13 @@ export const METRIC_CATALOG: readonly MetricSpec[] = [
     labelValues: { version: ['1'] },
   },
   {
+    name: 'heimdall_providers_configured',
+    type: 'gauge',
+    help: 'Number of completion providers wired at startup (no labels: ids stay out of telemetry).',
+    labelKeys: [],
+    labelValues: {},
+  },
+  {
     name: 'heimdall_http_requests_total',
     type: 'counter',
     help: 'HTTP requests by route template, method, and status class.',

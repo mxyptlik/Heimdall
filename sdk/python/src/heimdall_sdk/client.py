@@ -28,6 +28,7 @@ import urllib.request
 from typing import Any, Callable, Iterator, Mapping, Optional
 
 from .types import (
+    InvocationResult,
     SdkError,
     SdkResponse,
     SdkResult,
@@ -341,15 +342,25 @@ class HeimdallClient:
 
     def invoke(
         self,
-        request: Mapping[str, Any],
+        request: Optional[Mapping[str, Any]] = None,
         *,
+        prepared_token: Optional[str] = None,
         stream: bool = False,
         idempotency_key: Optional[str] = None,
         timeout_ms: Optional[int] = None,
         cancel_event: Optional[threading.Event] = None,
     ) -> Any:
-        """Invoke a route (JSON) or return an SSE stream when ``stream=True``."""
-        body: dict[str, Any] = {"routeRequest": request}
+        """Invoke a route (aggregated ``InvocationResult``) or an SSE stream.
+
+        Provide either ``request`` (combined route+invoke) or a
+        ``prepared_token`` from a prior route preparation. ``interrupted``
+        results carry a delivered prefix and are not successes.
+        """
+        if request is None and prepared_token is None:
+            raise ValueError("invoke requires either a request or a prepared_token")
+        body: dict[str, Any] = (
+            {"preparedToken": prepared_token} if prepared_token is not None else {"routeRequest": request}
+        )
         if idempotency_key is not None:
             body["idempotencyKey"] = idempotency_key
         if stream:
@@ -461,7 +472,9 @@ class AsyncHeimdallClient:
     async def route(self, request: Mapping[str, Any], **kwargs: Any) -> SdkResponse[Any]:
         return await asyncio.to_thread(self._sync.route, request, **kwargs)
 
-    async def invoke(self, request: Mapping[str, Any], **kwargs: Any) -> Any:
+    async def invoke(
+        self, request: Optional[Mapping[str, Any]] = None, **kwargs: Any
+    ) -> Any:
         if kwargs.get("stream", False):
             stream = await asyncio.to_thread(self._sync.invoke, request, **kwargs)
             return AsyncSseStream(stream)

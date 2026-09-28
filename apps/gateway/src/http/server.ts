@@ -9,7 +9,29 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validatorFor, makeError, type HeimdallError, type TenantId } from '@heimdall/contracts';
-import { prepareRoute, type RouteServiceDeps } from '../modules/routing/public.js';
+import type {
+  CandidateProfile,
+  PolicyRule,
+  RouteRequest,
+  ToolDefinition,
+} from '@heimdall/contracts';
+import { resolvePolicy } from '../modules/access/public.js';
+import {
+  boundFor,
+  hardCapFor,
+  outputSchemaFor,
+  rankAttempts,
+  toolDefinitionsFor,
+} from '../modules/invocation/public.js';
+import {
+  prepareRoute,
+  PLATFORM_TENANT,
+  verifyTokenSignature,
+  verifyPreparedToken,
+  requestDigestFor,
+  toolDigestFor,
+  type RouteServiceDeps,
+} from '../modules/routing/public.js';
 import { selectTools } from '../modules/tool-selection/public.js';
 import {
   invokeRoute,
@@ -31,12 +53,32 @@ import {
   translateResponses,
 } from './compat.js';
 import type { MetricsRegistry } from '../platform/metrics.js';
+import { registerConsoleAuthRoutes, type ConsoleAuthDeps } from './console-auth.js';
+import { registerOperatorRoutes, type OperatorDeps } from './console-operator.js';
 
 type AuthenticatedRequest = FastifyRequest & { tenantId?: TenantId; isAdmin?: boolean };
 
 export interface HttpServerDeps {
   readonly routeDeps: RouteServiceDeps;
   readonly openApiComponentsPath?: string;
+  /**
+   * Platform publication for the `/v1/admin/*` surface (FE019). When present, a
+   * publish request performs the real write and reports its revision. When
+   * absent the route refuses instead of returning a false success — an
+   * acknowledgement that wrote nothing is exactly the defect R-06/R-07 recorded.
+   */
+  readonly adminPublication?: {
+    publishCatalog(input: {
+      records: readonly unknown[];
+      snapshotId: string;
+      createdAt: string;
+    }): Promise<{ snapshotId: string }>;
+    publishPolicy(input: {
+      tenantId: string;
+      version: string;
+      rule: unknown;
+    }): Promise<{ version: string }>;
+  };
   /** Providers for invocation. Fake for tests, OpenRouter for prod. */
   readonly providers?: Record<string, CompletionProvider>;
   /** In-memory idempotency for tests; production uses Postgres claims. */
@@ -54,6 +96,54 @@ export interface HttpServerDeps {
    * templates, methods, and status classes only.
    */
   readonly metrics?: MetricsRegistry;
+  /**
+   * Console identity surface (FE015). When absent, the identity routes are not
+   * registered at all (no half-configured auth).
+   */
+  readonly identity?: ConsoleAuthDeps;
+  /**
+   * Durable request-activity projection (FE023). When present, each invocation
+   * records one tenant-scoped request row; when absent, nothing is written.
+   */
+  readonly activityStore?: import('../modules/invocation/public.js').ActivityStore | undefined;
+  /**
+   * Platform operator surface (FE072). A separate permission domain from the
+   * customer console; absent means no operator routes are registered.
+   */
+  readonly operator?: OperatorDeps | undefined;
+  /**
+   * Prepared-route token signing secret and TTL (FE026). When present, a
+   * `preparedToken` is cryptographically verified and bound to the live request;
+   * when absent, prepared-token invocation is refused rather than trusted.
+   */
+  readonly preparedTokens?:
+    | {
+        readonly secret: string;
+        readonly ttlMs?: number;
+      }
+    | undefined;
+  /**
+   * Durable invocation claim store (FE026). When present, idempotency is
+   * enforced across replicas and restarts; when absent, an in-process map is used
+   * (development only).
+   */
+  readonly invocationStore?:
+    | {
+        claimAttempt(inputs: {
+          tenantId: string;
+          endpoint: string;
+          idempotencyKey: string;
+          payloadHash: string;
+          leaseOwner: string;
+          leaseTtlMs: number;
+          nowIso: string;
+          decisionId?: string;
+        }): Promise<
+          | { ok: true; value: { status: 'claimed' | 'duplicate'; claimId: number } }
+          | { ok: false; error: unknown }
+        >;
+      }
+    | undefined;
 }
 
 function httpStatusFor(error: HeimdallError): number {
@@ -205,34 +295,290 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
   } catch {
     components = { components: { schemas: {} } };
   }
+  // FE011: truthful operation schemas. Each protected operation advertises the
+  // API-key security scheme, the request body schema it actually validates, the
+  // success schema it actually returns, and the error codes it can produce.
+  // Components (including invocationResult/errorEnvelope) come from the single
+  // generated schema source, so this reference cannot drift from the contracts.
+  const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+  const json = (schema: unknown) => ({ 'application/json': { schema } });
+  const errorResponse = (description: string) => ({
+    description,
+    content: json(ref('errorEnvelope')),
+  });
+  const protectedOp = (spec: Record<string, unknown>) => ({
+    security: [{ bearerApiKey: [] }],
+    ...spec,
+  });
   const openApiSpec = {
     openapi: '3.1.0',
-    info: { title: 'Heimdall Gateway', version: '1.0.0' },
+    info: {
+      title: 'Heimdall Gateway',
+      version: '1.0.0',
+      description:
+        'Native and OpenAI-compatible gateway API. All /v1 operations require a gateway API key; ' +
+        'errors always use the errorEnvelope schema. Streaming responses (Accept: text/event-stream) ' +
+        'emit streamEvent payloads as SSE `data:` frames with a terminal frame; aggregated JSON uses ' +
+        'invocationResult. Compatibility endpoints support an explicitly documented subset only.',
+    },
+    servers: [{ url: '/' }],
+    components: {
+      securitySchemes: {
+        bearerApiKey: {
+          type: 'http',
+          scheme: 'bearer',
+          description: 'Gateway API key presented as `Authorization: Bearer <key>` or `x-api-key`.',
+        },
+      },
+      ...((components as { components: Record<string, unknown> })['components'] ?? {}),
+    },
     paths: {
-      '/v1/routes': { post: { summary: 'Prepare route (dry-run)', operationId: 'prepareRoute' } },
+      '/v1/routes': {
+        post: protectedOp({
+          summary: 'Prepare a route (dry-run; never invokes a completion provider)',
+          operationId: 'prepareRoute',
+          requestBody: { required: true, content: json(ref('routeRequest')) },
+          responses: {
+            200: { description: 'Prepared route', content: json(ref('routeResult')) },
+            400: errorResponse('Malformed request'),
+            401: errorResponse('Missing API key'),
+            403: errorResponse('Key rejected or policy denied'),
+            410: errorResponse('Stale prepared route'),
+            413: errorResponse('Request body too large'),
+            422: errorResponse('No eligible model or insufficient evidence'),
+            503: errorResponse('Classifier or catalog unavailable'),
+          },
+        }),
+      },
       '/v1/invocations': {
-        post: { summary: 'Invoke (combined or prepared)', operationId: 'invoke' },
+        post: protectedOp({
+          summary: 'Invoke (combined route+invoke, or a prepared route)',
+          operationId: 'invoke',
+          parameters: [
+            {
+              name: 'idempotency-key',
+              in: 'header',
+              required: false,
+              schema: { type: 'string', maxLength: 256 },
+              description:
+                'Duplicate-request key. A repeat with the same payload replays the prior result; a ' +
+                'different payload with the same key is a 409 conflict.',
+            },
+          ],
+          requestBody: {
+            required: true,
+            content: json({
+              oneOf: [ref('routeRequest')],
+            }),
+          },
+          responses: {
+            200: {
+              description:
+                'Invocation result. JSON (invocationResult) or SSE (streamEvent frames) depending on Accept.',
+              content: {
+                'application/json': { schema: ref('invocationResult') },
+                'text/event-stream': { schema: { type: 'string' } },
+              },
+            },
+            400: errorResponse('Malformed request'),
+            401: errorResponse('Missing API key'),
+            403: errorResponse('Key rejected or policy denied'),
+            409: errorResponse('Idempotency conflict'),
+            410: errorResponse('Stale prepared route'),
+            413: errorResponse('Request body too large'),
+            422: errorResponse('No eligible model or insufficient evidence'),
+            429: errorResponse('Budget exceeded'),
+            499: errorResponse('Cancelled'),
+            502: errorResponse('Provider failure'),
+            503: errorResponse('Classifier or catalog unavailable'),
+            504: errorResponse('Deadline exceeded'),
+          },
+        }),
       },
       '/v1/outcomes': {
-        post: { summary: 'Record outcome feedback', operationId: 'recordOutcome' },
+        post: protectedOp({
+          summary: 'Record caller-reported outcome feedback',
+          operationId: 'recordOutcome',
+          responses: {
+            201: { description: 'New outcome recorded', content: json({ type: 'object' }) },
+            200: {
+              description: 'Duplicate outcome (idempotent)',
+              content: json({ type: 'object' }),
+            },
+            400: errorResponse('Malformed request'),
+            401: errorResponse('Missing API key'),
+            403: errorResponse('Key rejected'),
+          },
+        }),
       },
       '/v1/chat/completions': {
-        post: { summary: 'OpenAI-compatible chat completions', operationId: 'chatCompletions' },
+        post: protectedOp({
+          summary: 'OpenAI-compatible chat completions (documented subset only)',
+          operationId: 'chatCompletions',
+          responses: {
+            200: {
+              description: 'Chat completion or SSE chunks',
+              content: json({ type: 'object' }),
+            },
+            400: errorResponse('Unsupported option or malformed request'),
+            401: errorResponse('Missing API key'),
+            403: errorResponse('Key rejected or policy denied'),
+            409: errorResponse('Idempotency conflict'),
+            422: errorResponse('No eligible model'),
+            429: errorResponse('Budget exceeded'),
+            499: errorResponse('Cancelled'),
+            502: errorResponse('Provider failure'),
+          },
+        }),
       },
       '/v1/responses': {
-        post: { summary: 'OpenAI-compatible responses', operationId: 'createResponse' },
+        post: protectedOp({
+          summary: 'OpenAI-compatible responses (documented subset only)',
+          operationId: 'createResponse',
+          responses: {
+            200: { description: 'Response or SSE events', content: json({ type: 'object' }) },
+            400: errorResponse('Unsupported option or malformed request'),
+            401: errorResponse('Missing API key'),
+            403: errorResponse('Key rejected or policy denied'),
+            409: errorResponse('Idempotency conflict'),
+            422: errorResponse('No eligible model'),
+            429: errorResponse('Budget exceeded'),
+            499: errorResponse('Cancelled'),
+            502: errorResponse('Provider failure'),
+          },
+        }),
       },
-      '/v1/tools/select': { post: { summary: 'Select tools' } },
-      '/v1/models': { get: { summary: 'List models' } },
-      '/v1/admin/catalog/publish': { post: { summary: 'Publish catalog' } },
-      '/v1/admin/policies/publish': { post: { summary: 'Publish policy' } },
-      '/health/live': { get: { summary: 'Liveness' } },
-      '/health/ready': { get: { summary: 'Readiness' } },
+      '/v1/tools/select': {
+        post: protectedOp({
+          summary:
+            'Select tools from a caller-supplied catalog (selection only; never executes tools)',
+          operationId: 'selectTools',
+          responses: {
+            200: {
+              description: 'Selected and omitted tools with a schema digest',
+              content: json({
+                type: 'object',
+                properties: {
+                  selected: { type: 'array', items: ref('toolDefinition') },
+                  omitted: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        id: ref('toolId'),
+                        reason: { type: 'string', maxLength: 256 },
+                      },
+                      required: ['id', 'reason'],
+                    },
+                  },
+                  schemaDigest: { type: 'string', maxLength: 128 },
+                },
+                required: ['selected', 'omitted', 'schemaDigest'],
+              }),
+            },
+            400: errorResponse('Malformed request'),
+            401: errorResponse('Missing API key'),
+            403: errorResponse('Key rejected'),
+            422: errorResponse('Essential tools do not fit the budget'),
+          },
+        }),
+      },
+      '/v1/models': {
+        get: protectedOp({
+          summary: 'List models visible to the authenticated tenant under its effective policy',
+          operationId: 'listModels',
+          parameters: [
+            {
+              name: 'cursor',
+              in: 'query',
+              required: false,
+              schema: { type: 'string', maxLength: 512 },
+            },
+            {
+              name: 'limit',
+              in: 'query',
+              required: false,
+              schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 },
+            },
+          ],
+          responses: {
+            200: {
+              description: 'Tenant-scoped model projection',
+              content: json({
+                type: 'object',
+                properties: {
+                  tenant: ref('tenantId'),
+                  revision: ref('revisionId'),
+                  records: { type: 'array', items: ref('candidateProfile') },
+                  nextCursor: { type: ['string', 'null'], maxLength: 512 },
+                  total: { type: 'integer', minimum: 0 },
+                },
+                required: ['tenant', 'revision', 'records'],
+              }),
+            },
+            401: errorResponse('Missing API key'),
+            403: errorResponse('Key rejected'),
+            503: errorResponse('No active catalog'),
+          },
+        }),
+      },
+      '/v1/admin/catalog/publish': {
+        post: protectedOp({
+          summary: 'Publish a staged catalog snapshot (platform administrator only)',
+          operationId: 'publishCatalog',
+          responses: {
+            200: { description: 'Published snapshot', content: json({ type: 'object' }) },
+            400: errorResponse('Malformed request'),
+            401: errorResponse('Missing API key'),
+            403: errorResponse('Administrator authority required'),
+            409: errorResponse('Conflicting revision'),
+          },
+        }),
+      },
+      '/v1/admin/policies/publish': {
+        post: protectedOp({
+          summary: 'Publish an immutable policy version (platform administrator only)',
+          operationId: 'publishPolicy',
+          responses: {
+            200: { description: 'Published policy version', content: json({ type: 'object' }) },
+            400: errorResponse('Malformed request'),
+            401: errorResponse('Missing API key'),
+            403: errorResponse('Administrator authority required'),
+            409: errorResponse('Duplicate or conflicting version'),
+          },
+        }),
+      },
+      '/health/live': {
+        get: {
+          summary: 'Process liveness',
+          operationId: 'healthLive',
+          security: [],
+          responses: { 200: { description: 'Live', content: json({ type: 'object' }) } },
+        },
+      },
+      '/health/ready': {
+        get: {
+          summary: 'Readiness (catalog/policy availability only; not provider readiness)',
+          operationId: 'healthReady',
+          security: [],
+          responses: {
+            200: { description: 'Readiness snapshot', content: json({ type: 'object' }) },
+          },
+        },
+      },
     },
-    components: (components as { components: unknown })['components'] ?? {},
-  };
+  } as const;
   app.get('/openapi.json', async (_request, _reply) => openApiSpec);
   app.get('/v1/openapi.json', async (_request, _reply) => openApiSpec);
+
+  // Console identity surface (FE015). Registered only when configured.
+  if (deps.identity) {
+    registerConsoleAuthRoutes(app, deps.identity);
+  }
+  // Platform operator surface (FE072). A separate permission domain.
+  if (deps.operator) {
+    registerOperatorRoutes(app, deps.operator);
+  }
 
   // POST /v1/routes — dry-run, never invokes provider
   app.post(
@@ -301,7 +647,9 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
     },
   );
 
-  // GET /v1/models — tenant-filtered projection
+  // GET /v1/models — tenant-scoped, policy-filtered, paginated projection.
+  // FE011/FE020: never return another tenant's candidates, fixture-only
+  // records in production, or candidates the effective policy denies.
   app.get(
     '/v1/models',
     { preHandler: authenticate },
@@ -311,11 +659,62 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
         const error = makeError('CATALOG_STALE', 'no active catalog');
         return reply.code(503).send(errorEnvelope(error, request.id as string));
       }
-      const tenantId = request.tenantId as string;
-      // Tenant filtering is via policy allowlist at prepare time; here we return all records but mark tenant.
-      return reply
-        .code(200)
-        .send({ tenant: tenantId, revision: snapshot.revision, records: snapshot.records });
+      const tenantId = request.tenantId as TenantId;
+      const platformVersion = await deps.routeDeps.stores.latestPolicyVersion(
+        PLATFORM_TENANT as TenantId,
+      );
+      if (!platformVersion) {
+        const error = makeError('INVALID_REQUEST', 'platform policy is not published');
+        return reply.code(httpStatusFor(error)).send(errorEnvelope(error, request.id as string));
+      }
+      const platformRule = await deps.routeDeps.stores.getPolicy(
+        PLATFORM_TENANT as TenantId,
+        platformVersion as never,
+      );
+      if (!platformRule) {
+        const error = makeError('INVALID_REQUEST', 'platform policy is not published');
+        return reply.code(httpStatusFor(error)).send(errorEnvelope(error, request.id as string));
+      }
+      // The tenant override narrows the platform baseline. A tenant without a
+      // published policy sees the platform baseline, never another tenant's rule.
+      const tenantVersion = await deps.routeDeps.stores
+        .latestPolicyVersion(tenantId)
+        .catch(() => null);
+      const tenantRule = tenantVersion
+        ? await deps.routeDeps.stores.getPolicy(tenantId, tenantVersion as never)
+        : null;
+      const allowlist = tenantRule?.allowlist ?? platformRule.allowlist;
+      const denied = tenantRule?.deniedCandidates ?? platformRule.deniedCandidates ?? [];
+      const admitted = (candidateId: string): boolean => {
+        if (denied.includes(candidateId as never)) return false;
+        return allowlist.length === 0 || allowlist.includes(candidateId as never);
+      };
+      const query = (request.query ?? {}) as { cursor?: unknown; limit?: unknown };
+      const rawLimit =
+        typeof query.limit === 'string' ? Number.parseInt(query.limit, 10) : query.limit;
+      const limit = Number.isFinite(rawLimit)
+        ? Math.min(100, Math.max(1, Math.floor(rawLimit as number)))
+        : 50;
+      const cursor = typeof query.cursor === 'string' ? query.cursor : undefined;
+
+      const visible = snapshot.records
+        .filter((record) => deps.routeDeps.allowFixture || !record.fixture)
+        .filter((record) => admitted(record.candidateId))
+        .slice()
+        .sort((a, b) =>
+          a.candidateId < b.candidateId ? -1 : a.candidateId > b.candidateId ? 1 : 0,
+        );
+      const start = cursor === undefined ? 0 : visible.findIndex((r) => r.candidateId > cursor);
+      const page = start === -1 ? [] : visible.slice(start, start + limit);
+      const last = page[page.length - 1];
+      const hasMore = start !== -1 && start + limit < visible.length;
+      return reply.code(200).send({
+        tenant: tenantId,
+        revision: snapshot.revision,
+        records: page,
+        nextCursor: hasMore && last ? last.candidateId : null,
+        total: visible.length,
+      });
     },
   );
 
@@ -337,8 +736,29 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
         );
         return reply.code(400).send(errorEnvelope(error, request.id as string));
       }
-      // For T029, we just validate and return 200; real publication is T021.
-      return reply.code(200).send({ ok: true, snapshotId: body.snapshotId });
+      // A real write, not an acknowledgement. Without the publication dependency
+      // the route refuses rather than claiming a snapshot was published.
+      if (!deps.adminPublication) {
+        const error = makeError(
+          'INVALID_REQUEST',
+          'catalog publication is not configured on this gateway',
+        );
+        return reply.code(503).send(errorEnvelope(error, request.id as string));
+      }
+      try {
+        const published = await deps.adminPublication.publishCatalog({
+          records: body.records,
+          snapshotId: body.snapshotId,
+          createdAt: body.createdAt,
+        });
+        return reply.code(200).send({ ok: true, snapshotId: published.snapshotId });
+      } catch (cause) {
+        const error = makeError(
+          'INVALID_REQUEST',
+          cause instanceof Error ? cause.message : 'catalog publication failed',
+        );
+        return reply.code(400).send(errorEnvelope(error, request.id as string));
+      }
     },
   );
 
@@ -356,7 +776,28 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
         );
         return reply.code(400).send(errorEnvelope(error, request.id as string));
       }
-      return reply.code(200).send({ ok: true });
+      // A real immutable write, not an acknowledgement (R-07).
+      if (!deps.adminPublication) {
+        const error = makeError(
+          'INVALID_REQUEST',
+          'policy publication is not configured on this gateway',
+        );
+        return reply.code(503).send(errorEnvelope(error, request.id as string));
+      }
+      try {
+        const published = await deps.adminPublication.publishPolicy({
+          tenantId: body.tenantId,
+          version: body.version,
+          rule: body.rule,
+        });
+        return reply.code(200).send({ ok: true, version: published.version });
+      } catch (cause) {
+        const error = makeError(
+          'INVALID_REQUEST',
+          cause instanceof Error ? cause.message : 'policy publication failed',
+        );
+        return reply.code(400).send(errorEnvelope(error, request.id as string));
+      }
     },
   );
 
@@ -388,7 +829,13 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
     }),
     completedJson: (result) => ({
       status: 200,
-      body: { status: result.status, candidateId: result.candidateId, events: result.events },
+      body: {
+        status: 'completed' as const,
+        candidateId: result.candidateId,
+        events: result.events,
+        ...(result.usage === undefined ? {} : { usage: result.usage }),
+        attemptsUsed: result.attemptsUsed,
+      },
     }),
     failedJson: (error, requestId) => ({
       status: httpStatusFor(error),
@@ -396,7 +843,13 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
     }),
     interruptedJson: (result) => ({
       status: 200,
-      body: { status: result.status, events: result.events },
+      body: {
+        status: 'interrupted' as const,
+        candidateId: result.candidateId,
+        events: result.events,
+        ...(result.usage === undefined ? {} : { usage: result.usage }),
+        attemptsUsed: result.attemptsUsed,
+      },
     }),
     eventFrames: (event) => [`data: ${JSON.stringify(event)}\n\n`],
     failedFrame: (error) => `event: error\ndata: ${JSON.stringify({ error })}\n\n`,
@@ -404,7 +857,13 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
       ...events.map((event) => `data: ${JSON.stringify(event)}\n\n`),
       `event: interrupted\ndata: ${JSON.stringify({ interrupted: true, reason })}\n\n`,
     ],
-    completedCacheBody: (result) => ({ status: 'completed', events: result.events }),
+    completedCacheBody: (result) => ({
+      status: 'completed',
+      candidateId: result.candidateId,
+      events: result.events,
+      ...(result.usage === undefined ? {} : { usage: result.usage }),
+      attemptsUsed: result.attemptsUsed,
+    }),
     finalFrames: () => [],
   };
 
@@ -524,64 +983,84 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
     };
   }
 
+  /**
+   * Build coordinator inputs from the real prepared decision (FE026). The
+   * selected record, the effective policy, the request's own tool definitions
+   * and the policy hard cap are the actual inputs; nothing is synthesised.
+   */
   function buildInvokeArgs(params: {
     candidateId: string;
     selectedTools: string[];
-    routeRequest: { messages: unknown } | undefined;
+    routeRequest: RouteRequestLike | undefined;
     abortSignal: AbortSignal;
     deadlineAtMs: number;
     attemptId: never;
     providers: Record<string, CompletionProvider>;
-  }): Parameters<typeof invokeRoute>[0] {
-    return {
-      ranked: [
-        {
-          candidateId: params.candidateId as never,
-          capability: {
-            candidate: params.candidateId as never,
-            revision: 'rev_test' as never,
-            modalities: {
-              text: 'verified',
-              image: 'unknown',
-              audio: 'unknown',
-              video: 'unknown',
-              file: 'unknown',
-              mixed: 'unknown',
-            },
-            tools: { genericToolCalling: 'verified', structuredOutput: 'verified' },
-            capacity: {
-              safeInputTokens: 100000,
-              safeOutputTokens: 100000,
-              outputReserveTokens: 2000,
-            },
-            policyVersion: 'pol_test' as never,
-          },
-          model: params.candidateId,
-        },
-      ],
-      policy: platformRuleForTest() as unknown as never,
-      tools: params.selectedTools.map(
-        (id) =>
-          ({
-            id,
-            description: 'tool',
-            inputSchema: {},
-            sideEffect: 'read',
-            version: 'v1',
-            essential: false,
-          }) as never,
+    snapshot: { revision: string; records: CandidateProfile[] };
+    policy: PolicyRule;
+    fallbackCandidateIds: string[];
+    estimateInputTokens: (text: string) => number;
+  }): Parameters<typeof invokeRoute>[0] | { readonly error: HeimdallError } {
+    const record = params.snapshot.records.find((r) => r.candidateId === params.candidateId);
+    if (!record) {
+      return {
+        error: makeError(
+          'CATALOG_STALE',
+          `selected candidate ${params.candidateId} is not in the active snapshot`,
+        ),
+      };
+    }
+    const request = params.routeRequest as RouteRequest | undefined;
+    if (request === undefined) {
+      return { error: makeError('INVALID_REQUEST', 'routeRequest is required for invocation') };
+    }
+    const tools = toolDefinitionsFor(request, params.selectedTools);
+    if (!tools.ok) return { error: tools.error };
+    const hardCap = hardCapFor(params.policy);
+    if (hardCap === undefined) {
+      // Strict-cap mode is refused without an enforceable bound rather than
+      // inventing one.
+      return { error: makeError('INVALID_REQUEST', 'policy has no hard budget cap') };
+    }
+    const recordsById = new Map(params.snapshot.records.map((r) => [r.candidateId, r]));
+    const ledger = {
+      hardCap,
+      reservedActive: { currency: hardCap.currency, amount: '0' },
+      confirmedTotal: { currency: hardCap.currency, amount: '0' },
+      uncertainTotal: { currency: hardCap.currency, amount: '0' },
+    };
+    const ranked = rankAttempts({
+      record,
+      policy: params.policy,
+      request,
+      selectedToolIds: params.selectedTools,
+      fallbackCandidateIds: params.fallbackCandidateIds,
+      recordsById,
+      ledger,
+      attemptCostBound: () => undefined,
+    } as never);
+    const needs = {
+      inputTokens: params.estimateInputTokens(JSON.stringify(request.messages)),
+      toolSchemaTokens: params.selectedTools.reduce(
+        (sum, id) => sum + deps.routeDeps.estimateToolTokens({ id } as never),
+        0,
       ),
-      messages: (params.routeRequest?.messages ?? [
-        { role: 'user', content: [{ type: 'text', text: 'hi' }] },
-      ]) as unknown as never,
-      tokenNeeds: { inputTokens: 100, toolSchemaTokens: 0, requiredOutputTokens: 100 },
-      ledger: {
-        hardCap: { currency: 'USD', amount: '10.00' },
-        reservedActive: { currency: 'USD', amount: '0' },
-        confirmedTotal: { currency: 'USD', amount: '0' },
-        uncertainTotal: { currency: 'USD', amount: '0' },
+      outputReserveTokens: request.contextRequirements?.requiredOutputTokens ?? 2000,
+    };
+    return {
+      ranked,
+      policy: params.policy,
+      tools: tools.tools,
+      messages: request.messages,
+      tokenNeeds: {
+        inputTokens: needs.inputTokens,
+        toolSchemaTokens: needs.toolSchemaTokens,
+        requiredOutputTokens: needs.outputReserveTokens,
       },
-      attemptCostBound: () => ({ currency: 'USD', amount: '1.00' }),
+      ledger,
+      // Real admission bound from the record's price schedule; an unpriced
+      // candidate yields undefined and the coordinator skips it.
+      attemptCostBound: (id: string) => boundFor(recordsById.get(id), needs),
       providers: params.providers,
       maxAttempts: 3,
       maxSameModelRetries: 1,
@@ -590,6 +1069,9 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
       now: () => Date.now(),
       signal: params.abortSignal,
       attemptId: params.attemptId,
+      ...(outputSchemaFor(request) === undefined
+        ? {}
+        : { outputSchema: outputSchemaFor(request) as object }),
     };
   }
 
@@ -614,12 +1096,81 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
         (request.id as string);
       const tenantId = request.tenantId as string;
       const key = `${tenantId}:${responder.namespace}:${idempotencyKey}`;
+      const startedAtMs = Date.now();
+      const keyPublicId =
+        (request as AuthenticatedRequest & { keyPublicId?: string }).keyPublicId ?? null;
+      const activityStore = deps.activityStore;
+      const activityRequestId =
+        deps.activityStore === undefined
+          ? undefined
+          : `req_${randomUUID().replace(/-/g, '').slice(0, 20)}`;
+
+      /** Persist the request outcome (FE023). Never blocks the response. */
+      const recordActivity = async (
+        status: 'completed' | 'interrupted' | 'failed',
+        result: { candidateId?: unknown; events?: unknown } | undefined,
+        reason?: string,
+      ): Promise<void> => {
+        if (activityStore === undefined || activityRequestId === undefined) return;
+        const actualCandidateId =
+          result !== undefined && typeof result.candidateId === 'string'
+            ? result.candidateId
+            : undefined;
+        try {
+          await activityStore.finishRequest(activityRequestId, tenantId, {
+            status,
+            ...(prepared === undefined ? {} : { selectedCandidateId: prepared.candidateId }),
+            ...(actualCandidateId === undefined ? {} : { actualCandidateId }),
+            selectedToolIds: selectedTools,
+            durationMs: Date.now() - startedAtMs,
+            ...(reason === undefined ? {} : { reasonCodes: [reason] }),
+            ...(routeRequest !== undefined && typeof routeRequest === 'object'
+              ? { policyVersion: (routeRequest as { policyRef?: string }).policyRef ?? null }
+              : {}),
+          });
+        } catch {
+          // Activity is a read model; a write failure never changes the response.
+        }
+      };
+
+      const beginActivity = async (): Promise<void> => {
+        if (activityStore === undefined || activityRequestId === undefined) return;
+        try {
+          await activityStore.beginRequest({
+            requestId: activityRequestId,
+            workspaceId: tenantId,
+            applicationId: null,
+            keyPublicId,
+          });
+        } catch {
+          // ignore
+        }
+      };
 
       // Idempotency: same key + same payload hash returns prior result without second provider call.
       const payloadHash = digestCanonical(body ?? {});
       const prior = idempotencyMemory.get(key) as
         | { hash: string; status: number; body: unknown; headers: Record<string, string> }
         | undefined;
+      // Durable cross-replica conflict detection (FE026): when the claim store is
+      // wired, a conflicting payload is refused before any provider work, and a
+      // duplicate claim is recorded. A repeat inside the same process still
+      // replays the cached response below.
+      if (deps.invocationStore !== undefined && prior === undefined) {
+        const claim = await deps.invocationStore.claimAttempt({
+          tenantId,
+          endpoint: responder.namespace,
+          idempotencyKey,
+          payloadHash,
+          leaseOwner: `${process.pid}`,
+          leaseTtlMs: 60_000,
+          nowIso: new Date().toISOString(),
+        });
+        if (!claim.ok) {
+          const error = makeError('IDEMPOTENCY_CONFLICT', 'same key with different payload');
+          return reply.code(409).send(errorEnvelope(error, request.id as string));
+        }
+      }
       if (prior) {
         if (prior.hash !== payloadHash) {
           const error = makeError('IDEMPOTENCY_CONFLICT', 'same key with different payload');
@@ -636,16 +1187,43 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
         // Back-compat: body itself may be RouteRequest for combined
         if (validatorFor('routeRequest')(body)) routeRequest = body;
       }
+      // Declared here so both the prepared-token branch and route preparation
+      // can set the selected candidate.
+      let candidateId = '';
       let prepared: { candidateId: string; selectedToolIds: string[] } | undefined;
+      let preparedPayload:
+        | { cid: string; pd: string; cr: string; exp: number; did: string }
+        | undefined;
       if (typeof body?.preparedToken === 'string') {
-        // For T034, preparedToken verification is stubbed: we accept any token that looks like dec_*, real T028 verification would happen here.
-        // The test suite uses combined flow, so this branch is not exercised yet.
-        const token = body.preparedToken as string;
-        if (!token.startsWith('dec_') && !token.includes('.')) {
-          const error = makeError('STALE_PREPARED_ROUTE', 'invalid prepared token');
+        // Prepared-route verification (FE026). Without a configured secret the
+        // gateway refuses rather than trusting a shape check. With one, the
+        // token's signature, expiry and tenant binding are verified before any
+        // provider work; digests are re-checked against the live request once it
+        // has been understood.
+        if (deps.preparedTokens === undefined) {
+          const error = makeError('STALE_PREPARED_ROUTE', 'prepared tokens are not configured');
           const mapped = responder.routeErrorJson(error, request.id as string);
           return reply.code(mapped.status).send(mapped.body);
         }
+        const signed = verifyTokenSignature({
+          token: body.preparedToken,
+          secret: deps.preparedTokens.secret,
+          nowMs: Date.now(),
+          expectedTenantId: tenantId as TenantId,
+        });
+        if (!signed.ok) {
+          const mapped = responder.routeErrorJson(signed.error, request.id as string);
+          return reply.code(mapped.status).send(mapped.body);
+        }
+        preparedPayload = {
+          cid: signed.payload.cid,
+          pd: signed.payload.pd,
+          cr: signed.payload.cr,
+          exp: signed.payload.exp,
+          did: signed.payload.did,
+        };
+        candidateId = signed.payload.cid;
+        prepared = { candidateId: signed.payload.cid, selectedToolIds: [] };
       }
       if (routeRequest !== undefined && !validatorFor('routeRequest')(routeRequest)) {
         const error = makeError('INVALID_REQUEST', 'routeRequest fails validation');
@@ -656,7 +1234,9 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
       // For dry-run vs invoke distinction: this endpoint always invokes. But we need route info first.
       let invokeViaRoute: Awaited<ReturnType<typeof prepareRoute>> | undefined;
       let selectedTools: string[] = [];
-      let candidateId = 'cand_synthalpha01';
+      let fallbackCandidateIds: string[] = [];
+      let routeSnapshot: { revision: string; records: CandidateProfile[] } | undefined;
+      let effectivePolicy: PolicyRule | undefined;
       if (routeRequest !== undefined) {
         const apiKeyHeader = request.headers['authorization'] ?? request.headers['x-api-key'];
         let apiKey = '';
@@ -674,11 +1254,72 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
         invokeViaRoute = prep;
         candidateId = prep.route.candidateId;
         selectedTools = prep.route.selectedToolIds;
+        fallbackCandidateIds = prep.route.rankedFallbacks;
         prepared = { candidateId, selectedToolIds: selectedTools };
+
+        // Resolve the real snapshot and effective policy the decision was made
+        // against. A missing snapshot or policy is a refusal, never a synthetic
+        // default (FE026).
+        const requestLike = routeRequest as RouteRequestLike;
+        const snapshot = await deps.routeDeps.stores.getActiveSnapshot();
+        if (!snapshot) {
+          const error = makeError('CATALOG_STALE', 'no active catalog snapshot');
+          const mapped = responder.routeErrorJson(error, request.id as string);
+          return reply.code(mapped.status).send(mapped.body);
+        }
+        const platformVersion = await deps.routeDeps.stores.latestPolicyVersion(
+          PLATFORM_TENANT as TenantId,
+        );
+        const platformRule = platformVersion
+          ? await deps.routeDeps.stores.getPolicy(PLATFORM_TENANT as TenantId, platformVersion)
+          : null;
+        const tenantRule = await deps.routeDeps.stores.getPolicy(
+          tenantId as TenantId,
+          requestLike.policyRef as never,
+        );
+        if (!platformVersion || !platformRule || !tenantRule) {
+          const error = makeError('POLICY_DENIED', 'effective policy could not be resolved');
+          const mapped = responder.routeErrorJson(error, request.id as string);
+          return reply.code(mapped.status).send(mapped.body);
+        }
+        const resolved = resolvePolicy({
+          platform: platformRule,
+          platformVersion,
+          tenant: { version: requestLike.policyRef as never, override: tenantRule },
+          authenticatedTenant: tenantId as TenantId,
+        });
+        if (!resolved.ok) {
+          const mapped = responder.routeErrorJson(resolved.error, request.id as string);
+          return reply.code(mapped.status).send(mapped.body);
+        }
+        effectivePolicy = resolved.effective.rule;
+        routeSnapshot = { revision: snapshot.revision, records: snapshot.records };
+
+        // Prepared-token binding re-check (FE026): once the live request is
+        // understood, the token must still match its candidate, policy version,
+        // catalog revision and the prepared decision it names.
+        if (preparedPayload !== undefined) {
+          const bound = verifyPreparedToken({
+            token: body.preparedToken as string,
+            secret: deps.preparedTokens?.secret as string,
+            nowMs: Date.now(),
+            expectedTenantId: tenantId as TenantId,
+            liveRequestDigest: requestDigestFor(requestLike.messages),
+            liveToolDigest: toolDigestFor(prep.route.selectedToolIds),
+            livePolicyVersion: requestLike.policyRef as never,
+            liveCatalogRevision: snapshot.revision,
+            liveCandidateId: prep.route.candidateId as never,
+          });
+          if (!bound.ok) {
+            const mapped = responder.routeErrorJson(bound.error, request.id as string);
+            return reply.code(mapped.status).send(mapped.body);
+          }
+        }
       }
 
       // Build coordinator inputs. Use fake/providers from deps if provided, else no providers (will fail gracefully).
       const providers = deps.providers ?? {};
+      const estimateInputTokens = (text: string): number => deps.routeDeps.estimateTokens(text);
       const doStream =
         body?.stream !== false &&
         (request.headers['accept'] as string | undefined)?.includes('text/event-stream') !== false;
@@ -686,6 +1327,7 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
       // Total deadline: from body or default 30s, bounded.
       const deadlineMs = 30000;
       const deadlineAtMs = Date.now() + deadlineMs;
+      await beginActivity();
       const abortController = new AbortController();
       const onClose = (): void => {
         if (!abortController.signal.aborted) abortController.abort(new Error('client disconnect'));
@@ -738,17 +1380,24 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
       // Non-stream aggregation path
       if (wantsJson) {
         try {
-          const result = await invokeRoute(
-            buildInvokeArgs({
-              candidateId,
-              selectedTools,
-              routeRequest: routeRequest as { messages: unknown } | undefined,
-              abortSignal: abortController.signal,
-              deadlineAtMs,
-              attemptId,
-              providers,
-            }),
-          );
+          const built = buildInvokeArgs({
+            candidateId,
+            selectedTools,
+            routeRequest: routeRequest as RouteRequestLike | undefined,
+            abortSignal: abortController.signal,
+            deadlineAtMs,
+            attemptId,
+            providers,
+            ...(routeSnapshot === undefined ? {} : { snapshot: routeSnapshot }),
+            ...(effectivePolicy === undefined ? {} : { policy: effectivePolicy }),
+            fallbackCandidateIds,
+            estimateInputTokens,
+          } as never);
+          if ('error' in built) {
+            const mapped = responder.failedJson(built.error, request.id as string);
+            return reply.code(mapped.status).send(mapped.body);
+          }
+          const result = await invokeRoute(built);
           const mapped =
             result.status === 'completed'
               ? responder.completedJson(result, request.id as string)
@@ -764,6 +1413,15 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
             body: mapped.body,
             headers: { 'x-request-id': request.id as string },
           });
+          const activityCandidate =
+            result.status === 'failed' || result.status === 'recover'
+              ? undefined
+              : { candidateId: result.candidateId };
+          await recordActivity(
+            result.status === 'completed' ? 'completed' : 'interrupted',
+            activityCandidate,
+            result.status === 'interrupted' ? result.reason : undefined,
+          );
           request.raw.off('close', onClose);
           return reply.code(mapped.status).send(mapped.body);
         } catch (error) {
@@ -771,6 +1429,7 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
             ? (error as HeimdallError)
             : makeError('PROVIDER_PROTOCOL_ERROR', 'invoke failed');
           const mapped = responder.failedJson(he, request.id as string);
+          await recordActivity('failed', undefined, he.code);
           return reply.code(mapped.status).send(mapped.body);
         }
       }
@@ -794,17 +1453,24 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
       };
 
       try {
-        const result = await invokeRoute(
-          buildInvokeArgs({
-            candidateId,
-            selectedTools,
-            routeRequest: routeRequest as { messages: unknown } | undefined,
-            abortSignal: abortController.signal,
-            deadlineAtMs,
-            attemptId,
-            providers,
-          }),
-        );
+        const built = buildInvokeArgs({
+          candidateId,
+          selectedTools,
+          routeRequest: routeRequest as RouteRequestLike | undefined,
+          abortSignal: abortController.signal,
+          deadlineAtMs,
+          attemptId,
+          providers,
+          ...(routeSnapshot === undefined ? {} : { snapshot: routeSnapshot }),
+          ...(effectivePolicy === undefined ? {} : { policy: effectivePolicy }),
+          fallbackCandidateIds,
+          estimateInputTokens,
+        } as never);
+        if ('error' in built) {
+          await writeWithBackpressure(responder.failedFrame(built.error));
+          return;
+        }
+        const result = await invokeRoute(built);
 
         if (result.status === 'completed') {
           for (const event of result.events) {
@@ -980,15 +1646,9 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
   return app;
 }
 
-function platformRuleForTest() {
-  return {
-    allowlist: [],
-    quality: { reference: 'test-baseline', maxRegression: '0.05' },
-    latency: { maxP99Ms: 30000 },
-    reliability: { minSuccessRate: '0.99' },
-    riskMinimum: 'standard' as const,
-    egress: { regions: ['synthetic-region-1'], providers: ['synthetic-hosted-alpha'] },
-    classifierEgress: { regions: ['synthetic-region-1'], providers: ['synthetic-hosted-alpha'] },
-    budgets: { hardCap: { currency: 'USD', amount: '100.00' } },
-  };
-}
+/** The subset of a route request the invocation path reads. */
+type RouteRequestLike = Pick<RouteRequest, 'messages' | 'policyRef'> & {
+  outputSchema?: unknown;
+  contextRequirements?: { requiredOutputTokens?: number };
+  toolSelection?: { catalog?: ToolDefinition[] };
+};

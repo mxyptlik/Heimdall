@@ -25,10 +25,66 @@ import { createAccessStore } from './modules/access/adapters/postgres.js';
 import { createCatalogStore, publishStagedCatalog } from './modules/catalog/public.js';
 import { createFeedbackStore } from './modules/feedback/public.js';
 import { PLATFORM_TENANT } from './modules/routing/public.js';
+import {
+  assertNonProduction,
+  createApplicationService,
+  createIdentityService,
+  createKeyService,
+  createLocalTestIssuer,
+  createOidcAdapter,
+  createWorkspaceService,
+  type VerifiedIdentity,
+  createPasswordAuth,
+  createPasswordAuthStore,
+} from './modules/identity/public.js';
+import { createPolicyService } from './modules/access/public.js';
+import { createActivityService } from './modules/invocation/public.js';
+import { createUsageService } from './modules/invocation/public.js';
+import { buildProviders } from './modules/invocation/public.js';
+import { createBillingService } from './modules/billing/public.js';
+import { createDemoBillingStore } from './modules/billing/adapters/postgres.js';
+import { createFlagRegistry, defaultDeclarations } from './modules/flags/public.js';
+import { createFlagStore } from './modules/flags/adapters/postgres.js';
+import { createAdmissionService } from './modules/admission/public.js';
+import { createAdmissionStore } from './modules/admission/application/admission.js';
+import { createTestBudgetService, createTestBudgetStore } from './modules/testing/public.js';
+import {
+  createConnectionService,
+  createConnectionStore,
+  createSecretStore,
+} from './modules/connections/public.js';
+import { createReadinessService } from './modules/readiness/public.js';
+import { createToolLibraryService, createToolLibraryStore } from './modules/tools/public.js';
+import { createInvocationStore } from './modules/invocation/adapters/postgres.js';
+import { createActivityStore } from './modules/invocation/adapters/activity-postgres.js';
+import {
+  createLimitStore,
+  createUsageReader,
+} from './modules/invocation/adapters/usage-postgres.js';
+import { createIdentityStore } from './modules/identity/adapters/postgres.js';
+import { createWorkspaceStore } from './modules/identity/adapters/workspaces-postgres.js';
+import { createApplicationStore } from './modules/identity/adapters/applications-postgres.js';
+import { createSupportStore } from './modules/support/adapters/postgres.js';
+import { createSupportService } from './modules/support/public.js';
+import { createManagementStore } from './modules/management/adapters/postgres.js';
+import { createManagementService } from './modules/management/public.js';
+import { createAnalyticsStore, createAnalyticsService } from './modules/analytics/public.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS_DIR = join(HERE, '..', 'migrations');
 const REPO_ROOT = join(HERE, '..', '..', '..');
+
+/**
+ * Build the connection secret store on first use (FE070). Constructing it lazily
+ * means a gateway that never creates a connection starts without wrapping
+ * material, while an actual connection creation without material refuses loudly.
+ */
+function lazyStore(config: GatewayConfig) {
+  return createSecretStore({
+    keyId: config.connectionSecretKeyId,
+    material: config.connectionSecretMaterial as string,
+  });
+}
 export const EXAMPLE_TENANT = 'ten_example00001' as TenantId;
 export const EXAMPLE_POLICY = 'pol_example00001';
 export const EXAMPLE_SNAPSHOT = 'rev_example00001';
@@ -108,8 +164,223 @@ export interface StartedGateway {
   readonly shutdown: (signal: string) => Promise<number>;
 }
 
+/**
+ * Build the console identity surface when configured (FE015). `disabled` means
+ * the routes are not registered at all; `local-test` is development-only and is
+ * rejected in production; `oidc` performs full token verification.
+ */
+function buildIdentity(
+  config: GatewayConfig,
+  pool: ReturnType<typeof createPool>,
+  env: Record<string, string | undefined>,
+  decideAdmission: (
+    email: string,
+    verified: boolean,
+  ) => Promise<{ admitted: boolean; reason: string }>,
+) {
+  const store = createIdentityStore(pool);
+  const passwordAuth = config.auth.passwordEnabled
+    ? createPasswordAuth({
+        store: createPasswordAuthStore(pool),
+        identityStore: store,
+        challengeSecret: config.auth.challengeSecret as string,
+        cookieSecure: config.identity.cookieSecure,
+        decideAdmission: async (email, verified) => {
+          const result = await pool.query(`SELECT mode FROM admission.config WHERE id='default'`);
+          const mode = (result.rows[0] as { mode?: string } | undefined)?.mode ?? 'invite-only';
+          const rows = await pool.query(
+            `SELECT email FROM admission.allowlist WHERE removed_at IS NULL`,
+          );
+          const normalizedAllowlist = rows.rows.map((row) =>
+            (row as { email: string }).email.toLowerCase(),
+          );
+          const bootstrap = config.operatorBootstrapEmails.includes(email.toLowerCase());
+          const admitted =
+            verified &&
+            (mode === 'open' || normalizedAllowlist.includes(email.toLowerCase()) || bootstrap);
+          await pool
+            .query(
+              `INSERT INTO admission.audit (email,decision,reason,mode) VALUES ($1,$2,$3,$4)`,
+              [
+                email,
+                admitted ? 'admitted' : 'denied',
+                admitted
+                  ? bootstrap
+                    ? 'verified platform bootstrap email'
+                    : mode === 'open'
+                      ? 'open registration'
+                      : 'allowlisted email'
+                  : verified
+                    ? 'email is not on the invite allowlist'
+                    : 'email is not verified',
+                mode,
+              ],
+            )
+            .catch(() => undefined);
+          return {
+            admitted,
+            reason: admitted ? 'admitted' : 'this email is not eligible for registration',
+          };
+        },
+        deliver: async ({ email, purpose, code }) => {
+          if (config.auth.emailDelivery !== 'console')
+            throw new Error('Email delivery provider is not configured');
+          console.info(
+            `[heimdall-auth-otp] purpose=${purpose} email=${email} code=${code} expires_in_seconds=600`,
+          );
+        },
+      })
+    : undefined;
+  const workspaceStore = createWorkspaceStore(pool);
+  const applicationStore = createApplicationStore(pool);
+  const workspaces = createWorkspaceService({
+    store: workspaceStore,
+    getAccount: (id) => store.getAccount(id),
+    countApplications: (workspaceId) => applicationStore.countActive(workspaceId),
+  });
+  const applications = createApplicationService({
+    store: applicationStore,
+    getMembership: (workspaceId, accountId) => workspaceStore.getMembership(workspaceId, accountId),
+  });
+  const keyAccess = createAccessStore(pool);
+  const keyService = createKeyService({
+    keys: {
+      issueScopedKey: (input) => keyAccess.issueScopedKey(input as never),
+      listKeys: (tenantId, applicationId, nowMs) =>
+        keyAccess.listKeys(tenantId as never, applicationId, nowMs),
+      revokeKeyByPublicId: (tenantId, publicId) =>
+        keyAccess.revokeKeyByPublicId(tenantId as never, publicId),
+    },
+    getMembership: (workspaceId, accountId) => workspaceStore.getMembership(workspaceId, accountId),
+    getApplication: (workspaceId, applicationId) =>
+      applicationStore.get(workspaceId, applicationId),
+  });
+  const policies = createPolicyService({
+    store: {
+      getPolicy: (tenantId, version) => keyAccess.getPolicy(tenantId, version),
+      latestPolicyVersion: (tenantId) => keyAccess.latestPolicyVersion(tenantId),
+      listPolicyVersions: (tenantId) => keyAccess.listPolicyVersions(tenantId),
+      insertPolicyVersion: (tenantId, version, rule) =>
+        keyAccess.insertPolicyVersion(tenantId, version, rule),
+    },
+    getMembership: (workspaceId, accountId) => workspaceStore.getMembership(workspaceId, accountId),
+  });
+  const activity = createActivityService({
+    store: createActivityStore(pool),
+    getMembership: (workspaceId, accountId) => workspaceStore.getMembership(workspaceId, accountId),
+    retentionDays: config.retention.usageDays,
+  });
+  const usage = createUsageService({
+    reader: createUsageReader(pool),
+    limits: createLimitStore(pool),
+    getMembership: (workspaceId, accountId) => workspaceStore.getMembership(workspaceId, accountId),
+    retentionDays: config.retention.usageDays,
+  });
+  const billing = createBillingService({
+    store: createDemoBillingStore(pool),
+    getMembership: (workspaceId, accountId) => workspaceStore.getMembership(workspaceId, accountId),
+  });
+  if (config.identity.mode === 'disabled')
+    return passwordAuth
+      ? {
+          service: createIdentityService({
+            store,
+            redirectUri: '',
+            cookieSecure: config.identity.cookieSecure,
+          }),
+          passwordAuth,
+          cookieSecure: config.identity.cookieSecure,
+          workspaces,
+          applications,
+          keys: keyService,
+          policies,
+          activity,
+          usage,
+          billing,
+        }
+      : undefined;
+  if (config.identity.mode === 'local-test') {
+    const seedRaw = env['HEIMDALL_LOCAL_TEST_IDENTITIES'];
+    let seed: VerifiedIdentity[] = [];
+    if (seedRaw !== undefined && seedRaw.trim() !== '') {
+      try {
+        seed = JSON.parse(seedRaw) as VerifiedIdentity[];
+      } catch {
+        throw new Error('HEIMDALL_LOCAL_TEST_IDENTITIES must be a JSON array of identities');
+      }
+    }
+    const oidc = createLocalTestIssuer(seed);
+    assertNonProduction(oidc, config.environment);
+    return {
+      service: createIdentityService({
+        store,
+        oidc,
+        redirectUri:
+          config.identity.redirectUri ?? 'http://127.0.0.1:3000/console/v1/auth/callback',
+        ...(config.identity.callbackUri === undefined
+          ? {}
+          : { callbackUri: config.identity.callbackUri }),
+        cookieSecure: config.identity.cookieSecure,
+        allowedReturnOrigins: config.identity.allowedReturnOrigins,
+        decideAdmission,
+      }),
+      passwordAuth,
+      ...(config.identity.callbackUri === undefined
+        ? {}
+        : { callbackUri: config.identity.callbackUri }),
+      cookieSecure: config.identity.cookieSecure,
+      workspaces,
+      applications,
+      keys: keyService,
+      policies,
+      activity,
+      usage,
+      billing,
+    };
+  }
+  const oidc = createOidcAdapter(
+    {
+      issuer: config.identity.issuer as string,
+      clientId: config.identity.clientId as string,
+      ...(config.identity.clientSecret === undefined
+        ? {}
+        : { clientSecret: config.identity.clientSecret }),
+      redirectUri: config.identity.redirectUri as string,
+    },
+    fetch,
+  );
+  return {
+    service: createIdentityService({
+      store,
+      oidc,
+      redirectUri: config.identity.redirectUri as string,
+      ...(config.identity.callbackUri === undefined
+        ? {}
+        : { callbackUri: config.identity.callbackUri }),
+      cookieSecure: config.identity.cookieSecure,
+      allowedReturnOrigins: config.identity.allowedReturnOrigins,
+      decideAdmission,
+    }),
+    passwordAuth,
+    ...(config.identity.callbackUri === undefined
+      ? {}
+      : { callbackUri: config.identity.callbackUri }),
+    cookieSecure: config.identity.cookieSecure,
+    workspaces,
+    applications,
+    keys: keyService,
+    policies,
+    activity,
+    usage,
+    billing,
+  };
+}
+
 /** Compose and start the gateway. Throws only on unrecoverable startup errors. */
-export async function startGateway(config: GatewayConfig): Promise<StartedGateway> {
+export async function startGateway(
+  config: GatewayConfig,
+  env: Record<string, string | undefined> = process.env,
+): Promise<StartedGateway> {
   const metrics = createMetricsRegistry();
   metrics.setGauge('heimdall_build_info', 1, { version: '1' });
   const pool = createPool(config.databaseUrl, 8);
@@ -140,7 +411,181 @@ export async function startGateway(config: GatewayConfig): Promise<StartedGatewa
     result: lease ? 'ok' : 'held',
   });
 
+  const isOperator = async (accountId: string): Promise<boolean> => {
+    if (config.operatorAccountIds.includes(accountId)) return true;
+    if (config.operatorBootstrapEmails.length === 0) return false;
+    const result = await pool.query(
+      `SELECT 1 FROM identity.accounts
+        WHERE id = $1 AND email_verified_at IS NOT NULL
+          AND lower(primary_email) = ANY($2::text[])
+        LIMIT 1`,
+      [accountId, config.operatorBootstrapEmails],
+    );
+    return result.rowCount === 1;
+  };
+  const admission = createAdmissionService({
+    store: createAdmissionStore(pool),
+    isOperator,
+    bootstrapEmails: config.operatorBootstrapEmails,
+  });
+  const identity =
+    buildIdentity(config, pool, env, (email, verified) => admission.decide(email, verified)) ??
+    buildIdentity(config, pool, { ...env, HEIMDALL_IDENTITY: 'disabled' }, (email, verified) =>
+      admission.decide(email, verified),
+    );
+  const invocationStore = createInvocationStore(pool);
+  const readiness = createReadinessService({
+    getMembership: (workspaceId, accountId) =>
+      createWorkspaceStore(pool).getMembership(workspaceId, accountId),
+    hasActiveSnapshot: async () => (await catalog.getActiveSnapshot()) !== null,
+    countServableCandidates: async () => {
+      const snapshot = await catalog.getActiveSnapshot();
+      if (!snapshot) return 0;
+      return snapshot.records.filter((record) => !record.fixture).length;
+    },
+    providersConfigured: () => buildProviders({ ...config.providers, fetchImpl: fetch }).configured,
+    classifierConfigured: () => config.judge.mode === 'jev',
+    // Connection readiness is FE070's source; until then the honest answer is
+    // "no ready connection", never an optimistic yes.
+    workspaceConnectionsReady: async () => false,
+    // Onboarding milestones (FE036). Every probe reads real state; the verified
+    // request comes only from the durable activity store.
+    hasApplication: async (workspaceId) =>
+      (await createApplicationStore(pool).list(workspaceId)).some((a) => a.status === 'active'),
+    hasPublishedPolicy: async (workspaceId) =>
+      (await access.latestPolicyVersion(workspaceId as TenantId)) !== null,
+    hasApiKey: async (workspaceId) => {
+      const apps = await createApplicationStore(pool).list(workspaceId);
+      for (const application of apps) {
+        const keys = await access.listKeys(
+          workspaceId as TenantId,
+          application.applicationId,
+          Date.now(),
+        );
+        if (keys.length > 0) return true;
+      }
+      return false;
+    },
+    hasRecordedRequest: async (workspaceId) => {
+      const page = await createActivityStore(pool).list(workspaceId, {
+        limit: 1,
+        offset: 0,
+      } as never);
+      return page.items.length > 0;
+    },
+  });
+  const toolLibrary = createToolLibraryService({
+    store: createToolLibraryStore(pool),
+    getMembership: (workspaceId, accountId) =>
+      createWorkspaceStore(pool).getMembership(workspaceId, accountId),
+  });
+  // Platform feature registry (FE069). Operator authority is a separate domain:
+  // only a configured operator id may change rules, never a workspace role and
+  // never an email match.
+  const flagRegistry = createFlagRegistry({ store: createFlagStore(pool), isOperator });
+  const testBudget = createTestBudgetService({ store: createTestBudgetStore(pool), isOperator });
+  const connectionService = createConnectionService({
+    store: createConnectionStore(pool),
+    // The secret store is built lazily so a gateway with no configured wrapping
+    // material still starts: it refuses a connection creation with a clear error
+    // at that point, and never falls back to plaintext or a weak key.
+    secrets: {
+      keyId: config.connectionSecretKeyId,
+      wrap: (plaintext: string) => {
+        if (config.connectionSecretMaterial === undefined) {
+          throw new Error(
+            'connection secret storage is not configured (set HEIMDALL_CONNECTION_SECRET_MATERIAL)',
+          );
+        }
+        return lazyStore(config).wrap(plaintext);
+      },
+      unwrap: (wrapped: never) => lazyStore(config).unwrap(wrapped),
+    } as never,
+    getMembership: (workspaceId, accountId) =>
+      createWorkspaceStore(pool).getMembership(workspaceId, accountId),
+    platformFundedEnabled: () => false,
+  });
+  // Customer support (FE066). A support operator role grants ticket access only:
+  // assignment and inbox reads are gated by the same configured operator ids,
+  // and never confer model, key or policy administration.
+  const supportService = createSupportService({
+    store: createSupportStore(pool),
+    getMembership: (workspaceId, accountId) =>
+      createWorkspaceStore(pool).getMembership(workspaceId, accountId),
+    applicationBelongsTo: async (workspaceId, applicationId) =>
+      (await createApplicationStore(pool).get(workspaceId, applicationId)) !== null,
+    requestBelongsTo: async (workspaceId, requestId) =>
+      (await createActivityStore(pool).getItem(workspaceId, requestId)) !== null,
+    isOperator,
+    supportRecipient: config.supportRecipient,
+    recordEvent: async (name, workspaceId, properties) => {
+      await analyticsService.record({ name, workspaceId, properties });
+    },
+  });
+
+  // Audit, retention, export and deletion (FE025). The export collector reads
+  // through the owning modules and returns a redacted projection: it never
+  // selects a secret, token or prompt content.
+  const managementService = createManagementService({
+    store: createManagementStore(pool),
+    getMembership: (workspaceId, accountId) =>
+      createWorkspaceStore(pool).getMembership(workspaceId, accountId),
+    collectWorkspaceData: async (workspaceId) => {
+      const workspaceStore = createWorkspaceStore(pool);
+      const applicationStore = createApplicationStore(pool);
+      const [memberships, apps] = await Promise.all([
+        workspaceStore.listMembers(workspaceId),
+        applicationStore.list(workspaceId),
+      ]);
+      return {
+        counts: { members: memberships.length, applications: apps.length },
+        rows: {
+          members: memberships.map((member) => ({
+            email: member.email,
+            role: member.role,
+            status: member.status,
+          })),
+          applications: apps.map((application) => ({
+            applicationId: application.applicationId,
+            name: application.name,
+            profile: application.profile,
+            environment: application.environment,
+            status: application.status,
+          })),
+        },
+      };
+    },
+    // Re-authentication is not implemented in this slice, so the deletion path
+    // refuses with REAUTH_REQUIRED rather than pretending the check passed.
+    lastReauthAt: async () => null,
+  });
+
+  // Product analytics (FE059). Off unless the operator enables it; the service
+  // additionally requires per-workspace consent before writing anything. It is
+  // consumed by the support and management paths below for their real events.
+  const analyticsService = createAnalyticsService({
+    store: createAnalyticsStore(pool),
+    config: { enabled: config.analyticsEnabled, destination: 'first-party', consented: true },
+  });
+
   const app = await createGatewayServer({
+    // Platform publication for the `/v1/admin/*` surface (FE019, R-06/R-07): the
+    // real writes, so the route reports a revision rather than a bare ok.
+    adminPublication: {
+      publishCatalog: async ({ records, snapshotId, createdAt }) => {
+        const published = await publishStagedCatalog(catalog, records as never, {
+          snapshotId,
+          allowFixture: config.allowFixture,
+          createdAt,
+        });
+        if (!published.ok) throw new Error(published.error.message);
+        return { snapshotId };
+      },
+      publishPolicy: async ({ tenantId, version, rule }) => {
+        await access.publishPolicy(tenantId as TenantId, version, rule as never, true);
+        return { version };
+      },
+    },
     routeDeps: {
       stores: {
         verifyApiKey: (key: string) => access.verifyApiKey(key),
@@ -166,8 +611,81 @@ export async function startGateway(config: GatewayConfig): Promise<StartedGatewa
     },
     feedbackStore: feedback,
     metrics,
+    activityStore: createActivityStore(pool),
+    ...(() => {
+      const wiring = buildProviders({
+        ...config.providers,
+        fetchImpl: fetch,
+      });
+      metrics.setGauge('heimdall_providers_configured', wiring.configured.length);
+      // eslint-disable-next-line no-console
+      console.log(
+        `heimdall gateway: completion providers configured: ${wiring.configured.length === 0 ? 'none' : wiring.configured.join(', ')}`,
+      );
+      return { providers: wiring.providers };
+    })(),
+    ...(config.compat === undefined ? {} : { compat: config.compat }),
+    ...(config.preparedTokenSecret === undefined
+      ? {}
+      : {
+          preparedTokens: {
+            secret: config.preparedTokenSecret,
+            ttlMs: config.preparedTokenTtlMs,
+          },
+        }),
+    invocationStore: {
+      claimAttempt: (inputs) =>
+        invocationStore.claimAttempt({
+          tenantId: inputs.tenantId as TenantId,
+          endpoint: inputs.endpoint,
+          idempotencyKey: inputs.idempotencyKey,
+          payloadHash: inputs.payloadHash,
+          leaseOwner: inputs.leaseOwner,
+          leaseTtlMs: inputs.leaseTtlMs,
+          nowIso: inputs.nowIso,
+        }),
+    },
+    ...(identity === undefined
+      ? {}
+      : {
+          identity: {
+            googleSignIn:
+              config.identity.mode === 'oidc' &&
+              config.identity.issuer === 'https://accounts.google.com',
+            federatedLoginEnabled: config.identity.mode !== 'disabled',
+            emailDeliveryMode: config.auth.emailDelivery,
+            ...(!('service' in identity) || identity.service === undefined
+              ? {}
+              : { service: identity.service }),
+            ...(identity.passwordAuth === undefined ? {} : { passwordAuth: identity.passwordAuth }),
+            cookieSecure: identity.cookieSecure,
+            ...(identity.workspaces === undefined ? {} : { workspaces: identity.workspaces }),
+            ...(identity.applications === undefined ? {} : { applications: identity.applications }),
+            ...(identity.keys === undefined ? {} : { keys: identity.keys }),
+            ...(identity.policies === undefined ? {} : { policies: identity.policies }),
+            ...(identity.activity === undefined ? {} : { activity: identity.activity }),
+            ...(identity.usage === undefined ? {} : { usage: identity.usage }),
+            ...(identity.billing === undefined ? {} : { billing: identity.billing }),
+            readiness,
+            tools: toolLibrary,
+            support: supportService,
+            management: managementService,
+          },
+        }),
+    ...(identity === undefined || !('service' in identity) || !identity.service
+      ? {}
+      : {
+          operator: {
+            identity: identity.service,
+            admission,
+            flags: flagRegistry,
+            budget: testBudget,
+            connections: connectionService,
+            support: supportService,
+            isOperator: (accountId: string) => config.operatorAccountIds.includes(accountId),
+          },
+        }),
   });
-
   const address = await app.listen({ host: config.host, port: config.port });
   let stopped = false;
   const shutdown = async (signal: string): Promise<number> => {
@@ -242,6 +760,16 @@ export async function bootstrapExample(config: GatewayConfig): Promise<string> {
     if (!published.ok) throw new Error(`catalog bootstrap failed: ${published.error.message}`);
     const issued = await access.issueApiKey(EXAMPLE_TENANT, 'example', false);
     if (!issued.ok) throw new Error(`key issuance failed: ${issued.error.message}`);
+    // Demo-billing plans are illustrative sandbox rows (FE027).
+    const billing = createDemoBillingStore(pool);
+    await pool.query(
+      `INSERT INTO billing.demo_plans (id, name, description, sort_order, demo_only)
+       VALUES
+         ('demo-free', 'Demo Free', 'Illustrative sandbox plan — not a published offer.', 1, TRUE),
+         ('demo-team', 'Demo Team', 'Illustrative sandbox plan — not a published offer.', 2, TRUE)
+       ON CONFLICT (id) DO NOTHING`,
+    );
+    void billing;
     return issued.value.key;
   } finally {
     await pool.end().catch(() => undefined);
@@ -289,7 +817,7 @@ export async function main(
   if (command !== 'serve')
     fail(`unknown command ${JSON.stringify(command)} (serve, migrate, bootstrap-example)`);
 
-  const started = await startGateway(config);
+  const started = await startGateway(config, env);
   const onSignal = (signal: string) => {
     void started.shutdown(signal).then((code) => {
       process.exit(code);

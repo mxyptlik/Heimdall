@@ -24,6 +24,7 @@ import type {
   UsageRecord,
   DependencyVersions,
   RetentionInfo,
+  InvocationResult,
 } from '@heimdall/contracts';
 
 export { SDK_VERSION, SDK_CONTRACTS_VERSION as CONTRACTS_VERSION } from './index.js';
@@ -56,6 +57,8 @@ export interface InvokeOptions extends RouteOptions {
   stream?: boolean;
   /** Idempotency key for duplicate-request recovery. */
   idempotencyKey?: string;
+  /** Invoke a previously prepared route decision instead of a combined request. */
+  preparedToken?: string;
 }
 
 /** Options for the tools/select method. */
@@ -164,14 +167,24 @@ export class HeimdallClient {
 
   /**
    * Invoke a route (combined route + invoke) or a prepared route.
-   * Returns aggregated JSON (stream=false) or SSE stream (stream=true).
+   * Returns an aggregated `InvocationResult` envelope when `stream` is false,
+   * or an SSE `SdkStream` when `stream` is true.
+   *
+   * The aggregated envelope is NOT a `RouteResult`: its `status` is
+   * `completed` or `interrupted`, and `interrupted` preserves a delivered
+   * prefix that must never be presented as a successful completion.
    */
   async invoke(
-    request: RouteRequest,
+    request: RouteRequest | undefined,
     options: InvokeOptions = {},
-  ): Promise<SdkResponse<RouteResult> | SdkStream> {
-    const { stream = false, ...optionsRest } = options;
-    const body: Record<string, unknown> = { routeRequest: request };
+  ): Promise<SdkResponse<InvocationResult> | SdkStream> {
+    const { stream = false, preparedToken, ...optionsRest } = options;
+    if (request === undefined && preparedToken === undefined) {
+      throw new Error('invoke requires either a RouteRequest or a preparedToken');
+    }
+    const body: Record<string, unknown> = preparedToken
+      ? { preparedToken }
+      : { routeRequest: request };
 
     if (optionsRest.idempotencyKey) {
       body.idempotencyKey = optionsRest.idempotencyKey;
@@ -180,7 +193,11 @@ export class HeimdallClient {
     if (stream) {
       return this.streamInvoke(body, optionsRest);
     }
-    return this.post<Record<string, unknown>, RouteResult>('/v1/invocations', body, optionsRest);
+    return this.post<Record<string, unknown>, InvocationResult>(
+      '/v1/invocations',
+      body,
+      optionsRest,
+    );
   }
 
   /**
@@ -240,6 +257,8 @@ export class HeimdallClient {
       tenant: string;
       revision: string;
       records: CandidateProfile[];
+      nextCursor?: string | null;
+      total?: number;
     }>
   > {
     return this.get('/v1/models', options);
