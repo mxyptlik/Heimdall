@@ -1,0 +1,82 @@
+Browser tab: 1, Title: "Self-host · Heimdall", URL: "http://127.0.0.1:3100/self-host".
+1 AXWebArea Self-host · Heimdall, URL: 127.0.0.1:3100/self-host
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/self-host#main
+	3 container
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 container Primary
+			6 button (collapsed) Menu, Secondary Actions: Expand
+				7 text Menu
+		8 button Switch to light theme
+		9 link Description: Sign in, Value: 127.0.0.1:3100/signin
+		10 link Description: Start building, Value: 127.0.0.1:3100/signup
+	11 container main
+		12 container
+			13 heading Your gateway. Your environment., Value: 1
+				14 text Your gateway. Your environment.
+			15 text Heimdall is a normal service: one gateway process and one PostgreSQL database with forward-only migrations. There is no managed dependency it requires to run.
+			16 text Distribution status:
+			17 text  no container image or package has been published. Use the repository's build and local-development instructions. A local build is not a published production image or a release guarantee.
+		18 container What it needs
+			19 heading What it needs, Value: 2, ID: requirements
+				20 text What it needs
+			21 content list
+				22 container
+					23 AXListMarker • 
+					24 text Node.js and pnpm for the gateway, or a compiled build output.
+				25 container
+					26 AXListMarker • 
+					27 text PostgreSQL. Migrations run forward from a base state and apply cleanly to a fresh schema.
+				28 container
+					29 AXListMarker • 
+					30 text Account authentication and session configuration. Email/password is supported; an OIDC provider adds federated sign-in. Development email codes can be logged locally.
+				31 container
+					32 AXListMarker • 
+					33 text A model provider connection for live inference. It is optional: without one, readiness correctly reports not ready.
+		34 container What it does not need
+			35 heading What it does not need, Value: 2, ID: not-needed
+				36 text What it does not need
+			37 content list
+				38 container
+					39 AXListMarker • 
+					40 text No Redis, queue broker or object store is required to boot.
+				41 container
+					42 AXListMarker • 
+					43 text No third-party analytics vendor; analytics are first-party and off by default.
+				44 container
+					45 AXListMarker • 
+					46 text No payment provider; billing is a self-contained demonstration.
+				47 container
+					48 AXListMarker • 
+					49 text No outbound mail until a recipient and sender are configured.
+		50 container Configuration
+			51 heading Configuration, Value: 2, ID: config
+				52 text Configuration
+			53 container
+				54 text Start with  .env.example  and the repository's environment guide. Replace sample defaults where required and keep real secrets in your secret storage. A gateway with no connection wrapping material still starts — it refuses a connection creation with a clear message instead of falling back to plaintext.
+		55 container Points of presence
+			56 heading Points of presence, Value: 2, ID: local-endpoint
+				57 text Points of presence
+			58 text A hosted endpoint may not target loopback, private, link-local or metadata addresses, which protects the gateway from being used as an SSRF pivot. An OpenAI-compatible endpoint on a private network is supported through a provider connection that requires the explicit private-network consent flag.
+		59 container Next
+			60 heading Next, Value: 2, ID: next
+				61 text Next
+			62 container
+				63 link Description: Integration setup, Value: 127.0.0.1:3100/setup
+				64 text  covers the client side; the
+				65 link Description: getting-started guide, Value: 127.0.0.1:3100/docs/getting-started
+				66 text  covers the gateway itself.
+	67 container
+		68 container Footer
+			69 content list
+				70 link Description: Documentation, Value: 127.0.0.1:3100/docs
+				71 link Description: Trust, Value: 127.0.0.1:3100/trust
+				72 link Description: Support, Value: 127.0.0.1:3100/support
+				73 link Description: Status, Value: 127.0.0.1:3100/status
+				74 link Description: Changelog, Value: 127.0.0.1:3100/changelog
+				75 link Description: Privacy, Value: 127.0.0.1:3100/legal/privacy
+				76 link Description: Terms, Value: 127.0.0.1:3100/legal/terms
+		77 text Heimdall routes coding-agent, chat and RAG requests under your policy. Tools are selected, never executed.
+		78 container version v0.0.0 pre-release
+			79 text v0.0.0 pre-release
+
+The focused UI element is 1 AXWebArea Self-host · Heimdall, URL: 127.0.0.1:3100/self-host

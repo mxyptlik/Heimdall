@@ -1,0 +1,70 @@
+{
+  "method": "Native IAB getScreenshot bytes, unchanged. Actual content viewport excludes scrollbar and host chrome. Dimensions decoded separately.",
+  "captures": [
+    {
+      "file": "home-320-final.png",
+      "url": "http://127.0.0.1:3100/",
+      "clientWidth": 308,
+      "dpr": 1.25,
+      "height": 844,
+      "scrollWidth": 308,
+      "scrollY": 0,
+      "theme": "light",
+      "visualHeight": 844,
+      "visualWidth": 308,
+      "width": 320
+    },
+    {
+      "file": "docs-320-final.png",
+      "url": "http://127.0.0.1:3100/docs/guides/quickstart-python",
+      "clientWidth": 308,
+      "dpr": 1.25,
+      "height": 844,
+      "scrollWidth": 308,
+      "scrollY": 0,
+      "theme": "light",
+      "visualHeight": 844,
+      "visualWidth": 308,
+      "width": 320
+    },
+    {
+      "file": "signup-320-final.png",
+      "url": "http://127.0.0.1:3100/signup",
+      "clientWidth": 308,
+      "dpr": 1.25,
+      "height": 844,
+      "scrollWidth": 308,
+      "scrollY": 0,
+      "theme": "light",
+      "visualHeight": 844,
+      "visualWidth": 308,
+      "width": 320
+    },
+    {
+      "file": "keys-320-final.png",
+      "url": "http://127.0.0.1:3100/console/keys",
+      "clientWidth": 308,
+      "dpr": 1.25,
+      "height": 844,
+      "scrollWidth": 308,
+      "scrollY": 0,
+      "theme": "light",
+      "visualHeight": 844,
+      "visualWidth": 308,
+      "width": 320
+    },
+    {
+      "file": "playground-320-final.png",
+      "url": "http://127.0.0.1:3100/console/playground",
+      "clientWidth": 308,
+      "dpr": 1.25,
+      "height": 844,
+      "scrollWidth": 308,
+      "scrollY": 0,
+      "theme": "light",
+      "visualHeight": 844,
+      "visualWidth": 308,
+      "width": 320
+    }
+  ]
+}

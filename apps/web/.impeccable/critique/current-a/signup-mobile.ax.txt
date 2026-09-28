@@ -1,0 +1,57 @@
+Browser tab: 1, Title: "Create your account · Heimdall", URL: "http://127.0.0.1:3100/signup".
+1 AXWebArea Create your account · Heimdall, URL: 127.0.0.1:3100/signup
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/signup#main
+	3 container
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 container Primary
+			6 button (collapsed) Menu, Secondary Actions: Expand
+				7 text Menu
+		8 button Switch to dark theme
+		9 link Description: Sign in, Value: 127.0.0.1:3100/signin
+		10 link Description: Start building, Value: 127.0.0.1:3100/signup
+	11 container main
+		12 container
+			13 heading One place to route the work., Value: 2
+				14 text One place to route the work.
+			15 text Your models, your provider credentials and your requirements. Bring them together in a workspace built for considered decisions.
+		16 container Create your account
+			17 heading Create your account, Value: 1, ID: auth-heading
+				18 text Create your account
+			19 text Create your Heimdall account. Invite-only access is checked after you verify your email.
+			20 link Description: Continue with Google, Value: 127.0.0.1:3100/console/v1/auth/login?returnTo=%2Fconsole
+			21 text or use email
+			22 container
+				23 text Full name
+				24 text field (settable) Full name
+				25 text Email
+				26 text field (settable) Email
+				27 text Password
+				28 text field (settable) Password Use 12–128 characters. You can paste from your password manager.
+				29 text Use 12–128 characters. You can paste from your password manager. Company or team (optional)
+				30 text field (settable) Company or team (optional)
+				31 text Role (optional)
+				32 text field (settable) Role (optional)
+				33 text Intended use (optional)
+				34 text field (settable) Intended use (optional)
+				35 text Short bio (optional)
+				36 text entry area (settable) Short bio (optional)
+				37 button Create account
+			38 container
+				39 text Already have an account?
+				40 link Description: Sign in, Value: 127.0.0.1:3100/signin?returnTo=%2Fconsole
+			41 text For this local deployment, the six-digit code appears in the gateway server logs. Ask the deployment administrator for it.
+	42 container
+		43 container Footer
+			44 content list
+				45 link Description: Documentation, Value: 127.0.0.1:3100/docs
+				46 link Description: Trust, Value: 127.0.0.1:3100/trust
+				47 link Description: Support, Value: 127.0.0.1:3100/support
+				48 link Description: Status, Value: 127.0.0.1:3100/status
+				49 link Description: Changelog, Value: 127.0.0.1:3100/changelog
+				50 link Description: Privacy, Value: 127.0.0.1:3100/legal/privacy
+				51 link Description: Terms, Value: 127.0.0.1:3100/legal/terms
+		52 text Heimdall routes coding-agent, chat and RAG requests under your policy. Tools are selected, never executed.
+		53 container version v0.0.0 pre-release
+			54 text v0.0.0 pre-release
+
+The focused UI element is 1 AXWebArea Create your account · Heimdall, URL: 127.0.0.1:3100/signup

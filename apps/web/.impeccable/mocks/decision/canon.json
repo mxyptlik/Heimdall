@@ -1,0 +1,15 @@
+{
+  "approved": false,
+  "role": "direction-comp",
+  "tool": "builtin-imagegen",
+  "direction": "Familiar developer product site",
+  "width": 1505,
+  "height": 1045,
+  "dimensions": {"width": 1505, "height": 1045},
+  "sourcePath": "C:/Users/User/.codex/generated_images/01a0e045-0cb7-7e21-96ed-1f0c86878f99/exec-05374389-c8d3-41d6-b323-8aa9ace22366.png",
+  "imagePath": "C:/Users/User/Desktop/Heimdall/apps/web/.impeccable/mocks/decision/canon.png",
+  "promptPath": "C:/Users/User/Desktop/Heimdall/apps/web/.impeccable/mocks/decision/canon.prompt.txt",
+  "promptEmbedded": true,
+  "inspected": true,
+  "inspection": "All required copy, navigation, CTAs, next-section heading, humanist/grotesk typography, warm ground, orange selected trajectory and violet filter are visible. No prohibited claims or green. No material deviation."
+}

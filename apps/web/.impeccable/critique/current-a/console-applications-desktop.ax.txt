@@ -1,0 +1,48 @@
+Browser tab: 1, Title: "Applications · Heimdall", URL: "http://127.0.0.1:3100/console/applications".
+The following is a diff from the previous accessibility tree with ~ and + representing changed and added elements, respectively. Removed elements are summarized by ID range.
+Removed element IDs: 36-50
+~1 AXWebArea Applications · Heimdall, URL: 127.0.0.1:3100/console/applications
+~	2 link Description: Skip to content, Value: 127.0.0.1:3100/console/applications#main
+~		32 heading Applications, Value: 1
+~			33 text Applications
+~		34 container Create an application
+~			35 heading Create an application, Value: 2, ID: create-application
++				36 text Create an application
++			37 container
++				38 text Name
++				39 text field (settable) Name, ID: app-name
++				40 text Profile
++				41 pop up button (collapsed, settable) Profile, Value: coding-agent, ID: app-profile, Secondary Actions: Expand
++					42 menu
++						43 (selected) coding-agent
++						44 chat
++						45 rag
++				46 text Environment (label)
++				47 pop up button (collapsed, settable) Environment (label), Value: development, ID: app-environment, Secondary Actions: Expand
++					48 menu
++						49 (selected) development
++						50 staging
++						51 production
++				52 button Create
++		53 content list
++			54 container
++				55 heading Synthetic coding agent, Value: 2
++					56 text Synthetic coding agent
++				57 text Coding-agent workloads retain the selected model across a continuing task.
++				58 definition list
++					59 container Profile
++						60 text Profile
++					61 text coding-agent
++					62 container Environment
++						63 text Environment
++					64 container
++						65 text development  (label, not an isolation boundary)
++					66 container Policy version
++						67 text Policy version
++					68 text fixture-v1
++					69 container Revision
++						70 text Revision
++					71 text 1
++				72 link Description: Manage keys, Value: 127.0.0.1:3100/console/keys?workspace=ws-visual&application=app-visual
++				73 button Archive
+The focused UI element is 1 AXWebArea Applications · Heimdall, URL: 127.0.0.1:3100/console/applications

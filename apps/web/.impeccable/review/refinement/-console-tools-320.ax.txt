@@ -1,0 +1,111 @@
+Browser tab: 7, Title: "Tools · Heimdall", URL: "http://127.0.0.1:3100/console/tools?workspace=ws-visual".
+1 AXWebArea Tools · Heimdall, URL: 127.0.0.1:3100/console/tools?workspace=ws-visual
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/console/tools?workspace=ws-visual#main
+	3 container Console navigation
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 button (collapsed) Tools · Workspace menu, Secondary Actions: Expand
+			6 text Tools
+			7 text  · 
+			8 text Workspace menu
+	9 container
+		10 text Workspace
+		11 content list Workspaces
+			12 container
+				13 link Description: Visual review workspace, Value: 127.0.0.1:3100/console?workspace=ws-visual
+				14 text owner
+		15 button Switch to dark theme
+	16 container main
+		17 heading Tools, Value: 1
+			18 text Tools
+		19 text Heimdall selects which tools a request may see. Your application executes them — the gateway never runs a tool, and saving a definition grants no execution permission.
+		20 table Saved tool definitions
+			21 text Saved tool definitions
+			22 row
+				23 cell
+					24 text Tool
+				25 cell
+					26 text Version
+				27 cell
+					28 text Side effect
+				29 cell
+					30 text Essential
+				31 cell
+					32 text Bundle
+				33 cell
+					34 text Description
+			35 row
+				36 cell
+					37 text repository.read
+				38 cell
+					39 text fixture-v1
+				40 cell
+					41 text read
+				42 cell
+					43 text yes
+				44 cell
+					45 text repository
+				46 cell
+					47 text Synthetic repository reader. No tool is executed.
+		48 container Import and export
+			49 heading Import and export, Value: 2, ID: tool-transfer
+				50 text Import and export
+			51 text Export produces a versioned JSON document of exactly the definitions shown above. Import preserves its schema, bundle and application scope. Referenced applications must exist in the destination workspace. Entries are saved independently: a partial import keeps successful entries and reports failures. Existing tool versions can conflict; this is not an atomic replace or rollback operation.
+			52 text Export (copy or save)
+			53 text entry area Export (copy or save), ID: tool-export, Value: {
+  "version": 1,
+  "exportedAt": "2026-09-27",
+  "tools": [
+    {
+      "toolId": "repository.read",
+      "version": "fixture-v1",
+      "description": "Synthetic repository reader. No tool is executed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "sideEffect": "read",
+      "essential": true,
+      "bundle": "repository",
+      "applicationId": "app-visual"
+    }
+  ]
+}
+			54 container
+				55 text Paste an exported document
+				56 text entry area (settable) Paste an exported document, ID: tool-import
+				57 button Import definitions
+			58 text Oversized or too-deeply-nested schemas are rejected by the server, not silently truncated.
+		59 container Add a definition
+			60 heading Add a definition, Value: 2, ID: create-tool
+				61 text Add a definition
+			62 container
+				63 text Tool id
+				64 text field (settable) Tool id, ID: tool-id
+				65 text Version
+				66 text field (settable) Version, Value: v1, ID: tool-version
+				67 text Side effect
+				68 pop up button (collapsed, settable) Side effect, Value: read, ID: tool-side, Secondary Actions: Expand
+					69 menu
+						70 (selected) read
+						71 write
+						72 external
+				73 text Description
+				74 text entry area (settable) Description, ID: tool-description
+				75 text Input schema (JSON)
+				76 text entry area (settable) Input schema (JSON), Value: {}, ID: tool-schema
+				77 text Bundle (optional)
+				78 text field (settable) Bundle (optional), ID: tool-bundle
+				79 text Application ID (optional)
+				80 text field (settable) Application ID (optional), ID: tool-app
+				81 checkbox (settable, integer) Description: Essential, Value: 0, ID: tool-essential
+				82 button Save definition
+			83 text Definitions are metadata only. Saving one does not authorize execution — your application executes tools, and Heimdall only decides which it may see.
+
+The focused UI element is 1 AXWebArea Tools · Heimdall, URL: 127.0.0.1:3100/console/tools?workspace=ws-visual

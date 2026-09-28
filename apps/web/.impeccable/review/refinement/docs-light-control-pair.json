@@ -1,0 +1,9 @@
+{
+  "route": "/docs/guides/quickstart-python",
+  "cssWidth": 390,
+  "theme": "light",
+  "accent": "#ad3d18",
+  "foreground": "#ffffff",
+  "measuredBackground": "rgb(173, 61, 24)",
+  "method": "Read-only page getComputedStyle of actual signup link, observed before docs-390-final capture. Locator.evaluate selector failed; page-level evaluation returned the measured pair."
+}

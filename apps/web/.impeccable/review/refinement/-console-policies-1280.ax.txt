@@ -1,0 +1,83 @@
+Browser tab: 7, Title: "Policies · Heimdall", URL: "http://127.0.0.1:3100/console/policies".
+The following is a diff from the previous accessibility tree with ~ and + representing changed and added elements, respectively. Removed elements are summarized by ID range.
+Removed element IDs: 55-57, 59-104
+~1 AXWebArea Policies · Heimdall, URL: 127.0.0.1:3100/console/policies
+~	2 link Description: Skip to content, Value: 127.0.0.1:3100/console/policies#main
+~		51 heading Policies, Value: 1
+~			52 text Policies
+~		53 container Version history
+~			54 heading Version history, Value: 2, ID: versions-heading
++				55 text Version history
++			56 container
++				57 text Active version:  fixture-v1
+~			58 table Immutable policy versions, newest first
++				59 text Immutable policy versions, newest first
++				60 row
++					61 cell
++						62 text Version
++					63 cell
++						64 text Active
++					65 cell
++						66 text Published
++				67 row
++					68 cell
++						69 link Description: fixture-v1, Value: 127.0.0.1:3100/console/policies?workspace=ws-visual&version=fixture-v1
++					70 cell
++						71 text yes
++					72 cell
++						73 text 2026-09-27
++				74 row
++					75 cell
++						76 link Description: fixture-v0, Value: 127.0.0.1:3100/console/policies?workspace=ws-visual&version=fixture-v0
++					77 cell
++						78 text no
++					79 cell
++						80 text 2026-09-27
++		81 container Rule: fixture-v1
++			82 heading Rule: fixture-v1, Value: 2, ID: rule-heading
++				83 text Rule:  fixture-v1
++			84 text {
+  "allowedCandidateIds": [
+    "fixture/model-a"
+  ],
+  "minimumQuality": 0.8
+}
++		85 text A workspace rule may only narrow the platform baseline, never widen it — the server rejects a widening rule and writes nothing. Publishing a new version never rewrites an old one.
++		86 container Compare policy versions
++			87 heading Compare policy versions, Value: 2, ID: policy-comparison
++				88 text Compare policy versions
++			89 container
++				90 text Compare against
++				91 pop up button (collapsed, settable) Compare against, Value: Select a version, ID: compare-policy, Secondary Actions: Expand
++					92 menu
++						93 (selected) Select a version
++						94 fixture-v0
++				95 button Compare rules
++			96 text Comparison displays stored rule values. It does not activate a version or change an application's binding.
++		97 container Publish a version
++			98 heading Publish a version, Value: 2, ID: publish-policy
++				99 text Publish a version
++			100 container
++				101 text Version
++				102 text field (settable) Version, ID: policy-version
++				103 text A version is an immutable rule snapshot. Start from the stored rule below, narrow candidate access if needed, then review the JSON before publishing. The server checks platform restrictions and rejects widening.
++				104 container Candidate restrictions
++					105 text Candidate restrictions
++					106 text Allowed candidate IDs (comma separated)
++					107 text field (settable) Allowed candidate IDs (comma separated), ID: policy-allowlist
++					108 text Use exact IDs from the model catalog. Leaving this unset inherits platform candidate restrictions; it does not bypass them.
++					109 text Denied candidate IDs (comma separated)
++					110 text field (settable) Denied candidate IDs (comma separated), ID: policy-denials
++					111 text Explicit denials are combined with inherited denials.
++				112 text Review rule (JSON)
++				113 text entry area (settable) Review rule (JSON), ID: policy-rule, Value: {
+  "allowedCandidateIds": [
+    "fixture/model-a"
+  ],
+  "minimumQuality": 0.8
+}
++				114 text Keep other fields when editing an existing version. Advanced quality, latency, egress and budget fields follow the documented policy contract. An empty object inherits the platform baseline; it does not establish model readiness.
++				115 link Description: Policy fields and restrictions, Value: 127.0.0.1:3100/docs/concepts/policies
++				116 button Publish
++			117 text The publish carries the currently active version as a precondition: if someone else published first, the save is refused as a stale revision instead of overwriting theirs.
+The focused UI element is 1 AXWebArea Policies · Heimdall, URL: 127.0.0.1:3100/console/policies

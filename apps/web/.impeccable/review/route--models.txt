@@ -1,0 +1,63 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - link "Heimdall":
+    - /url: /
+    - generic: Heimdall
+  - navigation "Primary":
+    - list:
+      - link "Product":
+        - /url: /product
+      - link "Models":
+        - /url: /models
+      - link "Docs":
+        - /url: /docs
+      - link "Set up":
+        - /url: /setup
+      - link "Self-host":
+        - /url: /self-host
+  - button "Switch to dark theme": Dark
+  - link "Sign in":
+    - /url: /signin
+  - link "Start building":
+    - /url: /signup
+- main:
+  - heading "Know what your models can do." [level=1]
+  - paragraph: "Model profiles give routing a factual foundation: supported inputs, context capacity, tool support, prices and measured performance. Your workspace catalog shows the evidence available to your policy, with missing information marked as unknown."
+  - status: No live catalog is published here. Model availability depends on a configured provider and reviewed catalog evidence.
+  - heading "A report card, with sources." [level=2]
+  - term: Provider catalog and documentation
+  - definition: Model identity, declared capability, context limits and published prices. A declaration is not a measured quality result.
+  - term: Held-out evaluations
+  - definition: Workload-specific quality, latency and reliability, when a reviewed evaluation has been run.
+  - term: Supporting benchmarks
+  - definition: Additional context with provenance and licensing constraints. A public benchmark alone does not make a model eligible.
+  - term: Freshness and uncertainty
+  - definition: Source revisions and evidence age help explain a decision. Missing prices and measurements stay unknown.
+  - heading "Explore the catalog your application actually uses." [level=2]
+  - paragraph: The public page does not expose tenant catalogs or advertise fixture profiles as live models. Sign in to inspect your workspace's available profiles and routing constraints.
+  - link "Open workspace models":
+    - /url: /console/models
+  - link "How profiles inform routing":
+    - /url: /docs/concepts/routing
+- contentinfo:
+  - navigation "Footer":
+    - list:
+      - link "Documentation":
+        - /url: /docs
+      - link "Trust":
+        - /url: /trust
+      - link "Support":
+        - /url: /support
+      - link "Status":
+        - /url: /status
+      - link "Changelog":
+        - /url: /changelog
+      - link "Privacy":
+        - /url: /legal/privacy
+      - link "Terms":
+        - /url: /legal/terms
+  - paragraph:
+    - text: Heimdall routes coding-agent, chat and RAG requests under your policy. Tools are selected, never executed.
+    - generic "version v0.0.0 pre-release": v0.0.0 pre-release
+- alert

@@ -1,0 +1,74 @@
+- link "Skip to content":
+  - /url: "#main"
+- complementary "Console navigation":
+  - link "Heimdall":
+    - /url: /
+    - generic: Heimdall
+  - generic "Policies · Workspace menu"
+- banner:
+  - generic: Workspace
+  - list "Workspaces":
+    - link "Visual review workspace":
+      - /url: /console?workspace=ws-visual
+    - text: owner
+  - button "Switch to dark theme": Dark
+- main:
+  - heading "Policies" [level=1]
+  - region "Version history":
+    - heading "Version history" [level=2]
+    - status:
+      - text: "Active version:"
+      - strong: fixture-v1
+    - table "Immutable policy versions, newest first":
+      - caption: Immutable policy versions, newest first
+      - rowgroup:
+        - row "Version Active Published":
+          - columnheader "Version"
+          - columnheader "Active"
+          - columnheader "Published"
+      - rowgroup:
+        - row "fixture-v1 yes 2026-09-27":
+          - cell "fixture-v1":
+            - link "fixture-v1":
+              - /url: "?workspace=ws-visual&version=fixture-v1"
+          - cell "yes"
+          - cell "2026-09-27"
+        - row "fixture-v0 no 2026-09-27":
+          - cell "fixture-v0":
+            - link "fixture-v0":
+              - /url: "?workspace=ws-visual&version=fixture-v0"
+          - cell "no"
+          - cell "2026-09-27"
+  - 'region "Rule: fixture-v1"':
+    - 'heading "Rule: fixture-v1" [level=2]'
+    - code: "{ \"allowedCandidateIds\": [ \"fixture/model-a\" ], \"minimumQuality\": 0.8 }"
+  - status: A workspace rule may only narrow the platform baseline, never widen it — the server rejects a widening rule and writes nothing. Publishing a new version never rewrites an old one.
+  - region "Compare policy versions":
+    - heading "Compare policy versions" [level=2]
+    - generic: Compare against
+    - combobox "Compare against":
+      - option "Select a version" [selected]
+      - option "fixture-v0"
+    - button "Compare rules"
+    - paragraph: Comparison displays stored rule values. It does not activate a version or change an application's binding.
+  - region "Publish a version":
+    - heading "Publish a version" [level=2]
+    - generic: Version
+    - textbox "Version"
+    - paragraph: A version is an immutable rule snapshot. Start from the stored rule below, narrow candidate access if needed, then review the JSON before publishing. The server checks platform restrictions and rejects widening.
+    - group "Candidate restrictions":
+      - generic: Candidate restrictions
+      - generic: Allowed candidate IDs (comma separated)
+      - textbox "Allowed candidate IDs (comma separated)"
+      - generic: Use exact IDs from the model catalog. Leaving this unset inherits platform candidate restrictions; it does not bypass them.
+      - generic: Denied candidate IDs (comma separated)
+      - textbox "Denied candidate IDs (comma separated)"
+      - generic: Explicit denials are combined with inherited denials.
+    - generic: Review rule (JSON)
+    - textbox "Review rule (JSON)": "{ \"allowedCandidateIds\": [ \"fixture/model-a\" ], \"minimumQuality\": 0.8 }"
+    - generic: Keep other fields when editing an existing version. Advanced quality, latency, egress and budget fields follow the documented policy contract. An empty object inherits the platform baseline; it does not establish model readiness.
+    - link "Policy fields and restrictions":
+      - /url: /docs/concepts/policies
+    - button "Publish"
+    - paragraph: "The publish carries the currently active version as a precondition: if someone else published first, the save is refused as a stale revision instead of overwriting theirs."
+- alert

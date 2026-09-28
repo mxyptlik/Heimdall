@@ -1,0 +1,130 @@
+- link "Skip to content":
+  - /url: "#main"
+- complementary "Console navigation":
+  - link "Heimdall":
+    - /url: /
+    - generic: Heimdall
+  - navigation "Console":
+    - list:
+      - link "Overview":
+        - /url: /console?workspace=ws-visual
+      - link "Applications":
+        - /url: /console/applications?workspace=ws-visual
+      - link "API keys":
+        - /url: /console/keys?workspace=ws-visual
+      - link "Connections":
+        - /url: /console/connections?workspace=ws-visual
+      - link "Models":
+        - /url: /console/models?workspace=ws-visual
+      - link "Policies":
+        - /url: /console/policies?workspace=ws-visual
+      - link "Tools":
+        - /url: /console/tools?workspace=ws-visual
+      - link "Route preview":
+        - /url: /console/routes?workspace=ws-visual
+      - link "Playground":
+        - /url: /console/playground?workspace=ws-visual
+      - link "Activity":
+        - /url: /console/requests?workspace=ws-visual
+      - link "Usage":
+        - /url: /console/usage?workspace=ws-visual
+      - link "Billing":
+        - /url: /console/billing?workspace=ws-visual
+      - link "Team":
+        - /url: /console/team?workspace=ws-visual
+      - link "Support":
+        - /url: /console/support?workspace=ws-visual
+      - link "Settings":
+        - /url: /console/settings?workspace=ws-visual
+  - generic: LOCAL FIXTURE — visual review only
+  - button "Sign out"
+- banner:
+  - generic: Workspace
+  - list "Workspaces":
+    - link "Visual review workspace":
+      - /url: /console?workspace=ws-visual
+    - text: owner
+  - button "Switch to dark theme": Dark
+- main:
+  - heading "Settings" [level=1]
+  - region "Diagnostics":
+    - heading "Diagnostics" [level=2]
+    - paragraph: A redacted bundle is generated in your session for support purposes. It is never uploaded automatically; it excludes secrets, session tokens, provider credentials and prompt content, and it names what it excludes. Review it before sharing.
+    - paragraph:
+      - link "Download diagnostic bundle":
+        - /url: /api/diagnostics?workspace=ws-visual
+  - region "Profile":
+    - heading "Profile" [level=2]
+    - paragraph: Edit the profile associated with your Heimdall account. For an email/password account, password recovery starts from the sign-in page. For Google, manage your Google credentials with Google.
+    - generic: Full name
+    - textbox "Full name": LOCAL FIXTURE — visual review only
+    - generic: Company / team (optional)
+    - textbox "Company / team (optional)"
+    - generic: Role (optional)
+    - textbox "Role (optional)": Developer
+    - generic: Intended use (optional)
+    - combobox "Intended use (optional)":
+      - option "Not specified"
+      - option "Interface review" [selected]
+      - option "Coding"
+      - option "Chat"
+      - option "RAG"
+      - option "Other"
+    - generic: Short bio (optional)
+    - textbox "Short bio (optional)"
+    - button "Save profile"
+  - region "Sessions":
+    - heading "Sessions" [level=2]
+    - paragraph: Each row is a signed-in browser. Revoking one takes effect immediately for that browser; the current session is marked so you do not lock yourself out by accident.
+    - table "Active sessions":
+      - caption: Active sessions
+      - rowgroup:
+        - row "Last seen Expires Client Action":
+          - columnheader "Last seen"
+          - columnheader "Expires"
+          - columnheader "Client"
+          - columnheader "Action"
+      - rowgroup:
+        - row "2026-09-27 09:00 2026-10-01 09:00 Synthetic local fixture this session":
+          - cell "2026-09-27 09:00"
+          - cell "2026-10-01 09:00"
+          - cell "Synthetic local fixture"
+          - cell "this session"
+  - region "Retention":
+    - heading "Retention" [level=2]
+    - paragraph: These windows bound what activity and audit reads return. They are enforced by the storage layer, not by hiding rows in the interface.
+    - generic: Activity retention (days, 1–3650)
+    - spinbutton "Activity retention (days, 1–3650)": "30"
+    - generic: Audit retention (days, 1–3650)
+    - spinbutton "Audit retention (days, 1–3650)": "90"
+    - button "Save retention"
+  - region "Export and deletion":
+    - heading "Export and deletion" [level=2]
+    - paragraph: "An export produces a redacted bundle: secrets, session tokens, provider credentials and prompt content are excluded and named as excluded. A deletion removes workspace data for real and requires a fresh re-authentication."
+    - button "Request export"
+    - status: No data-control jobs have run.
+  - region "Delete this workspace":
+    - heading "Delete this workspace" [level=2]
+    - paragraph: Deletion removes this workspace's applications, memberships, tickets and limits. It cannot be undone. The owner role and a recent sign-in are both required, so this will be refused with a clear reason if either is missing.
+    - generic: Reason (optional)
+    - textbox "Reason (optional)"
+    - text: "Type the workspace name exactly:"
+    - strong: Visual review workspace
+    - 'textbox "Type the workspace name exactly: Visual review workspace"'
+    - button "Delete workspace"
+  - region "Audit":
+    - heading "Audit" [level=2]
+    - paragraph: Security-relevant changes in this workspace. Secrets, tokens and prompt content are never recorded here.
+    - table "Recent audit events":
+      - caption: Recent audit events
+      - rowgroup:
+        - row "When Action Resource":
+          - columnheader "When"
+          - columnheader "Action"
+          - columnheader "Resource"
+      - rowgroup:
+        - row "2026-09-27 09:00 visual-fixture workspace · ws-visual":
+          - cell "2026-09-27 09:00"
+          - cell "visual-fixture"
+          - cell "workspace · ws-visual"
+- alert

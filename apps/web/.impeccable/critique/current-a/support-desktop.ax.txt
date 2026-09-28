@@ -1,0 +1,61 @@
+Browser tab: 1, Title: "Support · Heimdall", URL: "http://127.0.0.1:3100/support".
+1 AXWebArea Support · Heimdall, URL: 127.0.0.1:3100/support
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/support#main
+	3 container
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 container Primary
+			6 content list
+				7 link Description: Product, Value: 127.0.0.1:3100/product
+				8 link Description: Models, Value: 127.0.0.1:3100/models
+				9 link Description: Docs, Value: 127.0.0.1:3100/docs
+				10 link Description: Set up, Value: 127.0.0.1:3100/setup
+				11 link Description: Self-host, Value: 127.0.0.1:3100/self-host
+		12 button Switch to dark theme
+		13 link Description: Sign in, Value: 127.0.0.1:3100/signin
+		14 link Description: Start building, Value: 127.0.0.1:3100/signup
+	15 container main
+		16 container
+			17 heading Let’s get you unstuck., Value: 1
+				18 text Let’s get you unstuck.
+			19 text Support is available to signed-in customers. Raise a ticket from your workspace console and replies appear there; you can reopen a resolved ticket by replying to it.
+			20 link Description: Sign in to open a ticket, Value: 127.0.0.1:3100/signin?returnTo=/console/support
+		21 container
+			22 heading Find an answer first., Value: 2
+				23 text Find an answer first.
+			24 text Check the troubleshooting guide for connection, policy, budget and streaming errors. For password accounts, start recovery from the sign-in page.
+			25 link Description: Troubleshooting, Value: 127.0.0.1:3100/docs/guides/troubleshooting
+			26 link Description: Account recovery, Value: 127.0.0.1:3100/signin
+		27 container If you cannot sign in
+			28 heading If you cannot sign in, Value: 2, ID: locked-out
+				29 text If you cannot sign in
+			30 text For email/password accounts, choose Forgot password on the sign-in page. Local development codes appear in gateway logs when log delivery is enabled. For Google accounts, recover access through Google. If neither works, contact the administrator of this deployment.
+			31 container
+				32 text Pending configuration:  the recovery contact is collected in the activation checklist. Nothing here is a working support address yet.
+		33 container What to include
+			34 heading What to include, Value: 2, ID: what-to-include
+				35 text What to include
+			36 content list
+				37 container
+					38 AXListMarker • 
+					39 text The request id from your activity list, if the problem was an inference call.
+				40 container
+					41 AXListMarker • 
+					42 text What you expected and what happened instead.
+				43 container
+					44 AXListMarker • 
+					45 text Never include an API key, provider key, password or other secret. A support reply is not a request for your credentials.
+	46 container
+		47 container Footer
+			48 content list
+				49 link Description: Documentation, Value: 127.0.0.1:3100/docs
+				50 link Description: Trust, Value: 127.0.0.1:3100/trust
+				51 link Description: Support, Value: 127.0.0.1:3100/support
+				52 link Description: Status, Value: 127.0.0.1:3100/status
+				53 link Description: Changelog, Value: 127.0.0.1:3100/changelog
+				54 link Description: Privacy, Value: 127.0.0.1:3100/legal/privacy
+				55 link Description: Terms, Value: 127.0.0.1:3100/legal/terms
+		56 text Heimdall routes coding-agent, chat and RAG requests under your policy. Tools are selected, never executed.
+		57 container version v0.0.0 pre-release
+			58 text v0.0.0 pre-release
+
+The focused UI element is 1 AXWebArea Support · Heimdall, URL: 127.0.0.1:3100/support

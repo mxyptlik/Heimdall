@@ -1,0 +1,43 @@
+- link "Skip to content":
+  - /url: "#main"
+- complementary "Console navigation":
+  - link "Heimdall":
+    - /url: /
+    - generic: Heimdall
+  - generic "API keys · Workspace menu"
+- banner:
+  - generic: Workspace
+  - list "Workspaces":
+    - link "Visual review workspace":
+      - /url: /console?workspace=ws-visual
+    - text: viewer
+  - button "Switch to dark theme": Dark
+- main:
+  - heading "API keys" [level=1]
+  - generic: Application
+  - combobox "Application":
+    - option "Synthetic coding agent (coding-agent)" [selected]
+  - button "Show keys"
+  - table "Keys for the selected application":
+    - caption: Keys for the selected application
+    - rowgroup:
+      - row "Prefix Name Status Created Expires Last used":
+        - columnheader "Prefix"
+        - columnheader "Name"
+        - columnheader "Status"
+        - columnheader "Created"
+        - columnheader "Expires"
+        - columnheader "Last used"
+    - rowgroup:
+      - row "VISUAL_ONLY… Nonfunctional fixture key revoked 2026-09-27 — — —":
+        - cell "VISUAL_ONLY…":
+          - code: VISUAL_ONLY…
+        - cell "Nonfunctional fixture key"
+        - cell "revoked"
+        - cell "2026-09-27"
+        - cell "—"
+        - cell "—"
+        - cell "—"
+  - note: Your workspace role cannot manage API keys. Ask a workspace owner or administrator for access.
+  - status: "Full keys are shown once when created and can never be listed again. Only a safe prefix is displayed. Revoking a key takes effect immediately: later requests with it are denied."
+- alert

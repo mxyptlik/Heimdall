@@ -1,0 +1,78 @@
+- link "Skip to content":
+  - /url: "#main"
+- complementary "Console navigation":
+  - link "Heimdall":
+    - /url: /
+    - generic: Heimdall
+  - generic "Playground · Workspace menu"
+- banner:
+  - generic: Workspace
+  - list "Workspaces":
+    - link "Visual review workspace":
+      - /url: /console?workspace=ws-visual
+    - text: owner
+  - button "Switch to dark theme": Dark
+- main:
+  - heading "Playground" [level=1]
+  - note:
+    - strong: Live mode.
+    - text: This invocation calls a real provider under your policy and real budget. It may incur a charge. Nothing runs until you submit, and no second invocation is started automatically. Eligible pre-content provider fallback follows your policy.
+  - region "Before you run":
+    - heading "Before you run" [level=2]
+    - paragraph: Live inference is not ready for this workspace. Resolve the reported prerequisites before invoking.
+    - paragraph: Configuration checked at 2026-09-27T09:00:00.000Z. This is not a verified provider call.
+    - list:
+      - strong: "provider: not ready"
+      - text: — This isolated fixture has no inference credentials
+      - strong: "catalog: not ready"
+      - text: — Synthetic profiles cannot establish live eligibility The deployment administrator must resolve this.
+    - navigation "Request prerequisites":
+      - link "Applications":
+        - /url: /console/applications?workspace=ws-visual
+      - link "Published policies":
+        - /url: /console/policies?workspace=ws-visual
+      - link "Issue a key":
+        - /url: /console/keys?workspace=ws-visual
+      - link "Provider connections":
+        - /url: /console/connections?workspace=ws-visual
+      - link "Model evidence":
+        - /url: /console/models?workspace=ws-visual
+  - region "Compose a request":
+    - heading "Compose a request" [level=2]
+    - paragraph: Choose a complete response or streaming output. Both use the same request. The key stays in this tab and is cleared after each attempt; nothing runs until you submit.
+    - generic: Gateway API key (this session only)
+    - textbox "Gateway API key (this session only)"
+    - generic: Use an application’s configuration
+    - combobox "Use an application’s configuration":
+      - option "Choose configuration"
+      - option "Synthetic coding agent · coding-agent" [selected]
+    - generic: Copies profile and bound policy only. Use a key issued for this application; choosing here does not change the key’s scope.
+    - generic: Application profile
+    - combobox "Application profile":
+      - option "Coding agent" [selected]
+      - option "Chat"
+      - option "RAG"
+    - generic: Policy reference
+    - combobox "Policy reference": fixture-v1
+    - generic: Use a published version from this workspace. The gateway checks it against the application key and platform restrictions.
+    - generic: Prompt
+    - textbox "Prompt": Explain how to test a function that removes duplicate entries while preserving their order. Do not execute any tools.
+    - button "Use a sample prompt" [active]
+    - generic: Output mode
+    - combobox "Output mode":
+      - option "Complete response"
+      - option "Stream as it arrives" [selected]
+    - button "Start stream" [disabled]
+    - button "Stop" [disabled]
+    - generic "Use this request in your application"
+    - status: Live invocation is disabled until workspace readiness is resolved. You can still prepare the request and export it.
+  - status:
+    - text: If the result is
+    - strong: interrupted
+    - text: ", the delivered text is preserved and never spliced onto a second model. If the outcome is uncertain, no retry is offered automatically — the attempt may have been charged."
+  - paragraph:
+    - text: Prefer a dry run first? Use the
+    - link "route preview":
+      - /url: /console/routes?workspace=ws-visual
+    - text: ; it selects a candidate without invoking a provider.
+- alert

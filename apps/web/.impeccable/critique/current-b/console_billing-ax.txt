@@ -1,0 +1,79 @@
+Browser tab: 1, Title: "Billing · Heimdall", URL: "http://127.0.0.1:3100/console/billing".
+1 AXWebArea Billing · Heimdall, URL: 127.0.0.1:3100/console/billing
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/console/billing#main
+	3 container Console navigation
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 button (collapsed) Workspace menu, Secondary Actions: Expand
+			6 text Workspace menu
+	7 container
+		8 text Workspace
+		9 content list Workspaces
+			10 container
+				11 link Description: Visual review workspace, Value: 127.0.0.1:3100/console?workspace=ws-visual
+				12 text owner
+		13 button Switch to light theme
+	14 container main
+		15 heading Billing, Value: 1
+			16 text Billing
+		17 container
+			18 text Demo billing — no charge.  These plans, balances and payments are illustrative. No payment gateway is used, no card or bank details are ever collected, and a demo top-up never changes your real usage limits or inference entitlement.
+		19 container Demo balance
+			20 heading Demo balance, Value: 2, ID: balance-heading
+				21 text Demo balance
+			22 container
+				23 text 0 USD (sandbox units)
+		24 container Demo payment history
+			25 heading Demo payment history, Value: 2, ID: history-heading
+				26 text Demo payment history
+			27 button Download demo statement
+			28 table Simulated payments (no money moved)
+				29 text Simulated payments (no money moved)
+				30 row
+					31 cell
+						32 text Payment
+					33 cell
+						34 text Kind
+					35 cell
+						36 text Amount
+					37 cell
+						38 text Status
+					39 cell
+						40 text Created
+					41 cell
+						42 text Demo
+				43 row
+					44 cell
+						45 text payment-visual
+					46 cell
+						47 text top-up
+					48 cell
+						49 text 100 USD
+					50 cell
+						51 text failed
+					52 cell
+						53 text 2026-09-27
+					54 cell
+						55 text demo
+		56 text Checkout simulation (success / decline / pending / cancel / duplicate) runs entirely in the sandbox. Real payment processing and commercial pricing remain out of scope.
+		57 container Simulate a checkout
+			58 heading Simulate a checkout, Value: 2, ID: demo-checkout
+				59 text Simulate a checkout
+			60 container
+				61 text Scenario
+				62 pop up button (collapsed, settable) Scenario, Value: success, ID: checkout-scenario, Secondary Actions: Expand
+					63 menu
+						64 (selected) success
+						65 declined
+						66 pending
+						67 cancelled
+				68 text Top-up (demo units)
+				69 text field (settable) Top-up (demo units), Value: 500, ID: checkout-amount
+				70 text Idempotency key
+				71 text field (settable) Idempotency key, ID: checkout-key
+				72 button Simulate (no charge)
+			73 text Reusing a key with the same payload replays the original result and credits once. No card, bank or other payment detail is collected, and no request leaves this system for a payment processor.
+		74 container
+			75 link Description: Read the docs, Value: 127.0.0.1:3100/docs
+			76 text  for what the demo ledger does and does not affect.
+
+The focused UI element is 1 AXWebArea Billing · Heimdall, URL: 127.0.0.1:3100/console/billing

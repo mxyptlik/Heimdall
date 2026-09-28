@@ -1,0 +1,14 @@
+{
+  "error": {
+    "gridRows": "291.8px 552.2px",
+    "h1Top": 393.8999938964844,
+    "sidebarHeight": 291.8000183105469,
+    "width": 390
+  },
+  "empty": {
+    "gridRows": "214px 630px",
+    "h1Top": 312.1000061035156,
+    "sidebarHeight": 214,
+    "width": 390
+  }
+}

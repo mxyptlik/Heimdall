@@ -1,0 +1,151 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - link "Heimdall":
+    - /url: /
+    - generic: Heimdall
+  - navigation "Primary":
+    - list:
+      - link "Product":
+        - /url: /product
+      - link "Models":
+        - /url: /models
+      - link "Docs":
+        - /url: /docs
+      - link "Set up":
+        - /url: /setup
+      - link "Self-host":
+        - /url: /self-host
+  - button "Switch to dark theme": Dark
+  - link "Sign in":
+    - /url: /signin
+  - link "Start building":
+    - /url: /signup
+- main:
+  - complementary "Documentation navigation":
+    - navigation "Documentation":
+      - link "Documentation":
+        - /url: /docs
+      - heading "overview" [level=2]
+      - list:
+        - link "Getting started":
+          - /url: /docs/getting-started
+      - heading "concepts" [level=2]
+      - list:
+        - link "How a request is routed":
+          - /url: /docs/concepts/routing
+        - link "Policies":
+          - /url: /docs/concepts/policies
+        - link "Activity and cost":
+          - /url: /docs/concepts/activity-and-cost
+        - link "Idempotency, prepared routes and streaming":
+          - /url: /docs/concepts/idempotency-and-streaming
+        - link "Model profiles and evidence":
+          - /url: /docs/concepts/model-profiles
+        - link "Mock billing isolation":
+          - /url: /docs/concepts/mock-billing
+      - heading "guides" [level=2]
+      - list:
+        - link "Python quickstart":
+          - /url: /docs/guides/quickstart-python
+        - link "TypeScript quickstart":
+          - /url: /docs/guides/quickstart-typescript
+        - link "Recipes":
+          - /url: /docs/guides/recipes
+        - link "Troubleshooting":
+          - /url: /docs/guides/troubleshooting
+      - heading "reference" [level=2]
+      - list:
+        - link "Error reference":
+          - /url: /docs/reference/errors
+      - link "API reference":
+        - /url: /docs/reference
+  - generic: Search the documentation
+  - searchbox "Search the documentation"
+  - paragraph: Type at least two characters. Nothing is sent to a server.
+  - article:
+    - heading "TypeScript quickstart" [level=1]
+    - paragraph: Install the Heimdall TypeScript SDK, invoke a route, and consume a stream safely.
+    - paragraph: Updated 2026-09-27 · v1 · guide, typescript
+    - navigation "On this page":
+      - heading "On this page" [level=2]
+      - list:
+        - link "Use the workspace package":
+          - /url: "#use-the-workspace-package"
+        - link "Make a request":
+          - /url: "#make-a-request"
+        - link "Stream a response":
+          - /url: "#stream-a-response"
+        - link "Continue building":
+          - /url: "#continue-building"
+    - paragraph: Use the SDK in your server-side application. Your browser should call your own server, rather than receive a provider key or an application-scoped gateway secret.
+    - heading "Use the workspace package" [level=2]:
+      - link "Use the workspace package":
+        - /url: "#use-the-workspace-package"
+    - paragraph: The SDK is not yet published to npm. Its current package is private and depends on @heimdall/contracts through workspace resolution. A standalone npm install of the SDK folder does not supply that dependency.
+    - paragraph: "From this repository root, install the workspace and build its types:"
+    - generic: bash
+    - button "Copy bash example": Copy code
+    - generic "bash example":
+      - code: pnpm install --frozen-lockfile pnpm typecheck
+    - status
+    - paragraph: Your server package in this workspace must declare @heimdall/sdk as a workspace dependency. For another repository, use the repository packaging guide to build and supply both SDK and contracts artifacts. Do not use a placeholder registry command as if a package has been released.
+    - heading "Make a request" [level=2]:
+      - link "Make a request":
+        - /url: "#make-a-request"
+    - paragraph: Set HEIMDALL_BASE_URL, HEIMDALL_API_KEY and HEIMDALL_POLICY_REF on your server. The invoke method can return a stream or an aggregated result. Narrow that union, then check ok before reading value. TypeScript errors use the error wrapper.
+    - generic: typescript
+    - button "Copy typescript example": Copy code
+    - generic "typescript example":
+      - code: "import { HeimdallClient } from '@heimdall/sdk'; const client = new HeimdallClient({ baseUrl: process.env.HEIMDALL_BASE_URL!, apiKey: process.env.HEIMDALL_API_KEY!, }); const response = await client.invoke( { applicationProfile: 'coding-agent', policyRef: process.env.HEIMDALL_POLICY_REF!, messages: [{ role: 'user', content: [{ type: 'text', text: 'Explain this stack trace.' }] }], }, { stream: false, idempotencyKey: crypto.randomUUID() }, ); if (!('ok' in response)) throw new Error('Expected an aggregated response.'); if (!response.ok) throw new Error(`${response.error.code}: ${response.error.message}`); const result = response.value; console.log(result.status, result.candidateId); for (const event of result.events) { if (event.kind === 'text') process.stdout.write(event.delta); } if (result.status !== 'completed') { console.error('The response was interrupted. Check request activity before retrying.'); } else if (!result.events.some(event => event.kind === 'finish' && event.reason === 'completed')) { console.error('The output is incomplete or truncated. Inspect the finish reason before continuing.'); }"
+    - status
+    - heading "Stream a response" [level=2]:
+      - link "Stream a response":
+        - /url: "#stream-a-response"
+    - paragraph: This example stops after its first text fragment to demonstrate cancellation. An error, refusal, cancellation or missing finish event must not be presented as success.
+    - generic: typescript
+    - button "Copy typescript example": Copy code
+    - generic "typescript example":
+      - code: "import { HeimdallClient } from '@heimdall/sdk'; const client = new HeimdallClient({ baseUrl: process.env.HEIMDALL_BASE_URL!, apiKey: process.env.HEIMDALL_API_KEY!, }); const stream = await client.invoke({ applicationProfile: 'chat', policyRef: process.env.HEIMDALL_POLICY_REF!, messages: [{ role: 'user', content: [{ type: 'text', text: 'Explain caching.' }] }], }, { stream: true, idempotencyKey: crypto.randomUUID() }); if (!(Symbol.asyncIterator in stream)) throw new Error('Expected a stream.'); for await (const chunk of stream) { if (chunk.event.kind === 'text') { process.stdout.write(chunk.event.delta); await stream.cancel(); break; } }"
+    - status
+    - heading "Continue building" [level=2]:
+      - link "Continue building":
+        - /url: "#continue-building"
+    - paragraph:
+      - text: Use
+      - link "recipes":
+        - /url: /docs/guides/recipes
+      - text: for integration patterns and
+      - link "streaming and idempotency":
+        - /url: /docs/concepts/idempotency-and-streaming
+      - text: for retry boundaries.
+  - navigation "Documentation sequence":
+    - link "Previous Python quickstart":
+      - /url: /docs/guides/quickstart-python
+      - generic: Previous
+      - text: Python quickstart
+    - link "Next Recipes":
+      - /url: /docs/guides/recipes
+      - generic: Next
+      - text: Recipes
+- contentinfo:
+  - navigation "Footer":
+    - list:
+      - link "Documentation":
+        - /url: /docs
+      - link "Trust":
+        - /url: /trust
+      - link "Support":
+        - /url: /support
+      - link "Status":
+        - /url: /status
+      - link "Changelog":
+        - /url: /changelog
+      - link "Privacy":
+        - /url: /legal/privacy
+      - link "Terms":
+        - /url: /legal/terms
+  - paragraph:
+    - text: Heimdall routes coding-agent, chat and RAG requests under your policy. Tools are selected, never executed.
+    - generic "version v0.0.0 pre-release": v0.0.0 pre-release
+- alert

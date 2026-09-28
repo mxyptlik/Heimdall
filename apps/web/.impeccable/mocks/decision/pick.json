@@ -1,0 +1,15 @@
+{
+  "approved": false,
+  "role": "direction-comp",
+  "tool": "builtin-imagegen",
+  "direction": "Precision optical bench",
+  "width": 1505,
+  "height": 1045,
+  "dimensions": {"width": 1505, "height": 1045},
+  "sourcePath": "C:/Users/User/.codex/generated_images/01a0e045-0cb7-7e21-96ed-1f0c86878f99/exec-0ec9ff52-d788-4223-b177-6774b7954ab8.png",
+  "imagePath": "C:/Users/User/Desktop/Heimdall/apps/web/.impeccable/mocks/decision/pick.png",
+  "promptPath": "C:/Users/User/Desktop/Heimdall/apps/web/.impeccable/mocks/decision/pick.prompt.txt",
+  "promptEmbedded": true,
+  "inspected": true,
+  "inspection": "All required copy, navigation, CTAs, next-section content, warm ground, orange trajectory and violet eligibility apertures are visible. No prohibited claims or green. Headline and wordmark rendered as expressive serif rather than the requested humanist/grotesk."
+}

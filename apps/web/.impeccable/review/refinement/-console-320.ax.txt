@@ -1,0 +1,7 @@
+Browser tab: 7, Title: "Console · Heimdall", URL: "http://127.0.0.1:3100/console".
+1 AXWebArea Console · Heimdall, URL: 127.0.0.1:3100/console
+	2 container main
+		3 link Description: Heimdall, Value: 127.0.0.1:3100/
+		4 text Loading your page…
+
+The focused UI element is 1 AXWebArea Console · Heimdall, URL: 127.0.0.1:3100/console

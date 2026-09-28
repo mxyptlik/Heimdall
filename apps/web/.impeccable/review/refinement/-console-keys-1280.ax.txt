@@ -1,0 +1,107 @@
+Browser tab: 7, Title: "API keys · Heimdall", URL: "http://127.0.0.1:3100/console/keys".
+1 AXWebArea API keys · Heimdall, URL: 127.0.0.1:3100/console/keys
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/console/keys#main
+	3 container Console navigation
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 container Console
+			6 container Workspace
+				7 heading Workspace, Value: 2
+					8 text Workspace
+				9 content list
+					10 link Description: Overview, Value: 127.0.0.1:3100/console?workspace=ws-visual
+			11 container Configure
+				12 heading Configure, Value: 2
+					13 text Configure
+				14 content list
+					15 link Description: Applications, Value: 127.0.0.1:3100/console/applications?workspace=ws-visual
+					16 link Description: API keys, Value: 127.0.0.1:3100/console/keys?workspace=ws-visual
+					17 link Description: Connections, Value: 127.0.0.1:3100/console/connections?workspace=ws-visual
+			18 container Routing
+				19 heading Routing, Value: 2
+					20 text Routing
+				21 content list
+					22 link Description: Models, Value: 127.0.0.1:3100/console/models?workspace=ws-visual
+					23 link Description: Policies, Value: 127.0.0.1:3100/console/policies?workspace=ws-visual
+					24 link Description: Tools, Value: 127.0.0.1:3100/console/tools?workspace=ws-visual
+					25 link Description: Route preview, Value: 127.0.0.1:3100/console/routes?workspace=ws-visual
+			26 container Run and inspect
+				27 heading Run and inspect, Value: 2
+					28 text Run and inspect
+				29 content list
+					30 link Description: Playground, Value: 127.0.0.1:3100/console/playground?workspace=ws-visual
+					31 link Description: Activity, Value: 127.0.0.1:3100/console/requests?workspace=ws-visual
+					32 link Description: Usage, Value: 127.0.0.1:3100/console/usage?workspace=ws-visual
+			33 container Manage
+				34 heading Manage, Value: 2
+					35 text Manage
+				36 content list
+					37 link Description: Billing, Value: 127.0.0.1:3100/console/billing?workspace=ws-visual
+					38 link Description: Team, Value: 127.0.0.1:3100/console/team?workspace=ws-visual
+					39 link Description: Support, Value: 127.0.0.1:3100/console/support?workspace=ws-visual
+					40 link Description: Settings, Value: 127.0.0.1:3100/console/settings?workspace=ws-visual
+		41 text LOCAL FIXTURE — visual review only
+		42 button Sign out
+	43 container
+		44 text Workspace
+		45 content list Workspaces
+			46 container
+				47 link Description: Visual review workspace, Value: 127.0.0.1:3100/console?workspace=ws-visual
+				48 text owner
+		49 button Switch to dark theme
+	50 container main
+		51 heading API keys, Value: 1
+			52 text API keys
+		53 container
+			54 text Application
+			55 pop up button (collapsed, settable) Application, Value: Synthetic coding agent (coding-agent), ID: application, Secondary Actions: Expand
+				56 menu
+					57 (selected) Synthetic coding agent (coding-agent)
+			58 button Show keys
+		59 table Keys for the selected application
+			60 text Keys for the selected application
+			61 row
+				62 cell
+					63 text Prefix
+				64 cell
+					65 text Name
+				66 cell
+					67 text Status
+				68 cell
+					69 text Created
+				70 cell
+					71 text Expires
+				72 cell
+					73 text Last used
+			74 row
+				75 cell
+					76 container
+						77 text VISUAL_ONLY …
+				78 cell
+					79 text Nonfunctional fixture key
+				80 cell
+					81 text revoked
+				82 cell
+					83 text 2026-09-27
+				84 cell
+					85 text —
+				86 cell
+					87 text —
+				88 cell
+					89 text —
+		90 container Create a key
+			91 heading Create a key, Value: 2, ID: create-key-heading
+				92 text Create a key
+			93 container
+				94 text Name
+				95 text field (settable) Name, ID: key-name
+				96 text Expires (optional)
+				97 date field (settable) Expires (optional), ID: key-expires
+					98 container
+						99 stepper
+						100 stepper
+						101 stepper
+					102 pop up button Show date picker Show date picker
+				103 button Create key
+		104 text Full keys are shown once when created and can never be listed again. Only a safe prefix is displayed. Revoking a key takes effect immediately: later requests with it are denied.
+
+The focused UI element is 1 AXWebArea API keys · Heimdall, URL: 127.0.0.1:3100/console/keys

@@ -1,0 +1,144 @@
+Browser tab: 1, Title: "The right model for the work", URL: "http://127.0.0.1:3100/".
+1 AXWebArea The right model for the work, URL: 127.0.0.1:3100/
+	2 container
+		3 link Description: Skip to content, Value: 127.0.0.1:3100/#main
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 container Primary
+			6 link Description: Product, Value: 127.0.0.1:3100/product
+			7 link Description: Models, Value: 127.0.0.1:3100/models
+			8 link Description: Docs, Value: 127.0.0.1:3100/docs
+			9 link Description: Self-host, Value: 127.0.0.1:3100/self-host
+		10 link Description: Sign in, Value: 127.0.0.1:3100/signin
+		11 link Description: Start building, Value: 127.0.0.1:3100/signup
+		12 container main
+			13 container Heimdall model routing
+				14 heading The right model for the work., Value: 1
+					15 text The right model
+					16 text for the work.
+				17 text Set the requirements. Heimdall finds an eligible model and handles the call.
+				18 link Description: Start building, Value: 127.0.0.1:3100/signup
+				19 link Description: Explore the docs, Value: 127.0.0.1:3100/docs
+				20 text Illustrative routing
+				21 content list Illustrative routing sequence
+					22 text Requirements
+					23 text Eligible models
+					24 text Response
+				25 container Keep control. Route with intent.
+					26 heading Keep control. Route with intent., Value: 2, ID: control-heading
+						27 text Keep control. Route with intent.
+					28 text Use your provider credentials. Keep your application and tools in your own hands.
+			29 container Application control
+				30 text Move model choice out of your application code. Set quality, capability, latency and spend requirements once, then let Heimdall evaluate the eligible routes for each request.
+				31 text Your credentials. Your policy. Your execution.
+				32 link Description: See how the gateway works, Value: 127.0.0.1:3100/product
+			33 container A decision you can understand.
+				34 heading A decision you can understand., Value: 2, ID: routing-heading
+					35 text A decision you can understand.
+				36 text Conceptual routing diagram. No live performance values.
+				37 content list
+					38 container
+						39 heading Describe the work., Value: 3
+							40 text Describe the work.
+						41 text Send messages, a workload profile and your policy. Add a tool catalog only when your application needs tool selection.
+					42 container
+						43 heading Keep the hard requirements., Value: 3
+							44 text Keep the hard requirements.
+						45 text Heimdall checks capabilities, context capacity and policy requirements before ranking. An inexpensive model cannot bypass your quality floor.
+					46 container
+						47 heading Route by expected total cost., Value: 3
+							48 text Route by expected total cost.
+						49 text Among eligible candidates, use price and workload evidence to choose a route. Continuing coding work retains an eligible model by default.
+					50 container
+						51 heading See what happened., Value: 3
+							52 text See what happened.
+						53 text Read the decision, reasons and actual attempt in the console. Estimated, reserved, confirmed and uncertain costs remain distinct.
+			54 container Built around your work.
+				55 heading Built around your work., Value: 2, ID: workloads-heading
+					56 text Built around your work.
+				57 container
+					58 heading Coding agents, Value: 3
+						59 text Coding agents
+					60 text Choose the model and narrow visible tools while your harness owns the loop and execution. Start with the DeepSeek Harness connector.
+					61 link Description: Connect a coding agent, Value: 127.0.0.1:3100/docs/guides/recipes#deepseek-harness
+				62 container
+					63 heading Chat applications, Value: 3
+						64 text Chat applications
+					65 text Route each model invocation under your application's quality and latency requirements. Conversation history stays in your application.
+					66 link Description: Build a chat integration, Value: 127.0.0.1:3100/docs/guides/recipes#chat-and-rag
+				67 container
+					68 heading RAG applications, Value: 3
+						69 text RAG applications
+					70 text Bring the retrieved context. Heimdall considers the assembled request's capacity and routing constraints.
+					71 link Description: Route a RAG request, Value: 127.0.0.1:3100/docs/guides/recipes#chat-and-rag
+			72 container Make your first call.
+				73 heading Make your first call., Value: 2, ID: first-request
+					74 text Make your first call.
+				75 text Use Python or TypeScript from your server, or connect an OpenAI-compatible client. Your API key stays in your environment.
+				76 link Description: Installation and integration guides, Value: 127.0.0.1:3100/setup
+				77 text SDKs are available from source; registry publication is pending. Use your actual policy reference.
+				78 text python
+				79 button Copy python example
+				80 container python example
+					81 text import os
+import uuid
+
+from heimdall_sdk import HeimdallClient
+
+client = HeimdallClient(
+    base_url=os.environ["HEIMDALL_BASE_URL"],
+    api_key=os.environ["HEIMDALL_API_KEY"],
+)
+response = client.invoke(
+    {
+        "applicationProfile": "coding-agent",
+        "policyRef": os.environ["HEIMDALL_POLICY_REF"],
+        "messages": [
+            {"role": "user", "content": [{"type": "text", "text": "Explain this stack trace."}]}
+        ],
+    },
+    idempotency_key=str(uuid.uuid4()),
+)
+if not response.ok:
+    raise RuntimeError(f"{response.code}: {response.message}")
+
+result = response.value
+print(result["status"], result["candidateId"])
+for event in result["events"]:
+    if event["kind"] == "text":
+        print(event.get("delta", ""), end="")
+if result["status"] != "completed":
+    print("\nThe response was interrupted. Check request activity before retrying.")
+elif not any(event.get("kind") == "finish" and event.get("reason") == "completed" for event in result["events"]):
+    print("\nThe output is incomplete or truncated. Inspect the finish reason before continuing.")
+			82 container Before you build.
+				83 heading Before you build., Value: 2, ID: faq-heading
+					84 text Before you build.
+				85 button (collapsed) Does Heimdall run my tools?, Secondary Actions: Expand
+					86 text Does Heimdall run my tools?
+				87 button (collapsed) Can I bring my own provider?, Secondary Actions: Expand
+					88 text Can I bring my own provider?
+				89 button (collapsed) Where does model evidence come from?, Secondary Actions: Expand
+					90 text Where does model evidence come from?
+				91 button (collapsed) Can I self-host?, Secondary Actions: Expand
+					92 text Can I self-host?
+				93 button (collapsed) What is the pricing?, Secondary Actions: Expand
+					94 text What is the pricing?
+			95 container
+				96 heading Give every request a considered route., Value: 2
+					97 text Give every request a considered route.
+				98 link Description: Start building, Value: 127.0.0.1:3100/signup
+				99 link Description: Explore the documentation, Value: 127.0.0.1:3100/docs
+				100 text Pre-release software. Configure provider, catalog and classifier readiness before live calls.
+			101 container
+				102 link Description: Heimdall, Value: 127.0.0.1:3100/
+				103 container Footer
+					104 link Description: Documentation, Value: 127.0.0.1:3100/docs
+					105 link Description: Trust, Value: 127.0.0.1:3100/trust
+					106 link Description: Support, Value: 127.0.0.1:3100/support
+					107 link Description: Status, Value: 127.0.0.1:3100/status
+					108 link Description: Changelog, Value: 127.0.0.1:3100/changelog
+					109 link Description: Privacy, Value: 127.0.0.1:3100/legal/privacy
+					110 link Description: Terms, Value: 127.0.0.1:3100/legal/terms
+				111 button Switch to dark theme
+
+The focused UI element is 1 AXWebArea The right model for the work, URL: 127.0.0.1:3100/

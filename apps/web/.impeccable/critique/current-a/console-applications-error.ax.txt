@@ -1,0 +1,34 @@
+Browser tab: 1, Title: "Applications · Heimdall", URL: "http://127.0.0.1:3100/console/applications?workspace=ws-visual".
+1 AXWebArea Applications · Heimdall, URL: 127.0.0.1:3100/console/applications?workspace=ws-visual
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/console/applications?workspace=ws-visual#main
+	3 container Console navigation
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 container Console
+			6 content list
+				7 link Description: Overview, Value: 127.0.0.1:3100/console
+				8 link Description: Applications, Value: 127.0.0.1:3100/console/applications
+				9 link Description: API keys, Value: 127.0.0.1:3100/console/keys
+				10 link Description: Connections, Value: 127.0.0.1:3100/console/connections
+				11 link Description: Models, Value: 127.0.0.1:3100/console/models
+				12 link Description: Policies, Value: 127.0.0.1:3100/console/policies
+				13 link Description: Tools, Value: 127.0.0.1:3100/console/tools
+				14 link Description: Route preview, Value: 127.0.0.1:3100/console/routes
+				15 link Description: Playground, Value: 127.0.0.1:3100/console/playground
+				16 link Description: Activity, Value: 127.0.0.1:3100/console/requests
+				17 link Description: Usage, Value: 127.0.0.1:3100/console/usage
+				18 link Description: Billing, Value: 127.0.0.1:3100/console/billing
+				19 link Description: Team, Value: 127.0.0.1:3100/console/team
+				20 link Description: Support, Value: 127.0.0.1:3100/console/support
+				21 link Description: Settings, Value: 127.0.0.1:3100/console/settings
+		22 button Sign out
+	23 container
+		24 text Workspace No workspace yet
+		25 link Description: Create a workspace, Value: 127.0.0.1:3100/console
+		26 button Switch to dark theme
+	27 container main
+		28 heading Applications, Value: 1
+			29 text Applications
+		30 container
+			31 text Synthetic unavailable-service state for visual review.  (HTTP  503 )
+
+The focused UI element is 1 AXWebArea Applications · Heimdall, URL: 127.0.0.1:3100/console/applications?workspace=ws-visual

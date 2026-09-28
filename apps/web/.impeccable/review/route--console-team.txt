@@ -1,0 +1,100 @@
+- link "Skip to content":
+  - /url: "#main"
+- complementary "Console navigation":
+  - link "Heimdall":
+    - /url: /
+    - generic: Heimdall
+  - navigation "Console":
+    - list:
+      - link "Overview":
+        - /url: /console?workspace=ws-visual
+      - link "Applications":
+        - /url: /console/applications?workspace=ws-visual
+      - link "API keys":
+        - /url: /console/keys?workspace=ws-visual
+      - link "Connections":
+        - /url: /console/connections?workspace=ws-visual
+      - link "Models":
+        - /url: /console/models?workspace=ws-visual
+      - link "Policies":
+        - /url: /console/policies?workspace=ws-visual
+      - link "Tools":
+        - /url: /console/tools?workspace=ws-visual
+      - link "Route preview":
+        - /url: /console/routes?workspace=ws-visual
+      - link "Playground":
+        - /url: /console/playground?workspace=ws-visual
+      - link "Activity":
+        - /url: /console/requests?workspace=ws-visual
+      - link "Usage":
+        - /url: /console/usage?workspace=ws-visual
+      - link "Billing":
+        - /url: /console/billing?workspace=ws-visual
+      - link "Team":
+        - /url: /console/team?workspace=ws-visual
+      - link "Support":
+        - /url: /console/support?workspace=ws-visual
+      - link "Settings":
+        - /url: /console/settings?workspace=ws-visual
+  - generic: LOCAL FIXTURE — visual review only
+  - button "Sign out"
+- banner:
+  - generic: Workspace
+  - list "Workspaces":
+    - link "Visual review workspace":
+      - /url: /console?workspace=ws-visual
+    - text: owner
+  - button "Switch to dark theme": Dark
+- main:
+  - heading "Team" [level=1]
+  - paragraph: Manage who can work in this workspace and the role each person holds. Membership does not grant platform-administrator access.
+  - table "Workspace members":
+    - caption: Workspace members
+    - rowgroup:
+      - row "Member Role Status Joined Action":
+        - columnheader "Member"
+        - columnheader "Role"
+        - columnheader "Status"
+        - columnheader "Joined"
+        - columnheader "Action"
+    - rowgroup:
+      - row "Synthetic owner owner active 2026-09-27 —":
+        - cell "Synthetic owner"
+        - cell "owner"
+        - cell "active"
+        - cell "2026-09-27"
+        - cell "—"
+      - row "Synthetic viewer viewer active 2026-09-27 Remove":
+        - cell "Synthetic viewer"
+        - cell "viewer"
+        - cell "active"
+        - cell "2026-09-27"
+        - cell "Remove":
+          - button "Remove"
+  - status: This workspace has a single owner. The last owner cannot be removed or demoted — ownership must be transferred explicitly.
+  - status: Invitations are single-use and addressed to one exact email; an invitation cannot be accepted by a different account and never widens a role from client input.
+  - region "Invite a member":
+    - heading "Invite a member" [level=2]
+    - generic: Email
+    - textbox "Email"
+    - generic: Role
+    - combobox "Role":
+      - option "admin"
+      - option "developer" [selected]
+      - option "viewer"
+    - button "Create invitation"
+    - paragraph: Invitation delivery depends on this deployment's notification setup; creating an invitation does not confirm an email was delivered. Ownership is never granted by an invitation. Transferring ownership is a separate, deliberate action so a workspace cannot be left ownerless.
+  - region "Change a member's role":
+    - heading "Change a member's role" [level=2]
+    - generic: Member
+    - combobox "Member":
+      - option "Synthetic owner (owner)" [selected]
+      - option "Synthetic viewer (viewer)"
+    - generic: New role
+    - combobox "New role":
+      - option "admin"
+      - option "developer" [selected]
+      - option "viewer"
+    - button "Change role"
+    - paragraph: An admin cannot change an owner's role; the sole owner cannot be demoted. These rules are enforced by the server, not by hiding this form.
+- alert

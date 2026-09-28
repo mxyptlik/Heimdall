@@ -1,0 +1,69 @@
+Browser tab: 1, Title: "Models · Heimdall", URL: "http://127.0.0.1:3100/console/models".
+The following is a diff from the previous accessibility tree with ~ and + representing changed and added elements, respectively. Removed elements are summarized by ID range.
+Removed element IDs: 35-123
+~1 AXWebArea Models · Heimdall, URL: 127.0.0.1:3100/console/models
+~	2 link Description: Skip to content, Value: 127.0.0.1:3100/console/models#main
+~		32 heading Models, Value: 1
+~			33 text Models
+~		34 text Compare the candidates visible to your workspace. Provider declarations describe capabilities; measured evidence supports routing requirements. Public benchmark results add context and do not grant eligibility.
++		35 container
++			36 text Catalog:  fixture  (revision visual-only)
++		37 table Model candidates visible under your policy
++			38 text Model candidates visible under your policy
++			39 row
++				40 cell
++					41 text Model
++				42 cell
++					43 text Provider
++				44 cell
++					45 text Availability
++				46 cell
++					47 text Context
++				48 cell
++					49 text Reported price
++				50 cell
++					51 text Evidence
++			52 row
++				53 cell
++					54 text Synthetic model A
++					55 text fixture/model-a
++				56 cell
++					57 text fixture
++				58 cell
++					59 text unavailable  (Synthetic metadata is not live eligibility evidence)
++				60 cell
++					61 text 64,000
++				62 cell
++					63 text in 0.25 / out 1.00 USD (per-million-tokens) (from 2026-09-27)
++				64 cell
++					65 text declared
++			66 row
++				67 cell
++					68 text Synthetic model B
++					69 text fixture/model-b
++				70 cell
++					71 text fixture
++				72 cell
++					73 text unavailable  (Synthetic metadata is not live eligibility evidence)
++				74 cell
++					75 text —
++				76 cell
++					77 text in — / out — USD (per-million-tokens) (from 2026-09-27)
++				78 cell
++					79 text declared
++		80 container Compare
++			81 heading Compare, Value: 2, ID: compare-heading
++				82 text Compare
++			83 text A side-by-side view of the same fields as the table above, for the models you choose. Comparing does not change routing: this is a read of the projection, and an unknown field stays unknown on both sides.
++			84 container
++				85 container Select models to compare
++					86 text Select models to compare
++					87 checkbox (settable, integer) Description: Synthetic model A, Value: 0, ID: cmp-fixture/model-a
++					88 checkbox (settable, integer) Description: Synthetic model B, Value: 0, ID: cmp-fixture/model-b
++				89 button Compare selected
++			90 text Select at least one model to compare.
++		91 container
++			92 text Unknown values are shown as  — , never as zero. A declared capability, a price snapshot and a measured result are different evidence types and are never collapsed into one score. 
++			93 link Description: How routing uses these, Value: 127.0.0.1:3100/docs/concepts/routing
++			94 text .
+The focused UI element is 1 AXWebArea Models · Heimdall, URL: 127.0.0.1:3100/console/models

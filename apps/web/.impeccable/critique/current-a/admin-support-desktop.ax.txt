@@ -1,0 +1,70 @@
+Browser tab: 1, Title: "Support inbox", URL: "http://127.0.0.1:3100/admin/support".
+1 AXWebArea Support inbox, URL: 127.0.0.1:3100/admin/support
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/admin/support#main
+	3 container Platform navigation
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 text Platform operations
+		6 container Platform
+			7 content list
+				8 link Description: Overview, Value: 127.0.0.1:3100/admin
+				9 link Description: Registration, Value: 127.0.0.1:3100/admin/registration
+				10 link Description: Feature flags, Value: 127.0.0.1:3100/admin/flags
+				11 link Description: Test budget, Value: 127.0.0.1:3100/admin/budget
+				12 link Description: Support inbox, Value: 127.0.0.1:3100/admin/support
+		13 text local-fixture@example.test platform administrator
+		14 button Sign out
+	15 container
+		16 text Platform operations
+		17 button Switch to dark theme
+	18 container main
+		19 heading Support inbox, Value: 1
+			20 text Support inbox
+		21 text Tickets from every workspace. Internal notes you write here are never returned to a customer.
+		22 container Filters
+			23 content list
+				24 container
+					25 AXListMarker • 
+					26 link Description: All, Value: 127.0.0.1:3100/admin/support
+				27 container
+					28 AXListMarker • 
+					29 link Description: Unassigned, Value: 127.0.0.1:3100/admin/support?unassigned=true
+				30 container
+					31 AXListMarker • 
+					32 link Description: Open, Value: 127.0.0.1:3100/admin/support?status=open
+				33 container
+					34 AXListMarker • 
+					35 link Description: Waiting on customer, Value: 127.0.0.1:3100/admin/support?status=waiting_on_customer
+				36 container
+					37 AXListMarker • 
+					38 link Description: Resolved, Value: 127.0.0.1:3100/admin/support?status=resolved
+		39 table 1 tickets
+			40 container
+				41 text 1  tickets
+			42 row
+				43 cell
+					44 text Subject
+				45 cell
+					46 text Workspace
+				47 cell
+					48 text Status
+				49 cell
+					50 text Priority
+				51 cell
+					52 text Assignee
+				53 cell
+					54 text Updated
+			55 row
+				56 cell
+					57 link Description: Visual fixture: interrupted request · new, Value: 127.0.0.1:3100/admin/support/ticket-visual
+				58 cell
+					59 text ws-visual
+				60 cell
+					61 text open
+				62 cell
+					63 text normal
+				64 cell
+					65 text unassigned
+				66 cell
+					67 text 2026-09-27 09:00
+
+The focused UI element is 1 AXWebArea Support inbox, URL: 127.0.0.1:3100/admin/support

@@ -1,0 +1,444 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-09-27T20:28:21.9398104Z",
+  "title": "Design System: Heimdall",
+  "extensions": {
+    "colorMeta": {
+      "accent": {
+        "role": "primary",
+        "displayName": "Accent"
+      },
+      "brand-orange": {
+        "role": "primary",
+        "displayName": "Brand Orange"
+      },
+      "brand-violet": {
+        "role": "secondary",
+        "displayName": "Brand Violet"
+      },
+      "canvas": {
+        "role": "neutral",
+        "displayName": "Canvas"
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Surface"
+      },
+      "surface-raised": {
+        "role": "neutral",
+        "displayName": "Surface Raised"
+      },
+      "surface-sunken": {
+        "role": "neutral",
+        "displayName": "Surface Sunken"
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink"
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted"
+      },
+      "border": {
+        "role": "neutral",
+        "displayName": "Border"
+      },
+      "text-on-accent": {
+        "role": "primary",
+        "displayName": "Text On Accent"
+      },
+      "focus-ring": {
+        "role": "neutral",
+        "displayName": "Focus Ring"
+      },
+      "hero-ground-start": {
+        "role": "neutral",
+        "displayName": "Hero Ground Start"
+      },
+      "hero-ground-end": {
+        "role": "neutral",
+        "displayName": "Hero Ground End"
+      },
+      "hero-support": {
+        "role": "secondary",
+        "displayName": "Hero Support"
+      },
+      "status-neutral-fg": {
+        "role": "neutral",
+        "displayName": "Status Neutral Fg"
+      },
+      "status-neutral-bg": {
+        "role": "neutral",
+        "displayName": "Status Neutral Bg"
+      },
+      "status-positive-fg": {
+        "role": "secondary",
+        "displayName": "Status Positive Fg"
+      },
+      "status-positive-bg": {
+        "role": "secondary",
+        "displayName": "Status Positive Bg"
+      },
+      "status-caution-fg": {
+        "role": "semantic",
+        "displayName": "Status Caution Fg"
+      },
+      "status-caution-bg": {
+        "role": "semantic",
+        "displayName": "Status Caution Bg"
+      },
+      "status-danger-fg": {
+        "role": "semantic",
+        "displayName": "Status Danger Fg"
+      },
+      "status-danger-bg": {
+        "role": "semantic",
+        "displayName": "Status Danger Bg"
+      },
+      "dark-canvas": {
+        "role": "neutral",
+        "displayName": "Dark Canvas"
+      },
+      "dark-surface": {
+        "role": "neutral",
+        "displayName": "Dark Surface"
+      },
+      "dark-surface-raised": {
+        "role": "neutral",
+        "displayName": "Dark Surface Raised"
+      },
+      "dark-surface-sunken": {
+        "role": "neutral",
+        "displayName": "Dark Surface Sunken"
+      },
+      "dark-ink": {
+        "role": "neutral",
+        "displayName": "Dark Ink"
+      },
+      "dark-muted": {
+        "role": "neutral",
+        "displayName": "Dark Muted"
+      },
+      "dark-accent": {
+        "role": "primary",
+        "displayName": "Dark Accent"
+      },
+      "dark-border": {
+        "role": "neutral",
+        "displayName": "Dark Border"
+      },
+      "dark-text-on-accent": {
+        "role": "primary",
+        "displayName": "Dark Text On Accent"
+      },
+      "dark-focus-ring": {
+        "role": "neutral",
+        "displayName": "Dark Focus Ring"
+      },
+      "dark-hero-ground-start": {
+        "role": "neutral",
+        "displayName": "Dark Hero Ground Start"
+      },
+      "dark-hero-ground-end": {
+        "role": "neutral",
+        "displayName": "Dark Hero Ground End"
+      },
+      "dark-hero-support": {
+        "role": "secondary",
+        "displayName": "Dark Hero Support"
+      },
+      "dark-status-neutral-fg": {
+        "role": "neutral",
+        "displayName": "Dark Status Neutral Fg"
+      },
+      "dark-status-neutral-bg": {
+        "role": "neutral",
+        "displayName": "Dark Status Neutral Bg"
+      },
+      "dark-status-positive-fg": {
+        "role": "secondary",
+        "displayName": "Dark Status Positive Fg"
+      },
+      "dark-status-positive-bg": {
+        "role": "secondary",
+        "displayName": "Dark Status Positive Bg"
+      },
+      "dark-status-caution-fg": {
+        "role": "semantic",
+        "displayName": "Dark Status Caution Fg"
+      },
+      "dark-status-caution-bg": {
+        "role": "semantic",
+        "displayName": "Dark Status Caution Bg"
+      },
+      "dark-status-danger-fg": {
+        "role": "semantic",
+        "displayName": "Dark Status Danger Fg"
+      },
+      "dark-status-danger-bg": {
+        "role": "semantic",
+        "displayName": "Dark Status Danger Bg"
+      }
+    },
+    "typographyMeta": {
+      "hero-display": {
+        "displayName": "Panoramic hero promise",
+        "purpose": "Two-line centered desktop promise, with natural narrow-screen wrapping."
+      },
+      "hero-continuation": {
+        "displayName": "Hero continuation",
+        "purpose": "Ruled section heading following the optical bench."
+      },
+      "public-display": {
+        "displayName": "Public page display",
+        "purpose": "Expressive secondary public-page H1."
+      },
+      "public-headline": {
+        "displayName": "Public story headline",
+        "purpose": "Landing continuation section headings."
+      },
+      "docs-title": {
+        "displayName": "Documentation title",
+        "purpose": "Readable documentation H1 with canonical fragment ID."
+      },
+      "console-title": {
+        "displayName": "Operational title",
+        "purpose": "Console/admin page H1."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Default Biryani reading and controls."
+      },
+      "docs-body": {
+        "displayName": "Article body",
+        "purpose": "Bounded documentation reading column."
+      },
+      "label": {
+        "displayName": "Field label",
+        "purpose": "Visible semibold control label."
+      },
+      "status-label": {
+        "displayName": "Status label",
+        "purpose": "Compact visible status words."
+      },
+      "code": {
+        "displayName": "Code sample",
+        "purpose": "Custom code-block reading surface."
+      }
+    },
+    "shadows": [
+      {
+        "name": "inset-action-feedback",
+        "value": "inset 0 0 0 1px currentColor",
+        "purpose": "Button hover edge; not an ambient elevation tier."
+      }
+    ],
+    "motion": [
+      {
+        "name": "motion-fast",
+        "value": "150ms",
+        "purpose": "Shared button background, inset edge and active transform transitions."
+      },
+      {
+        "name": "hero-control-transition",
+        "value": "180ms ease-out",
+        "purpose": "Hero background and active transform transitions."
+      },
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Shared active transform easing."
+      },
+      {
+        "name": "bench-depth",
+        "value": "animation: bench-depth linear both; animation-timeline: scroll(root); animation-range: 0 75vh;",
+        "purpose": "Native desktop scroll changes translateY(0) scale(1) to translateY(-2cqw) scale(0.97), only when supported and motion allowed. Unsupported CSS timelines use one scheduled frame per scroll update for the same bounded transform; hidden or offscreen images pause, while SSR, narrow and reduced-motion states retain the still plate."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important;",
+        "purpose": "Source fallback preserves visible content and still artwork."
+      },
+      {
+        "name": "routing-stage-opacity",
+        "value": "320ms ease-out",
+        "purpose": "Five-stage source state changes selection/tool/response opacity; desktop non-reduced IntersectionObserver and direct stage controls change discrete state. Narrow/reduced/compact/no-JavaScript source starts in the complete overview. Runtime fallback checks remain manual."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "secondary-public-mobile",
+        "value": "640px"
+      },
+      {
+        "name": "auth-stack",
+        "value": "760px"
+      },
+      {
+        "name": "console-single-column",
+        "value": "800px"
+      },
+      {
+        "name": "console-native-disclosure",
+        "value": "800px"
+      },
+      {
+        "name": "hero-story-docs-stack",
+        "value": "900px"
+      },
+      {
+        "name": "scroll-motion-minimum",
+        "value": "901px"
+      },
+      {
+        "name": "secondary-public-rearrange",
+        "value": "960px"
+      },
+      {
+        "name": "auth-gap",
+        "value": "1000px"
+      },
+      {
+        "name": "console-sidebar-compact",
+        "value": "1100px"
+      },
+      {
+        "name": "article-contents-inline",
+        "value": "1200px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Public primary link",
+      "kind": "button",
+      "refersTo": "button-public-primary",
+      "description": "Semantic public navigation action.",
+      "html": "<a class=\"ds-public-primary\" href=\"/signup\">Start building</a>",
+      "css": ".ds-public-primary{display:inline-flex;align-items:center;justify-content:center;min-height:46px;gap:8px;padding:12px 20px;border:1px solid var(--accent);border-radius:var(--radius-md);font-family:var(--font-sans);font-size:0.9375rem;font-weight:600;line-height:1.35;text-decoration:none;transition:background var(--motion-fast),box-shadow var(--motion-fast),transform var(--motion-fast) var(--ease-out);background:var(--accent);color:var(--text-on-accent);}.ds-public-primary:hover:not(:disabled){box-shadow:inset 0 0 0 1px currentColor;}.ds-public-primary:active{transform:translateY(1px);}.ds-public-primary:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 4px; }.ds-public-primary:disabled{opacity:0.6;cursor:not-allowed;}@media(prefers-reduced-motion:reduce){button,a{transition-duration:0.01ms!important;animation-duration:0.01ms!important;}}"
+    },
+    {
+      "name": "Public secondary link",
+      "kind": "button",
+      "refersTo": "button-public-secondary",
+      "description": "Semantic public navigation action.",
+      "html": "<a class=\"ds-public-secondary\" href=\"/docs\">Explore the docs</a>",
+      "css": ".ds-public-secondary{display:inline-flex;align-items:center;justify-content:center;min-height:46px;gap:8px;padding:12px 20px;border:1px solid var(--accent);border-radius:var(--radius-md);font-family:var(--font-sans);font-size:0.9375rem;font-weight:600;line-height:1.35;text-decoration:none;transition:background var(--motion-fast),box-shadow var(--motion-fast),transform var(--motion-fast) var(--ease-out);background:transparent;color:var(--accent);}.ds-public-secondary:hover:not(:disabled){box-shadow:inset 0 0 0 1px currentColor;}.ds-public-secondary:active{transform:translateY(1px);}.ds-public-secondary:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 4px; }.ds-public-secondary:disabled{opacity:0.6;cursor:not-allowed;}@media(prefers-reduced-motion:reduce){button,a{transition-duration:0.01ms!important;animation-duration:0.01ms!important;}}"
+    },
+    {
+      "name": "Shared primary button",
+      "kind": "button",
+      "refersTo": "button-ui-primary",
+      "description": "Shared task control; inline variant styling preserves its colors and padding.",
+      "html": "<button class=\"ds-ui-primary\" type=\"button\">Save changes</button>",
+      "css": ".ds-ui-primary{display:inline-flex;align-items:center;justify-content:center;min-height:44px;gap:var(--space-2);padding:8px 16px;border:1px solid var(--accent);border-radius:var(--radius-md);font-family:var(--font-sans);font-size:0.875rem;font-weight:600;line-height:1.7;cursor:pointer;transition:background var(--motion-fast),box-shadow var(--motion-fast),transform var(--motion-fast) var(--ease-out);background:var(--accent);color:var(--text-on-accent);}.ds-ui-primary:hover:not(:disabled){box-shadow:inset 0 0 0 1px currentColor;}.ds-ui-primary:active{transform:translateY(1px);}.ds-ui-primary:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 4px; }.ds-ui-primary:disabled{opacity:0.6;cursor:not-allowed;}@media(prefers-reduced-motion:reduce){button,a{transition-duration:0.01ms!important;animation-duration:0.01ms!important;}}"
+    },
+    {
+      "name": "Shared secondary button",
+      "kind": "button",
+      "refersTo": "button-ui-secondary",
+      "description": "Shared task control; inline variant styling preserves its colors and padding.",
+      "html": "<button class=\"ds-ui-secondary\" type=\"button\">Save changes</button>",
+      "css": ".ds-ui-secondary{display:inline-flex;align-items:center;justify-content:center;min-height:44px;gap:var(--space-2);padding:8px 16px;border:1px solid var(--accent);border-radius:var(--radius-md);font-family:var(--font-sans);font-size:0.875rem;font-weight:600;line-height:1.7;cursor:pointer;transition:background var(--motion-fast),box-shadow var(--motion-fast),transform var(--motion-fast) var(--ease-out);background:transparent;color:var(--accent);}.ds-ui-secondary:hover:not(:disabled){box-shadow:inset 0 0 0 1px currentColor;}.ds-ui-secondary:active{transform:translateY(1px);}.ds-ui-secondary:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 4px; }.ds-ui-secondary:disabled{opacity:0.6;cursor:not-allowed;}@media(prefers-reduced-motion:reduce){button,a{transition-duration:0.01ms!important;animation-duration:0.01ms!important;}}"
+    },
+    {
+      "name": "Shared danger button",
+      "kind": "button",
+      "refersTo": "button-ui-danger",
+      "description": "Shared task control; inline variant styling preserves its colors and padding.",
+      "html": "<button class=\"ds-ui-danger\" type=\"button\">Revoke key</button>",
+      "css": ".ds-ui-danger{display:inline-flex;align-items:center;justify-content:center;min-height:44px;gap:var(--space-2);padding:8px 16px;border:1px solid var(--accent);border-radius:var(--radius-md);font-family:var(--font-sans);font-size:0.875rem;font-weight:600;line-height:1.7;cursor:pointer;transition:background var(--motion-fast),box-shadow var(--motion-fast),transform var(--motion-fast) var(--ease-out);background:var(--status-danger-bg);color:var(--status-danger-fg);border-color:currentColor;}.ds-ui-danger:hover:not(:disabled){box-shadow:inset 0 0 0 1px currentColor;}.ds-ui-danger:active{transform:translateY(1px);}.ds-ui-danger:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 4px; }.ds-ui-danger:disabled{opacity:0.6;cursor:not-allowed;}@media(prefers-reduced-motion:reduce){button,a{transition-duration:0.01ms!important;animation-duration:0.01ms!important;}}"
+    },
+    {
+      "name": "Console field",
+      "kind": "input",
+      "refersTo": "field",
+      "description": "Visible label and description around an operational text field.",
+      "html": "<div class=\"ds-field\"><label for=\"ds-app-name\">Application name</label><input id=\"ds-app-name\" type=\"text\" aria-describedby=\"ds-app-hint\" placeholder=\"Application name\"><span id=\"ds-app-hint\" class=\"ds-field-hint\">Choose a name for this application.</span></div>",
+      "css": ".ds-field{display:grid;gap:8px;min-width:0;font-family:var(--font-sans);line-height:1.7;color:var(--ink);}.ds-field label{font-size:0.875rem;font-weight:600;}.ds-field input{width:100%;min-height:44px;padding:10px 12px;border:1px solid var(--muted);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);font-family:var(--font-sans);font-size:1rem;caret-color:var(--accent);}.ds-field input::placeholder{color:var(--muted);opacity:1;}.ds-field input:focus-visible{outline:3px solid var(--focus-ring);outline-offset:2px;}.ds-field-hint{color:var(--text-secondary);font-size:var(--font-size-sm);}"
+    },
+    {
+      "name": "Status pill",
+      "kind": "chip",
+      "refersTo": "status-caution",
+      "description": "Informational status label; visible text carries meaning independently of tone.",
+      "html": "<span class=\"ds-status\">Demo</span>",
+      "css": ".ds-status{display:inline-block;padding:2px 8px;border-radius:var(--radius-pill);border:1px solid currentColor;font-family:var(--font-sans);font-size:var(--font-size-xs);font-weight:600;line-height:1.7;color:var(--status-caution-fg);background:var(--status-caution-bg);}"
+    },
+    {
+      "name": "Open editorial container",
+      "kind": "card",
+      "refersTo": "editorial-container",
+      "description": "Transparent ruled content container with no ambient shadow.",
+      "html": "<section class=\"ds-editorial\"><h3>Your credentials. Your policy.</h3><p>Keep your application and tools in your own hands.</p></section>",
+      "css": ".ds-editorial{min-width:0;padding:28px 0;border-top:1px solid var(--border);background:transparent;color:var(--ink);font-family:var(--font-sans);line-height:1.7;}.ds-editorial h3{font-size:1.25rem;line-height:1.2;letter-spacing:-0.015em;margin:0 0 12px;}.ds-editorial p{margin:0;max-width:72ch;overflow-wrap:anywhere;}"
+    },
+    {
+      "name": "Native workspace menu",
+      "kind": "nav",
+      "refersTo": "console-navigation-item",
+      "description": "Native mobile menu names the current destination, groups existing console tasks and retains separate platform authority; links preserve workspace context when supplied.",
+      "html": "<details class=\"ds-navigation\"><summary>Overview · Workspace menu</summary><nav aria-label=\"Console\"><section class=\"ds-navigation-group\" aria-label=\"Workspace\"><h2>Workspace</h2><ul><li><a href=\"/console\" aria-current=\"page\">Overview</a></li></ul></section><section class=\"ds-navigation-group\" aria-label=\"Configure\"><h2>Configure</h2><ul><li><a href=\"/console/applications\">Applications</a></li><li><a href=\"/console/keys\">API keys</a></li><li><a href=\"/console/connections\">Connections</a></li></ul></section><section class=\"ds-navigation-group\" aria-label=\"Routing\"><h2>Routing</h2><ul><li><a href=\"/console/models\">Models</a></li><li><a href=\"/console/policies\">Policies</a></li><li><a href=\"/console/tools\">Tools</a></li><li><a href=\"/console/routes\">Route preview</a></li></ul></section><section class=\"ds-navigation-group\" aria-label=\"Run and inspect\"><h2>Run and inspect</h2><ul><li><a href=\"/console/playground\">Playground</a></li><li><a href=\"/console/requests\">Activity</a></li><li><a href=\"/console/usage\">Usage</a></li></ul></section><section class=\"ds-navigation-group\" aria-label=\"Manage\"><h2>Manage</h2><ul><li><a href=\"/console/billing\">Billing</a></li><li><a href=\"/console/team\">Team</a></li><li><a href=\"/console/support\">Support</a></li><li><a href=\"/console/settings\">Settings</a></li></ul></section></nav></details>",
+      "css": ".ds-navigation{font-family:var(--font-sans);color:var(--ink);line-height:1.7;min-width:0;}.ds-navigation>summary{display:list-item;min-height:44px;padding:12px 0;cursor:pointer;font-weight:600;overflow-wrap:anywhere;}.ds-navigation-group+.ds-navigation-group{margin-top:20px;}.ds-navigation h2{font-size:var(--font-size-sm);color:var(--muted);font-weight:500;line-height:1.2;margin:0 12px 4px;}.ds-navigation ul{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;list-style:none;margin:0;padding:0;width:100%;}.ds-navigation li+li{margin:0;}.ds-navigation a{display:flex;align-items:center;min-height:44px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--muted);background:var(--surface);font-size:0.875rem;font-weight:500;text-decoration:none;white-space:nowrap;}.ds-navigation a:hover{color:var(--ink);background:var(--surface);}.ds-navigation a[aria-current=\"page\"]{color:var(--accent);background:var(--surface);font-weight:600;}.ds-navigation a:focus-visible,.ds-navigation summary:focus-visible{outline:3px solid var(--focus-ring);outline-offset:4px;}"
+    },
+    {
+      "name": "Five-stage routing sequence",
+      "kind": "custom",
+      "description": "Exact current source geometry and prose in the complete overview state; no framework runtime in this snippet. Live source uses desktop non-reduced observation and direct controls; all prose stays readable.",
+      "html": "<section class=\"ds-route\" aria-labelledby=\"ds-route-heading\"><div class=\"ds-route-sticky\" data-stage=\"overview\"><h2 id=\"ds-route-heading\">A decision you can understand.</h2><div class=\"ds-routing-controls\" aria-label=\"Explore routing stages\"><button type=\"button\" aria-pressed=\"false\">Request</button><button type=\"button\" aria-pressed=\"false\">Constraints</button><button type=\"button\" aria-pressed=\"false\">Selection</button><button type=\"button\" aria-pressed=\"false\">Tools</button><button type=\"button\" aria-pressed=\"false\">Response</button><button type=\"button\" aria-pressed=\"true\">All stages</button></div><svg viewBox=\"0 0 560 380\" fill=\"none\" aria-hidden=\"true\" class=\"ds-routing-geometry\"><path d=\"M28 190h86M166 190h70M236 190l70-96M236 190h70M236 190l70 96M334 190h70M436 190h82\" stroke=\"currentColor\" stroke-width=\"2\"/><circle cx=\"140\" cy=\"190\" r=\"26\" stroke=\"currentColor\" stroke-width=\"2\"/><g class=\"ds-route-candidate\" data-excluded=\"true\"><circle cx=\"320\" cy=\"94\" r=\"18\" stroke=\"currentColor\" stroke-width=\"2\"/><path d=\"m310 84 20 20m-20 0 20-20\" stroke=\"currentColor\" stroke-width=\"2\"/></g><circle cx=\"320\" cy=\"190\" r=\"18\" fill=\"var(--accent)\" stroke=\"currentColor\" stroke-width=\"2\"/><g class=\"ds-route-candidate\" data-excluded=\"true\"><circle cx=\"320\" cy=\"286\" r=\"18\" stroke=\"currentColor\" stroke-width=\"2\"/><path d=\"m310 276 20 20m-20 0 20-20\" stroke=\"currentColor\" stroke-width=\"2\"/></g><path class=\"ds-route-selection\" data-visible=\"true\" d=\"M28 190h264\" stroke=\"var(--accent)\" stroke-width=\"5\" stroke-linecap=\"round\"/><g class=\"ds-route-tool\" data-visible=\"true\"><rect x=\"402\" y=\"172\" width=\"34\" height=\"36\" rx=\"6\" fill=\"var(--surface)\" stroke=\"currentColor\" stroke-width=\"2\" stroke-dasharray=\"4 3\"/><path d=\"m410 190 6 6 11-13\" stroke=\"currentColor\" stroke-width=\"2\"/></g><g class=\"ds-route-response\" data-visible=\"true\"><path d=\"M436 190h82\" stroke=\"var(--accent)\" stroke-width=\"5\"/><path d=\"m508 180 10 10-10 10\" stroke=\"var(--accent)\" stroke-width=\"3\"/></g><g fill=\"currentColor\" font-size=\"16\" font-family=\"inherit\"><text x=\"28\" y=\"226\">Request</text><text x=\"96\" y=\"142\">Constraints</text><text x=\"270\" y=\"234\">Eligible model</text><text x=\"390\" y=\"246\">Tools?</text><text x=\"469\" y=\"150\">Response</text></g></svg><p class=\"ds-route-evidence\">Request → constraints → eligible model → optional tools → response and decision</p><p class=\"ds-diagram-caption\">Illustrative sequence. Not a live route, benchmark or provider call. Tools remain in your application’s execution boundary.</p></div><ol class=\"ds-route-stages\"><li data-stage=\"0\" data-active=\"false\"><h3>Describe the work.</h3><p>Send messages, a workload profile and your policy. Add a tool catalog only when the application needs tool selection.</p></li><li data-stage=\"1\" data-active=\"false\"><h3>Keep the hard requirements.</h3><p>Capabilities, context capacity and policy requirements remove unsuitable candidates before ranking. A lower price cannot bypass the quality floor.</p></li><li data-stage=\"2\" data-active=\"false\"><h3>Choose an eligible route.</h3><p>Among eligible candidates, rank by expected total cost using price and workload evidence. Continuing coding work retains an eligible model by default.</p></li><li data-stage=\"3\" data-active=\"false\"><h3>Expose only authorized tools.</h3><p>When requested, Heimdall narrows the caller’s authorized tool catalog. A chat or RAG request can skip this step. Your application executes tool calls.</p></li><li data-stage=\"4\" data-active=\"false\"><h3>Return the answer and decision.</h3><p>Invoke the selected model and return the native decision context. Activity distinguishes the selected and actual candidate, reasons, attempts and cost certainty.</p></li></ol></section>",
+      "css": ".ds-route{display:grid;grid-template-columns:1fr 1fr;gap:80px;font-family:var(--font-sans);color:var(--ink);line-height:1.7;}.ds-route-sticky{position:sticky;top:48px;align-self:start;}.ds-route h2{font-family:var(--font-display);font-weight:400;font-size:clamp(2.5rem,4.5vw,4.5rem);line-height:1.2;letter-spacing:-0.035em;max-width:20ch;margin:0 0 20px;}.ds-routing-controls{display:flex;flex-wrap:wrap;gap:8px;margin-block:24px;}.ds-routing-controls button{font:inherit;min-height:44px;padding:8px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);cursor:pointer;touch-action:manipulation;}.ds-routing-controls button[aria-pressed=\"true\"]{border-color:var(--brand-violet);color:var(--ink);background:var(--surface-raised);}.ds-routing-controls button:focus-visible{outline:3px solid var(--focus-ring);outline-offset:4px;}.ds-routing-geometry{color:var(--brand-violet);width:min(100%,500px);height:auto;}.ds-route-selection,.ds-route-response,.ds-route-tool{transition:opacity 320ms ease-out;}.ds-routing-geometry [data-visible=\"false\"]{opacity:0.18;}.ds-route-candidate[data-excluded=\"true\"]{opacity:0.45;}.ds-route p{margin:0 0 16px;max-width:72ch;overflow-wrap:anywhere;}.ds-route-evidence{font-weight:600;min-height:3em;}.ds-route .ds-diagram-caption{color:var(--muted);font-size:0.75rem;margin-top:20px;}.ds-route-stages{list-style:none;padding:0;margin:0;}.ds-route-stages li{min-height:42vh;padding:48px 0;border-top:1px solid var(--border);}.ds-route-stages li+li{margin-top:8px;}.ds-route-stages h3{font-size:1.7rem;line-height:1.2;letter-spacing:-0.015em;margin:0 0 12px;}.ds-route-stages p{font-size:1.125rem;}.ds-route-stages li[data-active=\"true\"] h3{text-decoration:underline;text-decoration-color:var(--brand-violet);text-underline-offset:0.25em;}@media(max-width:900px){.ds-route{grid-template-columns:minmax(0,1fr);gap:32px;}.ds-route-sticky{position:static;}.ds-route-stages li{min-height:auto;padding-block:32px;}}@media(prefers-reduced-motion:reduce){.ds-route-selection,.ds-route-response,.ds-route-tool{transition-duration:0.01ms!important;}}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Precision optical bench",
+    "overview": "Warm stone, paper, charcoal and ceramic violet give model selection a physical, understandable setting. One orange trajectory crosses an optical filtering bench. Expressive serif headings create the public voice; open sections, fine rules and quieter sans-serif controls keep the explanation readable.\n\nThe same world supports three densities: spacious public persuasion, bounded documentation reading, and compact console/admin operation. The sculpture and geometric trace belong to the public explanation. Documentation and task interfaces inherit the palette, typography and precise feedback without becoming theatrical instruments. The founder-approved centered panoramic composition is one expression of this world, not a mandatory layout for every screen.",
+    "keyCharacteristics": [
+      "Warm studio ground and clear charcoal text.",
+      "Playfair Display expression with Biryani reading and controls.",
+      "One illustrative optical bench and exact geometric routing linework.",
+      "Open ruled sections, tonal task surfaces and restrained control corners.",
+      "Native scrolling with visible still and reduced-motion alternatives."
+    ],
+    "rules": [
+      {
+        "name": "The Two Oranges Rule",
+        "body": "Use the accessible accent for text and action controls; reserve the brighter brand orange for artwork and the conceptual trajectory.",
+        "section": "colors"
+      },
+      {
+        "name": "The Named State Rule",
+        "body": "Status color accompanies visible state text; unknown, demo, estimated and uncertain remain distinguishable words.",
+        "section": "colors"
+      },
+      {
+        "name": "The Reading Voice Rule",
+        "body": "Use Biryani for documentation and operational titles and controls; preserve Playfair as the public expressive voice.",
+        "section": "typography"
+      },
+      {
+        "name": "The Surface Depth Rule",
+        "body": "Use paper/stone surface contrast and rules for interface structure; let the optical artwork carry the public physical depth.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** preserve the accessible-action and decorative-trajectory orange roles.",
+      "**Do** keep public display expressive and docs/console task text readable in the local font families.",
+      "**Do** use open ruled sections and tonal surfaces according to the component's actual role.",
+      "**Do** keep captions, status words, labels, focus and error recovery available without relying on color or motion alone.",
+      "**Do** preserve natural narrow-screen order, local table/code scrolling and native account/navigation disclosure.",
+      "**Do** preserve the still optical scene and complete routing overview when reduced motion, narrow layouts or unsupported motion APIs disable spatial movement.",
+      "**Do** retain licensed-font notices, source artwork, exact generation prompts and truthful raster export provenance."
+    ],
+    "donts": [
+      "**Don't** introduce green into the Heimdall identity.",
+      "**Don't** stretch, rotate or add glow to the optical mark.",
+      "**Don't** turn docs/operational tasks into the public theatrical scene or wrap every paragraph in a rounded card.",
+      "**Don't** replace live HTML headings/actions with a painted screenshot or substitute picture-like SVG for the generated sculpture.",
+      "**Don't** use decorative orange as default small-text/control accent or communicate status through color alone.",
+      "**Don't** present illustrative routing, synthetic fixtures, unknown evidence or demo billing as verified live performance.",
+      "**Don't** treat this specification or the five-fix ship verdict as live authentication, provider, legal, license or release approval."
+    ]
+  }
+}

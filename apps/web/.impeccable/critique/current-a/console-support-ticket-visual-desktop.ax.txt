@@ -1,0 +1,25 @@
+Browser tab: 1, Title: "Ticket · Heimdall", URL: "http://127.0.0.1:3100/console/support/ticket-visual".
+The following is a diff from the previous accessibility tree with ~ and + representing changed and added elements, respectively. Removed elements are summarized by ID range.
+Removed element IDs: 37-84
+~1 AXWebArea Ticket · Heimdall, URL: 127.0.0.1:3100/console/support/ticket-visual
+~	2 link Description: Skip to content, Value: 127.0.0.1:3100/console/support/ticket-visual#main
+~		32 heading Visual fixture: interrupted request, Value: 1
+~			33 text Visual fixture: interrupted request
+~		34 link Description: ← Your support tickets, Value: 127.0.0.1:3100/console/support?workspace=ws-visual
+~		35 container
+~			36 text routing  ·  open  ·  normal
++		37 container Conversation
++			38 heading Conversation, Value: 2, ID: conversation
++				39 text Conversation
++			40 content list
++				41 container
++					42 AXListMarker 1. 
++					43 text You  · 2026-09-27 09:00 Synthetic support message for interface review only. No real request was made.
++			44 container
++				45 text Reply
++				46 text entry area (settable) Reply, ID: reply-body
++				47 button Send reply
++		48 container History
++			49 heading History, Value: 2, ID: history
++				50 text History
+The focused UI element is 1 AXWebArea Ticket · Heimdall, URL: 127.0.0.1:3100/console/support/ticket-visual

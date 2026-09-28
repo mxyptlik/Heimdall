@@ -1,0 +1,165 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - link "Heimdall":
+    - /url: /
+    - generic: Heimdall
+  - navigation "Primary":
+    - list:
+      - link "Product":
+        - /url: /product
+      - link "Models":
+        - /url: /models
+      - link "Docs":
+        - /url: /docs
+      - link "Set up":
+        - /url: /setup
+      - link "Self-host":
+        - /url: /self-host
+  - button "Switch to dark theme": Dark
+  - link "Sign in":
+    - /url: /signin
+  - link "Start building":
+    - /url: /signup
+- main:
+  - complementary "Documentation navigation":
+    - navigation "Documentation":
+      - link "Documentation":
+        - /url: /docs
+      - heading "overview" [level=2]
+      - list:
+        - link "Getting started":
+          - /url: /docs/getting-started
+      - heading "concepts" [level=2]
+      - list:
+        - link "How a request is routed":
+          - /url: /docs/concepts/routing
+        - link "Policies":
+          - /url: /docs/concepts/policies
+        - link "Activity and cost":
+          - /url: /docs/concepts/activity-and-cost
+        - link "Idempotency, prepared routes and streaming":
+          - /url: /docs/concepts/idempotency-and-streaming
+        - link "Model profiles and evidence":
+          - /url: /docs/concepts/model-profiles
+        - link "Mock billing isolation":
+          - /url: /docs/concepts/mock-billing
+      - heading "guides" [level=2]
+      - list:
+        - link "Python quickstart":
+          - /url: /docs/guides/quickstart-python
+        - link "TypeScript quickstart":
+          - /url: /docs/guides/quickstart-typescript
+        - link "Recipes":
+          - /url: /docs/guides/recipes
+        - link "Troubleshooting":
+          - /url: /docs/guides/troubleshooting
+      - heading "reference" [level=2]
+      - list:
+        - link "Error reference":
+          - /url: /docs/reference/errors
+      - link "API reference":
+        - /url: /docs/reference
+  - generic: Search the documentation
+  - searchbox "Search the documentation"
+  - paragraph: Type at least two characters. Nothing is sent to a server.
+  - heading "API reference" [level=1]
+  - paragraph: Heimdall exposes a native API, and a compatibility endpoint that speaks the OpenAI chat-completions shape for clients with custom-provider support. Choose the native API when you need routing reasons, selected tool IDs and caller-carried routing state.
+  - region "Machine-readable specification":
+    - heading "Machine-readable specification" [level=2]
+    - paragraph:
+      - text: The gateway serves its own OpenAPI document at
+      - code: /openapi.json
+      - text: (also
+      - code: /v1/openapi.json
+      - text: ). It describes the supported inference operations using canonical schemas. Console contracts are maintained separately. Check the deployed gateway version when integrating; a specification is not proof that a provider or feature is enabled in your environment.
+    - list:
+      - strong: Authentication.
+      - text: A scoped API key as a bearer token on the native API; a browser session for the console. Operator routes are a separate permission domain.
+      - strong: Idempotency.
+      - text: For invocations, retain the same
+      - code: Idempotency-Key
+      - text: and payload when recovering the same request. A changed payload with that key is a conflict.
+      - strong: Pagination.
+      - text: Activity supports a cursor and returns a next cursor when more exists. Follow the specific list operation; not every endpoint uses pagination.
+      - strong: Errors.
+      - text: One envelope shape with a stable code, a message, a
+      - code: retryable
+      - text: flag and a
+      - code: requestId
+      - text: .
+  - region "Native versus compatibility":
+    - heading "Native versus compatibility" [level=2]
+    - table "What each endpoint family returns":
+      - caption: What each endpoint family returns
+      - rowgroup:
+        - row "Aspect Native Compatibility":
+          - columnheader "Aspect"
+          - columnheader "Native"
+          - columnheader "Compatibility"
+      - rowgroup:
+        - row "Shape Route decisions, or invocation status and native events OpenAI chat-completions shape":
+          - cell "Shape"
+          - cell "Route decisions, or invocation status and native events"
+          - cell "OpenAI chat-completions shape"
+        - row "Decision visibility Route results include candidate, reasons and routing state Not exposed":
+          - cell "Decision visibility"
+          - cell "Route results include candidate, reasons and routing state"
+          - cell "Not exposed"
+        - row "Tool selection Selected IDs in route results; definitions from tool selection Within the implemented compatibility subset":
+          - cell "Tool selection"
+          - cell "Selected IDs in route results; definitions from tool selection"
+          - cell "Within the implemented compatibility subset"
+        - row "Policy and retention Heimdall's, stated per request Heimdall's; not the upstream provider's":
+          - cell "Policy and retention"
+          - cell "Heimdall's, stated per request"
+          - cell "Heimdall's; not the upstream provider's"
+  - region "Concepts and reference":
+    - heading "Concepts and reference" [level=2]
+    - list:
+      - link "Routing":
+        - /url: /docs/concepts/routing
+      - generic: — Meet hard requirements, then rank eligible candidates by expected total cost.
+      - link "Policies":
+        - /url: /docs/concepts/policies
+      - generic: — Floors and ceilings, and the rule that a workspace policy can only narrow.
+      - link "Activity and cost":
+        - /url: /docs/concepts/activity-and-cost
+      - generic: — Task context versus request identity, and what cost certainty means.
+      - link "Idempotency and streaming":
+        - /url: /docs/concepts/idempotency-and-streaming
+      - generic: — Retry safety, prepared-route claims, SSE versus aggregated JSON.
+      - link "Mock billing isolation":
+        - /url: /docs/concepts/mock-billing
+      - generic: — Why the demonstration ledger cannot touch real spend.
+      - link "Errors":
+        - /url: /docs/reference/errors
+      - generic: — Every error code with its recovery step and request-id guidance.
+  - region "Working examples":
+    - heading "Working examples" [level=2]
+    - paragraph:
+      - text: Source-backed examples for Python, TypeScript and raw HTTP are in the
+      - link "integration setup hub":
+        - /url: /setup
+      - text: . Every snippet reads the key from an environment variable.
+- contentinfo:
+  - navigation "Footer":
+    - list:
+      - link "Documentation":
+        - /url: /docs
+      - link "Trust":
+        - /url: /trust
+      - link "Support":
+        - /url: /support
+      - link "Status":
+        - /url: /status
+      - link "Changelog":
+        - /url: /changelog
+      - link "Privacy":
+        - /url: /legal/privacy
+      - link "Terms":
+        - /url: /legal/terms
+  - paragraph:
+    - text: Heimdall routes coding-agent, chat and RAG requests under your policy. Tools are selected, never executed.
+    - generic "version v0.0.0 pre-release": v0.0.0 pre-release
+- alert

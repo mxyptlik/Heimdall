@@ -1,0 +1,14 @@
+Browser tab: 1, Title: "Sign in · Heimdall", URL: "http://127.0.0.1:3100/signin".
+The following is a diff from the previous accessibility tree with ~ and + representing changed and added elements, respectively. Removed elements are summarized by ID range.
+Removed element IDs: 47-54
+~		16 container Recover your account
+~			17 heading Recover your account, Value: 1, ID: auth-heading
+~				18 text Recover your account
+~			19 text Enter your account email. The response is the same whether or not a verified account exists.
++				47 text Email
++				48 text field (settable) Email
+~				27 button Send recovery code
++			49 button Back to sign in
++				50 text Back to 
++				51 text sign in
+The focused UI element is 17 heading Recover your account, Value: 1, ID: auth-heading

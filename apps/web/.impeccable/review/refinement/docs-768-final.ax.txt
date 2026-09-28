@@ -1,0 +1,114 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - link "Heimdall":
+    - /url: /
+    - generic: Heimdall
+  - navigation "Primary":
+    - list:
+      - link "Product":
+        - /url: /product
+      - link "Models":
+        - /url: /models
+      - link "Docs":
+        - /url: /docs
+      - link "Set up":
+        - /url: /setup
+      - link "Self-host":
+        - /url: /self-host
+  - button "Switch to dark theme": Dark
+  - link "Sign in":
+    - /url: /signin
+  - link "Start building":
+    - /url: /signup
+- main:
+  - complementary "Documentation navigation":
+    - generic "Browse documentation"
+  - generic: Search the documentation
+  - searchbox "Search the documentation"
+  - paragraph: Type at least two characters. Nothing is sent to a server.
+  - heading "Documentation" [level=1]
+  - paragraph: Connect your application, set its routing policy and understand every model decision. Start with a guide, then use the concepts and API reference as you build.
+  - heading "Your first request" [level=2]
+  - paragraph: Set up a workspace, connect a provider and call Heimdall from your server.
+  - link "Start here":
+    - /url: /docs/getting-started
+  - link "Python":
+    - /url: /docs/guides/quickstart-python
+  - link "TypeScript":
+    - /url: /docs/guides/quickstart-typescript
+  - region "overview":
+    - heading "overview" [level=2]
+    - list:
+      - link "Getting started":
+        - /url: /docs/getting-started
+      - generic: — What Heimdall is, how a request is routed, and how to make a first verified request.
+  - region "concepts":
+    - heading "concepts" [level=2]
+    - list:
+      - link "How a request is routed":
+        - /url: /docs/concepts/routing
+      - generic: — Eligibility, hard policy gates, ranking and retention — and how expected cost is ranked after hard requirements.
+      - link "Policies":
+        - /url: /docs/concepts/policies
+      - generic: — Immutable, restrictive-only policy versions — quality floors, latency, egress and budget.
+      - link "Activity and cost":
+        - /url: /docs/concepts/activity-and-cost
+      - generic: — Requests, decisions, attempts, and why estimated, reserved, confirmed and uncertain amounts are separate.
+      - link "Idempotency, prepared routes and streaming":
+        - /url: /docs/concepts/idempotency-and-streaming
+      - generic: — How a retried request stays one attempt, how a prepared route is claimed, and how streaming differs from aggregated JSON.
+      - link "Model profiles and evidence":
+        - /url: /docs/concepts/model-profiles
+      - generic: — Understand what the catalog knows, where its data comes from, and why metadata alone cannot qualify a model.
+      - link "Mock billing isolation":
+        - /url: /docs/concepts/mock-billing
+      - generic: — Why the demonstration billing domain can never touch real spend, and how to tell it apart from a real payment path.
+  - region "guides":
+    - heading "guides" [level=2]
+    - list:
+      - link "Python quickstart":
+        - /url: /docs/guides/quickstart-python
+      - generic: — Make a first authorized request with the Heimdall Python SDK, and read the result, interruption and cost correctly.
+      - link "TypeScript quickstart":
+        - /url: /docs/guides/quickstart-typescript
+      - generic: — Install the Heimdall TypeScript SDK, invoke a route, and consume a stream safely.
+      - link "Recipes":
+        - /url: /docs/guides/recipes
+      - generic: — Coding-agent, chat and RAG patterns, plus retries, cancellation and outcome submission.
+      - link "Troubleshooting":
+        - /url: /docs/guides/troubleshooting
+      - generic: — What each failure means, what to check first, and what information support needs.
+  - region "reference":
+    - heading "reference" [level=2]
+    - list:
+      - link "Error reference":
+        - /url: /docs/reference/errors
+      - generic: — The typed error vocabulary and what each failure means for your application.
+  - region "API reference":
+    - heading "API reference" [level=2]
+    - paragraph: The gateway serves an OpenAPI document describing its inference operations and canonical schemas. Console contracts are maintained separately. Match the reference to your deployed gateway version; a documented operation is not evidence that a provider is enabled.
+    - paragraph:
+      - link "Read the API reference →":
+        - /url: /docs/reference
+- contentinfo:
+  - navigation "Footer":
+    - list:
+      - link "Documentation":
+        - /url: /docs
+      - link "Trust":
+        - /url: /trust
+      - link "Support":
+        - /url: /support
+      - link "Status":
+        - /url: /status
+      - link "Changelog":
+        - /url: /changelog
+      - link "Privacy":
+        - /url: /legal/privacy
+      - link "Terms":
+        - /url: /legal/terms
+  - paragraph:
+    - text: Heimdall routes coding-agent, chat and RAG requests under your policy. Tools are selected, never executed.
+    - generic "version v0.0.0 pre-release": v0.0.0 pre-release
+- alert

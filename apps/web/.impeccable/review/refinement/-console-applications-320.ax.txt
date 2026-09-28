@@ -1,0 +1,63 @@
+Browser tab: 7, Title: "Applications · Heimdall", URL: "http://127.0.0.1:3100/console/applications?workspace=ws-visual".
+1 AXWebArea Applications · Heimdall, URL: 127.0.0.1:3100/console/applications?workspace=ws-visual
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/console/applications?workspace=ws-visual#main
+	3 container Console navigation
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 button (collapsed) Applications · Workspace menu, Secondary Actions: Expand
+			6 text Applications
+			7 text  · 
+			8 text Workspace menu
+	9 container
+		10 text Workspace
+		11 content list Workspaces
+			12 container
+				13 link Description: Visual review workspace, Value: 127.0.0.1:3100/console?workspace=ws-visual
+				14 text owner
+		15 button Switch to dark theme
+	16 container main
+		17 heading Applications, Value: 1
+			18 text Applications
+		19 container Create an application
+			20 heading Create an application, Value: 2, ID: create-application
+				21 text Create an application
+			22 container
+				23 text Name
+				24 text field (settable) Name, ID: app-name
+				25 text Profile
+				26 pop up button (collapsed, settable) Profile, Value: coding-agent, ID: app-profile, Secondary Actions: Expand
+					27 menu
+						28 (selected) coding-agent
+						29 chat
+						30 rag
+				31 text Environment (label)
+				32 pop up button (collapsed, settable) Environment (label), Value: development, ID: app-environment, Secondary Actions: Expand
+					33 menu
+						34 (selected) development
+						35 staging
+						36 production
+				37 button Create
+		38 content list
+			39 container
+				40 heading Synthetic coding agent, Value: 2
+					41 text Synthetic coding agent
+				42 text Coding-agent workloads retain the selected model across a continuing task.
+				43 definition list
+					44 container Profile
+						45 text Profile
+					46 text coding-agent
+					47 container Environment
+						48 text Environment
+					49 container
+						50 text development  (label, not an isolation boundary)
+					51 container Policy version
+						52 text Policy version
+					53 text fixture-v1
+					54 container Revision
+						55 text Revision
+					56 text 1
+				57 link Description: Manage keys, Value: 127.0.0.1:3100/console/keys?workspace=ws-visual&application=app-visual
+				58 button (collapsed) Archive…, Secondary Actions: Expand
+					59 text Archive
+					60 text …
+
+The focused UI element is 1 AXWebArea Applications · Heimdall, URL: 127.0.0.1:3100/console/applications?workspace=ws-visual

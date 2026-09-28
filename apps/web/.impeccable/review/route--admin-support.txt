@@ -1,0 +1,61 @@
+- link "Skip to content":
+  - /url: "#main"
+- complementary "Platform navigation":
+  - link "Heimdall":
+    - /url: /
+    - generic: Heimdall
+  - paragraph: Platform operations
+  - navigation "Platform":
+    - list:
+      - link "Overview":
+        - /url: /admin
+      - link "Registration":
+        - /url: /admin/registration
+      - link "Feature flags":
+        - /url: /admin/flags
+      - link "Test budget":
+        - /url: /admin/budget
+      - link "Support inbox":
+        - /url: /admin/support
+  - generic: local-fixture@example.test
+  - generic: platform administrator
+  - button "Sign out"
+- banner:
+  - strong: Platform operations
+  - button "Switch to dark theme": Dark
+- main:
+  - heading "Support inbox" [level=1]
+  - paragraph: Tickets from every workspace. Internal notes you write here are never returned to a customer.
+  - navigation "Filters":
+    - list:
+      - link "All":
+        - /url: /admin/support
+      - link "Unassigned":
+        - /url: /admin/support?unassigned=true
+      - link "Open":
+        - /url: /admin/support?status=open
+      - link "Waiting on customer":
+        - /url: /admin/support?status=waiting_on_customer
+      - link "Resolved":
+        - /url: /admin/support?status=resolved
+  - table "1 tickets":
+    - caption: 1 tickets
+    - rowgroup:
+      - row "Subject Workspace Status Priority Assignee Updated":
+        - columnheader "Subject"
+        - columnheader "Workspace"
+        - columnheader "Status"
+        - columnheader "Priority"
+        - columnheader "Assignee"
+        - columnheader "Updated"
+    - rowgroup:
+      - 'row "Visual fixture: interrupted request · new ws-visual open normal unassigned 2026-09-27 09:00"':
+        - 'cell "Visual fixture: interrupted request · new"':
+          - 'link "Visual fixture: interrupted request · new"':
+            - /url: /admin/support/ticket-visual
+        - cell "ws-visual"
+        - cell "open"
+        - cell "normal"
+        - cell "unassigned"
+        - cell "2026-09-27 09:00"
+- alert

@@ -1,0 +1,93 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - link "Heimdall":
+    - /url: /
+    - generic: Heimdall
+  - navigation "Primary":
+    - list:
+      - link "Product":
+        - /url: /product
+      - link "Models":
+        - /url: /models
+      - link "Docs":
+        - /url: /docs
+      - link "Set up":
+        - /url: /setup
+      - link "Self-host":
+        - /url: /self-host
+  - button "Switch to dark theme": Dark
+  - link "Sign in":
+    - /url: /signin
+  - link "Start building":
+    - /url: /signup
+- main:
+  - heading "One gateway. Your application." [level=1]
+  - paragraph: Connect from Python, TypeScript or an OpenAI-compatible client. Keep your agent loop, retrieval and tools where they are.
+  - link "Open your workspace":
+    - /url: /console
+  - link "Read the full setup guide":
+    - /url: /docs/getting-started
+  - region "Before your first call":
+    - heading "Before your first call" [level=2]
+    - list:
+      - listitem: Create a workspace and an application for your workload.
+      - listitem: Publish a policy and copy its actual reference.
+      - listitem: Issue a scoped API key and save its one-time secret on your server.
+      - listitem: Add your provider connection. Confirm the catalog and classifier are ready for your policy.
+    - paragraph:
+      - text: Set
+      - code: HEIMDALL_BASE_URL
+      - text: ","
+      - code: HEIMDALL_API_KEY
+      - text: and
+      - code: HEIMDALL_POLICY_REF
+      - text: in your application environment. Use a new idempotency key for new work; reuse that key only when retrying the same request.
+    - paragraph: The SDKs are not yet published to registries. Python can be installed from the repository. TypeScript currently requires the pnpm workspace or a rehearsed package build that also supplies its contracts dependency. Registry links will be added after release approval.
+  - region "Make your first request":
+    - heading "Make your first request" [level=2]
+    - paragraph: Python installs from the repository root. TypeScript examples run in a server package in this pnpm workspace; the quickstart explains the contracts dependency. The awaited Python facade is instantiated directly, rather than used as an async context manager.
+    - generic: bash
+    - button "Copy bash example": Copy code
+    - generic "bash example":
+      - code: python -m pip install ./sdk/python
+    - status
+    - tablist "Sections":
+      - tab "Python" [selected]
+      - tab "Python async"
+      - tab "TypeScript"
+    - tabpanel "Python":
+      - generic: python
+      - button "Copy python example": Copy code
+      - generic "python example":
+        - code: "import os import uuid from heimdall_sdk import HeimdallClient client = HeimdallClient( base_url=os.environ[\"HEIMDALL_BASE_URL\"], api_key=os.environ[\"HEIMDALL_API_KEY\"], ) response = client.invoke( { \"applicationProfile\": \"coding-agent\", \"policyRef\": os.environ[\"HEIMDALL_POLICY_REF\"], \"messages\": [ {\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"Explain this stack trace.\"}]} ], }, idempotency_key=str(uuid.uuid4()), ) if not response.ok: raise RuntimeError(f\"{response.code}: {response.message}\") result = response.value print(result[\"status\"], result[\"candidateId\"]) for event in result[\"events\"]: if event[\"kind\"] == \"text\": print(event.get(\"delta\", \"\"), end=\"\") if result[\"status\"] != \"completed\": print(\"\\nThe response was interrupted. Check request activity before retrying.\") elif not any(event.get(\"kind\") == \"finish\" and event.get(\"reason\") == \"completed\" for event in result[\"events\"]): print(\"\\nThe output is incomplete or truncated. Inspect the finish reason before continuing.\")"
+      - status
+    - link "Python installation and streaming":
+      - /url: /docs/guides/quickstart-python
+    - link "TypeScript workspace setup and streaming":
+      - /url: /docs/guides/quickstart-typescript
+  - heading "Existing OpenAI clients" [level=2]
+  - paragraph: Point your server-side client at Heimdall's compatibility base URL and use a Heimdall API key. The application must have a valid policy and provider connection. Compatibility does not expose the native routing decision; use the native API when you need selected tools, reasons or prepared routes.
+  - link "Integration recipes, including DeepSeek Harness":
+    - /url: /docs/guides/recipes
+- contentinfo:
+  - navigation "Footer":
+    - list:
+      - link "Documentation":
+        - /url: /docs
+      - link "Trust":
+        - /url: /trust
+      - link "Support":
+        - /url: /support
+      - link "Status":
+        - /url: /status
+      - link "Changelog":
+        - /url: /changelog
+      - link "Privacy":
+        - /url: /legal/privacy
+      - link "Terms":
+        - /url: /legal/terms
+  - paragraph:
+    - text: Heimdall routes coding-agent, chat and RAG requests under your policy. Tools are selected, never executed.
+    - generic "version v0.0.0 pre-release": v0.0.0 pre-release
+- alert

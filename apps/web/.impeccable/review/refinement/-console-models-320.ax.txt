@@ -1,0 +1,7 @@
+Browser tab: 7, Title: "Models · Heimdall", URL: "http://127.0.0.1:3100/console/models?workspace=ws-visual".
+1 AXWebArea Models · Heimdall, URL: 127.0.0.1:3100/console/models?workspace=ws-visual
+	2 container main
+		3 link Description: Heimdall, Value: 127.0.0.1:3100/
+		4 text Loading your page…
+
+The focused UI element is 1 AXWebArea Models · Heimdall, URL: 127.0.0.1:3100/console/models?workspace=ws-visual

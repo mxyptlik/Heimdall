@@ -1,0 +1,63 @@
+Browser tab: 1, Title: "Activity · Heimdall", URL: "http://127.0.0.1:3100/console/requests".
+The following is a diff from the previous accessibility tree with ~ and + representing changed and added elements, respectively. Removed elements are summarized by ID range.
+Removed element IDs: 35-82
+~1 AXWebArea Activity · Heimdall, URL: 127.0.0.1:3100/console/requests
+~	2 link Description: Skip to content, Value: 127.0.0.1:3100/console/requests#main
+~		32 heading Activity, Value: 1
+~			33 text Activity
+~		34 text Requests and their routing decisions. This is a diagnostic view, not task management — the caller owns conversation history and tool execution.
++		35 container Filter request activity
++			36 text Status
++			37 pop up button (collapsed, settable) Status, Value: All statuses, ID: activity-status, Secondary Actions: Expand
++				38 menu
++					39 (selected) All statuses
++					40 completed
++					41 rejected
++					42 failed
++					43 cancelled
++					44 interrupted
++					45 uncertain
++					46 in progress
++			47 text Application ID (optional)
++			48 text field (settable) Application ID (optional), ID: activity-application
++			49 button Apply filters
++		50 table Recent requests
++			51 text Recent requests
++			52 row
++				53 cell
++					54 text Request
++				55 cell
++					56 text Status
++				57 cell
++					58 text Selected
++				59 cell
++					60 text Actual
++				61 cell
++					62 text Fallback
++				63 cell
++					64 text Tools
++				65 cell
++					66 text Duration
++				67 cell
++					68 text Started
++			69 row
++				70 cell
++					71 link Description: request-visual, Value: 127.0.0.1:3100/console/requests/request-visual?workspace=ws-visual
++				72 cell
++					73 text interrupted
++				74 cell
++					75 text fixture/model-a
++				76 cell
++					77 text fixture/model-a
++				78 cell
++					79 text no
++				80 cell
++					81 text repository.read
++				82 cell
++					83 text 1220 ms
++				84 cell
++					85 text 2026-09-27 09:00:00
++		86 text End of results.
++		87 container
++			88 text Metadata only: prompts and outputs are never shown here by default. An uncertain  or  interrupted  attempt is not a success, and no request is retried automatically after content was delivered.
+The focused UI element is 1 AXWebArea Activity · Heimdall, URL: 127.0.0.1:3100/console/requests

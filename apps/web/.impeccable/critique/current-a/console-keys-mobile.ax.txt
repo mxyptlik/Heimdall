@@ -1,0 +1,71 @@
+Browser tab: 1, Title: "API keys · Heimdall", URL: "http://127.0.0.1:3100/console/keys".
+1 AXWebArea API keys · Heimdall, URL: 127.0.0.1:3100/console/keys
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/console/keys#main
+	3 container Console navigation
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 button (collapsed) Workspace menu, Secondary Actions: Expand
+			6 text Workspace menu
+	7 container
+		8 text Workspace
+		9 content list Workspaces
+			10 container
+				11 link Description: Visual review workspace, Value: 127.0.0.1:3100/console?workspace=ws-visual
+				12 text owner
+		13 button Switch to dark theme
+	14 container main
+		15 heading API keys, Value: 1
+			16 text API keys
+		17 container
+			18 text Application
+			19 pop up button (collapsed, settable) Application, Value: Synthetic coding agent (coding-agent), ID: application, Secondary Actions: Expand
+				20 menu
+					21 (selected) Synthetic coding agent (coding-agent)
+			22 button Show keys
+		23 table Keys for the selected application
+			24 text Keys for the selected application
+			25 row
+				26 cell
+					27 text Prefix
+				28 cell
+					29 text Name
+				30 cell
+					31 text Status
+				32 cell
+					33 text Created
+				34 cell
+					35 text Expires
+				36 cell
+					37 text Last used
+			38 row
+				39 cell
+					40 container
+						41 text VISUAL_ONLY …
+				42 cell
+					43 text Nonfunctional fixture key
+				44 cell
+					45 text revoked
+				46 cell
+					47 text 2026-09-27
+				48 cell
+					49 text —
+				50 cell
+					51 text —
+				52 cell
+					53 text —
+		54 container Create a key
+			55 heading Create a key, Value: 2, ID: create-key-heading
+				56 text Create a key
+			57 container
+				58 text Name
+				59 text field (settable) Name, ID: key-name
+				60 text Expires (optional)
+				61 date field (settable) Expires (optional), ID: key-expires
+					62 container
+						63 stepper
+						64 stepper
+						65 stepper
+					66 pop up button Show date picker Show date picker
+				67 button Create key
+		68 text Full keys are shown once when created and can never be listed again. Only a safe prefix is displayed. Revoking a key takes effect immediately: later requests with it are denied.
+
+The focused UI element is 1 AXWebArea API keys · Heimdall, URL: 127.0.0.1:3100/console/keys

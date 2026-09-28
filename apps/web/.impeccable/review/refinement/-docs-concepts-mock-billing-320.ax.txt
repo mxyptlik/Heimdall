@@ -1,0 +1,118 @@
+Browser tab: 7, Title: "Mock billing isolation · Heimdall", URL: "http://127.0.0.1:3100/docs/concepts/mock-billing".
+1 AXWebArea Mock billing isolation · Heimdall, URL: 127.0.0.1:3100/docs/concepts/mock-billing
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/docs/concepts/mock-billing#main
+	3 container
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 container Primary
+			6 button (collapsed) Menu, Secondary Actions: Expand
+				7 text Menu
+		8 button Switch to dark theme
+		9 link Description: Sign in, Value: 127.0.0.1:3100/signin
+		10 link Description: Start building, Value: 127.0.0.1:3100/signup
+	11 container main
+		12 container Documentation navigation
+			13 button (collapsed) Browse documentation, Secondary Actions: Expand
+				14 text Browse documentation
+		15 text Search the documentation
+		16 search text field (settable) Search the documentation, ID: docs-search
+		17 text Type at least two characters. Nothing is sent to a server.
+		18 container
+			19 heading Mock billing isolation, Value: 1, ID: mock-billing-isolation
+				20 text Mock billing isolation
+			21 text Why the demonstration billing domain can never touch real spend, and how to tell it apart from a real payment path.
+			22 container
+				23 text Updated  2026-09-26  ·  v1  · concepts, billing, safety
+			24 container On this page
+				25 button (collapsed) On this page, Secondary Actions: Expand
+					26 text On this page
+			27 text Billing in this build is a 
+			28 text demonstration
+			29 text . There is no payment gateway, no card or bank detail is collected, and no commercial price is published. The point of this page is to be precise about the boundary, because a billing screen is exactly where a false impression is most costly.
+			30 heading Two separate ledgers, Value: 2, ID: two-separate-ledgers
+				31 link Description: Two separate ledgers, Value: 127.0.0.1:3100/docs/concepts/mock-billing#two-separate-ledgers
+			32 container Reference table
+				33 table Reference table
+					34 row
+						35 cell
+							36 text Ledger
+						37 cell
+							38 text What it holds
+						39 cell
+							40 text Can it spend real money?
+					41 row
+						42 cell
+							43 text Demonstration billing
+						44 cell
+							45 text Plans, subscriptions, demo balances, demo payments
+						46 cell
+							47 text No
+					48 row
+						49 cell
+							50 text Budget and usage ledger
+						51 cell
+							52 text Real reservations, attempts and confirmed cost
+						53 cell
+							54 text It is the real accounting
+			55 text The demonstration domain is isolated. A demo checkout cannot call the gateway, and it cannot change the real budget authority. Accepting a demo payment does not increase any real balance, and a demo balance is not spendable against a provider.
+			56 heading What the numbers mean, Value: 2, ID: what-the-numbers-mean
+				57 link Description: What the numbers mean, Value: 127.0.0.1:3100/docs/concepts/mock-billing#what-the-numbers-mean
+			58 content list
+				59 container
+					60 AXListMarker • 
+					61 text A 
+					62 text demo balance
+					63 text  is a fixture for the interface. It is not a credit.
+				64 container
+					65 AXListMarker • 
+					66 text A 
+					67 text demo payment
+					68 text  is recorded so the interface can show a state change. It is never counted as revenue.
+				69 container
+					70 AXListMarker • 
+					71 text A 
+					72 text reservation
+					73 text  on the real ledger is a promise to spend against a hard cap. A 
+					74 text confirmed cost
+					75 text  is what was actually charged.
+			76 text Anything described as estimated is an estimate. Cost certainty is labelled 
+			77 text estimated
+			78 text , 
+			79 text reserved
+			80 text , 
+			81 text confirmed
+			82 text  or 
+			83 text uncertain
+			84 text , and an uncertain outcome offers no automatic retry — the attempt may already have been charged.
+			85 heading Why this matters for a shared budget, Value: 2, ID: why-this-matters-for-a-shared-budget
+				86 link Description: Why this matters for a shared budget, Value: 127.0.0.1:3100/docs/concepts/mock-billing#why-this-matters-for-a-shared-budget
+			87 text The platform-funded mode runs against a bounded test budget. A demonstration payment must never be able to refill it, and the analytics that count funnel events must never fold a demo checkout into a revenue figure. Both rules are enforced in code, not by convention.
+			88 heading Rules the interface follows, Value: 2, ID: rules-the-interface-follows
+				89 link Description: Rules the interface follows, Value: 127.0.0.1:3100/docs/concepts/mock-billing#rules-the-interface-follows
+			90 content list
+				91 container
+					92 AXListMarker • 
+					93 text Every billing screen states that it is a demonstration.
+				94 container
+					95 AXListMarker • 
+					96 text No price, plan or discount is presented as an offer.
+				97 container
+					98 AXListMarker • 
+					99 text A mock success is labelled a mock success, never a receipt.
+		100 container Documentation sequence
+			101 link Description: Previous Model profiles and evidence, Value: 127.0.0.1:3100/docs/concepts/model-profiles
+			102 link Description: Next Python quickstart, Value: 127.0.0.1:3100/docs/guides/quickstart-python
+	103 container
+		104 container Footer
+			105 content list
+				106 link Description: Documentation, Value: 127.0.0.1:3100/docs
+				107 link Description: Trust, Value: 127.0.0.1:3100/trust
+				108 link Description: Support, Value: 127.0.0.1:3100/support
+				109 link Description: Status, Value: 127.0.0.1:3100/status
+				110 link Description: Changelog, Value: 127.0.0.1:3100/changelog
+				111 link Description: Privacy, Value: 127.0.0.1:3100/legal/privacy
+				112 link Description: Terms, Value: 127.0.0.1:3100/legal/terms
+		113 text Heimdall routes coding-agent, chat and RAG requests under your policy. Tools are selected, never executed.
+		114 container version v0.0.0 pre-release
+			115 text v0.0.0 pre-release
+
+The focused UI element is 1 AXWebArea Mock billing isolation · Heimdall, URL: 127.0.0.1:3100/docs/concepts/mock-billing
