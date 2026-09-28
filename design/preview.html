@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Heimdall · optical identity kit</title>
+    <style>
+      @font-face {
+        font-family: Display;
+        src: url('../apps/web/src/fonts/PlayfairDisplay.ttf');
+      }
+      @font-face {
+        font-family: Body;
+        src: url('../apps/web/src/fonts/Biryani-Regular.ttf');
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: clamp(24px, 5vw, 72px);
+        background: #f6f4f0;
+        color: #292724;
+        font:
+          16px Body,
+          sans-serif;
+      }
+      header {
+        max-width: 840px;
+      }
+      h1 {
+        font:
+          400 clamp(40px, 5vw, 72px) / 1.1 Display,
+          serif;
+        margin: 24px 0;
+      }
+      h2 {
+        font:
+          400 32px Display,
+          serif;
+        margin: 64px 0 24px;
+      }
+      p {
+        line-height: 1.8;
+        color: #66615b;
+      }
+      a {
+        color: #ad3d18;
+        text-underline-offset: 4px;
+      }
+      :focus-visible {
+        outline: 3px solid #ad3d18;
+        outline-offset: 4px;
+      }
+      .hero {
+        display: block;
+        max-width: 100%;
+        height: auto;
+        margin: 48px auto;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 24px;
+      }
+      figure {
+        margin: 0;
+        min-width: 0;
+        border-top: 1px solid #d6cfc5;
+      }
+      figure div {
+        height: 180px;
+        padding: 32px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #fffdfa;
+      }
+      img {
+        max-width: 100%;
+        max-height: 100%;
+        object-fit: contain;
+      }
+      .dark {
+        background: #1c1917;
+      }
+      .social div {
+        height: auto;
+        padding: 0;
+      }
+      figcaption {
+        padding: 16px 0;
+        font-size: 13px;
+        overflow-wrap: anywhere;
+      }
+      @media (max-width: 650px) {
+        .grid {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <small>HEIMDALL / OPTICAL IDENTITY</small>
+      <h1>The right model<br />for the work.</h1>
+      <p>
+        The approved optical world, with portable outlined wordmarks, locally licensed fonts and
+        native sculptural artwork. This is the reusable asset gallery, not a live routing dashboard.
+      </p>
+      <p>
+        <a href="brand/brand-guide.md">Asset guide</a> ·
+        <a href="assets-manifest.json">Provenance and hashes</a> ·
+        <a href="../content/brand-copy.md">Voice and claims</a>
+      </p>
+    </header>
+    <img
+      class="hero"
+      width="2193"
+      height="717"
+      src="../apps/web/assets/plates/routing-plate.png"
+      alt="Optical elements narrow a warm signal into one path"
+    />
+    <h2>Marks and wordmarks</h2>
+    <div class="grid">
+      <figure>
+        <div><img src="brand/exports/wordmark-light.svg" alt="Heimdall orange wordmark" /></div>
+        <figcaption>
+          <a href="brand/exports/wordmark-light.svg">Light wordmark · outlined SVG</a>
+        </figcaption>
+      </figure>
+      <figure>
+        <div class="dark">
+          <img src="brand/exports/wordmark-dark.svg" alt="Heimdall dark-theme wordmark" />
+        </div>
+        <figcaption>
+          <a href="brand/exports/wordmark-dark.svg">Dark wordmark · outlined SVG</a>
+        </figcaption>
+      </figure>
+      <figure>
+        <div><img src="brand/exports/mark-light.svg" alt="Optical H mark" /></div>
+        <figcaption><a href="brand/exports/mark-light.svg">Optical mark · light</a></figcaption>
+      </figure>
+      <figure>
+        <div class="dark">
+          <img src="brand/exports/mark-white.svg" alt="White optical H mark" />
+        </div>
+        <figcaption><a href="brand/exports/mark-white.svg">Optical mark · white</a></figcaption>
+      </figure>
+      <figure>
+        <div><img src="brand/exports/app-icon-180.png" alt="Heimdall application icon" /></div>
+        <figcaption><a href="brand/exports/app-icon.svg">Application icon · SVG</a></figcaption>
+      </figure>
+      <figure>
+        <div>
+          <img width="32" height="32" src="brand/exports/favicon-32.png" alt="Small optical mark" />
+        </div>
+        <figcaption>
+          <a href="brand/exports/favicon.ico">Favicon · genuine 16/32 px ICO</a>
+        </figcaption>
+      </figure>
+    </div>
+    <h2>Social cards</h2>
+    <div class="grid">
+      <figure class="social">
+        <div><img src="social/site-og.png" alt="Heimdall product social card" /></div>
+        <figcaption><a href="social/site-og.png">Product · 1200 × 630</a></figcaption>
+      </figure>
+      <figure class="social">
+        <div><img src="social/docs-og.png" alt="Heimdall documentation social card" /></div>
+        <figcaption><a href="social/docs-og.png">Documentation · 1200 × 630</a></figcaption>
+      </figure>
+    </div>
+    <p>
+      Artwork is conceptual. No provider endorsement, savings claim, real model benchmark or
+      production availability is implied.
+    </p>
+  </body>
+</html>

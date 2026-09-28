@@ -4,6 +4,10 @@
 node_modules/
 dist/
 build/
+.next/
+.next-review/
+.next-*/
+out/
 coverage/
 .turbo/
 
@@ -26,6 +30,9 @@ evaluation/runs/out/
 # E2E evidence (regenerable via `pnpm e2e`; CI uploads it as artifacts)
 integrations/deepseek-harness/e2e/recordings/
 
+# Other agents' git worktrees (never commit a nested checkout)
+.kilo/
+
 # Editor and tool caches
 .vscode/*
 !.vscode/extensions.json
@@ -38,3 +45,6 @@ __pycache__/
 *.egg-info/
 .venv/
 venv/
+
+# Local review scratch and PDF render intermediates (final deliverables live in output/)
+/tmp/

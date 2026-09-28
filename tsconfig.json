@@ -6,6 +6,10 @@
   "references": [
     { "path": "./apps/gateway" },
     { "path": "./packages/contracts" },
+    { "path": "./packages/console-contracts" },
+    { "path": "./packages/console-client" },
+    { "path": "./packages/ui" },
+    { "path": "./packages/docs" },
     { "path": "./packages/testkit" },
     { "path": "./packages/eval-runner" },
     { "path": "./sdk/typescript" },

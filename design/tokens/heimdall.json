@@ -1,0 +1,42 @@
+{
+  "light": {
+    "canvas": "#f6f4f0",
+    "surface": "#fffdfa",
+    "ink": "#292724",
+    "muted": "#66615b",
+    "accent": "#ad3d18",
+    "border": "#d6cfc5"
+  },
+  "dark": {
+    "canvas": "#1c1917",
+    "surface": "#24211e",
+    "ink": "#f5efe7",
+    "muted": "#bfb4a8",
+    "accent": "#ffa879",
+    "border": "#4c433b"
+  },
+  "space": [
+    4,
+    8,
+    12,
+    16,
+    24,
+    32,
+    48,
+    64,
+    96
+  ],
+  "radius": {
+    "control": 8,
+    "panel": 14
+  },
+  "motionMs": {
+    "fast": 150,
+    "normal": 220
+  },
+  "fonts": {
+    "display": "Playfair Display",
+    "sans": "Biryani",
+    "mono": "ui-monospace, Consolas, monospace"
+  }
+}

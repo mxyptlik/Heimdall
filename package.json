@@ -16,7 +16,11 @@
     "format": "prettier --write apps packages sdk integrations scripts data evaluation README.md vitest.config.ts package.json pnpm-workspace.yaml tsconfig.base.json tsconfig.json .prettierrc .github/workflows/ci.yml",
     "boundaries": "node scripts/check-boundaries.mjs",
     "boundaries:self-test": "node scripts/check-boundaries.mjs --self-test",
-    "ci": "pnpm install --frozen-lockfile && pnpm boundaries && pnpm boundaries:self-test && pnpm typecheck && pnpm --filter @heimdall/contracts gen:check && pnpm test && pnpm lint"
+    "bundle:budget": "node scripts/check-bundle-budget.mjs",
+    "test:web": "pnpm --filter @heimdall/web test && pnpm --filter @heimdall/web typecheck && pnpm --filter @heimdall/web build",
+    "test:ui": "pnpm --filter @heimdall/ui test && pnpm --filter @heimdall/ui typecheck",
+    "docs:check": "pnpm --filter @heimdall/docs build && pnpm --filter @heimdall/docs test && pnpm --filter @heimdall/docs check",
+    "ci": "pnpm install --frozen-lockfile && pnpm boundaries && pnpm boundaries:self-test && pnpm typecheck && pnpm --filter @heimdall/contracts gen:check && pnpm --filter @heimdall/console-contracts gen:check && pnpm test && pnpm docs:check && pnpm test:web && pnpm test:ui && pnpm lint"
   },
   "devDependencies": {
     "@types/node": "24.11.1",

@@ -3,7 +3,13 @@ deepseek-harness/
 node_modules/
 dist/
 build/
+.next/
+.next-*/
+out/
 coverage/
+apps/web/.impeccable/
+/tmp/
+apps/web/next-env.d.ts
 pnpm-lock.yaml
 *.tsbuildinfo
 
@@ -32,3 +38,9 @@ evaluation/gates/gate-report-failing.md
 evaluation/benchmarks/load-benchmarks.json
 evaluation/benchmarks/load-benchmarks.md
 evaluation/runs/out/
+
+# Generated documentation output (byte-pinned by `pnpm docs:check`)
+apps/web/public/docs-search.json
+apps/web/public/llms.txt
+apps/web/public/sitemap.xml
+apps/web/public/generated/

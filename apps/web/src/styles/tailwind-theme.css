@@ -1,0 +1,90 @@
+/*
+ * Tailwind CSS v4 theme bridge (W04).
+ *
+ * Two deliberate choices:
+ *
+ * 1. `@theme inline` maps Tailwind's semantic colour utilities onto the EXISTING
+ *    CSS custom properties (`--canvas`, `--ink`, …). Because those variables
+ *    already resolve correctly for light, explicit dark and system dark, a single
+ *    utility such as `bg-surface` adapts to the theme with no `dark:` duplication.
+ *    `inline` is required so the utility carries `var(--surface)` rather than a
+ *    copy of the value, which is what keeps the three theme states working.
+ *
+ * 2. The `dark:` variant is redefined to key off the existing `data-theme`
+ *    attribute rather than Tailwind's default `prefers-color-scheme`, so an
+ *    explicit user choice keeps overriding the system preference exactly as the
+ *    theme toggle already does. `dark:` is therefore only for the rare case where
+ *    a theme needs a different utility, not for ordinary colour.
+ *
+ * Spacing is intentionally NOT remapped. The repository scale is 4/8/12/16/24/32/
+ * 48/64/96 px, which Tailwind's default numeric scale already covers exactly at
+ * 1/2/3/4/6/8/12/16/24. Remapping would either collide with those numbers or
+ * invent a parallel vocabulary for identical values.
+ *
+ * Source of truth for every value: `apps/web/src/styles/tokens.css`, itself copied
+ * from `design/tokens/heimdall.css` with a recorded checksum.
+ *
+ * Preflight is intentionally NOT imported while the legacy stylesheets are still
+ * in charge: Tailwind's reset would change default button, heading and list
+ * rendering that the existing CSS relies on, which would be a visual regression
+ * during the migration rather than after it. `globals.css` therefore imports the
+ * theme and utilities layers only. Enabling preflight is part of W16, once every
+ * surface has migrated and the old selectors are removed.
+ */
+
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+@theme inline {
+  /* Surfaces */
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-surface-sunken: var(--surface-sunken);
+  --color-border: var(--border);
+
+  /* Text */
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-on-accent: var(--text-on-accent);
+
+  /* Brand */
+  --color-accent: var(--accent);
+  --color-brand-orange: var(--brand-orange);
+  --color-brand-violet: var(--brand-violet);
+  --color-focus-ring: var(--focus-ring);
+
+  /* Status roles, each paired with text or an icon in the UI */
+  --color-status-neutral-fg: var(--status-neutral-fg);
+  --color-status-neutral-bg: var(--status-neutral-bg);
+  --color-status-positive-fg: var(--status-positive-fg);
+  --color-status-positive-bg: var(--status-positive-bg);
+  --color-status-caution-fg: var(--status-caution-fg);
+  --color-status-caution-bg: var(--status-caution-bg);
+  --color-status-danger-fg: var(--status-danger-fg);
+  --color-status-danger-bg: var(--status-danger-bg);
+
+  /* Type — the self-hosted local faces plus the system mono stack */
+  --font-sans: var(--font-sans);
+  --font-display: var(--font-display);
+  --font-mono: var(--font-mono);
+
+  --text-xs: var(--font-size-xs);
+  --text-sm: var(--font-size-sm);
+  --text-base: var(--font-size-base);
+  --text-lg: var(--font-size-lg);
+  --text-xl: var(--font-size-xl);
+  --text-2xl: var(--font-size-2xl);
+  --text-3xl: var(--font-size-3xl);
+
+  /* Radii */
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-pill: var(--radius-pill);
+
+  /* Motion — durations and easing are exposed as theme values so variants can
+     reference them without hard-coding a millisecond figure. */
+  --ease-out: var(--ease-out);
+  --duration-fast: var(--motion-fast);
+  --duration-normal: var(--motion-normal);
+}

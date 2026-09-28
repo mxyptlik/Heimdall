@@ -1,0 +1,46 @@
+{
+  "fetched": "2026-09-27",
+  "revision": "main snapshot; GitHub API commit lookup was rate-limited",
+  "files": [
+    {
+      "license": "SIL OFL 1.1",
+      "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/playfairdisplay/PlayfairDisplay%5Bwght%5D.ttf",
+      "family": "Playfair Display",
+      "sha256": "c40f2293766a503bc70cce9e512ef844a4ccb7cbcde792fe2ea31d191917d8d6",
+      "file": "PlayfairDisplay.ttf",
+      "bytes": 300724
+    },
+    {
+      "license": "SIL OFL 1.1",
+      "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/biryani/Biryani-Regular.ttf",
+      "family": "Biryani",
+      "sha256": "0b846b4f8600e7943a3a86a2f7ce04c20daa7d2cdad74c951edcc8e07c367116",
+      "file": "Biryani-Regular.ttf",
+      "bytes": 179936
+    },
+    {
+      "license": "SIL OFL 1.1",
+      "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/biryani/Biryani-SemiBold.ttf",
+      "family": "Biryani",
+      "sha256": "8bb5d78fb28fa27909394f3c3548ce544376e23448ff15fbb7cb22ee650b0e5d",
+      "file": "Biryani-SemiBold.ttf",
+      "bytes": 179216
+    },
+    {
+      "license": "SIL OFL 1.1",
+      "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/playfairdisplay/OFL.txt",
+      "family": "Playfair Display",
+      "sha256": "566be814f8e96e93dfa16101331557eb6b5467e9e03f627c0910fe93ca12300e",
+      "file": "PlayfairDisplay-OFL.txt",
+      "bytes": 4449
+    },
+    {
+      "license": "SIL OFL 1.1",
+      "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/biryani/OFL.txt",
+      "family": "Biryani",
+      "sha256": "505bb8f3c30f2006b4e02d250fda31ed94b651a35f1124a201ca1c405ce989af",
+      "file": "Biryani-OFL.txt",
+      "bytes": 4372
+    }
+  ]
+}
