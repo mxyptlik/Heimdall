@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -38,7 +39,7 @@ Pretrained language models have been adapted in two major ways. TypeSafe adds a 
   </Card>
 </Columns>
 
-RLHF was used to train InstructGPT and ChatGPT and was [co-invented by Diogo Almeida](https://scholar.google.com/citations?user=0T4y07QAAAAJ\&hl=en), cofounder of TypeSafe.
+RLHF was used to train InstructGPT and ChatGPT and was [co-invented by Diogo Almeida](https://scholar.google.com/citations?user=0T4y07QAAAAJ&hl=en), cofounder of TypeSafe.
 
 <Frame>
   <img className="block dark:hidden" src="https://mintcdn.com/ts-docs/aFVnpmCIX68NpsV1/images/ai-primer/training-paths-light.webp?fit=max&auto=format&n=aFVnpmCIX68NpsV1&q=85&s=61898215ac31388d3be15bf583b743ee" alt="Pretrained language models branch into muted RLHF and RLVR paths and an emphasized RLCD decision-model path." width="2048" height="810" data-path="images/ai-primer/training-paths-light.webp" />
@@ -50,15 +51,15 @@ RLHF was used to train InstructGPT and ChatGPT and was [co-invented by Diogo Alm
 
 RLCD optimizes for a different output contract:
 
-* The model does not generate text.
-* It returns decisions and probabilities.
-* Higher probability should correspond to a greater chance that the answer is correct.
+- The model does not generate text.
+- It returns decisions and probabilities.
+- Higher probability should correspond to a greater chance that the answer is correct.
 
 Calibration makes uncertainty usable by software. Across many predictions from a well-calibrated model:
 
-* Outcomes assigned a probability of `0.2` should occur about 20% of the time.
-* Outcomes assigned a probability of `0.8` should occur about 80% of the time.
-* Outcomes assigned a probability of `1.0` should occur 100% of the time.
+- Outcomes assigned a probability of `0.2` should occur about 20% of the time.
+- Outcomes assigned a probability of `0.8` should occur about 80% of the time.
+- Outcomes assigned a probability of `1.0` should occur 100% of the time.
 
 These rates describe groups of predictions, not a guarantee about any single answer. See [Confidence](/confidence) for guidance on deciding when software should act or escalate.
 
@@ -85,8 +86,8 @@ Mode dropping is a milder version of **mode collapse**. In the classic generativ
     <img className="block dark:hidden" src="https://mintcdn.com/ts-docs/aFVnpmCIX68NpsV1/images/ai-primer/mode-collapse-light.webp?fit=max&auto=format&n=aFVnpmCIX68NpsV1&q=85&s=2896f125ad1a5835b31b088fbc64eff1" alt="Repeated characters illustrate a GAN suffering from mode collapse." width="1084" height="759" data-path="images/ai-primer/mode-collapse-light.webp" />
 
     <img className="hidden dark:block" src="https://mintcdn.com/ts-docs/aFVnpmCIX68NpsV1/images/ai-primer/mode-collapse-dark.webp?fit=max&auto=format&n=aFVnpmCIX68NpsV1&q=85&s=95645bdefd0bb3fa093edc3dd9308337" alt="Repeated characters illustrate a GAN suffering from mode collapse." width="1084" height="759" data-path="images/ai-primer/mode-collapse-dark.webp" />
+
   </Frame>
 </Accordion>
 
 RLHF remains a good fit for conversational models. TypeSafe's position is that production automation needs a different training objective—one centered on constrained decisions and calibrated uncertainty.
-

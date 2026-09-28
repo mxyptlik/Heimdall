@@ -6,13 +6,13 @@ decision the founder reserved, plus release authorization.
 
 ## Artifacts and rehearsal results
 
-| Artifact | Build | Rehearsal (executed 2026-09-24) |
-| --- | --- | --- |
-| `@heimdall/sdk` tarball | `pnpm --filter @heimdall/sdk pack` → `heimdall-sdk-1.0.0.tgz` | Installed with `@heimdall/contracts` tarball into a fresh project (`npm install <tgz> <tgz>`), then a local-server smoke test routed successfully, mapped a 404 to a typed error, and exited 0. Tarball contains only `dist/`, `README.md`, and `package.json` (no sources, tests, or source maps). |
-| `@heimdall/contracts` tarball | `pnpm --filter @heimdall/contracts pack` | Installed alongside the SDK tarball; required because both packages are `private` until the license decision. |
-| Python wheel | `pip wheel ./sdk/python -w <dir> --no-deps` → `heimdall_sdk-1.0.0-py3-none-any.whl` | Installed into a fresh virtual environment; all 11 SDK tests pass against the installed wheel; wheel contains only the package plus `py.typed` (no tests, no local paths). |
-| Connector tarball | `pnpm --filter @heimdall/dsh-connector pack` | Packs cleanly; `workspace:*` dependencies are rewritten to concrete versions. The package stays `private: true` (it embeds the upstream DSH integration surface and ships with the repo for now). |
-| Gateway image | `docker build -t heimdall-gateway .` | **Blocked**: the local Docker engine is unavailable; Dockerfile/compose are authored and `.dockerignore` excludes the upstream DSH checkout, dependencies, build output, and development fixtures. Rehearse the build before any hosted use. |
+| Artifact                      | Build                                                                               | Rehearsal (executed 2026-09-24)                                                                                                                                                                                                                                                                     |
+| ----------------------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@heimdall/sdk` tarball       | `pnpm --filter @heimdall/sdk pack` → `heimdall-sdk-1.0.0.tgz`                       | Installed with `@heimdall/contracts` tarball into a fresh project (`npm install <tgz> <tgz>`), then a local-server smoke test routed successfully, mapped a 404 to a typed error, and exited 0. Tarball contains only `dist/`, `README.md`, and `package.json` (no sources, tests, or source maps). |
+| `@heimdall/contracts` tarball | `pnpm --filter @heimdall/contracts pack`                                            | Installed alongside the SDK tarball; required because both packages are `private` until the license decision.                                                                                                                                                                                       |
+| Python wheel                  | `pip wheel ./sdk/python -w <dir> --no-deps` → `heimdall_sdk-1.0.0-py3-none-any.whl` | Installed into a fresh virtual environment; all 11 SDK tests pass against the installed wheel; wheel contains only the package plus `py.typed` (no tests, no local paths).                                                                                                                          |
+| Connector tarball             | `pnpm --filter @heimdall/dsh-connector pack`                                        | Packs cleanly; `workspace:*` dependencies are rewritten to concrete versions. The package stays `private: true` (it embeds the upstream DSH integration surface and ships with the repo for now).                                                                                                   |
+| Gateway image                 | `docker build -t heimdall-gateway .`                                                | **Blocked**: the local Docker engine is unavailable; Dockerfile/compose are authored and `.dockerignore` excludes the upstream DSH checkout, dependencies, build output, and development fixtures. Rehearse the build before any hosted use.                                                        |
 
 Rehearsal notes: the SDK smoke test needs `connection: close` on Node 24/Windows
 to avoid a libuv teardown assertion after `process.exit` (test-harness quirk,
@@ -21,16 +21,16 @@ pinned from both languages by `sdk/parity/`.
 
 ## Version matrix
 
-| Component | Supported / verified |
-| --- | --- |
-| Node.js | 24.11.1 (repo engines: `>=24.11.1 <25`) |
-| pnpm | 11.19.0 (repo `packageManager`; engines `>=11`) |
-| TypeScript | 5.9.3 |
-| Python SDK | `requires-python >=3.10`; verified on CPython 3.14.0, stdlib only |
-| PostgreSQL | 16 (migrations and rehearsals) |
-| vitest | 4.1.8 |
-| TypeSafe Jev | `@typesafe-ai/sdk` 0.6.0, pinned model `jev-1.13.0` |
-| OpenRouter | HTTP adapter (`https://openrouter.ai/api/v1`) |
+| Component    | Supported / verified                                              |
+| ------------ | ----------------------------------------------------------------- |
+| Node.js      | 24.11.1 (repo engines: `>=24.11.1 <25`)                           |
+| pnpm         | 11.19.0 (repo `packageManager`; engines `>=11`)                   |
+| TypeScript   | 5.9.3                                                             |
+| Python SDK   | `requires-python >=3.10`; verified on CPython 3.14.0, stdlib only |
+| PostgreSQL   | 16 (migrations and rehearsals)                                    |
+| vitest       | 4.1.8                                                             |
+| TypeSafe Jev | `@typesafe-ai/sdk` 0.6.0, pinned model `jev-1.13.0`               |
+| OpenRouter   | HTTP adapter (`https://openrouter.ai/api/v1`)                     |
 
 ## Data handling
 
@@ -87,12 +87,12 @@ per-process until the durable claim store is wired) is recorded in
 Regenerate with `pnpm licenses list` (Node) and `pip show` (Python); versions
 below are from the workspace manifests at commit `403029e`.
 
-| Artifact | Runtime dependencies |
-| --- | --- |
-| Gateway | `@heimdall/contracts` (workspace), `@typesafe-ai/sdk` 0.6.0, `ajv` 8.20.0, `fastify` 5.12.5, `pg` 8.23.0 |
-| TypeScript SDK | `@heimdall/contracts` (workspace) |
-| Python SDK | none (stdlib only) |
-| DSH connector | `@heimdall/contracts`, `@heimdall/sdk` (workspace) |
+| Artifact       | Runtime dependencies                                                                                     |
+| -------------- | -------------------------------------------------------------------------------------------------------- |
+| Gateway        | `@heimdall/contracts` (workspace), `@typesafe-ai/sdk` 0.6.0, `ajv` 8.20.0, `fastify` 5.12.5, `pg` 8.23.0 |
+| TypeScript SDK | `@heimdall/contracts` (workspace)                                                                        |
+| Python SDK     | none (stdlib only)                                                                                       |
+| DSH connector  | `@heimdall/contracts`, `@heimdall/sdk` (workspace)                                                       |
 
 ## Publication gate
 

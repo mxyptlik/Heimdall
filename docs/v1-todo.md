@@ -23,9 +23,9 @@ Updated 2026-09-22 from the founder's acceptance of the remaining recommendation
 
 ## Starred for revisit, without blocking the first plan
 
-- [ ] **F11* — Cold-start exploration:** opt-in, eligible traffic, amount, stopping rule, and promotion gate before implementing it.
-- [ ] **G7* — Concurrent judgments:** dependency graph and measured latency/cost before freezing the pipeline.
-- [ ] **J7–J11* — Delayed parallel invocation:** deferred from the current build, including trigger, winner, cancellation/billing, and tool-call safety. The five-second example is not a policy.
+- [ ] **F11\* — Cold-start exploration:** opt-in, eligible traffic, amount, stopping rule, and promotion gate before implementing it.
+- [ ] **G7\* — Concurrent judgments:** dependency graph and measured latency/cost before freezing the pipeline.
+- [ ] **J7–J11\* — Delayed parallel invocation:** deferred from the current build, including trigger, winner, cancellation/billing, and tool-call safety. The five-second example is not a policy.
 
 ## Deferred beyond the current build
 

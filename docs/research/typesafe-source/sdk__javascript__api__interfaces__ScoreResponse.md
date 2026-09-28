@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -10,7 +11,7 @@ An expected score with its rubric and probabilities.
 
 ### T
 
-`T` *extends* [`ScoreCriteria`](/sdk/javascript/api/type-aliases/ScoreCriteria) = [`ScoreCriteria`](/sdk/javascript/api/type-aliases/ScoreCriteria)
+`T` _extends_ [`ScoreCriteria`](/sdk/javascript/api/type-aliases/ScoreCriteria) = [`ScoreCriteria`](/sdk/javascript/api/type-aliases/ScoreCriteria)
 
 ## Properties
 
@@ -24,7 +25,7 @@ readonly confidence: number;
 
 Reported confidence in the score.
 
-***
+---
 
 <a id="sdk-legend" />
 
@@ -36,7 +37,7 @@ readonly legend: ScoreLegend<T>;
 
 Rubric descriptions keyed by score.
 
-***
+---
 
 <a id="sdk-probabilities" />
 
@@ -48,7 +49,7 @@ readonly probabilities: { readonly [score in number | `${number}`]: number };
 
 Probabilities keyed by score.
 
-***
+---
 
 <a id="sdk-score" />
 
@@ -60,7 +61,7 @@ readonly score: number;
 
 Expected score, which may fall between integer rubric levels.
 
-***
+---
 
 <a id="sdk-type" />
 
@@ -69,4 +70,3 @@ Expected score, which may fall between integer rubric levels.
 ```ts theme={null}
 readonly type: "score";
 ```
-

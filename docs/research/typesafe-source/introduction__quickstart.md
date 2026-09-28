@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -203,6 +204,7 @@ See [client SDKs](/sdk) for installation options and detailed usage.
     claude plugin marketplace add typesafe-ai/skills
     claude plugin install typesafe@typesafe-ai
     ```
+
   </Tab>
 
   <Tab title="Other agents">
@@ -211,6 +213,7 @@ See [client SDKs](/sdk) for installation options and detailed usage.
     ```
 
     Choose your agent when prompted. Installation is project-local by default; add `-g` to install globally.
+
   </Tab>
 
   <Tab title="Copy to your agent">
@@ -219,6 +222,7 @@ See [client SDKs](/sdk) for installation options and detailed usage.
     ```text wrap theme={null}
     Install the TypeSafe skill. If you're in Claude Code, run `claude plugin marketplace add typesafe-ai/skills`, then `claude plugin install typesafe@typesafe-ai`. If you're in another agent, run `npx skills add typesafe-ai/skills --skill typesafe-ai` and select your agent. Use one installation method. You can read the skill directly at https://github.com/typesafe-ai/skills/blob/main/skills/typesafe-ai/SKILL.md (raw: https://raw.githubusercontent.com/typesafe-ai/skills/main/skills/typesafe-ai/SKILL.md). Then use the TypeSafe skill when working on this project.
     ```
+
   </Tab>
 </Tabs>
 
@@ -229,4 +233,3 @@ Let's build a simple CLI that uses the TypeSafe API to evaluate a set of supplie
 ```
 
 See the [Agent Skill](/agent-skill) page for more details.
-

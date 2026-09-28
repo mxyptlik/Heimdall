@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -18,7 +19,7 @@ readonly noul: number;
 
 Probability of a yes answer, from zero to one.
 
-***
+---
 
 <a id="sdk-type" />
 
@@ -27,4 +28,3 @@ Probability of a yes answer, from zero to one.
 ```ts theme={null}
 readonly type: "noul";
 ```
-

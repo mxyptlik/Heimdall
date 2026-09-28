@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -19,4 +20,3 @@ Choose a client SDK for installation instructions, examples, and API details.
 </Card>
 
 You can also call the [HTTP API](/api) directly from any language.
-

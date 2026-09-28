@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -6,8 +7,8 @@
 
 > Uses regexes to find candidate emails, phone numbers, and amounts, then has TypeSafe select the requested span so code can normalize a verbatim value.
 
-*A regex finds the candidate values, TypeSafe picks the one the question asks for,
-and code copies it verbatim.*
+_A regex finds the candidate values, TypeSafe picks the one the question asks for,
+and code copies it verbatim._
 
 The `find` and `pick` pair here is one you can point at your own documents, and three
 worked cases show it in use: the address a sender wants their receipt sent to, a phone
@@ -28,8 +29,8 @@ digit.
 
 <img src="https://mintcdn.com/ts-docs/2NirYCl-v96cw05F/cookbooks/pre_parsed_value_extraction_cookbook/overview.png?fit=max&auto=format&n=2NirYCl-v96cw05F&q=85&s=4df592e42d251f25fe30c2269f2d182a" alt="Overview diagram" width="1351" height="348" data-path="cookbooks/pre_parsed_value_extraction_cookbook/overview.png" />
 
-*The regex finds candidate values in the document, TypeSafe picks one, and downstream
-code normalizes it and acts on it.*
+_The regex finds candidate values in the document, TypeSafe picks one, and downstream
+code normalizes it and acts on it._
 
 ## Setup
 
@@ -305,11 +306,10 @@ display(
 
 ## Two limits
 
-* A `Choice` question allows at most 255 options. With more candidates than that, narrow
+- A `Choice` question allows at most 255 options. With more candidates than that, narrow
   in two
   stages: pick the section first, then the span inside it.
-* Finding the candidates is the part that takes work. Emails, phone numbers and amounts
+- Finding the candidates is the part that takes work. Emails, phone numbers and amounts
   have regexes that cover them; a name does not, so its candidates have to come from a
   roster you already have, or from a named-entity recognizer or an LLM that proposes
   them. TypeSafe then picks the one the question asks for.
-

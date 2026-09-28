@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -14,17 +15,17 @@
 
 ## The failure modes in detail
 
-| # | Failure mode                                                                        | Do this instead                                                |
-| - | ----------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| 1 | [Literal reading](#literal-reading)                                                 | Write the exact condition, criteria for each available options |
-| 2 | [Math and Numbers](#math-and-numbers)                                               | Keep the arithmetic in code                                    |
-| 3 | [Date and time comparison](#date-and-time-comparison)                               | Extract components; compare in code                            |
-| 4 | [Indirection](#indirection)                                                         | Reduce hops; point to the relevant state                       |
-| 5 | [Large state full of irrelevant detail](#large-state-full-of-irrelevant-detail)     | Filter first; send only what the question needs                |
-| 6 | [Adversarial content](#adversarial-content)                                         | Write precise prompts, and test edge cases before deploying    |
-| 7 | [Contradictory instructions and criteria](#contradictory-instructions-and-criteria) | Align the criteria and instruction                             |
-| 8 | [Common-sense structural invariants](#common-sense-structural-invariants)           | Ask each decision one way; enforce identities in code          |
-| 9 | [Generation](#generation)                                                           | Use a generative model                                         |
+| #   | Failure mode                                                                        | Do this instead                                                |
+| --- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| 1   | [Literal reading](#literal-reading)                                                 | Write the exact condition, criteria for each available options |
+| 2   | [Math and Numbers](#math-and-numbers)                                               | Keep the arithmetic in code                                    |
+| 3   | [Date and time comparison](#date-and-time-comparison)                               | Extract components; compare in code                            |
+| 4   | [Indirection](#indirection)                                                         | Reduce hops; point to the relevant state                       |
+| 5   | [Large state full of irrelevant detail](#large-state-full-of-irrelevant-detail)     | Filter first; send only what the question needs                |
+| 6   | [Adversarial content](#adversarial-content)                                         | Write precise prompts, and test edge cases before deploying    |
+| 7   | [Contradictory instructions and criteria](#contradictory-instructions-and-criteria) | Align the criteria and instruction                             |
+| 8   | [Common-sense structural invariants](#common-sense-structural-invariants)           | Ask each decision one way; enforce identities in code          |
+| 9   | [Generation](#generation)                                                           | Use a generative model                                         |
 
 ## Literal reading
 
@@ -134,7 +135,7 @@ The same question and its negation, "Is the customer asking for something other 
 
 There are many reasons that `P(noul)` and `1 - P(not noul)` may not be directly comparable.
 
-**Instead:** don't rely on expected structural invariance, and word questions to mean directly what you want. Don't carry a threshold tuned on a Noul over to a Choice, and don't hold the model to arithmetic identities between separate questions. A Choice over options and one Noul per option answer different questions: the Choice is relative, settling *which* option, while each Noul is absolute and can be low for all of them. The [skill suggestion cookbook](/cookbooks/skill_suggestion) uses both on the same shortlist, the Choice to pick a skill and the Nouls to decide whether to suggest one at all.
+**Instead:** don't rely on expected structural invariance, and word questions to mean directly what you want. Don't carry a threshold tuned on a Noul over to a Choice, and don't hold the model to arithmetic identities between separate questions. A Choice over options and one Noul per option answer different questions: the Choice is relative, settling _which_ option, while each Noul is absolute and can be low for all of them. The [skill suggestion cookbook](/cookbooks/skill_suggestion) uses both on the same shortlist, the Choice to pick a skill and the Nouls to decide whether to suggest one at all.
 
 ## Generation
 
@@ -145,13 +146,12 @@ There are many reasons that `P(noul)` and `1 - P(not noul)` may not be directly 
 <Info>
   **As a reminder, avoid the following:**
 
-  * Asking the model something code can compute exactly.
-  * Hiding several judgments inside one question.
-  * System Two tasks: more layers of indirections
-  * Giving it more context in `state` than the question needs. Jev suffers from context rot, so unrelated material in the `state` costs you accuracy.
-</Info>
+- Asking the model something code can compute exactly.
+- Hiding several judgments inside one question.
+- System Two tasks: more layers of indirections
+- Giving it more context in `state` than the question needs. Jev suffers from context rot, so unrelated material in the `state` costs you accuracy.
+  </Info>
 
 <Tip>
   Found a failure mode that belongs on this list? We want to hear about it. Reach us on [Discord](https://discord.com/invite/WUujKYBp8s).
 </Tip>
-

@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -18,7 +19,7 @@ optional apiKey?: string;
 
 Required API key; falls back to `TYPESAFE_API_KEY`.
 
-***
+---
 
 <a id="sdk-baseurl" />
 
@@ -30,7 +31,7 @@ optional baseURL?: string;
 
 API root; falls back to `TYPESAFE_BASE_URL`, then `https://api.typesafe.ai`.
 
-***
+---
 
 <a id="sdk-dangerouslyallowbrowser" />
 
@@ -42,7 +43,7 @@ optional dangerouslyAllowBrowser?: boolean;
 
 Allow browser use, exposing the API key to page users. Default: false.
 
-***
+---
 
 <a id="sdk-defaultheaders" />
 
@@ -54,7 +55,7 @@ optional defaultHeaders?: Record<string, string>;
 
 Additional request headers; per-call headers take precedence.
 
-***
+---
 
 <a id="sdk-defaultmodel" />
 
@@ -66,7 +67,7 @@ optional defaultModel?: string;
 
 Default model; falls back to `TYPESAFE_DEFAULT_MODEL`, then `jev-latest`.
 
-***
+---
 
 <a id="sdk-fetch" />
 
@@ -78,7 +79,7 @@ optional fetch?: Fetch;
 
 Custom HTTP fetch implementation for transport configuration or tests. Default: global `fetch`.
 
-***
+---
 
 <a id="sdk-logger" />
 
@@ -90,7 +91,7 @@ optional logger?: Logger;
 
 Logger filtered to `logLevel` and above. Default: prefixed `console`.
 
-***
+---
 
 <a id="sdk-loglevel" />
 
@@ -104,7 +105,7 @@ Log level; falls back to `TYPESAFE_LOG_LEVEL`, then `warn`.
 `info` logs request summaries; `debug` adds headers and bodies.
 Known credential headers are redacted; bodies are not.
 
-***
+---
 
 <a id="sdk-retry" />
 
@@ -116,7 +117,7 @@ optional retry?: Partial<RetryPolicy>;
 
 Retry overrides; omitted fields use the defaults in `RetryPolicy`.
 
-***
+---
 
 <a id="sdk-timeout" />
 
@@ -127,4 +128,3 @@ optional timeout?: number;
 ```
 
 Timeout per attempt in milliseconds, without a total retry budget. Default: 10000.
-

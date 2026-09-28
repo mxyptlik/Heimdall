@@ -1,0 +1,62 @@
+# Refinement design documentation — 2026-09-27
+
+Status: source-backed merge complete; the same reviewer's correction verdict is recorded separately as scoped `ship`. This record documents the implemented extension of the approved Precision optical bench world. It does not certify live behavior or close the TypeScript build's outstanding acceptance gates.
+
+## Authority and scope
+
+The founder authorized current-screen critique and implementation of `REDESIGN_HEIMDALL_MASTER_PROMPT.md` concepts. The accepted repair scope is `impeccable-refinement-plan-2026-09-27.md`; the approved direction is the named Direction contract in `redesign-finish-review-input.md`, seed `243776e6`, composition key `3a0d9927`, comp `apps/web/.impeccable/mocks/optical-panorama.png`. This is an ordinary refinement, not another visual world. Name, stack sequence, product contracts, permissions and caller-owned tool execution remain as recorded in `apps/web/PRODUCT.md`.
+
+The installed documenter definition was read at `C:/Users/User/.codex/plugins/cache/openai-curated-remote/impeccable/4.3.1/skills/impeccable/agents/impeccable_documenter.toml`; the initially supplied package-level `agents/` path was absent. Its operating reference was read in full at `skills/impeccable/reference/document.md`. Existing documentation was merged under the founder's authorization to keep design documentation accurate.
+
+Write boundary: only `apps/web/DESIGN.md`, `apps/web/.impeccable/design.json` and this record. No application, token, asset, font, contract or permission code was changed by the documentation task. No doctor, detector, browser session, comp generation, paid call, deployment or publication ran here.
+
+## Source examined
+
+The scan sampled the actual delivery rather than planned behavior:
+
+- System: `design/tokens/heimdall.css`, `apps/web/src/styles/tokens.css`, `apps/web/src/app/globals.css`, `apps/web/src/app/console/console.css`, `apps/web/src/components/home-hero.module.css`.
+- Public story: `apps/web/src/components/routing-story.tsx`, including five prose stages, exact SVG path/circle/rectangle geometry, stage controls, observer boundaries and complete overview initialization.
+- Operation: `console-navigation.tsx`, `console-shell.tsx`, `console-recovery.tsx`, `page-recovery.tsx`, `playground-form.tsx`, `playground-stream.tsx`, `request-fields.tsx`, `request-setup-status.tsx`, `policy-rule-editor.tsx`, and `src/lib/request-setup.ts`.
+- Read/auth: `docs-shell.tsx`, `src/app/docs/[...slug]/page.tsx`, `auth-forms.tsx`, and their owning global responsive rules.
+- Shared primitives: `packages/ui/src/primitives.tsx` and `forms.tsx`; cost presentation: console billing/request detail sources and `src/lib/cost-label.ts`.
+- Context: `apps/web/PRODUCT.md`, incumbent `DESIGN.md`/sidecar, `brain.md`, `docs/implementation-plan.md`, accepted refinement plan, direction contract and current refinement finish review.
+
+The original `impeccable-refinement-finish-review-2026-09-27.md` retains disposition `fix` as history. It called for an intrinsic mobile shell row, aligned 800px boundary and settled light docs-header contrast evidence. The subsequent `impeccable-refinement-fix-verdict-2026-09-27.md` was read after its arrival: it records `ship` for those two scored fixes and the requested complete archive framing. Its source/capture assessment resolves the shell and settled semantic action pair without a palette rewrite; the archive action was not submitted. That is the current correction verdict, not whole-surface acceptance.
+
+## Incumbent system preserved
+
+`DESIGN.md` retains all eight canonical sections in order. The existing frontmatter's name, description, colors, typography, rounded, spacing and component sub-tokens were preserved; the merge changed only Markdown descriptions. No new primitive, accent, font, corner, shadow scale or global prohibition was introduced.
+
+The master token file's SHA-256 observed during this scan was `90E5F0ABA9FC10285F011D686AB2D81708E2E2D78E396089A62249D5BEE9AF94`. The delivery copy declares that same master checksum; its own file hash differs because the delivery header is additional text. Palette still separates accessible action orange from the decorative trajectory orange, and uses warm neutrals, charcoal and violet with the existing dark assignments. Playfair Display/Biryani, the approved semantic hero and native-alpha panoramic plate remain the incumbent system.
+
+The schema-2 sidecar remains an extension of the normative frontmatter. Its primitive metadata, shadow vocabulary, existing primitive button/input/chip/container samples and unchanged narrative rules were preserved. It contains ten component samples. No invented tonal ramps were added to this ordinary extension.
+
+## Descriptions and snippets merged
+
+| Implemented change                                                                   | Documentation consequence                                                                                                                                                                                                                                                                                                                                                     |
+| ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Five-stage `RoutingStory` replaces the earlier three-stage dash trace                | Components now distinguish the hero's unchanged three labels from Request → Constraints → Selection → Tools → Response. Elevation & Depth describes discrete desktop observation, 320ms opacity transitions and direct controls; the obsolete route-trace motion entry was removed.                                                                                           |
+| Complete overview initialized before enhancement                                     | Narrow, reduced-motion, compact product, unsupported-observer and no-JavaScript source starts are described as still/all-stage fallbacks. They are not claimed as executed runtime checks.                                                                                                                                                                                    |
+| Exact current geometry                                                               | The signature sidecar sample copies the `560 × 380` source paths, two crossed excluded candidates, selected route, optional dashed tool boundary and response arrow. It includes adjacent full prose and the overview control state. The drop-in sample contains no framework runtime; it represents the source's complete overview rather than simulating observer behavior. |
+| Intrinsic mobile protected shell at 800px                                            | Layout records one column, `auto minmax(0, 1fr)` rows, content-aligned sidebar and effective `16px 20px 48px` main padding. The sidecar's prior single-column breakpoint changes from 768px to 800px.                                                                                                                                                                         |
+| Task-grouped current-destination menu                                                | Navigation describes existing groups and workspace-preserving links. Its sidecar native-menu sample now names Overview in the summary and includes the actual grouped console destinations and current state.                                                                                                                                                                 |
+| Docs outline and auth progressive disclosure                                         | Layout/components describe separate native article outline at 900px, form-first auth at 760px, optional signup details and retained title anchor.                                                                                                                                                                                                                             |
+| One shared composer, guidance and readiness                                          | Components document complete/stream modes, temporary key clearing, no automatic retry, stop/incomplete states, application-bound guidance, published-policy hints, exact unit/status language and preparation when known not-ready.                                                                                                                                           |
+| Guided policy/recovery/destructive states                                            | Components record stored-JSON-preserving candidate fields, native/announced invalid state, workspace recovery and consequence disclosure without changing server authority.                                                                                                                                                                                                   |
+| Hero rest/hover use `var(--accent)` with `var(--text-on-accent)` and hover underline | The earlier `#c43d0c` note is explicitly superseded. No hover color is promoted to a new shared token. Existing sidecar public/shared button samples remain their actual variants; no old hero hover literal remains in machine tokens or snippet CSS.                                                                                                                        |
+
+Sidecar CSS uses scoped `ds-` classes and inherited project variables. Affected snippets carry source state/focus rules and direct HTML/SVG without React, icon packages or a utility stylesheet. Narrative Do/Don't lists were copied from the merged Markdown; the still-overview guidance was updated consistently in both files.
+
+## Historical notes and unchanged drift
+
+The earlier three-stage/view-timeline, 768px-shell and literal-hover descriptions are explicitly superseded in `DESIGN.md`; earlier evidence records are preserved. The previous five-fix ship verdict and supplemental reflow/theme/keyboard evidence remain evidence of the preceding build. They are not recast as acceptance evidence for this extension.
+
+Pre-existing overridden source declarations remain unchanged. Examples observed include earlier literal hero primary/secondary colors overridden later by semantic variables, earlier raised current-navigation surface overridden by the later global surface rule, and primitive inline styles overriding generic button defaults. None was canonized as an additional variant or repaired as unrelated work. No new craft-floor device was made into a system rule.
+
+## Verification and remaining gates
+
+This documentation task parsed the updated sidecar successfully, observed schema version 2 and ten components, enumerated all eight canonical Markdown sections, checked the current source geometry and responsive/state rules, and compared the token source/checksum record. The parent workflow owns the complete source/token/YAML/JSON/section/snippet validator and current build/capture evidence. The correction verdict reports parent-supplied final 52-route production build/type validation, 12 focused responsive tests and bundle gates; this documentation task did not rerun them. No build, visual capture or independent verdict was performed by the documenter.
+
+Manual gates remain actual 200% zoom, system-theme/reduced-motion preference emulation, runtime no-JavaScript behavior, assistive-technology output and physical touch hardware. Source fallbacks and semantics are useful evidence but do not close those checks.
+
+Protected previews use nonpersistent loopback fixtures that refuse writes. Real Google/email/database lifecycle, provider/classifier calls, live catalog/model eligibility, legal/license/release decisions and the separate backend budget seed/dispatch-unit discrepancy remain external gates. Neither a source documentation merge nor a local refinement verdict establishes production authentication, paid inference, payments, deployment or release approval. The future Python/FastAPI migration still follows completion of the existing TypeScript build.

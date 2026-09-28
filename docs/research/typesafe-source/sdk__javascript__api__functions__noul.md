@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -49,11 +50,10 @@ Description of the no outcome.
 
 Description of the yes outcome.
 
-***
+---
 
 `null`
 
 ## Returns
 
 [`NoulQuestion`](/sdk/javascript/api/interfaces/NoulQuestion)
-

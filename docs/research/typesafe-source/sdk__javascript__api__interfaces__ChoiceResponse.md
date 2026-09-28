@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -10,7 +11,7 @@ A selected label and its probabilities.
 
 ### T
 
-`T` *extends* [`ChoiceCriteria`](/sdk/javascript/api/type-aliases/ChoiceCriteria) = [`ChoiceCriteria`](/sdk/javascript/api/type-aliases/ChoiceCriteria)
+`T` _extends_ [`ChoiceCriteria`](/sdk/javascript/api/type-aliases/ChoiceCriteria) = [`ChoiceCriteria`](/sdk/javascript/api/type-aliases/ChoiceCriteria)
 
 ## Properties
 
@@ -24,7 +25,7 @@ readonly choice: keyof T & string;
 
 The selected label.
 
-***
+---
 
 <a id="sdk-confidence" />
 
@@ -36,7 +37,7 @@ readonly confidence: number;
 
 Reported confidence in the selected label.
 
-***
+---
 
 <a id="sdk-probabilities" />
 
@@ -48,7 +49,7 @@ readonly probabilities: { readonly [label in string | number | symbol]: number }
 
 Probabilities keyed by label.
 
-***
+---
 
 <a id="sdk-type" />
 
@@ -57,4 +58,3 @@ Probabilities keyed by label.
 ```ts theme={null}
 readonly type: "choice";
 ```
-

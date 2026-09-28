@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -7,30 +8,31 @@
 > Provide state and ask yes/no, choice, and score questions using objects or dictionaries.
 
 export function SdkSignature({children}) {
-  async function copy(event) {
-    const button = event.currentTarget;
-    const code = button.parentElement.querySelector("pre code");
-    try {
-      await navigator.clipboard.writeText(code.textContent);
-      button.setAttribute("aria-label", "Signature copied");
-      button.dataset.copied = "true";
-    } catch {
-      button.setAttribute("aria-label", "Copy failed; select the signature to copy");
-    }
-    setTimeout(() => {
-      button.setAttribute("aria-label", "Copy signature");
-      delete button.dataset.copied;
-    }, 2000);
-  }
-  return <div className="sdk-signature not-prose">
-      <button type="button" className="sdk-signature-copy" aria-label="Copy signature" onClick={copy}>
-        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-          <rect x="8" y="8" width="12" height="12" rx="2" />
-          <path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" />
-        </svg>
-      </button>
-      <pre tabIndex={0} aria-label="SDK signature"><code>{children}</code></pre>
-    </div>;
+async function copy(event) {
+const button = event.currentTarget;
+const code = button.parentElement.querySelector("pre code");
+try {
+await navigator.clipboard.writeText(code.textContent);
+button.setAttribute("aria-label", "Signature copied");
+button.dataset.copied = "true";
+} catch {
+button.setAttribute("aria-label", "Copy failed; select the signature to copy");
+}
+setTimeout(() => {
+button.setAttribute("aria-label", "Copy signature");
+delete button.dataset.copied;
+}, 2000);
+}
+return <div className="sdk-signature not-prose">
+<button type="button" className="sdk-signature-copy" aria-label="Copy signature" onClick={copy}>
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+<rect x="8" y="8" width="12" height="12" rx="2" />
+<path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" />
+</svg>
+</button>
+
+<pre tabIndex={0} aria-label="SDK signature"><code>{children}</code></pre>
+</div>;
 }
 
 <a id="questions" />
@@ -72,7 +74,7 @@ See the [noul primitive](https://docs.typesafe.ai/primitives/noul) for details.
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="/sdk/python/api/types/common#typesafe_sdk.JSONContent">
@@ -80,19 +82,19 @@ See the [noul primitive](https://docs.typesafe.ai/primitives/noul) for details.
     </a>
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"|"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="kc">
     {"None"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Description of the yes outcome as text, a JSON object, or an array; `None` leaves it undescribed.
@@ -112,7 +114,7 @@ Description of the yes outcome as text, a JSON object, or an array; `None` leave
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="/sdk/python/api/types/common#typesafe_sdk.JSONContent">
@@ -120,19 +122,19 @@ Description of the yes outcome as text, a JSON object, or an array; `None` leave
     </a>
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"|"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="kc">
     {"None"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Description of the no outcome as text, a JSON object, or an array; `None` leaves it undescribed.
@@ -301,9 +303,9 @@ See the [noul primitive](https://docs.typesafe.ai/primitives/noul) for details.
 
 Fields:
 
-* `type` (<code><a href="https://docs.python.org/3/library/typing.html#typing.Literal">Literal</a>\['noul']</code>)
-* <code><a href="/sdk/python/api/types/questions#typesafe_sdk.Noul.instructions">instructions</a></code> (<code><a href="/sdk/python/api/types/common#typesafe_sdk.JSONContent">JSONContent</a> | None</code>)
-* <code><a href="/sdk/python/api/types/questions#typesafe_sdk.Noul.criteria">criteria</a></code> (<code><a href="/sdk/python/api/types/questions#typesafe_sdk.NoulCriteria">NoulCriteria</a> | None</code>)
+- `type` (<code><a href="https://docs.python.org/3/library/typing.html#typing.Literal">Literal</a>\['noul']</code>)
+- <code><a href="/sdk/python/api/types/questions#typesafe_sdk.Noul.instructions">instructions</a></code> (<code><a href="/sdk/python/api/types/common#typesafe_sdk.JSONContent">JSONContent</a> | None</code>)
+- <code><a href="/sdk/python/api/types/questions#typesafe_sdk.Noul.criteria">criteria</a></code> (<code><a href="/sdk/python/api/types/questions#typesafe_sdk.NoulCriteria">NoulCriteria</a> | None</code>)
 
 <h3 id="typesafe_sdk.Noul.instructions">
   instructions
@@ -320,7 +322,7 @@ Fields:
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="/sdk/python/api/types/common#typesafe_sdk.JSONContent">
@@ -328,31 +330,31 @@ Fields:
     </a>
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"|"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="kc">
     {"None"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"="}
   </span>
 
-  {" "}
+{" "}
 
   <span className="kc">
     {"None"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 The question to ask, expressed as text, a JSON object, or an array; optional.
@@ -372,7 +374,7 @@ The question to ask, expressed as text, a JSON object, or an array; optional.
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="/sdk/python/api/types/questions#typesafe_sdk.NoulCriteria">
@@ -380,31 +382,31 @@ The question to ask, expressed as text, a JSON object, or an array; optional.
     </a>
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"|"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="kc">
     {"None"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"="}
   </span>
 
-  {" "}
+{" "}
 
   <span className="kc">
     {"None"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Optional descriptions of the yes and no outcomes.
@@ -551,9 +553,9 @@ See the [choice primitive](https://docs.typesafe.ai/primitives/choice) for detai
 
 Fields:
 
-* `type` (<code><a href="https://docs.python.org/3/library/typing.html#typing.Literal">Literal</a>\['choice']</code>)
-* <code><a href="/sdk/python/api/types/questions#typesafe_sdk.Choice.criteria">criteria</a></code> (<code><a href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Mapping">Mapping</a>\[<a href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a>, <a href="/sdk/python/api/types/common#typesafe_sdk.JSONContent">JSONContent</a> | None]</code>)
-* <code><a href="/sdk/python/api/types/questions#typesafe_sdk.Choice.instructions">instructions</a></code> (<code><a href="/sdk/python/api/types/common#typesafe_sdk.JSONContent">JSONContent</a> | None</code>)
+- `type` (<code><a href="https://docs.python.org/3/library/typing.html#typing.Literal">Literal</a>\['choice']</code>)
+- <code><a href="/sdk/python/api/types/questions#typesafe_sdk.Choice.criteria">criteria</a></code> (<code><a href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Mapping">Mapping</a>\[<a href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a>, <a href="/sdk/python/api/types/common#typesafe_sdk.JSONContent">JSONContent</a> | None]</code>)
+- <code><a href="/sdk/python/api/types/questions#typesafe_sdk.Choice.instructions">instructions</a></code> (<code><a href="/sdk/python/api/types/common#typesafe_sdk.JSONContent">JSONContent</a> | None</code>)
 
 <h3 id="typesafe_sdk.Choice.criteria">
   criteria
@@ -570,7 +572,7 @@ Fields:
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Mapping">
@@ -592,7 +594,7 @@ Fields:
     {","}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="/sdk/python/api/types/common#typesafe_sdk.JSONContent">
@@ -600,13 +602,13 @@ Fields:
     </a>
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"|"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="kc">
     {"None"}
@@ -616,7 +618,7 @@ Fields:
     {"]"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Labels mapped to text, object, or array descriptions, or `None` for undescribed labels.
@@ -636,7 +638,7 @@ Labels mapped to text, object, or array descriptions, or `None` for undescribed 
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="/sdk/python/api/types/common#typesafe_sdk.JSONContent">
@@ -644,31 +646,31 @@ Labels mapped to text, object, or array descriptions, or `None` for undescribed 
     </a>
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"|"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="kc">
     {"None"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"="}
   </span>
 
-  {" "}
+{" "}
 
   <span className="kc">
     {"None"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 The question to ask, expressed as text, a JSON object, or an array; optional.
@@ -808,9 +810,9 @@ See the [score primitive](https://docs.typesafe.ai/primitives/score) for details
 
 Fields:
 
-* `type` (<code><a href="https://docs.python.org/3/library/typing.html#typing.Literal">Literal</a>\['score']</code>)
-* <code><a href="/sdk/python/api/types/questions#typesafe_sdk.Score.criteria">criteria</a></code> (<code><a href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Sequence">Sequence</a>\[<a href="/sdk/python/api/types/common#typesafe_sdk.JSONContent">JSONContent</a>]</code>)
-* <code><a href="/sdk/python/api/types/questions#typesafe_sdk.Score.instructions">instructions</a></code> (<code><a href="/sdk/python/api/types/common#typesafe_sdk.JSONContent">JSONContent</a> | None</code>)
+- `type` (<code><a href="https://docs.python.org/3/library/typing.html#typing.Literal">Literal</a>\['score']</code>)
+- <code><a href="/sdk/python/api/types/questions#typesafe_sdk.Score.criteria">criteria</a></code> (<code><a href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Sequence">Sequence</a>\[<a href="/sdk/python/api/types/common#typesafe_sdk.JSONContent">JSONContent</a>]</code>)
+- <code><a href="/sdk/python/api/types/questions#typesafe_sdk.Score.instructions">instructions</a></code> (<code><a href="/sdk/python/api/types/common#typesafe_sdk.JSONContent">JSONContent</a> | None</code>)
 
 <h3 id="typesafe_sdk.Score.criteria">
   criteria
@@ -827,7 +829,7 @@ Fields:
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Sequence">
@@ -849,7 +851,7 @@ Fields:
     {"]"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 A nonempty, ordered list of text, object, or array descriptions, one per score from zero.
@@ -869,7 +871,7 @@ A nonempty, ordered list of text, object, or array descriptions, one per score f
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="/sdk/python/api/types/common#typesafe_sdk.JSONContent">
@@ -877,31 +879,31 @@ A nonempty, ordered list of text, object, or array descriptions, one per score f
     </a>
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"|"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="kc">
     {"None"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"="}
   </span>
 
-  {" "}
+{" "}
 
   <span className="kc">
     {"None"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 The question to ask, expressed as text, a JSON object, or an array; optional.
@@ -933,7 +935,7 @@ A question object or question dictionary.
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/library/typing.html#typing.TypeAlias">
@@ -941,13 +943,13 @@ A question object or question dictionary.
     </a>
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"="}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Mapping">
@@ -969,7 +971,7 @@ A question object or question dictionary.
     {","}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="/sdk/python/api/types/questions#typesafe_sdk.Question">
@@ -981,7 +983,7 @@ A question object or question dictionary.
     {"]"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Question inputs keyed by the names used to identify their answers.
@@ -1017,7 +1019,7 @@ See the [noul primitive](https://docs.typesafe.ai/primitives/noul) for details.
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/library/typing.html#typing.Literal">
@@ -1037,7 +1039,7 @@ See the [noul primitive](https://docs.typesafe.ai/primitives/noul) for details.
     {"]"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 <h3 id="typesafe_sdk.NoulModel.instructions">
@@ -1055,7 +1057,7 @@ See the [noul primitive](https://docs.typesafe.ai/primitives/noul) for details.
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://typing-extensions.readthedocs.io/en/latest/index.html#typing_extensions.NotRequired">
@@ -1073,13 +1075,13 @@ See the [noul primitive](https://docs.typesafe.ai/primitives/noul) for details.
     </a>
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"|"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="kc">
     {"None"}
@@ -1089,7 +1091,7 @@ See the [noul primitive](https://docs.typesafe.ai/primitives/noul) for details.
     {"]"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 The question to ask, expressed as text, a JSON object, or an array; optional.
@@ -1109,7 +1111,7 @@ The question to ask, expressed as text, a JSON object, or an array; optional.
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://typing-extensions.readthedocs.io/en/latest/index.html#typing_extensions.NotRequired">
@@ -1127,13 +1129,13 @@ The question to ask, expressed as text, a JSON object, or an array; optional.
     </a>
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"|"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="kc">
     {"None"}
@@ -1143,7 +1145,7 @@ The question to ask, expressed as text, a JSON object, or an array; optional.
     {"]"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Optional descriptions of the yes and no outcomes.
@@ -1173,7 +1175,7 @@ See the [choice primitive](https://docs.typesafe.ai/primitives/choice) for detai
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/library/typing.html#typing.Literal">
@@ -1193,7 +1195,7 @@ See the [choice primitive](https://docs.typesafe.ai/primitives/choice) for detai
     {"]"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 <h3 id="typesafe_sdk.ChoiceModel.instructions">
@@ -1211,7 +1213,7 @@ See the [choice primitive](https://docs.typesafe.ai/primitives/choice) for detai
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://typing-extensions.readthedocs.io/en/latest/index.html#typing_extensions.NotRequired">
@@ -1229,13 +1231,13 @@ See the [choice primitive](https://docs.typesafe.ai/primitives/choice) for detai
     </a>
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"|"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="kc">
     {"None"}
@@ -1245,7 +1247,7 @@ See the [choice primitive](https://docs.typesafe.ai/primitives/choice) for detai
     {"]"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 The question to ask, expressed as text, a JSON object, or an array; optional.
@@ -1265,7 +1267,7 @@ The question to ask, expressed as text, a JSON object, or an array; optional.
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Mapping">
@@ -1287,7 +1289,7 @@ The question to ask, expressed as text, a JSON object, or an array; optional.
     {","}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="/sdk/python/api/types/common#typesafe_sdk.JSONContent">
@@ -1295,13 +1297,13 @@ The question to ask, expressed as text, a JSON object, or an array; optional.
     </a>
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"|"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="kc">
     {"None"}
@@ -1311,7 +1313,7 @@ The question to ask, expressed as text, a JSON object, or an array; optional.
     {"]"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Labels mapped to text, object, or array descriptions, or `None` for undescribed labels.
@@ -1341,7 +1343,7 @@ See the [score primitive](https://docs.typesafe.ai/primitives/score) for details
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/library/typing.html#typing.Literal">
@@ -1361,7 +1363,7 @@ See the [score primitive](https://docs.typesafe.ai/primitives/score) for details
     {"]"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 <h3 id="typesafe_sdk.ScoreModel.instructions">
@@ -1379,7 +1381,7 @@ See the [score primitive](https://docs.typesafe.ai/primitives/score) for details
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://typing-extensions.readthedocs.io/en/latest/index.html#typing_extensions.NotRequired">
@@ -1397,13 +1399,13 @@ See the [score primitive](https://docs.typesafe.ai/primitives/score) for details
     </a>
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"|"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="kc">
     {"None"}
@@ -1413,7 +1415,7 @@ See the [score primitive](https://docs.typesafe.ai/primitives/score) for details
     {"]"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 The question to ask, expressed as text, a JSON object, or an array; optional.
@@ -1433,7 +1435,7 @@ The question to ask, expressed as text, a JSON object, or an array; optional.
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Sequence">
@@ -1455,7 +1457,7 @@ The question to ask, expressed as text, a JSON object, or an array; optional.
     {"]"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 A nonempty, ordered list of text, object, or array descriptions, one per score from zero.
@@ -1471,4 +1473,3 @@ A nonempty, ordered list of text, object, or array descriptions, one per score f
 </SdkSignature>
 
 A question dictionary identified by its `type` key.
-

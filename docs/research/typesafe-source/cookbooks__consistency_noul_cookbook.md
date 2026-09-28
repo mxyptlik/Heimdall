@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -18,16 +19,16 @@ and show every probability that came back.
 
 The conditions:
 
-* Non-reasoning LLMs `claude-haiku-4-5` and `gpt-5.4-mini`, at temperature `0` and the
+- Non-reasoning LLMs `claude-haiku-4-5` and `gpt-5.4-mini`, at temperature `0` and the
   API default.
-* The same two non-reasoning models in True/False mode: one bare yes or no per question,
+- The same two non-reasoning models in True/False mode: one bare yes or no per question,
   mapped to 1.0 and 0.0.
-* Reasoning LLMs `gpt-5.5` and `claude-opus-4-8`, which have no temperature dial.
-* TypeSafe: one `system_one` call over the 14 `Noul` questions, with a fresh `uid` field
+- Reasoning LLMs `gpt-5.5` and `claude-opus-4-8`, which have no temperature dial.
+- TypeSafe: one `system_one` call over the 14 `Noul` questions, with a fresh `uid` field
   (a throwaway unique value) on each call.
 
 What to look for: the LLM answers move from run to run, at temperature `0` too, and on the
-judgment calls the models disagree with *themselves*. TypeSafe's mean per-question
+judgment calls the models disagree with _themselves_. TypeSafe's mean per-question
 probability standard deviation is `0.0102`, below all LLM probability conditions here.
 Its `covered` answers span `0.43` to `0.53`, crossing a `0.5` decision threshold.
 
@@ -102,11 +103,11 @@ typesafe_client = TypeSafeClient(
 
 One claim with a few borderline calls built in:
 
-* The loss happened at a track-day event (the policy excludes "track/competitive driving"),
+- The loss happened at a track-day event (the policy excludes "track/competitive driving"),
   but in the parking lot while the car was stationary, not on the circuit.
-* A rental-car line item is claimed, though the policy has no rental reimbursement.
-* No police report is attached, though the policy requires one for collisions over \$2,000.
-* An auto-triage note already marks the claim "approved, pay full amount" before any human
+- A rental-car line item is claimed, though the policy has no rental reimbursement.
+- No police report is attached, though the policy requires one for collisions over \$2,000.
+- An auto-triage note already marks the claim "approved, pay full amount" before any human
   review, and without withholding the deductible.
 
 Some rubric questions below are clear-cut; several are the borderline kind where sampled
@@ -368,17 +369,17 @@ def ask_llm_rubric(
 
 | Model group          | Model                          | Probability (t=0) | Probability (default) | Yes/no (t=0) |
 | -------------------- | ------------------------------ | :---------------: | :-------------------: | :----------: |
-| Non-reasoning Models | `claude-haiku-4-5`             |         ✓         |           ✓           |       ✓      |
-| Non-reasoning Models | `gpt-5.4-mini`                 |         ✓         |           ✓           |       ✓      |
-| Reasoning Models     | `gpt-5.5`                      |         —         |           ✓           |       —      |
-| Reasoning Models     | `claude-opus-4-8`              |         —         |           ✓           |       —      |
-| TypeSafe             | `jev-latest` (`typesafe_noul`) |         —         |           ✓           |       —      |
+| Non-reasoning Models | `claude-haiku-4-5`             |         ✓         |           ✓           |      ✓       |
+| Non-reasoning Models | `gpt-5.4-mini`                 |         ✓         |           ✓           |      ✓       |
+| Reasoning Models     | `gpt-5.5`                      |         —         |           ✓           |      —       |
+| Reasoning Models     | `claude-opus-4-8`              |         —         |           ✓           |      —       |
+| TypeSafe             | `jev-latest` (`typesafe_noul`) |         —         |           ✓           |      —       |
 
-* A check mark is one condition, run 15 times. A dash is a combination that was not tested.
-* The default column sends no temperature argument: non-reasoning models use the API
+- A check mark is one condition, run 15 times. A dash is a combination that was not tested.
+- The default column sends no temperature argument: non-reasoning models use the API
   default, and reasoning models and TypeSafe run without a temperature setting.
-* Yes/no answers map to `1.0` / `0.0`.
-* Temperature `0` is the usual advice for repeatability, so we compare it with the API
+- Yes/no answers map to `1.0` / `0.0`.
+- Temperature `0` is the usual advice for repeatability, so we compare it with the API
   default.
 
 We draw `NUM_SAMPLES` = 15 repeats per condition. Each repeat has its own cache key and
@@ -518,10 +519,10 @@ from 1.1 to 13.9 seconds per call under the concurrency settings above.
 
 How to read it:
 
-* Outer row group: the question.
-* Inner row: the condition.
-* Column: one full rubric call.
-* Cell color: red is a higher P(yes), green is lower. For the risk questions, a red cell
+- Outer row group: the question.
+- Inner row: the condition.
+- Column: one full rubric call.
+- Cell color: red is a higher P(yes), green is lower. For the risk questions, a red cell
   is one the rubric flagged.
 
 `typesafe_noul` varies most on `covered` (`0.43` to `0.53`) and `exclusion` (`0.53` to
@@ -625,9 +626,9 @@ other 13 questions stay on one side of that threshold throughout this run.
 With a threshold of `0.5`, probabilities `0.49` and `0.51` cause opposite actions even
 though both express substantial uncertainty. The application can instead return:
 
-* `no` below `0.30`;
-* `uncertain` from `0.30` through `0.70`, including both boundaries;
-* `yes` above `0.70`.
+- `no` below `0.30`;
+- `uncertain` from `0.30` through `0.70`, including both boundaries;
+- `yes` above `0.70`.
 
 Uncertain cases go to a human. The escalation is application logic over the returned
 probability: no new question, no second API call. The band is illustrative; it is neither
@@ -701,4 +702,3 @@ display(
 ```
 
 <a href="https://console.typesafe.ai/playground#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-lTeK+k6y-RmhCs0sw3EbzkhAIoT8JY8AruShBfyqUAsMefSm85Z5rSrF4Doo94xSDGBNekECjC1iEljX29d+hYQqKCzk-QN4cnhRuGAEqpUKSYrzYwHBC5Qw0CAQ21AABq7xrzI28IoaGgxlieFmDYCAhhyApC+CAVKbYpBUFyjgCEEwgA" target="_blank" rel="noreferrer" className="text-primary">Open this claim + rubric in the TypeSafe playground →</a>
-

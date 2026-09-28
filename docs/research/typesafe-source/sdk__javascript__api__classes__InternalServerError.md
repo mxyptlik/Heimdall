@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -8,7 +9,7 @@ HTTP 5xx: the server failed to handle the request.
 
 ## Extends
 
-* [`APIError`](/sdk/javascript/api/classes/APIError)
+- [`APIError`](/sdk/javascript/api/classes/APIError)
 
 ## Constructors
 
@@ -18,9 +19,9 @@ HTTP 5xx: the server failed to handle the request.
 
 ```ts theme={null}
 new InternalServerError(
-   status, 
-   body, 
-   headers, 
+   status,
+   body,
+   headers,
    message?
 ): InternalServerError;
 ```
@@ -67,7 +68,7 @@ Parsed JSON, response text, or `undefined` for an empty body.
 
 [`APIError`](/sdk/javascript/api/classes/APIError).[`body`](/sdk/javascript/api/classes/APIError#sdk-body)
 
-***
+---
 
 <a id="sdk-headers" />
 
@@ -83,7 +84,7 @@ HTTP response headers.
 
 [`APIError`](/sdk/javascript/api/classes/APIError).[`headers`](/sdk/javascript/api/classes/APIError#sdk-headers)
 
-***
+---
 
 <a id="sdk-requestid" />
 
@@ -99,7 +100,7 @@ Request ID from `x-typesafe-request-id`, or `undefined` when absent.
 
 [`APIError`](/sdk/javascript/api/classes/APIError).[`requestId`](/sdk/javascript/api/classes/APIError#sdk-requestid)
 
-***
+---
 
 <a id="sdk-status" />
 
@@ -123,8 +124,8 @@ HTTP response status code.
 
 ```ts theme={null}
 static fromResponse(
-   status, 
-   body, 
+   status,
+   body,
    headers
 ): APIError;
 ```
@@ -152,4 +153,3 @@ Create the error subclass for an HTTP status code.
 #### Inherited from
 
 [`APIError`](/sdk/javascript/api/classes/APIError).[`fromResponse`](/sdk/javascript/api/classes/APIError#sdk-fromresponse)
-

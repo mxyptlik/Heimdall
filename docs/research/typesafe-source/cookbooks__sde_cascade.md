@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -6,47 +7,47 @@
 
 > Uses a 2-stage structured-data-extraction cascade (mini → verify → reasoning) to get most of the quality of a big reasoning model at a fraction of the cost.
 
-* Overview
-  * big reasoning models extract structured data well, but are slow and expensive
-  * small models are cheap, but make mistakes
-  * a *cascade* gets most of the quality at a fraction of the cost
-  * the models we use, and their price (\$ per 1M tokens, input / output; standard rates
+- Overview
+  - big reasoning models extract structured data well, but are slow and expensive
+  - small models are cheap, but make mistakes
+  - a _cascade_ gets most of the quality at a fraction of the cost
+  - the models we use, and their price (\$ per 1M tokens, input / output; standard rates
     checked September 15, 2026):
-    * rung 0 (mini): [`gpt-5.4-mini`](https://developers.openai.com/api/docs/models/gpt-5.4-mini)
+    - rung 0 (mini): [`gpt-5.4-mini`](https://developers.openai.com/api/docs/models/gpt-5.4-mini)
       at \$0.75 / \$4.50
-    * rung 1 (reasoning): [`gpt-5.5`](https://developers.openai.com/api/docs/models/gpt-5.5)
+    - rung 1 (reasoning): [`gpt-5.5`](https://developers.openai.com/api/docs/models/gpt-5.5)
       at \$5.00 / \$30.00 (roughly 7x the mini)
-    * verifier: TypeSafe `jev-1.12` at \$0.042 / \$0.00 (output tokens are free;
+    - verifier: TypeSafe `jev-1.12` at \$0.042 / \$0.00 (output tokens are free;
       [published Jev pricing](https://typesafe.ai/blog/introducing-system-one-models-and-jev))
-* Algorithm
+- Algorithm
   1. **Extract** with a cheap/small model.
   2. **Verify** with **TypeSafe** primitives: a per-field yes/no ("Noul question")
      question
-     * (e.g. "is this value absent from the source?", "was it lifted from unrelated
+     - (e.g. "is this value absent from the source?", "was it lifted from unrelated
        text?"), each returning P(something is wrong).
   3. **Escalate** to an expensive reasoning model if a verifier signal fires; otherwise
      keep the cheap answer.
-* This Cookbook
-  * walks one real example end-to-end, then shows the tradeoff across 100 prompts
-  * note: the two extraction rungs use text-mode OpenAI
-  * we do *not* use structured outputs, tool calls, or json mode, because:
-    * a *schema following* mistake is not the mistake we expect an LLM to make (it's
+- This Cookbook
+  - walks one real example end-to-end, then shows the tradeoff across 100 prompts
+  - note: the two extraction rungs use text-mode OpenAI
+  - we do _not_ use structured outputs, tool calls, or json mode, because:
+    - a _schema following_ mistake is not the mistake we expect an LLM to make (it's
       easy
       to make synthetic data for this)
-    * if an LLM does fail to follow the schema, it's almost always very confused, so
+    - if an LLM does fail to follow the schema, it's almost always very confused, so
       constrained decoding doesn't fix the underlying issue
-    * we encourage you to try them though!
+    - we encourage you to try them though!
 
 ## Setup
 
-* install the dependencies (the TypeSafe verifier client is served from TypeSafe's package
+- install the dependencies (the TypeSafe verifier client is served from TypeSafe's package
   index):
 
 ```bash theme={null}
 pip install openai datasets jsonschema ipython "typesafe-sdk>=0.5.7" cooksafe --extra-index-url https://pypi.typesafe.ai/
 ```
 
-* then set `OPENAI_API_KEY` and `TYPESAFE_API_KEY` in your environment
+- then set `OPENAI_API_KEY` and `TYPESAFE_API_KEY` in your environment
 
 ```python theme={null}
 import json
@@ -150,7 +151,7 @@ Search Site
 
 All NYU
 
-#  Mobile Navigation 
+#  Mobile Navigation
 
 [ ](https://www.nyu.edu/)
 
@@ -169,7 +170,7 @@ All NYU
 Info for
 
   * Back to main menu
-  * Info for 
+  * Info for
 
     * [Students](https://www.nyu.edu/students.html)
     * [Faculty](https://www.nyu.edu/faculty.html)
@@ -195,9 +196,9 @@ Info for
 
 Search Site Search
 
-#  Events Calendar 
+#  Events Calendar
 
-Search Events 
+Search Events
 
 Apply Reset
 
@@ -209,11 +210,11 @@ Apply Reset
 
 Search Filters Calendar
 
-New York University 
+New York University
 
-Equal Opportunity and Non-Discrimination at NYU - New York University is committed to maintaining an environment that encourages and fosters respect for individual values and appropriate conduct among all persons. In all University spaces--physical and digital--programming, activities, and events are carried out in accordance with applicable law as well as University policy, which includes but is not limited to its Non-Discrimination and Anti-Harassment Policy. 
+Equal Opportunity and Non-Discrimination at NYU - New York University is committed to maintaining an environment that encourages and fosters respect for individual values and appropriate conduct among all persons. In all University spaces--physical and digital--programming, activities, and events are carried out in accordance with applicable law as well as University policy, which includes but is not limited to its Non-Discrimination and Anti-Harassment Policy.
 
-Unless otherwise noted, all content copyright New York University. All rights reserved. 
+Unless otherwise noted, all content copyright New York University. All rights reserved.
 
   * [Search](https://search.nyu.edu/)
   * [Campus Map](https://www.nyu.edu/map.html)
@@ -240,23 +241,23 @@ Unless otherwise noted, all content copyright New York University. All rights re
   * [![](https://events.nyu.edu/live/resource/image/_i/themes/global/images/icons/youtube.rev.1773448758.svg)](https://youtube.com/)
 ```
 
-* This row is an **NYU events-calendar page** ("Fall 2024 Census Date"):
-  * the schema asks for just two fields: `registration_open_date` and `description`
-  * the prompt scrape captured only calendar nav and boilerplate: **there is no
+- This row is an **NYU events-calendar page** ("Fall 2024 Census Date"):
+  - the schema asks for just two fields: `registration_open_date` and `description`
+  - the prompt scrape captured only calendar nav and boilerplate: **there is no
     registration date, or description**
-  * note the schema's `description` field even ships an *example* value ("Registration
+  - note the schema's `description` field even ships an _example_ value ("Registration
     opens for the fall semester") in its own field description
-* so a well-behaved extractor should *decline* to invent the fields the page doesn't
+- so a well-behaved extractor should _decline_ to invent the fields the page doesn't
   contain
-* let's see if the small model does the right thing!
+- let's see if the small model does the right thing!
 
 ## Step 2: extract with the mini model (text mode)
 
-* note: `gpt-5.4-mini` is very stochastic on this input -- even at `temperature=0` it
+- note: `gpt-5.4-mini` is very stochastic on this input -- even at `temperature=0` it
   invents a different `description` on nearly every run. For a reproducible walkthrough we
   **hard-code** the one canonical fabrication the rest of this notebook explains (and that
   the verifier flags at P(wrong) > 0.8). A real pipeline would just take `extract(MINI,
-  prompt, schema, content, temperature=0)` directly.
+prompt, schema, content, temperature=0)` directly.
 
 ```python expandable theme={null}
 EXTRACT_SYSTEM = (
@@ -328,35 +329,35 @@ mini extraction:
 schema-valid: True
 ```
 
-* The record is **schema-valid** (the line above prints `True`), yet it's wrong:
-  * `registration_open_date` is left blank, which matches the page: it states no date
-  * but `description` is fabricated: the page never describes a registration date, so
+- The record is **schema-valid** (the line above prints `True`), yet it's wrong:
+  - `registration_open_date` is left blank, which matches the page: it states no date
+  - but `description` is fabricated: the page never describes a registration date, so
     mini invents a plausible one. It may parrot the schema's own example, "Registration
     opens for the fall semester", or narrate "...was not found in the document"
-  * a JSON-Schema check can't see this. A cheap model produces confident,
+  - a JSON-Schema check can't see this. A cheap model produces confident,
     schema-satisfying fabrications of this kind, and catching them is the job of a
     semantic verifier
 
 ## Step 3: verify with TypeSafe
 
-* the verifier is **TypeSafe**; for each field we build a `Noul` question:
-  * a narrow yes/no, framed so that `true` = something is wrong (escalate)
-* TypeSafe returns a calibrated `noul` = `P(true)` per question, in one system\_one call
-* the question set:
-  * one holistic **`__overall__::judge`** head ("should this record be escalated?"). We
+- the verifier is **TypeSafe**; for each field we build a `Noul` question:
+  - a narrow yes/no, framed so that `true` = something is wrong (escalate)
+- TypeSafe returns a calibrated `noul` = `P(true)` per question, in one system_one call
+- the question set:
+  - one holistic **`__overall__::judge`** head ("should this record be escalated?"). We
     compute and display it to contrast a whole-record judgment with the per-field heads,
     but the gate in Step 4 does **not** use it -- escalation is driven by the per-field
     battery.
-  * a per-field battery
-    * non-empty fields get the full set of heads
-    * empty fields (null / "" / \[]) get only the `absence_wrong` head
-  * (the full pipeline also has a `spurious` head for whole containers and an overall
+  - a per-field battery
+    - non-empty fields get the full set of heads
+    - empty fields (null / "" / \[]) get only the `absence_wrong` head
+  - (the full pipeline also has a `spurious` head for whole containers and an overall
     `difficulty` score; not shown here, to keep this walkthrough to the two gating heads)
-* **The TypeSafe Way: Decomposition**
-  * Notice how everything is *programmatically decomposed*, this is TypeSafe way.
-  * Decomposition maximizes the intelligence of every prompt, and makes the algorithm
+- **The TypeSafe Way: Decomposition**
+  - Notice how everything is _programmatically decomposed_, this is TypeSafe way.
+  - Decomposition maximizes the intelligence of every prompt, and makes the algorithm
     tunable and interpretable.
-  * <img src="https://mintcdn.com/ts-docs/2NirYCl-v96cw05F/cookbooks/sde_cascade/this_is_the_way.jpg?fit=max&auto=format&n=2NirYCl-v96cw05F&q=85&s=10bd7d99dc5f679022bb6763dde57330" alt="this is the way" width="100" height="56" data-path="cookbooks/sde_cascade/this_is_the_way.jpg" />
+  - <img src="https://mintcdn.com/ts-docs/2NirYCl-v96cw05F/cookbooks/sde_cascade/this_is_the_way.jpg?fit=max&auto=format&n=2NirYCl-v96cw05F&q=85&s=10bd7d99dc5f679022bb6763dde57330" alt="this is the way" width="100" height="56" data-path="cookbooks/sde_cascade/this_is_the_way.jpg" />
 
 ```python expandable theme={null}
 # metric -> (question, NoulCriteria)
@@ -542,17 +543,17 @@ description::type_mismatch                   0.02
 
 <a href="https://console.typesafe.ai/playground#share/N4IgJg9gxgrgtgUwHYBcAqCAeKQC4AEIwAOiAM4CeZKCcA+omWQIYDmCpBpAmhDPlhQAnZlBT5qQmGJhCEYfGGYpm+AGZCIcRdHjIUZAHT4ASghSyk+CEgA2FfADdmtmAjISYABy8QhNBQAjBxQACwR8GmxjADEIW1sIAHd8ZiQHZ1cItT84ZQkvBCgASzVi+XxgyPCJKHC86yF8YoN1ctsFMHcoIWKvFGKbI1IAGnxSYqRJaQGbTnGQAFFsETFqiOmZOQU5KD8FDS1q4o9IWERUUYWyPiEoBDoolHnSAGUAaz7IiHw91H18B8vigfrAhHJUPgvGwIkhmI5iqxlIMkMRiKj0QBtfAAXQAFKEUCgvGRcAB6MlJKmGdIwQzyGBkgCUaIxSFeCGYd1CgJaHHRrOx+MJxNJFKpSRpFDpDOZrNZ+HwACp8NiAIJQZhdODFKBkYVEknkynU2n0sCM0Ra2i6oyEuC2FnoxUq9VgHVMFH6gmGsUmyVm2Vaj1kL2Ge2OhXK1Wmdyc7kG0XGiVSmUWslyMjxurhlAOp1WaPYgCqSGKjgQQlDKAcABlSghE0bxabpebGbYG7n81HXfg1YE+Cgm36U4H08xBzAUN3IwL52y1Ql8AA5bjF+XogDEioAshBAsVbBEV-DEcibOMF0KfUmWwG27KC6yOVy6ryaJvC66NdadXqR2TVs00tTVtVtWcCxdVU1XdE5QyGQD71TdsyWDeCwwjKCizMLM31CJD-RQ2VM2zUJIN7VVS3LStqzrBtCLHR9007NQEAo50iwHIdGOA1DJyHDi2S-JdbFXdcvwASSQHJ1D8L9oIAIVEd5vnwPJJnU5AYEo6TZJyJoFMVItXgsLpUG9EVmyI8dGWoGBzIMITjKLGJRBgWwa14h8QLJNR3M8ihnOMn9XDgMtvOIicwrLYLoMxRY4C8RIKAQdxItsslaGSiBUvcOKiwAYS0OAYDLLzb2spjfL2OBSvKoKsK-L9MVrCBWHwaSm2NUItHYzLn3RPSfgMozXVMhz9Es30gJ81D7Mcu08znb9VTc2BAoy5jGX8jaa2C0L4AiyrRz4oMYuKA7VUSnK8umu8bO2rKkpStKlp7TjXWKuqypaCgtpqkrfv2pqFxatqOq6k6er6qLGUG9kyI-CJX25L8d3wRYKws-BCpcZAlEMhdUffLGpqvRcfHsWMs2eBd4u46d1kx7HWjx48kEJ3FoeQzLste9wM3cW57jIABaNIwDFrMhARUWyUQMBimYCXObF2r6t1C8pjJJXWBaFx1aBstNVmHXforKs-rFhBWfFzUOcJq6Ert3H8c5rl8DQac-GVsSAdQ-ncreoWblkUXValmW5cFxXlcjo2fpN7WyF1xEDdsRPNdNr0yQt2jrdtqb1fdwmyQsEFehcd6VvisxfH8ZomDcRooU0BEunUNKwECFTuasv0zWj3UEDFpBkkMWqyTILwAH5ijAABeMgoDoU26D5OAADJKDIDel4AdgANgATgADjAMAACZmHPwIoDUAAWAAGZ-H6gM+oGfgBmZ+j+-sAZ9H4ICvgfR+CMvwkx5DEI8NAqxu0dlyL8K4EApF4EIVS1FLZ0QpqyRYABHGALh8AAHkfB+AsA1VInNVw2DFgAEROD0YoOo4Rm1SOINcxZ8Bi1XKg-A6DMFlmwX9JuvwSotACGpDSqBmCTEmB1NIAgkAIk0EgC44gwj5GQHsWQMIPCSzktQWi+BMyFDWAZZonNywLyIWJTIbgDE0OYD4TQXgq40HEZzGYqQ4A2EUcuQoVYhjGGkqkZcWCC41gKKIdwYsxZeFCFQLWYlDF6wzvE9x7URB1QUWMUQAwEQDHcPkmhRccZcgiJqcE5QFBDisakKAewhBKCQPcfASQWg8hcclLWgRjz4FsMwFIzAPBJAQMuUZ+BIlW2ib4TsUAKBjCSKEXUPJJhQFcF0DwgQmYnHwOPcQnYdRSJBM0VoK46GMJXr0Vh2tqEKDVKgYoYsAASXJRlkA0fgAACvEXUQVcHolLMeJg1gwiVk6VmA5EAAj5OXH8GgkI9heAoL0VghI+FoL8EImiszAWiVMYiQkHhSKy3kMYMaqooGETwtyOGcpPqqjxklGAHhdwuIDrKPIXhnZkwsoRcpTkBqUUxMVWRaxiz3SqmddMiKClizZc7AA4jRLlE4pwoDJPrBESBWDO2Kqi9FmKt74DcsUJoUrGw80eoDI1xKUAJ38haxVWZnY-N6M4RZ6rGTuPLKIRqy1sI-iae4UMh5OwVQHrNBlohRbhqPH9Z2MRu69ygO8H1ZItxsXkGm94QlmpMsxCg7FGC3asuladOaT5RUDn4PQ0Ik5ijlq8GywitItQMuDdSxterG3NpZa2ytxoyC9oxXIrtha2TxQAISYkFXbBlnYKyhxFggMkLCYRkg3uXeogtWCJF7rYDdeR2Cp11EMPysTBwQHzXIRwhgACMB8D7f0fo-M+B8ACsB9DBkEcKwJkhFdoIBvfmqe3bMRzoXVNJdNFV3h3XZu9g27ii7toPuw9LgT36I3X8VOnYkDvHkJMQw96n0vrfR+79Z8-0AaAzawjxGlZIEnloRlq0oPzptUKowmVl3rszGunDKGd0QsYNqrDx7kOCwvTrTAZHbYUdfe+z9P66OAcIgpiDoroM8cXfx+DQnEMifXWJvdqcD0HmwzJ89+GN1TBUKwHJimH3PpU9R9T-7NM2smNQNgLmdNFr09GikvG4MruM3cJDp6zNofE5h6z0nYt2cvRQIcMBAjsXI+5qjanaPeYY6Fsk6XpyZfYkF4SAoQBjFICveozB5gkBAFkoJxSyBNdIHIfWkhtZ0AgIUJAdAlCfjwPgZr2zmH9BRC8EAaAagjYiFo8Q3WTjCHuQN5AHhLEQvUC4MSWZGBwOMLuYsrw0CVAiJpXbBk8jiDqrrMAJWKAvdiH4AQmBmAvQQGMSxqg9gJAQOwBpu2r7Pyvo-MWYOr5ftqL1eI+BUpcjGC0dSDrLsSD6mEBRgzijEfwM-E+ZJn5frJNDx+xgzAWCEFYVQ-S0iqUkDj0oiO+CpDkPgMqZBZDsSuKQAYKBjyzbMD19b7CyHIHwPQ5QHAasLBrIUWbTO9WkAAL61fAN0Xo025hjYm1rvoZtZtqkqL0BAahFAG511YCAFvdurd6+wzbVhFtvaaFgL7yUfv4AAOQi7WyIJ3g3tvvZu-tiQGHjFCB94YPnIABdC7G6QehVujdy-5xQRXSfyDCAUWr9XCw5CEItfIeYmIutA4D3153w2Zdx8m9rtPOINcJ9l1wEA-vHcogl6idP8fM9t4WAeAAVkUZ4IAC+kEEKsNPBBmsO7Fyifrg3a+jfb-X1PM3s+d8X5eZ3Iemhh+XId9wcD89y5a5oJKBgMDYDG0QUgdB+uW320-3AuBh8OXYJ1-vWf2-jw8jjz82EBmC9Fm0kg8Gxw8GnwKQqF2H2GoSsWaV2HEBgLEBRB4V4RuEQCcBcBbi528AbikSqF2zDmi1bkOS8VuxxzOVILqFoGYDGCLxgBLwUEmFu3uRDBx3eySDUVYDGHe2wOyHaAUEbQSGkEmBlwUHiUx3OQkF6g8iCAiG6BcCkLUlUC+S5DgXUggC6FsFnjj2YTgWVh-xAMH35xqHgJaTESUQ2T8BQI+3W3QN1w138lsCzFm3tyKAQP2X+3sLH0cJny31V0nxAAX0DyXxr0W3f0nCzDaQeF4P8VMIH1mwANsCAMcykGcKmB-zKAmTADoBniKB-2hDCFm3COrxX0WzjwV3MJz16BVz7wb0Ny33b3mwiEW2qHyAqKDy2zkkPxqDcIO0j2O3wFO3Owx2u0GNyHyAe0vme1ezNXew92+1+3ez8MB2BymIiHJyh3B1h3qwgARyRyEBR3u3Ryy0x0QGxz1Vx3x0J2J1J3J0p3MEsFSEqCGSIwkFz1uJZ1K3ZwiAILkFjz72YNYPmDMNCLQICDoDyI6FmzjxkToEIVP1aIWHaPwAAANoT5BYSRDMSxFsoawxgkAPJbABCmglEiSHAAdjxsjjB6EIB3BmYyD2kngvEVBtirEOD2FdtMS4SCiiioACTmissyAxg8hPhbjdtqTTF3APJxBEi9UDCJ8NcjDKwTC9d+cpA6jVAHEIgkgpklSD0HAtBJFS8+83CPDs85BqcyxbjDlVlfiPBkCx988Ndmjrd384REBhtugGATg7s6hki-8Fg0iMjNgzYOstSQABTCjzESjlBQhZtPS08W8Ujs9ldWAN8bkWjdd28TdAgzcLdUyMDbdmYeiyzBtFAZc3cPtPdjwxg-dK8u899g9+jmYhiI8jtKwY848wTtgISdSoSVhYCCiBThcWzd8bd2ydtBjw8T8o9ES5EhsUTqA0Tk8mTICahsTRyxBcSBSCTnUxIzkgyeQbsRCOEsTSjQgCTQ8dzSybACSuT+SRD4yihMTZ5Oo7cHzN8nzCTr8ll8BP8wBgc2AVzqBmZMSbyCSXAbBedVSFh1Sq5TCdTPCdycTxz8SdBmTKCzzOzLyfSIh3sWgPBMTHykBMS48rS6i+TMK8T8iCSzzmSLz8iDkvsIhDFyK-zKL3SFgKL39aiAzNCUBgyYzajUi+B0i+9gCsiozci3yhTEyyjs8KKaiMz28sycyptZ8FhCzizLdczrdrAfyIhKy2zJdXclj3dPtVjfcd8IiLKpgOyj9hiezo8QSNcByLSCBISNd6KJzt8pzHKZy+i5zsgFyRjKxlzJhkTHFdLNyWKMK9yYTDynBBghlPE+TaiRSighltgQcdy4yhTPy1c1TehjDGtxK0Ls86KUqDzsKER4gZdtyOi8rKkFBMScrqLq5aLkqnDUrsK-hbtICfhdsuhNkOqsTuqJ9QiBLcAyo5BRkbBJxE858M9QzSBwyZLMjQChgFL8j3yoBlLkzVKeL1LNr6i88mjzrs99LygSyeKTKKzgqNtqyrK4gbKGzvdmzRcQrrBZz7yIrj8oqPL+yEBi9Byxs-KFgAqRDJy-q3qwqga9sQb3KYrVz4qNyQAICoK4bGLrAkAltG1xBVAlqbg4R+kIggkKaOkpKFBKDG0KxAixyXLVkyLirzFSrELSBkLNT1r48ar28ybOQKbVrqbaJLwkh6aYVxAmblD6qFAoDcCsger3C+qFaBqMD9lyaVqqa+LSB5qxDXASg2EfLxsNq6jtqNdZK9qciYzObiiYybyUzbr0zLqtKbqjKEqQB7rzdDKdKyzTK5TEbeiXdazrL6y7Lfqq8w6D9OzIr3K+zQSIaWCobfLhz-LFaGL4SgrQ6qzkaBjga3LT9oq+8kS1yfbca6qBqGqCaCDyF-AKhggKTUhAg4jxBDg4AxhSC11IhBAVTQi+aqqBazD0KIhdza6sKCbfD8BjaJC2EMCZDKDudG7iCgL1j26AQu6e6ahWSltBA1brT28a6Z866OhnyPBV6iDm6Qg96+6ngDbNdvaUR39bc1BHguR2Bx9R6NKwypKIyQDsjoyBbHbjrnakzXaX6XD5c-66sfjsyvbA78y9LTcHqA7G8g6Xr86nKayaA6yVivcmyHKkbnLwrUaS6o9k6vLU7wTobM7Ybs7Ar28SG462bi7uzS6hAMa4rUSUHErWrMdEN+7sA9sjw1J2BSTJgJkHA5AiDmYbiOo+SwHcrcyxSxgbhmZ9SOkplW1AcDgr8kCF59BiEnhB7yq+QULqq3Bx6hHyDIBcLYV8BJGWCibqYskO5ib9kBTMCtG8CDTdGySKgu6jHHJTHD7LTerbH97nHtJpHqY5GKFtzvH4bZqPSeL387Dvs18Lbf8raAGdrIywCHbFKEyIGVL281K+8JLMyEHtLMH+Hfa0H-aKLnqvCcHQrw78HI7CHGz7LXq2HyGuzFy4FqHC9aH07IgGGp8mHUmWGBmC6yGUbhnQaeHK7sbGSkqJ78aL6xGTzQQXFqdOKVaW5e7hHr6kn8A8RDkDTwgIUi6sSVGxFMTvKwBMSmRzGkKKqNSR7cmx7arBjLz9ljTqZqSSSyTW6uDbi9T-GWS+6Ln-BozXComAXhC2LNR+gedBHtGznyCEWDAn75qeS6AmrMq0Tmsan-8CmbbdrgGDqOgjqTqoHkHe93a6jPb0noHe8CzmnHquW2nLCFncGPrljbKiH+mOmAbC6E60auGxmK9IbzaYaZmp6c6wAEbY7Fn47XLOGlzy6VzeH1zGnNnBHJ6z7p7dnSWZdOyZjxB3t8N1tJhWgWFelb6oKKLMTd6Nh6CGguqB9PWHlmZoTtbaWoyrn2J9U8HshbWxhgZxTlF4AtI4AssqxVkvAPmyqvnLH+a-mhb5d+rzW1WCSrWaBBGXXOxgnbXW4HWRAnWkWFgaLbGzWxyi2JBkQyA8jBGeTA2a2VyCXZrVcL8XFigAA1AuGwe-RwR9CfIAA" target="_blank" rel="noreferrer" className="text-primary">Open this verification in the TypeSafe playground →</a>
 
-* TypeSafe concentrates the signal on the fields that are actually wrong.
-* Our results are calibrated: high on the field that is wrong, low on the field that is
+- TypeSafe concentrates the signal on the fields that are actually wrong.
+- Our results are calibrated: high on the field that is wrong, low on the field that is
   correct, medium on a field that looks off without being clearly wrong
-* This is what a typesafe verifier buys you over a blunt "is this whole thing good?"
+- This is what a typesafe verifier buys you over a blunt "is this whole thing good?"
   judge
 
 ## Step 4: the escalation gate
 
-* now we gate on **`any_flag`**: escalate if *any* field flag exceeds `FIRE_T` (0.7, set
+- now we gate on **`any_flag`**: escalate if _any_ field flag exceeds `FIRE_T` (0.7, set
   above and shared with the `<== FIRES` marker in Step 3)
-* this is a `max`-style gate (escalate if *any* field fires), not a mean, so one confident
+- this is a `max`-style gate (escalate if _any_ field fires), not a mean, so one confident
   red flag is enough instead of being averaged into silence
 
 ```python theme={null}
@@ -604,56 +605,55 @@ field-level diff (mini -> final):
   description: 'Registration opens for the fall semester'  ->  ''
 ```
 
-* **The improvement**
-  * The reasoning model drops the fabricated `description`, returning `""`
-  * It recognized the page never describes a registration date, and declined to invent one
-  * The cascade turned a confident, schema-valid fabrication into an honest empty field
-  * And it only spent reasoning-model dollars on this one item *because the verifier told
-    it to*
+- **The improvement**
+  - The reasoning model drops the fabricated `description`, returning `""`
+  - It recognized the page never describes a registration date, and declined to invent one
+  - The cascade turned a confident, schema-valid fabrication into an honest empty field
+  - And it only spent reasoning-model dollars on this one item _because the verifier told
+    it to_
 
 ## Step 6: what this looks like on 100 prompts
 
-* **These are internal TypeSafe results**, produced with the general method above:
-  * the same `extract → verify → escalate` loop, `gpt-5.4-mini → gpt-5.5-reasoning`,
+- **These are internal TypeSafe results**, produced with the general method above:
+  - the same `extract → verify → escalate` loop, `gpt-5.4-mini → gpt-5.5-reasoning`,
     `any_flag` gate over the per-field heads, run over 100 scrapegraphai prompts
-  * each item's cheap-rung extraction is scored by TypeSafe; the gate threshold ("cut") is
+  - each item's cheap-rung extraction is scored by TypeSafe; the gate threshold ("cut") is
     swept 0→1, and every resulting config is plotted in (cost, quality) space
-  * the chart is a historical snapshot; its costs have not been recalculated at the
+  - the chart is a historical snapshot; its costs have not been recalculated at the
     current Jev rate listed above
 
 <img src="https://mintcdn.com/ts-docs/2NirYCl-v96cw05F/cookbooks/sde_cascade/pareto_100prompts.png?fit=max&auto=format&n=2NirYCl-v96cw05F&q=85&s=ca6731507e07b501a6627616ba0b767a" alt="internal results: cost/quality frontier over 100 prompts" width="1299" height="655" data-path="cookbooks/sde_cascade/pareto_100prompts.png" />
 
-* how to read it:
-  * **black diamonds** = the four models run on their own (cost climbs with capability; the
+- how to read it:
+  - **black diamonds** = the four models run on their own (cost climbs with capability; the
     strongest, `gpt-5.5-reasoning`, sits top-right at ≈0.81 quality for ≈\$0.10/extraction)
-  * **blue points** = the cascade at many gate thresholds; the dashed line is the **pareto
+  - **blue points** = the cascade at many gate thresholds; the dashed line is the **pareto
     frontier**
-  * the cascade frontier sits **up-and-left of every single model**: sweeping the gate buys
+  - the cascade frontier sits **up-and-left of every single model**: sweeping the gate buys
     you most of the top model's quality at a fraction of its cost
-  * the cheap rung handles the easy items for near-free, and only the flagged items pay for
+  - the cheap rung handles the easy items for near-free, and only the flagged items pay for
     the reasoning model
 
 ## Appendix A: what makes a good verifier signal
 
-* the cascade is only as good as its verifier; what separates a useful signal from a
+- the cascade is only as good as its verifier; what separates a useful signal from a
   useless one:
-  * **Narrow and grounded.**
-    * one checkable yes/no about one field against the source (e.g. "is this value absent
+  - **Narrow and grounded.**
+    - one checkable yes/no about one field against the source (e.g. "is this value absent
       from the source?"), not a vague "is this extraction good?"
-    * vague questions give mushy, uncalibrated scores
-  * **Bad = TRUE, with explicit criteria.**
-    * frame each question so the *escalate* case is the `true` case, and state what
+    - vague questions give mushy, uncalibrated scores
+  - **Bad = TRUE, with explicit criteria.**
+    - frame each question so the _escalate_ case is the `true` case, and state what
       `true`/`false` mean
-  * **Per-field, then aggregate with `max`.**
-    * a per-field flag localizes the error and stays sparse and strong
-    * `max` ("any flag fires") ensures one confident red flag escalates, instead of being
+  - **Per-field, then aggregate with `max`.**
+    - a per-field flag localizes the error and stays sparse and strong
+    - `max` ("any flag fires") ensures one confident red flag escalates, instead of being
       averaged into silence
-  * **Independent and cheap.**
-    * a dedicated verifier (here, TypeSafe) judging the output catches the extractor's own
+  - **Independent and cheap.**
+    - a dedicated verifier (here, TypeSafe) judging the output catches the extractor's own
       blind spots
-    * it has to be cheap, or there are no savings left to capture
-  * **Separating / calibrated.**
-    * a good signal is high on real errors and low on correct ones, so a single threshold
+    - it has to be cheap, or there are no savings left to capture
+  - **Separating / calibrated.**
+    - a good signal is high on real errors and low on correct ones, so a single threshold
       cleanly splits accept vs escalate
-    * that separation is what pushes the pareto curve up-and-left
-
+    - that separation is what pushes the pareto curve up-and-left

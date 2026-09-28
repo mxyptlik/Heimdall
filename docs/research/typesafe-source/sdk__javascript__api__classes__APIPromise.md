@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -10,7 +11,7 @@ Non-2xx responses reject with an `APIError`, including through `asResponse()`.
 
 ## Extends
 
-* `Promise`\<`T`>
+- `Promise`\<`T`>
 
 ## Type Parameters
 
@@ -66,7 +67,7 @@ The caller owns the body; don't also `await` the parsed result on the same promi
 
 `Promise`\<`Response`>
 
-***
+---
 
 <a id="sdk-catch" />
 
@@ -101,10 +102,10 @@ A Promise for the completion of the callback.
 #### Overrides
 
 ```ts theme={null}
-Promise.catch
+Promise.catch;
 ```
 
-***
+---
 
 <a id="sdk-finally" />
 
@@ -134,10 +135,10 @@ A Promise for the completion of the callback.
 #### Overrides
 
 ```ts theme={null}
-Promise.finally
+Promise.finally;
 ```
 
-***
+---
 
 <a id="sdk-map" />
 
@@ -165,7 +166,7 @@ Transform the parsed result, sharing the HTTP response and a single body parse.
 
 `APIPromise`\<`U`>
 
-***
+---
 
 <a id="sdk-then" />
 
@@ -210,10 +211,10 @@ A Promise for the completion of which ever callback is executed.
 #### Overrides
 
 ```ts theme={null}
-Promise.then
+Promise.then;
 ```
 
-***
+---
 
 <a id="sdk-withresponse" />
 
@@ -228,4 +229,3 @@ Return the parsed result, HTTP response, and request ID.
 #### Returns
 
 `Promise`\<[`WithResponse`](/sdk/javascript/api/interfaces/WithResponse)\<`T`>>
-

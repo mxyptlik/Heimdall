@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -45,6 +46,7 @@
 
     asyncio.run(main())
     ```
+
   </Tab>
 
   <Tab title="Sync">
@@ -69,6 +71,7 @@
         result.scores["urgency"].score,
     )
     ```
+
   </Tab>
 </Tabs>
 
@@ -76,7 +79,7 @@
   Typed <code>system\_one</code> responses
 </h2>
 
-It is possible to provide a response model to `system_one` to make using the response more *type-safe*:
+It is possible to provide a response model to `system_one` to make using the response more _type-safe_:
 
 ```python theme={null}
 from typesafe_sdk import Noul, NoulAnswer, SystemOneResponse, TypeSafeClient
@@ -158,6 +161,7 @@ Pass a custom [`RetryPolicy`](/sdk/python/api/retries) as `retry` on the client 
 
     client = TypeSafeClient(retry=RetryPolicy(max_retries=3, backoff_max=0.2, timeout=1.0))
     ```
+
   </Tab>
 
   <Tab title="Per-call">
@@ -168,6 +172,7 @@ Pass a custom [`RetryPolicy`](/sdk/python/api/retries) as `retry` on the client 
         state, questions, retry=RetryPolicy(max_retries=3, backoff_max=0.2, timeout=1.0)
     )
     ```
+
   </Tab>
 </Tabs>
 
@@ -257,7 +262,7 @@ with TypeSafeClient() as client:
 <Tip>
   **Tip**
 
-  Unknown fields are a forward-compatibility escape hatch. Ignore their type-checking errors and prefer upgrading the SDK instead.
+Unknown fields are a forward-compatibility escape hatch. Ignore their type-checking errors and prefer upgrading the SDK instead.
 </Tip>
 
 <h3 id="unknown-answer-kinds">
@@ -281,4 +286,3 @@ raw_answers = result.raw_http_response.json()["answers"]
 </h3>
 
 Unknown extra fields on recognized responses are ignored.
-

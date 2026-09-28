@@ -105,16 +105,16 @@ flowchart LR
 
 ### Module ownership and dependency rules
 
-| Owner | Owns | Public operations | Permitted dependencies |
-| --- | --- | --- | --- |
-| Access | Tenant identity, credential references, policy versions, quotas | resolvePolicy, authorize, reserveQuota | Contracts, platform |
-| Catalog | Candidate profiles, observations, effective price records, published snapshots | snapshot, resolveCandidate, publish | Contracts, platform |
-| Understanding | Compact state, typed semantic questions, feature results, continuity rules | understand, evaluateContinuity | Contracts, SemanticDecisionEngine port |
-| Tool selection | Authorized catalog projection, shortlist, relevance, definition token budget | selectTools, validateSelectedSet | Contracts, semantic port and token estimator port |
-| Selection | Hard eligibility, conservative cost/quality estimates, ranking | filter, estimate, rank, retainOrSelect | Read-only policy/catalog/features DTOs; no HTTP/DB |
-| Routing | Route preparation, bounded composition, continuity envelope | prepareRoute, routeAndInvoke | Public APIs of access, catalog, understanding, tools, selection, invocation |
-| Invocation | Attempt state, budget reservations, provider translation, recovery | invokePrepared, cancel, reconcileUsage | Contracts, provider port, catalog/policy read interfaces |
-| Feedback | Outcomes, deduplication, evidence summaries | recordOutcome, aggregate | Contracts, own storage; catalog update via public publication API |
+| Owner          | Owns                                                                           | Public operations                      | Permitted dependencies                                                      |
+| -------------- | ------------------------------------------------------------------------------ | -------------------------------------- | --------------------------------------------------------------------------- |
+| Access         | Tenant identity, credential references, policy versions, quotas                | resolvePolicy, authorize, reserveQuota | Contracts, platform                                                         |
+| Catalog        | Candidate profiles, observations, effective price records, published snapshots | snapshot, resolveCandidate, publish    | Contracts, platform                                                         |
+| Understanding  | Compact state, typed semantic questions, feature results, continuity rules     | understand, evaluateContinuity         | Contracts, SemanticDecisionEngine port                                      |
+| Tool selection | Authorized catalog projection, shortlist, relevance, definition token budget   | selectTools, validateSelectedSet       | Contracts, semantic port and token estimator port                           |
+| Selection      | Hard eligibility, conservative cost/quality estimates, ranking                 | filter, estimate, rank, retainOrSelect | Read-only policy/catalog/features DTOs; no HTTP/DB                          |
+| Routing        | Route preparation, bounded composition, continuity envelope                    | prepareRoute, routeAndInvoke           | Public APIs of access, catalog, understanding, tools, selection, invocation |
+| Invocation     | Attempt state, budget reservations, provider translation, recovery             | invokePrepared, cancel, reconcileUsage | Contracts, provider port, catalog/policy read interfaces                    |
+| Feedback       | Outcomes, deduplication, evidence summaries                                    | recordOutcome, aggregate               | Contracts, own storage; catalog update via public publication API           |
 
 Invocation receives ranked candidates and rejection reasons; it does not call routing recursively. Semantic adapters do not choose authority or permissions. HTTP handlers translate DTOs and call use cases; they contain no ranking logic. No module queries another module's tables. A public read interface or immutable snapshot crosses that boundary. Enforce these rules with import-boundary tests and architecture linting from the first scaffold.
 
@@ -212,17 +212,17 @@ Money uses exact decimal strings or fixed-point integers with declared currency 
 
 ### Public endpoints and error surface
 
-| Endpoint | Purpose | Important behavior |
-| --- | --- | --- |
-| `POST /v1/routes` | Prepare/dry-run a route | Returns ranked decision and optional expiring prepared token; never invokes completion model |
-| `POST /v1/invocations` | Invoke a prepared route or perform combined routing | Structured JSON or normalized SSE; idempotency applies |
-| `POST /v1/tools/select` | Optional independent tool-selection use case | Caller-authorized catalog only; no execution |
-| `POST /v1/outcomes` | Caller-reported evidence | Idempotent; references decision/attempt; accepted is not verified success |
-| `GET /v1/models` | Authorized profiles/capabilities | Tenant-filtered projection, revision metadata |
-| `/v1/admin/catalog/*`, `/v1/admin/policies/*` | Restricted publish/rollback | Authenticated administrative role, validation, audit |
-| `GET /health/live`, `/health/ready` | Process and dependency state | Readiness verifies usable policy/catalog and storage |
-| `POST /v1/responses` | Declared Responses-style compatibility subset | Supported fields/events documented and tested; native endpoint carries advanced routing metadata |
-| `POST /v1/chat/completions` | Common migration compatibility subset | Added after native correctness; rejects unsupported semantics |
+| Endpoint                                      | Purpose                                             | Important behavior                                                                               |
+| --------------------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `POST /v1/routes`                             | Prepare/dry-run a route                             | Returns ranked decision and optional expiring prepared token; never invokes completion model     |
+| `POST /v1/invocations`                        | Invoke a prepared route or perform combined routing | Structured JSON or normalized SSE; idempotency applies                                           |
+| `POST /v1/tools/select`                       | Optional independent tool-selection use case        | Caller-authorized catalog only; no execution                                                     |
+| `POST /v1/outcomes`                           | Caller-reported evidence                            | Idempotent; references decision/attempt; accepted is not verified success                        |
+| `GET /v1/models`                              | Authorized profiles/capabilities                    | Tenant-filtered projection, revision metadata                                                    |
+| `/v1/admin/catalog/*`, `/v1/admin/policies/*` | Restricted publish/rollback                         | Authenticated administrative role, validation, audit                                             |
+| `GET /health/live`, `/health/ready`           | Process and dependency state                        | Readiness verifies usable policy/catalog and storage                                             |
+| `POST /v1/responses`                          | Declared Responses-style compatibility subset       | Supported fields/events documented and tested; native endpoint carries advanced routing metadata |
+| `POST /v1/chat/completions`                   | Common migration compatibility subset               | Added after native correctness; rejects unsupported semantics                                    |
 
 Native request schemas are canonical. Compatibility adapters map to them, not separate business logic. Do not claim complete OpenAI compatibility. Native SDK examples are the first reliable integration; compatibility completion requires explicit conformance fixtures.
 
@@ -250,15 +250,15 @@ Use `TypeSafeClient.systemOne()` through the adapter and pin the SDK at implemen
 
 ### Judgments used by Heimdall
 
-| Feature | Computed directly | Semantic judgment where needed |
-| --- | --- | --- |
-| Task continuity | Presence of prior state and explicit caller signal | Noul: does current work continue the caller-supplied objective? Uncertain means retain |
-| Intent/domain | Caller declarations when authoritative | Choice over a small versioned coding taxonomy with `other` |
-| Risk/importance | Caller/policy minimum tier | Optional risk signal can raise caution, never lower declared requirements |
-| Modality/context | Parse actual content types; tokenize or conservatively estimate | Do not ask Jev to count tokens or inspect binary content |
-| Tool need/actions | Enabled flag and explicit requested tools | Independent Nouls for tool need, search, retrieval, generation; several may be true |
-| Output type | Explicit output schema/config | Choice for an undeclared bounded output category |
-| Tool relevance | Permissions, schema compatibility, explicit dependencies | Noul per shortlisted tool; optional Choice only for a genuinely exclusive alternative |
+| Feature           | Computed directly                                               | Semantic judgment where needed                                                         |
+| ----------------- | --------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Task continuity   | Presence of prior state and explicit caller signal              | Noul: does current work continue the caller-supplied objective? Uncertain means retain |
+| Intent/domain     | Caller declarations when authoritative                          | Choice over a small versioned coding taxonomy with `other`                             |
+| Risk/importance   | Caller/policy minimum tier                                      | Optional risk signal can raise caution, never lower declared requirements              |
+| Modality/context  | Parse actual content types; tokenize or conservatively estimate | Do not ask Jev to count tokens or inspect binary content                               |
+| Tool need/actions | Enabled flag and explicit requested tools                       | Independent Nouls for tool need, search, retrieval, generation; several may be true    |
+| Output type       | Explicit output schema/config                                   | Choice for an undeclared bounded output category                                       |
+| Tool relevance    | Permissions, schema compatibility, explicit dependencies        | Noul per shortlisted tool; optional Choice only for a genuinely exclusive alternative  |
 
 Do not classify complexity or generate a goal. Do not ask Jev to write plans, arguments, arbitrary summaries, dollar estimates, or model intelligence scores. Derive compact state from existing structured caller state and selected recent content; if content-aware multimodal interpretation is necessary, request caller-supplied text/metadata or route conservatively to a verified capable model. An attachment description must not erase the hard requirement to support the attachment.
 
@@ -389,13 +389,13 @@ There is no atomic transaction spanning PostgreSQL and a remote provider. A cras
 
 ## 9. Storage, caches, and data lifecycle
 
-| Schema owner | Tables or logical records | Essential invariant |
-| --- | --- | --- |
-| Access | tenants, policy_versions, credential_refs, quota_reservations | Authenticated tenant scopes all writes; no plaintext provider keys |
-| Catalog | candidates, profile_revisions, evidence, price_schedules, snapshots | Published snapshots immutable and reproducible to available provider version precision |
-| Routing | decision_metadata, prepared_route_claims | Tenant + request binding, expiry, policy version; no task ledger |
-| Invocation | invocation_claims, attempts, usage_ledger, budget_reservations | Unique idempotency claim; atomic reservations; uncertain spend preserved |
-| Feedback | outcome_events, aggregate_versions | Idempotent evidence intake; no blind quality promotion |
+| Schema owner | Tables or logical records                                           | Essential invariant                                                                    |
+| ------------ | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Access       | tenants, policy_versions, credential_refs, quota_reservations       | Authenticated tenant scopes all writes; no plaintext provider keys                     |
+| Catalog      | candidates, profile_revisions, evidence, price_schedules, snapshots | Published snapshots immutable and reproducible to available provider version precision |
+| Routing      | decision_metadata, prepared_route_claims                            | Tenant + request binding, expiry, policy version; no task ledger                       |
+| Invocation   | invocation_claims, attempts, usage_ledger, budget_reservations      | Unique idempotency claim; atomic reservations; uncertain spend preserved               |
+| Feedback     | outcome_events, aggregate_versions                                  | Idempotent evidence intake; no blind quality promotion                                 |
 
 Routing owns its storage adapter even though its primary path composes other modules. Optional event publication uses a transactional outbox only if a real asynchronous consumer is introduced; no broker is needed for the first build. Migrations expand schema compatibly, backfill explicitly, and remove old fields only after compatibility tests. Back up durable state; test restoration and snapshot rollback before pilot launch.
 
@@ -449,16 +449,16 @@ Release stages: keyless core -> Jev/profile-data validation -> budgeted offline 
 
 ## 12. Design decisions and remaining validation
 
-| Decision | Reason | Revisit trigger |
-| --- | --- | --- |
-| Modular monolith, module-owned DB schemas | Low deployment complexity with explicit ownership | Demonstrated independent scale/security boundary |
-| SDK in top-level `sdk/` | Independent packaging and clear caller/server separation | No planned reversal |
-| Jev behind a replaceable semantic port | Domain policy stays deterministic and vendor-independent | Accuracy/latency/cost evaluation |
-| Prepare then invoke for DSH | Model and tools must be recorded before dispatch | T007 hook feasibility and capability proof |
-| Caller-coordinated DSH recovery | Actual attempt identity and budget remain observable | Native upstream support for attributed multi-attempt gateway streams |
-| No strict-cap promise without enforceable bound | Cancellation and provider billing are not atomic | Verified provider-side monetary caps |
-| Exact caches first | Avoid silently reusing an ineligible route | Measured correct semantic-prior benefit |
-| One owner for retry policy | Avoid multiplied paid attempts | Any added SDK/provider/harness retry layer |
+| Decision                                        | Reason                                                   | Revisit trigger                                                      |
+| ----------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------- |
+| Modular monolith, module-owned DB schemas       | Low deployment complexity with explicit ownership        | Demonstrated independent scale/security boundary                     |
+| SDK in top-level `sdk/`                         | Independent packaging and clear caller/server separation | No planned reversal                                                  |
+| Jev behind a replaceable semantic port          | Domain policy stays deterministic and vendor-independent | Accuracy/latency/cost evaluation                                     |
+| Prepare then invoke for DSH                     | Model and tools must be recorded before dispatch         | T007 hook feasibility and capability proof                           |
+| Caller-coordinated DSH recovery                 | Actual attempt identity and budget remain observable     | Native upstream support for attributed multi-attempt gateway streams |
+| No strict-cap promise without enforceable bound | Cancellation and provider billing are not atomic         | Verified provider-side monetary caps                                 |
+| Exact caches first                              | Avoid silently reusing an ineligible route               | Measured correct semantic-prior benefit                              |
+| One owner for retry policy                      | Avoid multiplied paid attempts                           | Any added SDK/provider/harness retry layer                           |
 
 Remaining work is executable validation, not a new product questionnaire: exact DSH pre-assembly input access, provider/model shortlist, pinned dependency versions, capability verification, data licenses, calibrated thresholds, and retention/SLO configuration. T007 is allowed to recommend a minimal upstream API addition with evidence; it may not silently fork the core or claim unsupported functionality.
 

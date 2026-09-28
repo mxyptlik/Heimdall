@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -14,7 +15,7 @@ Create a question that selects between named alternatives.
 
 ### T
 
-`T` *extends* [`ChoiceCriteria`](/sdk/javascript/api/type-aliases/ChoiceCriteria)
+`T` _extends_ [`ChoiceCriteria`](/sdk/javascript/api/type-aliases/ChoiceCriteria)
 
 ## Parameters
 
@@ -33,4 +34,3 @@ Labels mapped to descriptions, or `null` for undescribed labels.
 ## Returns
 
 [`ChoiceQuestion`](/sdk/javascript/api/interfaces/ChoiceQuestion)\<`T`>
-

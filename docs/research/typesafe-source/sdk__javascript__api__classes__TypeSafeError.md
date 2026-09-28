@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -8,13 +9,13 @@ Base class for SDK errors.
 
 ## Extends
 
-* `Error`
+- `Error`
 
 ## Extended by
 
-* [`APIConnectionError`](/sdk/javascript/api/classes/APIConnectionError)
-* [`APIError`](/sdk/javascript/api/classes/APIError)
-* [`APIUserAbortError`](/sdk/javascript/api/classes/APIUserAbortError)
+- [`APIConnectionError`](/sdk/javascript/api/classes/APIConnectionError)
+- [`APIError`](/sdk/javascript/api/classes/APIError)
+- [`APIUserAbortError`](/sdk/javascript/api/classes/APIUserAbortError)
 
 ## Constructors
 
@@ -43,6 +44,5 @@ new TypeSafeError(message, options?): TypeSafeError;
 #### Overrides
 
 ```ts theme={null}
-Error.constructor
+Error.constructor;
 ```
-

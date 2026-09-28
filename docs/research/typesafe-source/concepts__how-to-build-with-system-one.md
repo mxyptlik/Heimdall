@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -7,232 +8,233 @@
 > Design AI-powered software by keeping code in control and giving System One narrow, structured decisions.
 
 export function TypesafeExample({example, display, title}) {
-  const keyStrUriSafe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-$";
-  function compressToEncodedURIComponent(input) {
-    if (input == null) return "";
-    return _compress(input, 6, function (a) {
-      return keyStrUriSafe.charAt(a);
-    });
-  }
-  function _compress(uncompressed, bitsPerChar, getCharFromInt) {
-    if (uncompressed == null) return "";
-    var i, value, context_dictionary = {}, context_dictionaryToCreate = {}, context_c = "", context_wc = "", context_w = "", context_enlargeIn = 2, context_dictSize = 3, context_numBits = 2, context_data = [], context_data_val = 0, context_data_position = 0, ii;
-    for (ii = 0; ii < uncompressed.length; ii += 1) {
-      context_c = uncompressed.charAt(ii);
-      if (!Object.prototype.hasOwnProperty.call(context_dictionary, context_c)) {
-        context_dictionary[context_c] = context_dictSize++;
-        context_dictionaryToCreate[context_c] = true;
-      }
-      context_wc = context_w + context_c;
-      if (Object.prototype.hasOwnProperty.call(context_dictionary, context_wc)) {
-        context_w = context_wc;
-      } else {
-        if (Object.prototype.hasOwnProperty.call(context_dictionaryToCreate, context_w)) {
-          if (context_w.charCodeAt(0) < 256) {
-            for (i = 0; i < context_numBits; i++) {
-              context_data_val = context_data_val << 1;
-              if (context_data_position == bitsPerChar - 1) {
-                context_data_position = 0;
-                context_data.push(getCharFromInt(context_data_val));
-                context_data_val = 0;
-              } else {
-                context_data_position++;
-              }
-            }
-            value = context_w.charCodeAt(0);
-            for (i = 0; i < 8; i++) {
-              context_data_val = context_data_val << 1 | value & 1;
-              if (context_data_position == bitsPerChar - 1) {
-                context_data_position = 0;
-                context_data.push(getCharFromInt(context_data_val));
-                context_data_val = 0;
-              } else {
-                context_data_position++;
-              }
-              value = value >> 1;
-            }
-          } else {
-            value = 1;
-            for (i = 0; i < context_numBits; i++) {
-              context_data_val = context_data_val << 1 | value;
-              if (context_data_position == bitsPerChar - 1) {
-                context_data_position = 0;
-                context_data.push(getCharFromInt(context_data_val));
-                context_data_val = 0;
-              } else {
-                context_data_position++;
-              }
-              value = 0;
-            }
-            value = context_w.charCodeAt(0);
-            for (i = 0; i < 16; i++) {
-              context_data_val = context_data_val << 1 | value & 1;
-              if (context_data_position == bitsPerChar - 1) {
-                context_data_position = 0;
-                context_data.push(getCharFromInt(context_data_val));
-                context_data_val = 0;
-              } else {
-                context_data_position++;
-              }
-              value = value >> 1;
-            }
-          }
-          context_enlargeIn--;
-          if (context_enlargeIn == 0) {
-            context_enlargeIn = Math.pow(2, context_numBits);
-            context_numBits++;
-          }
-          delete context_dictionaryToCreate[context_w];
-        } else {
-          value = context_dictionary[context_w];
-          for (i = 0; i < context_numBits; i++) {
-            context_data_val = context_data_val << 1 | value & 1;
-            if (context_data_position == bitsPerChar - 1) {
-              context_data_position = 0;
-              context_data.push(getCharFromInt(context_data_val));
-              context_data_val = 0;
-            } else {
-              context_data_position++;
-            }
-            value = value >> 1;
-          }
-        }
-        context_enlargeIn--;
-        if (context_enlargeIn == 0) {
-          context_enlargeIn = Math.pow(2, context_numBits);
-          context_numBits++;
-        }
-        context_dictionary[context_wc] = context_dictSize++;
-        context_w = String(context_c);
-      }
-    }
-    if (context_w !== "") {
-      if (Object.prototype.hasOwnProperty.call(context_dictionaryToCreate, context_w)) {
-        if (context_w.charCodeAt(0) < 256) {
-          for (i = 0; i < context_numBits; i++) {
-            context_data_val = context_data_val << 1;
-            if (context_data_position == bitsPerChar - 1) {
-              context_data_position = 0;
-              context_data.push(getCharFromInt(context_data_val));
-              context_data_val = 0;
-            } else {
-              context_data_position++;
-            }
-          }
-          value = context_w.charCodeAt(0);
-          for (i = 0; i < 8; i++) {
-            context_data_val = context_data_val << 1 | value & 1;
-            if (context_data_position == bitsPerChar - 1) {
-              context_data_position = 0;
-              context_data.push(getCharFromInt(context_data_val));
-              context_data_val = 0;
-            } else {
-              context_data_position++;
-            }
-            value = value >> 1;
-          }
-        } else {
-          value = 1;
-          for (i = 0; i < context_numBits; i++) {
-            context_data_val = context_data_val << 1 | value;
-            if (context_data_position == bitsPerChar - 1) {
-              context_data_position = 0;
-              context_data.push(getCharFromInt(context_data_val));
-              context_data_val = 0;
-            } else {
-              context_data_position++;
-            }
-            value = 0;
-          }
-          value = context_w.charCodeAt(0);
-          for (i = 0; i < 16; i++) {
-            context_data_val = context_data_val << 1 | value & 1;
-            if (context_data_position == bitsPerChar - 1) {
-              context_data_position = 0;
-              context_data.push(getCharFromInt(context_data_val));
-              context_data_val = 0;
-            } else {
-              context_data_position++;
-            }
-            value = value >> 1;
-          }
-        }
-        context_enlargeIn--;
-        if (context_enlargeIn == 0) {
-          context_enlargeIn = Math.pow(2, context_numBits);
-          context_numBits++;
-        }
-        delete context_dictionaryToCreate[context_w];
-      } else {
-        value = context_dictionary[context_w];
-        for (i = 0; i < context_numBits; i++) {
-          context_data_val = context_data_val << 1 | value & 1;
-          if (context_data_position == bitsPerChar - 1) {
-            context_data_position = 0;
-            context_data.push(getCharFromInt(context_data_val));
-            context_data_val = 0;
-          } else {
-            context_data_position++;
-          }
-          value = value >> 1;
-        }
-      }
-      context_enlargeIn--;
-      if (context_enlargeIn == 0) {
-        context_enlargeIn = Math.pow(2, context_numBits);
-        context_numBits++;
-      }
-    }
-    value = 2;
-    for (i = 0; i < context_numBits; i++) {
-      context_data_val = context_data_val << 1 | value & 1;
-      if (context_data_position == bitsPerChar - 1) {
-        context_data_position = 0;
-        context_data.push(getCharFromInt(context_data_val));
-        context_data_val = 0;
-      } else {
-        context_data_position++;
-      }
-      value = value >> 1;
-    }
-    while (true) {
-      context_data_val = context_data_val << 1;
-      if (context_data_position == bitsPerChar - 1) {
-        context_data.push(getCharFromInt(context_data_val));
-        break;
-      } else context_data_position++;
-    }
-    return context_data.join("");
-  }
-  function buildHref(ex) {
-    const documentText = ex.state === undefined ? "" : typeof ex.state === "string" ? ex.state : JSON.stringify(ex.state, null, 2);
-    return "https://console.typesafe.ai/decode#share/" + compressToEncodedURIComponent(JSON.stringify({
-      apiVersion: "v1",
-      documentText,
-      promptsText: JSON.stringify(ex.questions, null, 2),
-      selectedModels: ex.selectedModels
-    }));
-  }
-  const displayedExample = display === "questions" ? example.questions : example.state === undefined ? {
-    questions: example.questions
-  } : {
-    state: example.state,
-    questions: example.questions
-  };
-  const code = JSON.stringify(displayedExample, null, 2);
-  const href = buildHref(example);
-  return <div style={{
+const keyStrUriSafe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-$";
+function compressToEncodedURIComponent(input) {
+if (input == null) return "";
+return \_compress(input, 6, function (a) {
+return keyStrUriSafe.charAt(a);
+});
+}
+function \_compress(uncompressed, bitsPerChar, getCharFromInt) {
+if (uncompressed == null) return "";
+var i, value, context_dictionary = {}, context_dictionaryToCreate = {}, context_c = "", context_wc = "", context_w = "", context_enlargeIn = 2, context_dictSize = 3, context_numBits = 2, context_data = [], context_data_val = 0, context_data_position = 0, ii;
+for (ii = 0; ii < uncompressed.length; ii += 1) {
+context_c = uncompressed.charAt(ii);
+if (!Object.prototype.hasOwnProperty.call(context_dictionary, context_c)) {
+context_dictionary[context_c] = context_dictSize++;
+context_dictionaryToCreate[context_c] = true;
+}
+context_wc = context_w + context_c;
+if (Object.prototype.hasOwnProperty.call(context_dictionary, context_wc)) {
+context_w = context_wc;
+} else {
+if (Object.prototype.hasOwnProperty.call(context_dictionaryToCreate, context_w)) {
+if (context_w.charCodeAt(0) < 256) {
+for (i = 0; i < context_numBits; i++) {
+context_data_val = context_data_val << 1;
+if (context_data_position == bitsPerChar - 1) {
+context_data_position = 0;
+context_data.push(getCharFromInt(context_data_val));
+context_data_val = 0;
+} else {
+context_data_position++;
+}
+}
+value = context_w.charCodeAt(0);
+for (i = 0; i < 8; i++) {
+context_data_val = context_data_val << 1 | value & 1;
+if (context_data_position == bitsPerChar - 1) {
+context_data_position = 0;
+context_data.push(getCharFromInt(context_data_val));
+context_data_val = 0;
+} else {
+context_data_position++;
+}
+value = value >> 1;
+}
+} else {
+value = 1;
+for (i = 0; i < context_numBits; i++) {
+context_data_val = context_data_val << 1 | value;
+if (context_data_position == bitsPerChar - 1) {
+context_data_position = 0;
+context_data.push(getCharFromInt(context_data_val));
+context_data_val = 0;
+} else {
+context_data_position++;
+}
+value = 0;
+}
+value = context_w.charCodeAt(0);
+for (i = 0; i < 16; i++) {
+context_data_val = context_data_val << 1 | value & 1;
+if (context_data_position == bitsPerChar - 1) {
+context_data_position = 0;
+context_data.push(getCharFromInt(context_data_val));
+context_data_val = 0;
+} else {
+context_data_position++;
+}
+value = value >> 1;
+}
+}
+context_enlargeIn--;
+if (context_enlargeIn == 0) {
+context_enlargeIn = Math.pow(2, context_numBits);
+context_numBits++;
+}
+delete context_dictionaryToCreate[context_w];
+} else {
+value = context_dictionary[context_w];
+for (i = 0; i < context_numBits; i++) {
+context_data_val = context_data_val << 1 | value & 1;
+if (context_data_position == bitsPerChar - 1) {
+context_data_position = 0;
+context_data.push(getCharFromInt(context_data_val));
+context_data_val = 0;
+} else {
+context_data_position++;
+}
+value = value >> 1;
+}
+}
+context_enlargeIn--;
+if (context_enlargeIn == 0) {
+context_enlargeIn = Math.pow(2, context_numBits);
+context_numBits++;
+}
+context_dictionary[context_wc] = context_dictSize++;
+context_w = String(context_c);
+}
+}
+if (context_w !== "") {
+if (Object.prototype.hasOwnProperty.call(context_dictionaryToCreate, context_w)) {
+if (context_w.charCodeAt(0) < 256) {
+for (i = 0; i < context_numBits; i++) {
+context_data_val = context_data_val << 1;
+if (context_data_position == bitsPerChar - 1) {
+context_data_position = 0;
+context_data.push(getCharFromInt(context_data_val));
+context_data_val = 0;
+} else {
+context_data_position++;
+}
+}
+value = context_w.charCodeAt(0);
+for (i = 0; i < 8; i++) {
+context_data_val = context_data_val << 1 | value & 1;
+if (context_data_position == bitsPerChar - 1) {
+context_data_position = 0;
+context_data.push(getCharFromInt(context_data_val));
+context_data_val = 0;
+} else {
+context_data_position++;
+}
+value = value >> 1;
+}
+} else {
+value = 1;
+for (i = 0; i < context_numBits; i++) {
+context_data_val = context_data_val << 1 | value;
+if (context_data_position == bitsPerChar - 1) {
+context_data_position = 0;
+context_data.push(getCharFromInt(context_data_val));
+context_data_val = 0;
+} else {
+context_data_position++;
+}
+value = 0;
+}
+value = context_w.charCodeAt(0);
+for (i = 0; i < 16; i++) {
+context_data_val = context_data_val << 1 | value & 1;
+if (context_data_position == bitsPerChar - 1) {
+context_data_position = 0;
+context_data.push(getCharFromInt(context_data_val));
+context_data_val = 0;
+} else {
+context_data_position++;
+}
+value = value >> 1;
+}
+}
+context_enlargeIn--;
+if (context_enlargeIn == 0) {
+context_enlargeIn = Math.pow(2, context_numBits);
+context_numBits++;
+}
+delete context_dictionaryToCreate[context_w];
+} else {
+value = context_dictionary[context_w];
+for (i = 0; i < context_numBits; i++) {
+context_data_val = context_data_val << 1 | value & 1;
+if (context_data_position == bitsPerChar - 1) {
+context_data_position = 0;
+context_data.push(getCharFromInt(context_data_val));
+context_data_val = 0;
+} else {
+context_data_position++;
+}
+value = value >> 1;
+}
+}
+context_enlargeIn--;
+if (context_enlargeIn == 0) {
+context_enlargeIn = Math.pow(2, context_numBits);
+context_numBits++;
+}
+}
+value = 2;
+for (i = 0; i < context_numBits; i++) {
+context_data_val = context_data_val << 1 | value & 1;
+if (context_data_position == bitsPerChar - 1) {
+context_data_position = 0;
+context_data.push(getCharFromInt(context_data_val));
+context_data_val = 0;
+} else {
+context_data_position++;
+}
+value = value >> 1;
+}
+while (true) {
+context_data_val = context_data_val << 1;
+if (context_data_position == bitsPerChar - 1) {
+context_data.push(getCharFromInt(context_data_val));
+break;
+} else context_data_position++;
+}
+return context_data.join("");
+}
+function buildHref(ex) {
+const documentText = ex.state === undefined ? "" : typeof ex.state === "string" ? ex.state : JSON.stringify(ex.state, null, 2);
+return "https://console.typesafe.ai/decode#share/" + compressToEncodedURIComponent(JSON.stringify({
+apiVersion: "v1",
+documentText,
+promptsText: JSON.stringify(ex.questions, null, 2),
+selectedModels: ex.selectedModels
+}));
+}
+const displayedExample = display === "questions" ? example.questions : example.state === undefined ? {
+questions: example.questions
+} : {
+state: example.state,
+questions: example.questions
+};
+const code = JSON.stringify(displayedExample, null, 2);
+const href = buildHref(example);
+return <div style={{
     margin: "1.25rem 0"
   }}>
-      <CodeBlock language="json" filename={title ?? "request"}>
-        {code}
-      </CodeBlock>
-      <div className="pb-8">
-        <a href={href} target="_blank" rel="noreferrer" className="text-primary">
-          Try it in the Playground →
-        </a>
-      </div>
-    </div>;
+<CodeBlock language="json" filename={title ?? "request"}>
+{code}
+</CodeBlock>
+
+<div className="pb-8">
+<a href={href} target="_blank" rel="noreferrer" className="text-primary">
+Try it in the Playground →
+</a>
+</div>
+</div>;
 }
 
 System One is TypeSafe's model for building AI-powered software, not agents. It does not generate code or choose its own next action. It provides AI primitives that embed into software, so code remains in control while the model handles common-sense judgments over unstructured data.
@@ -240,12 +242,12 @@ System One is TypeSafe's model for building AI-powered software, not agents. It 
 <Info>
   **Summary:** build a normal software workflow and insert System One only where AI is needed.
 
-  * Keep control flow, deterministic rules, and side effects in code.
-  * Break broad judgments into narrow, typed questions with explicit instructions and criteria.
-  * Give each question only the context it needs.
-  * Use probabilities and confidence to act, ask for review, or escalate.
-  * Ask independent questions together, then compose their answers in code.
-</Info>
+- Keep control flow, deterministic rules, and side effects in code.
+- Break broad judgments into narrow, typed questions with explicit instructions and criteria.
+- Give each question only the context it needs.
+- Use probabilities and confidence to act, ask for review, or escalate.
+- Ask independent questions together, then compose their answers in code.
+  </Info>
 
 ## Three software architectures
 
@@ -317,6 +319,7 @@ Because every output is constrained to the supplied options, the model returns a
     </Accordion>
 
     Browse the [System One patterns](/patterns) for bounded ways to compose model decisions with code.
+
   </Step>
 
   <Step title="Decompose the input state">
@@ -342,6 +345,7 @@ Because every output is constrained to the supplied options, the model returns a
     }}
       />
     </Accordion>
+
   </Step>
 
   <Step title="Use structure in the input state">
@@ -395,6 +399,7 @@ Because every output is constrained to the supplied options, the model returns a
     }}
       />
     </Accordion>
+
   </Step>
 
   <Step title="Decompose the questions">
@@ -661,6 +666,7 @@ Because every output is constrained to the supplied options, the model returns a
     }}
       />
     </Accordion>
+
   </Step>
 
   <Step title="Use structure in the questions">
@@ -756,12 +762,14 @@ Because every output is constrained to the supplied options, the model returns a
     The [structured-data-extraction cascade cookbook](/cookbooks/sde_cascade) shows the shared-wording case, asking the same battery of questions about every field of an extracted record.
 
     A short, unambiguous question or criterion can remain a string. Add structure when it separates guidance that would otherwise blur together. For the full set of places structure is accepted, see [Advanced: structure](/primitives/advanced).
+
   </Step>
 
   <Step title="Ask a lot of questions">
     Ask many narrow, independent questions about the same state in one request. This is how you maximize effectiveness and intelligence per dollar with the API: questions run in parallel, and code can combine their signals without adding serial model round trips.
 
     See the [Speculative Fan-Out pattern](/patterns/fan-out) and [Parallel questions cookbook](/cookbooks/parallel_questions).
+
   </Step>
 
   <Step title="Combine question outputs in code (or feed into a classical ML model)">
@@ -781,6 +789,7 @@ Because every output is constrained to the supplied options, the model returns a
     </Accordion>
 
     [Composite Scoring](/patterns/composite-scoring) shows how to preserve individual judgments while combining them. If you do not have labels for a downstream model, use an ensemble of expensive reasoning models to generate them; the [AutoResearch cookbook](/cookbooks/autoresearch_feature_discovery) shows how to train a classical model on System One outputs.
+
   </Step>
 
   <Step title="Route on uncertainty">
@@ -798,6 +807,7 @@ Because every output is constrained to the supplied options, the model returns a
     </Accordion>
 
     See [Confidence](/confidence) and [Confidence-Gated Routing](/patterns/confidence-routing) for choosing thresholds and matching them to the risk of each action.
+
   </Step>
 </Steps>
 
@@ -1028,4 +1038,3 @@ def triage_ticket(ticket, customer):
     )
     return route_to_account_support(ticket, priority=priority)
 ```
-

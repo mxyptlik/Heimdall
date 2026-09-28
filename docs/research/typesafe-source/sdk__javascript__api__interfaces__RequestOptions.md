@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -18,7 +19,7 @@ optional headers?: Record<string, string>;
 
 Additional headers, merged over `defaultHeaders`.
 
-***
+---
 
 <a id="sdk-retry" />
 
@@ -30,7 +31,7 @@ optional retry?: Partial<RetryPolicy>;
 
 Retry overrides for this call; omitted fields inherit client settings.
 
-***
+---
 
 <a id="sdk-signal" />
 
@@ -42,7 +43,7 @@ optional signal?: AbortSignal;
 
 Cancellation signal for the request and pending retries.
 
-***
+---
 
 <a id="sdk-timeout" />
 
@@ -53,4 +54,3 @@ optional timeout?: number;
 ```
 
 Timeout per attempt in milliseconds; there is no total retry budget.
-

@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -24,10 +25,10 @@ Let's consider the following user request:
 
 This is a very simple request, and our code will only need to consider the answers to the following questions:
 
-* "What category of request is this?" (smarthome command)
-* "What domain is this request targeting?" (whole house)
-* "What type of device is this request targeting?" (lights)
-* "What action should be taken on the lights?" (turn off)
+- "What category of request is this?" (smarthome command)
+- "What domain is this request targeting?" (whole house)
+- "What type of device is this request targeting?" (lights)
+- "What action should be taken on the lights?" (turn off)
 
 Notice that the last question is written with the assumption that the user is issuing a command to lights, and we ask it before we know what the user is actually requesting. This is what we call a "speculative question" - we ask it before we even know if it's relevant, allowing us to evaluate all questions in parallel and rely on code to filter out the irrelevant results after the fact. This is a key pattern for building systems that can handle a wide variety of user requests with a single set of questions.
 
@@ -35,16 +36,16 @@ Notice that the last question is written with the assumption that the user is is
 
 The wrong way to do this would be to separate the questions in to multiple API calls, waiting to ask questions only once you are certain you need the answer:
 
-* "What category of request is this?" (smarthome command)
+- "What category of request is this?" (smarthome command)
 
 Then, only once you know it's a smarthome command:
 
-* "What domain is this request targeting?" (whole house)
-* "What type of device is this request targeting?" (lights)
+- "What domain is this request targeting?" (whole house)
+- "What type of device is this request targeting?" (lights)
 
 Then, only once you know it's targeting lights:
 
-* "What action should be taken on the lights?" (turn off)
+- "What action should be taken on the lights?" (turn off)
 
 This approach optimizes for a minimum number of questions, but it ends up being much slower and more expensive than batching all of the questions in to one upfront API call.
 
@@ -59,4 +60,3 @@ This demo also shows how TypeSafe can be paired with LLMs to handle a system tha
 ## Run it yourself
 
 This demo is a simple Vite/React single-page app that uses the TypeSafe API to evaluate user requests. The full source code will be available on GitHub at release. Its README includes instructions for running the demo locally and an overview of which bits of the source code are responsible for which parts of the demo.
-

@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -13,7 +14,7 @@ A yes/no question with optional descriptions for either outcome.
 ### criteria?
 
 ```ts theme={null}
-optional criteria?: 
+optional criteria?:
   | {
   false?: EntryType;
   true?: EntryType;
@@ -50,11 +51,11 @@ optional true?: EntryType;
 
 Description of the yes outcome.
 
-***
+---
 
 `null`
 
-***
+---
 
 <a id="sdk-instructions" />
 
@@ -66,13 +67,12 @@ optional instructions?: EntryType;
 
 The question as text, a JSON object, or an array; optional or `null`.
 
-***
+---
 
 <a id="sdk-type" />
 
 ### type
 
 ```ts theme={null}
-type: "noul";
+type: 'noul';
 ```
-

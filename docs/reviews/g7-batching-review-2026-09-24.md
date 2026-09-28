@@ -17,17 +17,17 @@ implementation." This review supplies that graph and those measurements.
 Source of truth: `RUBRICS` in `apps/gateway/src/modules/understanding/domain/semantic.ts`,
 validated by `validateRegistry` and pinned by `apps/gateway/test/g7-batching.test.ts`.
 
-| Question | Batch | Inputs | Requires | Consumer |
-| --- | --- | --- | --- | --- |
-| continuity | A | routingState, messages | request | T013 continuity reducer |
-| intent | A | messages | request | T015/T027 ranking evidence |
-| riskEscalation | A | messages, declaredImportance | request | T004 floor enforcement |
-| toolNeed | A | messages, toolSelection.enabled | request | T014 shortlist gating |
-| searchNeed | A | messages | request | T014 shortlist gating |
-| retrievalNeed | A | messages | request | T014 shortlist gating |
-| generationNeed | A | messages | request | T014 shortlist gating |
-| outputCategory | A | messages, outputSchema | request | T015 ranking context |
-| toolRelevance | B | toolId, toolDescription, messages | catalog, batchA.toolNeed | T014 relevance interpretation (parameterized by toolId) |
+| Question       | Batch | Inputs                            | Requires                 | Consumer                                                |
+| -------------- | ----- | --------------------------------- | ------------------------ | ------------------------------------------------------- |
+| continuity     | A     | routingState, messages            | request                  | T013 continuity reducer                                 |
+| intent         | A     | messages                          | request                  | T015/T027 ranking evidence                              |
+| riskEscalation | A     | messages, declaredImportance      | request                  | T004 floor enforcement                                  |
+| toolNeed       | A     | messages, toolSelection.enabled   | request                  | T014 shortlist gating                                   |
+| searchNeed     | A     | messages                          | request                  | T014 shortlist gating                                   |
+| retrievalNeed  | A     | messages                          | request                  | T014 shortlist gating                                   |
+| generationNeed | A     | messages                          | request                  | T014 shortlist gating                                   |
+| outputCategory | A     | messages, outputSchema            | request                  | T015 ranking context                                    |
+| toolRelevance  | B     | toolId, toolDescription, messages | catalog, batchA.toolNeed | T014 relevance interpretation (parameterized by toolId) |
 
 Facts the graph establishes:
 
@@ -63,7 +63,7 @@ slice:
 - Batched saves 42 estimated tokens (≈16%) and 7 round trips on this slice;
   the gap grows linearly with state size for the same questions.
 - The test asserts the arithmetic exactly (`sequential − batched =
-  stateTokens × (questions − 1)`) and checks the classifier budget
+stateTokens × (questions − 1)`) and checks the classifier budget
   (`fitsClassifierBudget`) on both forms.
 
 Latency: batching replaces N sequential round trips with one for the

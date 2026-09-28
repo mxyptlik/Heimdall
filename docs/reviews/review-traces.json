@@ -2,19 +2,22 @@
   {
     "id": "R01",
     "observed": {
-      "status": "completed",
-      "selected": "cand_review0002",
+      "status": "interrupted",
+      "selected": "cand_review0001",
       "calls": [
         {
           "id": "cand_review0001",
-          "maxOutputTokens": null
-        },
-        {
-          "id": "cand_review0002",
-          "maxOutputTokens": null
+          "maxOutputTokens": 4100
         }
       ],
-      "returnedText": []
+      "returnedText": [
+        {
+          "attempt": "att_review00001",
+          "seq": 0,
+          "kind": "text",
+          "delta": "already committed"
+        }
+      ]
     }
   },
   {
@@ -26,26 +29,19 @@
   {
     "id": "R02",
     "observed": {
-      "elapsedMs": 94,
+      "elapsedMs": 93,
       "deadlineMs": 10,
       "status": "interrupted"
     }
   },
   {
     "id": "R03",
-    "observed": {
-      "escapedException": "socket reset"
-    }
+    "observed": "returned result"
   },
   {
     "id": "R04",
     "observed": {
-      "callsDespitePreAbort": [
-        {
-          "id": "cand_review0001",
-          "maxOutputTokens": null
-        }
-      ]
+      "callsDespitePreAbort": []
     }
   },
   {
@@ -65,36 +61,35 @@
     "id": "R06",
     "observed": {
       "retainedCandidate": "cand_review0001",
-      "selected": "cand_review0002"
+      "selected": "cand_review0001"
     }
   },
   {
     "id": "R07",
     "observed": {
-      "maxP99Ms": 20000
+      "maxP99Ms": 20000,
+      "maxTimeToFirstTokenMs": 100
     }
   },
   {
     "id": "R08",
     "observed": {
-      "selectedIds": [
-        "tool_a",
-        "tool_b",
-        "tool_b"
-      ],
+      "selectedIds": ["tool_a", "tool_b"],
       "omitted": []
     }
   },
   {
     "id": "R08-partial",
     "observed": {
-      "selectedIds": [
-        "tool_a"
-      ],
+      "selectedIds": [],
       "omitted": [
         {
           "id": "tool_b",
           "reason": "below_threshold"
+        },
+        {
+          "id": "tool_a",
+          "reason": "token_budget"
         },
         {
           "id": "tool_b",
@@ -106,13 +101,9 @@
   {
     "id": "R09",
     "observed": {
-      "selected": 200,
-      "omitted": [
-        {
-          "id": "tool_99",
-          "reason": "shortlist_bound"
-        }
-      ]
+      "code": "ESSENTIAL_TOOLS_DO_NOT_FIT",
+      "message": "essential tools exceed the supported shortlist bound of 200",
+      "retryable": false
     }
   },
   {
@@ -121,16 +112,16 @@
       "hits": 0,
       "misses": 0,
       "evictions": 0,
-      "entries": 1,
-      "bytes": 102
+      "entries": 0,
+      "bytes": 0
     }
   },
   {
     "id": "R11-R12",
     "observed": {
-      "judgeCallsWithEmptyEndpointMetadata": 1,
-      "continues": false,
-      "uncertain": false
+      "judgeCallsWithEmptyEndpointMetadata": 0,
+      "continues": true,
+      "uncertain": true
     }
   },
   {
@@ -147,20 +138,14 @@
   {
     "id": "R14",
     "observed": {
-      "status": "completed",
-      "eventKinds": [
-        "finish",
-        "finish",
-        "text"
-      ]
+      "status": "failed"
     }
   },
   {
     "id": "R15",
     "observed": {
-      "status": "failed",
-      "code": "BUDGET_EXCEEDED",
-      "cheapFallbackCalls": []
+      "status": "completed",
+      "cheapFallbackCalls": ["cand_review0002"]
     }
   },
   {
@@ -172,8 +157,8 @@
   {
     "id": "R17",
     "observed": {
-      "callsAcrossDisabledThenEnabled": 1,
-      "enabledRequestFromCache": true
+      "callsAcrossDisabledThenEnabled": 2,
+      "enabledRequestFromCache": false
     }
   }
 ]

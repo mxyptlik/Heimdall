@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -91,6 +92,7 @@ A yes/no question. Returns the probability the answer is yes.
     <ParamField body="false" type="string | object | array">
       What a no (value near 0) means.
     </ParamField>
+
   </Expandable>
 </ParamField>
 
@@ -202,6 +204,7 @@ One answer per question, returned under the same ids you provided.
     <ResponseField name="input_tokens" type="integer" />
 
     <ResponseField name="output_tokens" type="integer" />
+
   </Expandable>
 </ResponseField>
 
@@ -336,4 +339,3 @@ Errors use standard HTTP status codes with a JSON body describing what went wron
 ### Handling rate limits
 
 When you receive a `429 Too Many Requests` or `529 Overloaded` response, retry the request with exponential backoff instead of retrying immediately. Our client SDKs handle this automatically, so no extra handling is needed if you use one of our SDKs with its default retry policy.
-

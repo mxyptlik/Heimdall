@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -14,5 +15,4 @@ Rubric descriptions keyed by score.
 
 ### T
 
-`T` *extends* [`ScoreCriteria`](/sdk/javascript/api/type-aliases/ScoreCriteria)
-
+`T` _extends_ [`ScoreCriteria`](/sdk/javascript/api/type-aliases/ScoreCriteria)

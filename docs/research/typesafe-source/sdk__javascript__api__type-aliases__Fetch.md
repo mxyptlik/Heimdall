@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -23,4 +24,3 @@ HTTP fetch implementation compatible with the global `fetch`.
 ## Returns
 
 `Promise`\<`Response`>
-

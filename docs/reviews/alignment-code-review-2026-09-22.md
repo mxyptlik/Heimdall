@@ -14,16 +14,16 @@ This report distinguishes reproduced defects, source-established defects, unfini
 
 ## Checks actually performed
 
-| Check | Result |
-| --- | --- |
-| `pnpm.cmd test` | Exit 0: 27 test files passed, 4 skipped; 243 tests passed, 26 skipped |
-| `pnpm.cmd typecheck` | Passed |
-| `pnpm.cmd --filter @heimdall/gateway typecheck` | Passed, including gateway test TypeScript |
-| `pnpm.cmd boundaries` | Passed; scanned 40 source files, but checker has blind spots described below |
-| `pnpm.cmd lint` | Passed; this command checks Prettier formatting, not semantic lint rules |
-| `pnpm.cmd --filter @heimdall/contracts gen:check` | Passed; generated contracts match schema |
-| `node docs/reviews/reproduce-review.mjs` | Completed; recorded concrete defective behavior in `review-traces.json` |
-| Git state | Read with command-scoped `safe.directory`; no global Git configuration changed |
+| Check                                             | Result                                                                         |
+| ------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `pnpm.cmd test`                                   | Exit 0: 27 test files passed, 4 skipped; 243 tests passed, 26 skipped          |
+| `pnpm.cmd typecheck`                              | Passed                                                                         |
+| `pnpm.cmd --filter @heimdall/gateway typecheck`   | Passed, including gateway test TypeScript                                      |
+| `pnpm.cmd boundaries`                             | Passed; scanned 40 source files, but checker has blind spots described below   |
+| `pnpm.cmd lint`                                   | Passed; this command checks Prettier formatting, not semantic lint rules       |
+| `pnpm.cmd --filter @heimdall/contracts gen:check` | Passed; generated contracts match schema                                       |
+| `node docs/reviews/reproduce-review.mjs`          | Completed; recorded concrete defective behavior in `review-traces.json`        |
+| Git state                                         | Read with command-scoped `safe.directory`; no global Git configuration changed |
 
 The PostgreSQL suites were skipped because `TEST_DATABASE_URL` was not configured in this review environment. Historical database successes in `brain.md` were not counted as fresh verification. No credentials were read, no provider calls were made, no paid evaluation ran, and no deployment was attempted. Database findings below are source/SQL analysis unless explicitly labelled otherwise.
 
@@ -289,19 +289,19 @@ Do not simply flip every DONE card back to TODO or erase past evidence. Add reop
 
 ## Empty code, unfinished work and legitimate deferrals
 
-| Area | Observed state | Assessment / next tasks |
-| --- | --- | --- |
-| Gateway entrypoint | `apps/gateway/src/main.ts:16` prints scaffold text; no server | Expected unfinished T027/T029/T034; not a functioning gateway |
-| Routing module | `modules/routing/public.ts` exports only a constant | T027/T028 TODO |
-| Feedback module | `modules/feedback/public.ts` exports only a constant | T033 TODO |
-| TypeScript SDK | `sdk/typescript/src/index.ts` exposes version constants | T035 TODO; no client methods |
-| DSH connector | No connector implementation files in integration folder | T007 and T037–T040 TODO; main integration risk unresolved |
-| Completion providers | Fake/provider-neutral port only; no OpenRouter adapter | T031 TODO |
-| Real profiles | Synthetic fixture JSON only | T032 TODO; no production model data |
-| Evaluation | Candidate/license manifest, draft rubric/schema and two examples | T041–T045 TODO; no measured quality/cost/latency records |
-| Compatibility / Python | Not implemented | T036/T048 TODO |
-| Operations and release | Deployment, load tests, security verification and pilots absent | T046–T053 TODO |
-| Optional caches/exploration | Not implemented | Correctly optional T054/T055; do not prioritize over correctness |
+| Area                        | Observed state                                                   | Assessment / next tasks                                          |
+| --------------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Gateway entrypoint          | `apps/gateway/src/main.ts:16` prints scaffold text; no server    | Expected unfinished T027/T029/T034; not a functioning gateway    |
+| Routing module              | `modules/routing/public.ts` exports only a constant              | T027/T028 TODO                                                   |
+| Feedback module             | `modules/feedback/public.ts` exports only a constant             | T033 TODO                                                        |
+| TypeScript SDK              | `sdk/typescript/src/index.ts` exposes version constants          | T035 TODO; no client methods                                     |
+| DSH connector               | No connector implementation files in integration folder          | T007 and T037–T040 TODO; main integration risk unresolved        |
+| Completion providers        | Fake/provider-neutral port only; no OpenRouter adapter           | T031 TODO                                                        |
+| Real profiles               | Synthetic fixture JSON only                                      | T032 TODO; no production model data                              |
+| Evaluation                  | Candidate/license manifest, draft rubric/schema and two examples | T041–T045 TODO; no measured quality/cost/latency records         |
+| Compatibility / Python      | Not implemented                                                  | T036/T048 TODO                                                   |
+| Operations and release      | Deployment, load tests, security verification and pilots absent  | T046–T053 TODO                                                   |
+| Optional caches/exploration | Not implemented                                                  | Correctly optional T054/T055; do not prioritize over correctness |
 
 Remaining mandatory IDs: **T007, T027, T028, T029, T031–T053**. Existing TODO markers and scaffold constants are not concealed implementations. Ordinary `return undefined` branches in arithmetic/validation functions represent failure/unknown results; they are not automatically empty functions.
 

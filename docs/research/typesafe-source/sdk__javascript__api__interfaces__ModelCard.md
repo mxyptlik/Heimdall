@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -16,7 +17,7 @@ Metadata for an available model.
 readonly description: string;
 ```
 
-***
+---
 
 <a id="sdk-name" />
 
@@ -26,13 +27,12 @@ readonly description: string;
 readonly name: string;
 ```
 
-***
+---
 
 <a id="sdk-release_date" />
 
-### release\_date
+### release_date
 
 ```ts theme={null}
 readonly release_date: string;
 ```
-

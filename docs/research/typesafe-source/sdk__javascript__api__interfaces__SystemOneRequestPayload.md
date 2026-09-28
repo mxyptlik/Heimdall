@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -8,7 +9,7 @@ Request body for `POST /v1/systemone`, with the model resolved.
 
 ## Extends
 
-* [`SystemOneRequest`](/sdk/javascript/api/interfaces/SystemOneRequest)
+- [`SystemOneRequest`](/sdk/javascript/api/interfaces/SystemOneRequest)
 
 ## Properties
 
@@ -26,7 +27,7 @@ Model override; omitted values inherit `defaultModel`.
 
 [`SystemOneRequest`](/sdk/javascript/api/interfaces/SystemOneRequest).[`model`](/sdk/javascript/api/interfaces/SystemOneRequest#sdk-model)
 
-***
+---
 
 <a id="sdk-questions" />
 
@@ -42,7 +43,7 @@ Nonempty questions keyed by the names used to identify their answers.
 
 [`SystemOneRequest`](/sdk/javascript/api/interfaces/SystemOneRequest).[`questions`](/sdk/javascript/api/interfaces/SystemOneRequest#sdk-questions)
 
-***
+---
 
 <a id="sdk-state" />
 
@@ -57,4 +58,3 @@ Text, a JSON object or array, or `null` to evaluate.
 #### Inherited from
 
 [`SystemOneRequest`](/sdk/javascript/api/interfaces/SystemOneRequest).[`state`](/sdk/javascript/api/interfaces/SystemOneRequest#sdk-state)
-

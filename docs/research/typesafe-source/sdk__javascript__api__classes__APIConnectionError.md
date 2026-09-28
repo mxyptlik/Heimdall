@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -8,11 +9,11 @@ The request or response-body delivery failed (DNS, TLS, connection closed, etc.)
 
 ## Extends
 
-* [`TypeSafeError`](/sdk/javascript/api/classes/TypeSafeError)
+- [`TypeSafeError`](/sdk/javascript/api/classes/TypeSafeError)
 
 ## Extended by
 
-* [`APITimeoutError`](/sdk/javascript/api/classes/APITimeoutError)
+- [`APITimeoutError`](/sdk/javascript/api/classes/APITimeoutError)
 
 ## Constructors
 
@@ -41,4 +42,3 @@ new APIConnectionError(message?, options?): APIConnectionError;
 #### Overrides
 
 [`TypeSafeError`](/sdk/javascript/api/classes/TypeSafeError).[`constructor`](/sdk/javascript/api/classes/TypeSafeError#sdk-constructor)
-

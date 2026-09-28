@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -18,6 +19,7 @@ The TypeSafe agent skill gives your AI coding agent full context on the TypeSafe
     claude plugin marketplace add typesafe-ai/skills
     claude plugin install typesafe@typesafe-ai
     ```
+
   </Tab>
 
   <Tab title="Other agents">
@@ -26,6 +28,7 @@ The TypeSafe agent skill gives your AI coding agent full context on the TypeSafe
     ```
 
     Choose your agent when prompted. Installation is project-local by default; add `-g` to install globally.
+
   </Tab>
 
   <Tab title="Copy to your agent">
@@ -34,6 +37,7 @@ The TypeSafe agent skill gives your AI coding agent full context on the TypeSafe
     ```text wrap theme={null}
     Install the TypeSafe skill. If you're in Claude Code, run `claude plugin marketplace add typesafe-ai/skills`, then `claude plugin install typesafe@typesafe-ai`. If you're in another agent, run `npx skills add typesafe-ai/skills --skill typesafe-ai` and select your agent. Use one installation method. You can read the skill directly at https://github.com/typesafe-ai/skills/blob/main/skills/typesafe-ai/SKILL.md (raw: https://raw.githubusercontent.com/typesafe-ai/skills/main/skills/typesafe-ai/SKILL.md). Then use the TypeSafe skill when working on this project.
     ```
+
   </Tab>
 </Tabs>
 
@@ -58,21 +62,21 @@ For skills.sh installations, run `npx skills update`. For manual copies, replace
 
 Naming the skill in your prompt — "use the TypeSafe skill" — works in any agent, so each of the prompts below does that. With the Claude Code plugin, you can also invoke `/typesafe:typesafe-ai` directly.
 
-* A good prompt to start with is a brainstorming prompt to help you figure out where TypeSafe can best be used in a project.
+- A good prompt to start with is a brainstorming prompt to help you figure out where TypeSafe can best be used in a project.
 
   ```text theme={null}
   Using the TypeSafe skill, explore the project and find opportunities for using
   intelligent judgement to stand in for complex parsing or other fragile code.
   ```
 
-* You can also create an [API key](https://console.typesafe.ai/keys) and give your agent permission to figure out the best way to use TypeSafe by running cheap test queries.
+- You can also create an [API key](https://console.typesafe.ai/keys) and give your agent permission to figure out the best way to use TypeSafe by running cheap test queries.
 
   ```text theme={null}
   Using the TypeSafe skill, run some experiments using the TypeSafe API key that I've
   exported to `TYPESAFE_API_KEY`. Propose changes based on the most promising results.
   ```
 
-* Point your agent at a [specific cookbook](/cookbooks/consistency_noul_cookbook) that solves a problem you have in your codebase, or point it at the [cookbooks index](/cookbooks) and ask if there are any patterns that are similar to the ones in your project.
+- Point your agent at a [specific cookbook](/cookbooks/consistency_noul_cookbook) that solves a problem you have in your codebase, or point it at the [cookbooks index](/cookbooks) and ask if there are any patterns that are similar to the ones in your project.
 
   ```text theme={null}
   Using the TypeSafe skill, analyze my code and see if there are any applicable
@@ -108,4 +112,3 @@ The most important thing for humans to review is the questions and any threshold
 ### The agent invents request or response fields
 
 A stale skill can cause this. Update it using your installation method above and retry.
-
