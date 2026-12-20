@@ -22,9 +22,19 @@ import {
 } from './modules/understanding/public.js';
 import { createJevAdapter } from './modules/understanding/adapters/jev.js';
 import { createAccessStore } from './modules/access/adapters/postgres.js';
-import { createCatalogStore, publishStagedCatalog } from './modules/catalog/public.js';
+import {
+  createCatalogStore,
+  projectModel,
+  publishStagedCatalog,
+  queryModels,
+} from './modules/catalog/public.js';
 import { createFeedbackStore } from './modules/feedback/public.js';
-import { PLATFORM_TENANT } from './modules/routing/public.js';
+import {
+  PLATFORM_TENANT,
+  createEvidenceResolver,
+  type CandidateContext,
+} from './modules/routing/public.js';
+import { bootstrapPilot, catalogSync, loadShortlist } from './catalog-ops.js';
 import {
   assertNonProduction,
   createApplicationService,
@@ -56,6 +66,7 @@ import {
 import { createReadinessService } from './modules/readiness/public.js';
 import { createToolLibraryService, createToolLibraryStore } from './modules/tools/public.js';
 import { createInvocationStore } from './modules/invocation/adapters/postgres.js';
+import { invocationStoreDeps } from './modules/invocation/public.js';
 import { createActivityStore } from './modules/invocation/adapters/activity-postgres.js';
 import {
   createLimitStore,
@@ -68,6 +79,7 @@ import { createSupportStore } from './modules/support/adapters/postgres.js';
 import { createSupportService } from './modules/support/public.js';
 import { createManagementStore } from './modules/management/adapters/postgres.js';
 import { createManagementService } from './modules/management/public.js';
+import { publicationFailure } from './http/server.js';
 import { createAnalyticsStore, createAnalyticsService } from './modules/analytics/public.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -124,25 +136,34 @@ function loadExampleCatalog(): CandidateProfile[] {
 }
 
 /**
- * Resolve ranking inputs for a catalog record. Fixture records (development
- * examples only, gated by HEIMDALL_ALLOW_FIXTURE) use the documented example
- * numbers. Non-fixture records need measured evidence (the T033/T041 wiring)
- * and are left unresolved until then — never guessed — and counted.
+ * Resolve ranking inputs for a catalog record on one request. Fixture records
+ * (development only, gated by HEIMDALL_ALLOW_FIXTURE) use the documented example
+ * numbers. Real records resolve from the reviewed shortlist: measured evaluation
+ * evidence when it exists, otherwise the shortlist's labelled tier priors (hybrid
+ * evidence decision, 2026-12-20). Expected cost comes from the record's own prices.
+ * A record outside the shortlist stays unresolved, is counted, and cannot be chosen.
  */
 function candidateInputResolver(config: GatewayConfig, metrics: MetricsRegistry) {
-  return (record: CandidateProfile) => {
-    if (record.fixture && config.allowFixture) {
-      return {
-        costs: {
-          expectedCost: { currency: 'USD', amount: '0.10' },
-          qualityLowerBound: '0.9',
-          successRate: '0.999',
-        },
-        measurements: { qualityLowerBound: '0.9', successRate: '0.999', p99Ms: 100 },
-      };
-    }
-    metrics.increment('heimdall_candidates_unresolved_total');
-    return undefined;
+  const resolve = createEvidenceResolver({
+    manifest: loadShortlist(REPO_ROOT),
+    ...(config.allowFixture
+      ? {
+          fixtureInputs: {
+            costs: {
+              expectedCost: { currency: 'USD', amount: '0.10' },
+              qualityLowerBound: '0.9',
+              successRate: '0.999',
+            },
+            measurements: { qualityLowerBound: '0.9', successRate: '0.999', p99Ms: 100 },
+          },
+        }
+      : {}),
+  });
+  return (record: CandidateProfile, context: CandidateContext) => {
+    const resolved = resolve(record, context);
+    if (resolved === undefined) metrics.increment('heimdall_candidates_unresolved_total');
+    else metrics.increment('heimdall_candidates_resolved_total', { evidence: resolved.provenance });
+    return resolved;
   };
 }
 
@@ -434,6 +455,19 @@ export async function startGateway(
       admission.decide(email, verified),
     );
   const invocationStore = createInvocationStore(pool);
+  /*
+   * Clear reservations whose holder died before releasing them.
+   *
+   * Correctness does not depend on this — a lapsed reservation stops counting toward the
+   * cap on its own lease, and the held-amount read ignores it — but the rows accumulate
+   * otherwise, and a table that grows one row per killed process is a slow leak of its own.
+   */
+  const sweptReservations = await invocationStore.sweepExpiredReservations();
+  if (sweptReservations > 0) {
+    console.info(
+      `heimdall gateway: released ${sweptReservations} lapsed budget reservation(s) on startup`,
+    );
+  }
   const readiness = createReadinessService({
     getMembership: (workspaceId, accountId) =>
       createWorkspaceStore(pool).getMembership(workspaceId, accountId),
@@ -568,6 +602,15 @@ export async function startGateway(
     config: { enabled: config.analyticsEnabled, destination: 'first-party', consented: true },
   });
 
+  // Read-only store access for the console surfaces that need the catalog and the
+  // effective policy. These are the same calls the `routeDeps.stores` block below makes;
+  // it is a property of that object literal, not a binding in scope here.
+  const consoleStores = {
+    getActiveSnapshot: () => catalog.getActiveSnapshot(),
+    latestPolicyVersion: (tenant: TenantId) => access.latestPolicyVersion(tenant),
+    getPolicy: (tenant: TenantId, version: string) => access.getPolicy(tenant, version as never),
+  };
+
   const app = await createGatewayServer({
     // Platform publication for the `/v1/admin/*` surface (FE019, R-06/R-07): the
     // real writes, so the route reports a revision rather than a bare ok.
@@ -578,11 +621,23 @@ export async function startGateway(
           allowFixture: config.allowFixture,
           createdAt,
         });
-        if (!published.ok) throw new Error(published.error.message);
+        if (!published.ok) {
+          throw publicationFailure(published.error.code, published.error.message);
+        }
         return { snapshotId };
       },
       publishPolicy: async ({ tenantId, version, rule }) => {
-        await access.publishPolicy(tenantId as TenantId, version, rule as never, true);
+        const published = await access.publishPolicy(
+          tenantId as TenantId,
+          version,
+          rule as never,
+          true,
+        );
+        // The store returns a result; it does not throw. Discarding it would report
+        // success for a version that was refused — either because the rule failed
+        // validation or because the version already exists and is immutable. The
+        // code is carried through so the route can answer 409 rather than 400.
+        if (!published.ok) throw publicationFailure(published.error.code, published.error.message);
         return { version };
       },
     },
@@ -633,18 +688,12 @@ export async function startGateway(
             ttlMs: config.preparedTokenTtlMs,
           },
         }),
-    invocationStore: {
-      claimAttempt: (inputs) =>
-        invocationStore.claimAttempt({
-          tenantId: inputs.tenantId as TenantId,
-          endpoint: inputs.endpoint,
-          idempotencyKey: inputs.idempotencyKey,
-          payloadHash: inputs.payloadHash,
-          leaseOwner: inputs.leaseOwner,
-          leaseTtlMs: inputs.leaseTtlMs,
-          nowIso: inputs.nowIso,
-        }),
-    },
+    /*
+     * The HTTP layer's view of the durable store, built by a shared adapter rather than
+     * inline. That is not tidiness: a test wiring a second, differently-shaped copy is how
+     * the reservation came to be silently unheld, and one mapping cannot drift from itself.
+     */
+    invocationStore: invocationStoreDeps(invocationStore),
     ...(identity === undefined
       ? {}
       : {
@@ -670,6 +719,102 @@ export async function startGateway(
             tools: toolLibrary,
             support: supportService,
             management: managementService,
+            /*
+             * The model browser (FE039) and the workspace BYOK connection list (FE021).
+             * Both reuse services this file has already built.
+             *
+             * The model projection mirrors the read path `/v1/models` uses - platform baseline
+             * narrowed by the workspace own policy - and then runs each record through the
+             * catalog module `projectModel`, so the console shows what the gateway would
+             * actually admit rather than a second, divergent reading of the policy.
+             *
+             * The workspace id is the tenant id: `identity/application/keys.ts` binds
+             * `tenantId: workspaceId` when it issues a key. Membership is established by the
+             * session and the workspace service before any of this is reached.
+             */
+            models: {
+              list: async ({
+                workspaceId,
+                availability,
+                provider,
+              }: {
+                workspaceId: string;
+                availability?: string;
+                provider?: string;
+              }) => {
+                const snapshot = await consoleStores.getActiveSnapshot();
+                // An absent catalogue is a status, not a fabricated empty success.
+                if (!snapshot)
+                  return {
+                    ok: true as const,
+                    value: { models: [], catalogStatus: 'unavailable' },
+                  };
+                const platformVersion = await consoleStores.latestPolicyVersion(
+                  PLATFORM_TENANT as TenantId,
+                );
+                const platformRule = platformVersion
+                  ? await consoleStores.getPolicy(PLATFORM_TENANT as TenantId, platformVersion)
+                  : null;
+                if (!platformRule)
+                  return {
+                    ok: false as const,
+                    error: {
+                      code: 'INVALID_REQUEST',
+                      message: 'platform policy is not published',
+                      retryable: false,
+                    },
+                  };
+                // A workspace without a published policy narrows nothing.
+                const workspaceVersion = await consoleStores
+                  .latestPolicyVersion(workspaceId as TenantId)
+                  .catch(() => null);
+                const workspaceRule = workspaceVersion
+                  ? await consoleStores.getPolicy(workspaceId as TenantId, workspaceVersion)
+                  : null;
+                const policy = {
+                  ...platformRule,
+                  allowlist: workspaceRule?.allowlist ?? platformRule.allowlist,
+                  deniedCandidates:
+                    workspaceRule?.deniedCandidates ?? platformRule.deniedCandidates ?? [],
+                };
+                const nowMs = Date.now();
+                const projected = snapshot.records
+                  .filter((record) => config.allowFixture || !record.fixture)
+                  .map((record) => projectModel({ record, policy, nowMs }));
+                const page = queryModels(projected, {
+                  ...(availability === undefined ? {} : { availability: availability as never }),
+                  ...(provider === undefined ? {} : { provider }),
+                  limit: 200,
+                });
+                // Fixture records are labelled, never hidden; an empty catalogue is reported as
+                // unavailable rather than as a successful empty list.
+                const allFixtures =
+                  projected.length > 0 && projected.every((m) => m.availability === 'unknown');
+                return {
+                  ok: true as const,
+                  value: {
+                    models: page.models,
+                    catalogStatus:
+                      projected.length === 0 ? 'unavailable' : allFixtures ? 'fixture' : 'live',
+                    pagination: { limit: 200, total: page.total, nextCursor: page.nextCursor },
+                  },
+                };
+              },
+            },
+            connections: {
+              list: async ({
+                accountId,
+                workspaceId,
+              }: {
+                accountId: string;
+                workspaceId: string;
+              }) => {
+                const result = await connectionService.list(accountId, workspaceId);
+                return result.ok
+                  ? { ok: true as const, value: result.value }
+                  : { ok: false as const, error: result.error };
+              },
+            },
           },
         }),
     ...(identity === undefined || !('service' in identity) || !identity.service
@@ -682,7 +827,42 @@ export async function startGateway(
             budget: testBudget,
             connections: connectionService,
             support: supportService,
-            isOperator: (accountId: string) => config.operatorAccountIds.includes(accountId),
+            // Real platform counts for the operator overview. Each figure is a
+            // database count, not a projection or a placeholder.
+            stats: {
+              counts: async () => {
+                const result = await pool.query<{
+                  accounts: string;
+                  workspaces: string;
+                  applications: string;
+                  active_keys: string;
+                  requests_24h: string;
+                }>(
+                  `SELECT
+                     (SELECT count(*) FROM identity.accounts) AS accounts,
+                     (SELECT count(*) FROM identity.workspaces WHERE status = 'active') AS workspaces,
+                     (SELECT count(*) FROM identity.applications WHERE status = 'active') AS applications,
+                     (SELECT count(*) FROM access.gateway_api_keys
+                       WHERE revoked_at IS NULL
+                         AND (expires_at IS NULL OR expires_at > now())) AS active_keys,
+                     (SELECT count(*) FROM invocation.request_activity
+                       WHERE started_at >= now() - interval '24 hours') AS requests_24h`,
+                );
+                const row = result.rows[0];
+                return {
+                  accounts: Number(row?.accounts ?? 0),
+                  workspaces: Number(row?.workspaces ?? 0),
+                  applications: Number(row?.applications ?? 0),
+                  activeKeys: Number(row?.active_keys ?? 0),
+                  requests24h: Number(row?.requests_24h ?? 0),
+                };
+              },
+            },
+            // The bootstrap-aware closure, not a raw id check: the founder
+            // administrator is admitted by verified email until an account id is
+            // configured, and passing a narrower check here would reject exactly
+            // that account at the operator routes while the session still resolved.
+            isOperator,
           },
         }),
   });
@@ -814,8 +994,32 @@ export async function main(
     return;
   }
 
+  if (command === 'catalog-sync') {
+    const approveAt = argv.indexOf('--approve');
+    const approveReason = approveAt >= 0 ? argv[approveAt + 1] : undefined;
+    if (approveAt >= 0 && (approveReason === undefined || approveReason.trim() === '')) {
+      fail('--approve needs a reason, for example --approve "monthly price refresh"');
+    }
+    const code = await catalogSync(config, REPO_ROOT, MIGRATIONS_DIR, {
+      publish: argv.includes('--publish'),
+      ...(approveReason === undefined ? {} : { approveReason }),
+    });
+    if (code !== 0) process.exit(code);
+    return;
+  }
+
+  if (command === 'bootstrap-pilot') {
+    const key = await bootstrapPilot(config, REPO_ROOT, MIGRATIONS_DIR);
+    // Printed exactly once for the operator to capture; never logged or stored.
+    // eslint-disable-next-line no-console
+    console.log(`HEIMDALL_PILOT_API_KEY=${key}`);
+    return;
+  }
+
   if (command !== 'serve')
-    fail(`unknown command ${JSON.stringify(command)} (serve, migrate, bootstrap-example)`);
+    fail(
+      `unknown command ${JSON.stringify(command)} (serve, migrate, bootstrap-example, catalog-sync, bootstrap-pilot)`,
+    );
 
   const started = await startGateway(config, env);
   const onSignal = (signal: string) => {

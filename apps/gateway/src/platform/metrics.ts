@@ -86,6 +86,13 @@ export const METRIC_CATALOG: readonly MetricSpec[] = [
     labelKeys: [],
     labelValues: {},
   },
+  {
+    name: 'heimdall_candidates_resolved_total',
+    type: 'counter',
+    help: 'Catalog records resolved for ranking, by the kind of evidence behind the numbers.',
+    labelKeys: ['evidence'],
+    labelValues: { evidence: ['measured', 'prior', 'mixed', 'fixture'] },
+  },
 ];
 
 interface HistogramState {

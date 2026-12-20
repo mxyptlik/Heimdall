@@ -162,7 +162,9 @@ export function composeRoute(inputs: TwoPassInputs): TwoPassResult {
     compound: inputs.compound,
     ...(inputs.baseline === undefined ? {} : { baseline: inputs.baseline }),
     minSavingsToSwitch: inputs.minSavingsToSwitch,
-    maxRegression: inputs.policy.quality.maxRegression,
+    // A request-specific tolerance (for example zero on escalated risk) narrows
+    // the policy's; absent, the policy value applies.
+    maxRegression: inputs.maxRegression ?? inputs.policy.quality.maxRegression,
     ...(inputs.baselineQuality === undefined ? {} : { baselineQuality: inputs.baselineQuality }),
   });
   if (!ranking.ok) return ranking;

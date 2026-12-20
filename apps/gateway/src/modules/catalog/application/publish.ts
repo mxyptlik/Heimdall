@@ -170,7 +170,10 @@ export function createCatalogStore(pool: pg.Pool) {
 
   async function releaseRefreshLease(scope: string, owner: string): Promise<void> {
     await pool.query(
-      `UPDATE catalog.refresh_leases SET expires_at = now() - INTERVAL '1 second'
+      // '-infinity', not now(): callers pass their own clock to acquire, so a release
+      // must read as expired under any clock (the old form failed once the wall
+      // clock passed the caller's injected time).
+      `UPDATE catalog.refresh_leases SET expires_at = '-infinity'::timestamptz
        WHERE scope = $1 AND owner = $2`,
       [scope, owner],
     );

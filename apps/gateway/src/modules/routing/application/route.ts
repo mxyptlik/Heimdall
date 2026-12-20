@@ -34,6 +34,7 @@ import type { ClassifierThresholds } from '../../understanding/public.js';
 import type { FeatureCache } from '../../understanding/public.js';
 import type { JudgeFn } from '../../understanding/public.js';
 import type { SnapshotPayload } from '../../catalog/public.js';
+import type { CandidateContext, EvidenceProvenance } from './evidence.js';
 
 /** Reserved tenant holding the operator-published platform baseline. Pattern-valid by convention so it can cross validation boundaries. */
 export const PLATFORM_TENANT = 'ten_platform0000';
@@ -50,7 +51,12 @@ export interface RouteStores {
 export interface CandidateInputs {
   readonly costs: RankCosts;
   readonly measurements: CandidateMeasurements;
+  /** Where the numbers came from; reported on the route so priors are never mistaken for measurements. */
+  readonly provenance?: EvidenceProvenance;
 }
+
+/** Risk tiers whose work must match the baseline model's quality exactly (no regression). */
+const NO_REGRESSION_RISKS = new Set(['high', 'critical']);
 
 export interface RouteServiceDeps {
   readonly stores: RouteStores;
@@ -67,7 +73,14 @@ export interface RouteServiceDeps {
   readonly classifierEndpoints: { regions: string[]; providers: string[] };
   readonly estimateTokens: (text: string) => number;
   readonly estimateToolTokens: (definition: ToolDefinition) => number;
-  readonly resolveCandidateInputs: (record: CandidateProfile) => CandidateInputs | undefined;
+  /**
+   * Ranking inputs for one candidate on this request. The context carries Jev's
+   * intent and the token needs so quality can be intent-specific and cost real.
+   */
+  readonly resolveCandidateInputs: (
+    record: CandidateProfile,
+    context: CandidateContext,
+  ) => CandidateInputs | undefined;
   readonly newId?: () => string;
   readonly now?: () => number;
   /** Classifier time slice in ms. Calibrated in load benchmarks (T046). */
@@ -175,12 +188,24 @@ export async function prepareRoute(
   };
   const measurements: Partial<Record<string, CandidateMeasurements>> = {};
   const costs: Partial<Record<string, RankCosts>> = {};
+  const provenance: Partial<Record<string, EvidenceProvenance>> = {};
+  const candidateContext: CandidateContext = { intent: features.intent, tokenNeeds };
   for (const record of candidates) {
-    const resolvedInputs = deps.resolveCandidateInputs(record);
+    const resolvedInputs = deps.resolveCandidateInputs(record, candidateContext);
     if (!resolvedInputs) continue;
     measurements[record.candidateId] = resolvedInputs.measurements;
     costs[record.candidateId] = resolvedInputs.costs;
+    if (resolvedInputs.provenance !== undefined) {
+      provenance[record.candidateId] = resolvedInputs.provenance;
+    }
   }
+  // Quality floor for THIS request: the policy names a reference candidate, its
+  // quality for this intent is the baseline, and the tolerated regression shrinks
+  // to zero when the work is high-risk (declared or escalated by the classifier).
+  // So easy work may go to a cheaper model while risky work stays at baseline quality.
+  const baselineQuality = measurements[policy.quality.reference]?.qualityLowerBound;
+  const riskFloor = features.riskEscalated || NO_REGRESSION_RISKS.has(features.declaredRisk);
+  const maxRegression = riskFloor ? '0' : policy.quality.maxRegression;
   const priorVerdicts = filterEligible({
     request: inputs.request,
     candidates,
@@ -236,7 +261,8 @@ export async function prepareRoute(
     ...(inputs.request.modelPin === undefined ? {} : { pin: inputs.request.modelPin }),
     compound: false,
     minSavingsToSwitch: { currency: 'USD', amount: '0.05' },
-    maxRegression: policy.quality.maxRegression,
+    maxRegression,
+    ...(baselineQuality === undefined ? {} : { baselineQuality }),
   });
   if (!composed.ok) return { ok: false, error: composed.error };
 
@@ -261,6 +287,12 @@ export async function prepareRoute(
       ...(features.degraded ? (['classifier_degraded'] as const) : []),
       ...(features.uncertain ? (['continuity_uncertain'] as const) : []),
       ...(composed.decision.trace.repaired ? (['tools_repaired'] as const) : []),
+      ...(baselineQuality === undefined ? [] : (['quality_floor_applied'] as const)),
+      ...(riskFloor ? (['risk_floor'] as const) : []),
+      // Which kind of evidence chose this model: a starting estimate or a measurement.
+      ...(provenance[composed.decision.candidate] === undefined
+        ? []
+        : [`evidence_${provenance[composed.decision.candidate]}` as const]),
       `fallbacks_${composed.decision.fallbacks.length}`,
     ],
     dependencyVersions: {

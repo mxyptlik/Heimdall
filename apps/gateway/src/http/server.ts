@@ -8,7 +8,15 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { validatorFor, makeError, type HeimdallError, type TenantId } from '@heimdall/contracts';
+import {
+  validatorFor,
+  compareDecimals,
+  makeError,
+  type ErrorCode,
+  type HeimdallError,
+  type Money,
+  type TenantId,
+} from '@heimdall/contracts';
 import type {
   CandidateProfile,
   PolicyRule,
@@ -18,6 +26,7 @@ import type {
 import { resolvePolicy } from '../modules/access/public.js';
 import {
   boundFor,
+  capWithOvershoot,
   hardCapFor,
   outputSchemaFor,
   rankAttempts,
@@ -57,6 +66,83 @@ import { registerConsoleAuthRoutes, type ConsoleAuthDeps } from './console-auth.
 import { registerOperatorRoutes, type OperatorDeps } from './console-operator.js';
 
 type AuthenticatedRequest = FastifyRequest & { tenantId?: TenantId; isAdmin?: boolean };
+
+/**
+ * A publication failure that preserves the Heimdall error code.
+ *
+ * The store returns a result object rather than throwing, so the composition root
+ * converts a refusal into this error. Without it the route could only see a bare
+ * message and would answer 400 for what is really a conflict or a policy denial —
+ * which is how a refused publication ends up looking like a bad request, or worse,
+ * like success.
+ */
+export class PublicationError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'PublicationError';
+  }
+}
+
+/** Helper for the composition root, so the throw site stays a one-liner. */
+export function publicationFailure(code: string, message: string): PublicationError {
+  return new PublicationError(code, message);
+}
+
+/**
+ * The coordinator dispatches by candidate ID, while the composition root wires
+ * providers by provider name (`openrouter`, `openai`, ...). Map each catalog record
+ * to its serving provider: an entry keyed by the candidate ID itself wins (tests
+ * inject fakes that way), otherwise the record's provider family. Before this, the
+ * deployed gateway passed the name-keyed registry straight through, so every real
+ * candidate looked up as "no provider" and no real call could be dispatched.
+ */
+export function providersByCandidate(
+  providers: Record<string, CompletionProvider>,
+  records: readonly CandidateProfile[],
+): Record<string, CompletionProvider> {
+  const out: Record<string, CompletionProvider> = { ...providers };
+  for (const record of records) {
+    const provider = providers[record.candidateId] ?? providers[record.providerFamily];
+    if (provider !== undefined) out[record.candidateId] = provider;
+  }
+  return out;
+}
+
+/**
+ * Map a store-level publication failure to the contract's error vocabulary.
+ *
+ * The store's own codes (`CONFLICT`, `STALE_REVISION`, `POLICY_WIDENING_DENIED`)
+ * are not all part of the published `ErrorCode` enum, so they are translated rather
+ * than passed through — an unknown code fails schema validation by design, and the
+ * envelope must never carry one.
+ */
+function publicationCode(raw: string): ErrorCode {
+  switch (raw) {
+    case 'POLICY_DENIED':
+    case 'POLICY_WIDENING_DENIED':
+      return 'POLICY_DENIED';
+    case 'CATALOG_STALE':
+      return 'CATALOG_STALE';
+    case 'CONFLICT':
+    case 'STALE_REVISION':
+    case 'IDEMPOTENCY_CONFLICT':
+      // An immutable version or a snapshot revision that already exists: the
+      // publication clashes with what is stored.
+      return 'IDEMPOTENCY_CONFLICT';
+    default:
+      return 'INVALID_REQUEST';
+  }
+}
+
+/** HTTP status for a publication failure code. */
+function publicationStatus(code: ErrorCode): number {
+  if (code === 'IDEMPOTENCY_CONFLICT' || code === 'CATALOG_STALE') return 409;
+  if (code === 'POLICY_DENIED') return 422;
+  return 400;
+}
 
 export interface HttpServerDeps {
   readonly routeDeps: RouteServiceDeps;
@@ -142,6 +228,43 @@ export interface HttpServerDeps {
           | { ok: true; value: { status: 'claimed' | 'duplicate'; claimId: number } }
           | { ok: false; error: unknown }
         >;
+        /**
+         * Committed spend for a tenant, read from the durable activity projection.
+         *
+         * Without this the invocation path seeds a zeroed ledger per request, so the
+         * policy hard cap is enforced per request but never cumulatively: N
+         * concurrent requests each see a full budget. Seeding from the durable record
+         * is what makes the cap a real ceiling.
+         */
+        committedSpendMinor?(tenantId: string): Promise<{
+          confirmedMinor: string;
+          uncertainMinor: string;
+          currency: string | null;
+        }>;
+        /**
+         * Budget held by unexpired reservations, in the cap's own currency.
+         *
+         * Seeding the ledger's `reservedActive` from this is what makes a reservation
+         * written by one request visible to a concurrent one.
+         */
+        heldBudgetMinor?(tenantId: string, currency: string): Promise<string>;
+        /**
+         * Hold budget for an in-flight attempt, before it is dispatched.
+         *
+         * `cap` is the enforced ceiling, which is the policy cap plus the documented
+         * overspend allowance. A refusal is not an error condition to retry: it means the
+         * tenant has no headroom left.
+         */
+        reserveBudget?(input: {
+          tenantId: string;
+          amount: { currency: string; amount: string };
+          cap: { currency: string; amount: string };
+          ttlMs: number;
+        }): Promise<{ ok: true; id: number } | { ok: false; code: string; message: string }>;
+        /** Release a reservation. Safe to call when the attempt already failed. */
+        releaseBudgetReservation?(input: { tenantId: string; id: number }): Promise<void>;
+        /** Delete lapsed reservations; the backstop for a holder that died. */
+        sweepExpiredReservations?(): Promise<number>;
       }
     | undefined;
 }
@@ -753,11 +876,16 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
         });
         return reply.code(200).send({ ok: true, snapshotId: published.snapshotId });
       } catch (cause) {
+        // A coded failure keeps its code and status; anything else is genuinely a
+        // bad request.
+        const code = publicationCode(
+          cause instanceof PublicationError ? cause.code : 'INVALID_REQUEST',
+        );
         const error = makeError(
-          'INVALID_REQUEST',
+          code,
           cause instanceof Error ? cause.message : 'catalog publication failed',
         );
-        return reply.code(400).send(errorEnvelope(error, request.id as string));
+        return reply.code(publicationStatus(code)).send(errorEnvelope(error, request.id as string));
       }
     },
   );
@@ -792,11 +920,14 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
         });
         return reply.code(200).send({ ok: true, version: published.version });
       } catch (cause) {
+        const code = publicationCode(
+          cause instanceof PublicationError ? cause.code : 'INVALID_REQUEST',
+        );
         const error = makeError(
-          'INVALID_REQUEST',
+          code,
           cause instanceof Error ? cause.message : 'policy publication failed',
         );
-        return reply.code(400).send(errorEnvelope(error, request.id as string));
+        return reply.code(publicationStatus(code)).send(errorEnvelope(error, request.id as string));
       }
     },
   );
@@ -988,6 +1119,110 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
    * selected record, the effective policy, the request's own tool definitions
    * and the policy hard cap are the actual inputs; nothing is synthesised.
    */
+  /**
+   * Durable spend this tenant has already committed, in the cap's own terms.
+   *
+   * Read once per invocation and passed into the ledger so the hard cap is a real
+   * cumulative ceiling rather than a per-request one. A read failure degrades to
+   * "unknown" (no seeding) rather than to "zero", because pretending the tenant has
+   * spent nothing would silently widen the cap — the same class of false-success
+   * this path has produced before.
+   */
+  async function committedSpend(
+    tenantId: string,
+  ): Promise<{ confirmedMinor: string; uncertainMinor: string } | null> {
+    const read = deps.invocationStore?.committedSpendMinor;
+    if (read === undefined) return null;
+    try {
+      const totals = await read.call(deps.invocationStore, tenantId);
+      return { confirmedMinor: totals.confirmedMinor, uncertainMinor: totals.uncertainMinor };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * How long a reservation may be held before it stops counting toward the cap.
+   *
+   * Long enough to cover a slow provider call; short enough that a reservation leaked by a
+   * killed process cannot consume budget for a working day. It is a backstop, not the
+   * primary release — every normal path releases in a `finally`.
+   */
+  const RESERVATION_TTL_MS = 10 * 60 * 1000;
+
+  /** Budget the tenant already holds through unexpired reservations, in the cap's currency. */
+  async function heldBudget(tenantId: string, currency: string): Promise<string | null> {
+    const read = deps.invocationStore?.heldBudgetMinor;
+    if (read === undefined) return null;
+    try {
+      return await read.call(deps.invocationStore, tenantId, currency);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Hold budget for an in-flight attempt before it is dispatched.
+   *
+   * A refusal is `BUDGET_EXCEEDED` — the request is over the ceiling, not the guard
+   * broken. An unexpected failure also refuses, because the alternative is admitting spend
+   * while the thing that enforces the cap is unavailable, and a budget guard that fails
+   * open is not a guard. A store that does not implement reservations is skipped, which is
+   * the pre-existing behaviour rather than a new refusal.
+   */
+  async function reserveAttemptBudget(
+    tenantId: string,
+    built: {
+      reservationBoundMinor?: string | undefined;
+      enforcedCapMinor?: string | undefined;
+      ledger: { hardCap: { currency: string; amount: string } };
+    },
+  ): Promise<{ id: number | null; error?: HeimdallError }> {
+    const reserve = deps.invocationStore?.reserveBudget;
+    const bound = built.reservationBoundMinor;
+    if (reserve === undefined || bound === undefined || bound === '0') return { id: null };
+    const currency = built.ledger.hardCap.currency;
+    const cap = { currency, amount: built.enforcedCapMinor ?? built.ledger.hardCap.amount };
+    try {
+      const held = await reserve.call(deps.invocationStore, {
+        tenantId,
+        amount: { currency, amount: bound },
+        cap,
+        ttlMs: RESERVATION_TTL_MS,
+      });
+      return held.ok
+        ? { id: held.id }
+        : { id: null, error: makeError(held.code as ErrorCode, held.message) };
+    } catch (error) {
+      return {
+        id: null,
+        error: makeError(
+          'PROVIDER_UNAVAILABLE',
+          `budget reservation could not be held: ${String((error as Error).message ?? error)}`,
+        ),
+      };
+    }
+  }
+
+  /** Release a held reservation. Never throws: a failed release lapses on its own lease. */
+  async function releaseAttemptBudget(tenantId: string, id: number | null): Promise<void> {
+    if (id === null) return;
+    const release = deps.invocationStore?.releaseBudgetReservation;
+    if (release === undefined) return;
+    try {
+      await release.call(deps.invocationStore, { tenantId, id });
+    } catch {
+      // The lease is the backstop; nothing here should fail an already-finished request.
+    }
+  }
+
+  /**
+   * A decimal amount scaled by the overspend allowance (1.2), exactly.
+   *
+   * Imported from `price-bound.ts`, beside the rest of the money arithmetic, so it can be
+   * tested directly rather than living privately in this file.
+   */
+
   function buildInvokeArgs(params: {
     candidateId: string;
     selectedTools: string[];
@@ -1000,7 +1235,19 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
     policy: PolicyRule;
     fallbackCandidateIds: string[];
     estimateInputTokens: (text: string) => number;
-  }): Parameters<typeof invokeRoute>[0] | { readonly error: HeimdallError } {
+    /** Durable spend already committed by this tenant, in the cap's currency. */
+    committedConfirmedMinor?: string | undefined;
+    committedUncertainMinor?: string | undefined;
+    /** Budget the tenant is already holding through unexpired reservations. */
+    heldReservedMinor?: string | undefined;
+  }):
+    | (Parameters<typeof invokeRoute>[0] & {
+        /** Worst-case cost across priced records; the amount to hold before dispatch. */
+        reservationBoundMinor?: string | undefined;
+        /** The policy cap plus the overspend allowance, as the enforced ceiling. */
+        enforcedCapMinor?: string | undefined;
+      })
+    | { readonly error: HeimdallError } {
     const record = params.snapshot.records.find((r) => r.candidateId === params.candidateId);
     if (!record) {
       return {
@@ -1023,11 +1270,68 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
       return { error: makeError('INVALID_REQUEST', 'policy has no hard budget cap') };
     }
     const recordsById = new Map(params.snapshot.records.map((r) => [r.candidateId, r]));
+    const needs = {
+      inputTokens: params.estimateInputTokens(JSON.stringify(request.messages)),
+      toolSchemaTokens: params.selectedTools.reduce(
+        (sum, id) => sum + deps.routeDeps.estimateToolTokens({ id } as never),
+        0,
+      ),
+      outputReserveTokens: request.contextRequirements?.requiredOutputTokens ?? 2000,
+    };
+    /*
+     * How much to hold before dispatching.
+     *
+     * The bound is per candidate, and the coordinator picks the candidate, so a request
+     * cannot know its own cost in advance. It can know the worst case: the largest bound
+     * across every priced record in the snapshot. That over-reserves whenever a cheaper
+     * candidate is chosen, which is the safe direction — the alternative under-reserves
+     * and admits work the cap cannot cover. Unpriced records contribute nothing, matching
+     * the coordinator, which skips them.
+     */
+    const bounds = params.snapshot.records
+      .map((record) => boundFor(record, needs))
+      .filter(
+        (bound): bound is Money => bound !== undefined && bound.currency === hardCap.currency,
+      );
+    const reservationBoundMinor =
+      bounds.length === 0
+        ? undefined
+        : bounds
+            .map((bound) => bound.amount)
+            .reduce(
+              (max, amount) => ((compareDecimals(amount, max) ?? -1) > 0 ? amount : max),
+              '0',
+            );
+    /*
+     * The enforced ceiling is the policy cap plus the overspend allowance.
+     *
+     * A reservation is an upper bound and the settled cost is usually lower, so enforcing
+     * exactly the cap would refuse a tenant who still has real headroom — the allowance is
+     * what stops the guard from being tighter than the policy it enforces. It is applied
+     * wherever the cap is compared, so the in-memory ledger and the durable reservation
+     * agree; a cap enforced two different ways is worse than either.
+     */
+    const enforcedCap = {
+      currency: hardCap.currency,
+      amount: capWithOvershoot(hardCap.amount),
+    };
+    // Seed the ledger with spend the tenant has already committed and with budget already
+    // held by in-flight reservations. A zeroed ledger per request would enforce the cap
+    // only within one request, letting N concurrent requests each spend the full budget.
     const ledger = {
-      hardCap,
-      reservedActive: { currency: hardCap.currency, amount: '0' },
-      confirmedTotal: { currency: hardCap.currency, amount: '0' },
-      uncertainTotal: { currency: hardCap.currency, amount: '0' },
+      hardCap: enforcedCap,
+      reservedActive: {
+        currency: enforcedCap.currency,
+        amount: params.heldReservedMinor ?? '0',
+      },
+      confirmedTotal: {
+        currency: enforcedCap.currency,
+        amount: params.committedConfirmedMinor ?? '0',
+      },
+      uncertainTotal: {
+        currency: enforcedCap.currency,
+        amount: params.committedUncertainMinor ?? '0',
+      },
     };
     const ranked = rankAttempts({
       record,
@@ -1039,14 +1343,6 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
       ledger,
       attemptCostBound: () => undefined,
     } as never);
-    const needs = {
-      inputTokens: params.estimateInputTokens(JSON.stringify(request.messages)),
-      toolSchemaTokens: params.selectedTools.reduce(
-        (sum, id) => sum + deps.routeDeps.estimateToolTokens({ id } as never),
-        0,
-      ),
-      outputReserveTokens: request.contextRequirements?.requiredOutputTokens ?? 2000,
-    };
     return {
       ranked,
       policy: params.policy,
@@ -1058,10 +1354,12 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
         requiredOutputTokens: needs.outputReserveTokens,
       },
       ledger,
+      reservationBoundMinor,
+      enforcedCapMinor: enforcedCap.amount,
       // Real admission bound from the record's price schedule; an unpriced
       // candidate yields undefined and the coordinator skips it.
       attemptCostBound: (id: string) => boundFor(recordsById.get(id), needs),
-      providers: params.providers,
+      providers: providersByCandidate(params.providers, params.snapshot.records),
       maxAttempts: 3,
       maxSameModelRetries: 1,
       mode: 'internal',
@@ -1380,6 +1678,13 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
       // Non-stream aggregation path
       if (wantsJson) {
         try {
+          const committed = await committedSpend(request.tenantId as string);
+          const capCurrency =
+            effectivePolicy === undefined ? undefined : hardCapFor(effectivePolicy)?.currency;
+          const held =
+            capCurrency === undefined
+              ? null
+              : await heldBudget(request.tenantId as string, capCurrency);
           const built = buildInvokeArgs({
             candidateId,
             selectedTools,
@@ -1392,12 +1697,31 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
             ...(effectivePolicy === undefined ? {} : { policy: effectivePolicy }),
             fallbackCandidateIds,
             estimateInputTokens,
+            ...(committed === null
+              ? {}
+              : {
+                  committedConfirmedMinor: committed.confirmedMinor,
+                  committedUncertainMinor: committed.uncertainMinor,
+                }),
+            ...(held === null ? {} : { heldReservedMinor: held }),
           } as never);
           if ('error' in built) {
             const mapped = responder.failedJson(built.error, request.id as string);
             return reply.code(mapped.status).send(mapped.body);
           }
-          const result = await invokeRoute(built);
+          const reservation = await reserveAttemptBudget(request.tenantId as string, built);
+          if (reservation.error !== undefined) {
+            const mapped = responder.failedJson(reservation.error, request.id as string);
+            return reply.code(mapped.status).send(mapped.body);
+          }
+          let result: Awaited<ReturnType<typeof invokeRoute>>;
+          try {
+            result = await invokeRoute(built);
+          } finally {
+            // Released on every path, including a throw: a reservation that outlives its
+            // attempt is budget the tenant cannot spend.
+            await releaseAttemptBudget(request.tenantId as string, reservation.id);
+          }
           const mapped =
             result.status === 'completed'
               ? responder.completedJson(result, request.id as string)
@@ -1453,6 +1777,13 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
       };
 
       try {
+        const committed = await committedSpend(request.tenantId as string);
+        const capCurrency =
+          effectivePolicy === undefined ? undefined : hardCapFor(effectivePolicy)?.currency;
+        const held =
+          capCurrency === undefined
+            ? null
+            : await heldBudget(request.tenantId as string, capCurrency);
         const built = buildInvokeArgs({
           candidateId,
           selectedTools,
@@ -1465,12 +1796,31 @@ export async function createGatewayServer(deps: HttpServerDeps): Promise<Fastify
           ...(effectivePolicy === undefined ? {} : { policy: effectivePolicy }),
           fallbackCandidateIds,
           estimateInputTokens,
+          ...(committed === null
+            ? {}
+            : {
+                committedConfirmedMinor: committed.confirmedMinor,
+                committedUncertainMinor: committed.uncertainMinor,
+              }),
+          ...(held === null ? {} : { heldReservedMinor: held }),
         } as never);
         if ('error' in built) {
           await writeWithBackpressure(responder.failedFrame(built.error));
           return;
         }
-        const result = await invokeRoute(built);
+        const reservation = await reserveAttemptBudget(request.tenantId as string, built);
+        if (reservation.error !== undefined) {
+          await writeWithBackpressure(responder.failedFrame(reservation.error));
+          return;
+        }
+        let result: Awaited<ReturnType<typeof invokeRoute>>;
+        try {
+          result = await invokeRoute(built);
+        } finally {
+          // Released before the frames are written: the attempt has finished, so the
+          // budget is no longer in flight even though the response is still streaming.
+          await releaseAttemptBudget(request.tenantId as string, reservation.id);
+        }
 
         if (result.status === 'completed') {
           for (const event of result.events) {

@@ -325,6 +325,7 @@ Milestones: M0 contracts/fixtures and DSH feasibility; M1 keyless deterministic 
       **Owns:** source adapters, data manifests, first candidate/evidence set.
       **Work:** Fetch OpenRouter metadata/prices; reference official provider capability sources; map units/configs and stage conflicts; choose the initial hosted families/local endpoint. Attach licenses and source versions. Produce real profiles with unknown quality until evaluated; never fill gaps with fabricated scores.
       **Acceptance/evidence:** Source changes produce a reviewable diff and immutable revision; every hard field has evidence or remains unknown; actual candidate list and reasons are recorded; dry-run import works without changing production active catalog.
+      **Reconciliation 2026-12-20:** the 2026-09-22 "DONE" did not hold for real data. The importer misread OpenRouter's per-token prices as per-million, fabricated a local candidate and produced profiles no resolver could rank. Repaired on `feat/real-model-routing` (brain.md REAL-ROUTING-20261220-01): corrected mapper, 9-model shortlist with labelled priors (DEC-012/013), `catalog-sync` dry run against live OpenRouter mapped 9/9. Still open: publish to a real database, measured evidence from the benchmark.
 
 ### T033 — Outcome feedback and aggregate evidence
 
