@@ -17,6 +17,7 @@ import { createApplicationStore } from '../src/modules/identity/adapters/applica
 import { createAccessStore } from '../src/modules/access/adapters/postgres.js';
 import { createCatalogStore, publishStagedCatalog } from '../src/modules/catalog/public.js';
 import { createInvocationStore } from '../src/modules/invocation/adapters/postgres.js';
+import { invocationStoreDeps } from '../src/modules/invocation/public.js';
 import { createActivityStore } from '../src/modules/invocation/adapters/activity-postgres.js';
 import { createLocalTestIssuer } from '../src/modules/identity/adapters/oidc.js';
 import { createIdentityService } from '../src/modules/identity/application/service.js';
@@ -225,7 +226,7 @@ describePg('end-to-end customer journey', () => {
       providers: { cand_synthalpha01: provider },
       preparedTokens: { secret: PREPARED_SECRET, ttlMs: 60_000 },
       activityStore: createActivityStore(pool),
-      invocationStore: createInvocationStore(pool),
+      invocationStore: invocationStoreDeps(createInvocationStore(pool)),
       identity: {
         service: identity,
         cookieSecure: false,
@@ -342,7 +343,7 @@ describePg('end-to-end customer journey', () => {
       },
       payload: { routeRequest },
     });
-    expect(invocation.statusCode).toBe(200);
+    expect(invocation.statusCode, invocation.body).toBe(200);
     const result = JSON.parse(invocation.body) as {
       status: string;
       candidateId: string;

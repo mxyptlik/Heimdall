@@ -31,17 +31,17 @@ describe('public motion enhancement', () => {
     expect(screen.getByRole('button', { name: 'Request' }).getAttribute('aria-pressed')).toBe(
       'true',
     );
-    expect(container.querySelector('.heimdall-route-selection')?.getAttribute('data-visible')).toBe(
+    // These address the SVG parts by a semantic hook rather than by a styling class.
+    // The classes they used to name were styling, and the styling moved to utilities.
+    expect(container.querySelector('[data-part="selection"]')?.getAttribute('data-visible')).toBe(
       'false',
     );
     fireEvent.click(screen.getByRole('button', { name: 'Response' }));
-    expect(container.querySelector('.heimdall-route-response')?.getAttribute('data-visible')).toBe(
+    expect(container.querySelector('[data-part="response"]')?.getAttribute('data-visible')).toBe(
       'true',
     );
     fireEvent.click(screen.getByRole('button', { name: 'All stages' }));
-    expect(container.querySelector('.heimdall-route-sticky')?.getAttribute('data-stage')).toBe(
-      'overview',
-    );
+    expect(container.querySelector('[data-stage]')?.getAttribute('data-stage')).toBe('overview');
     expect(screen.getByText(/Illustrative sequence/)).toBeTruthy();
   });
 

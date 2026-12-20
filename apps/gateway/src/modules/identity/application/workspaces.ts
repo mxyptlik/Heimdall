@@ -238,7 +238,7 @@ export function createWorkspaceService(deps: WorkspaceServiceDeps): WorkspaceSer
       if (!can(membership.value.role, 'member:invite')) {
         return identityFail('FORBIDDEN', 'role cannot revoke invitations');
       }
-      const revoked = await deps.store.revokeInvitation(invitationId, now());
+      const revoked = await deps.store.revokeInvitation(invitationId, workspaceId, now());
       if (!revoked) return identityFail('NOT_FOUND', 'no pending invitation to revoke');
       return { ok: true, value: { revoked } };
     },

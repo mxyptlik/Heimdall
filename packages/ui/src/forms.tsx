@@ -7,9 +7,12 @@ import type {
 } from 'react';
 
 /**
- * Form primitives (FE013). Every control is associated with a visible label,
- * errors are announced via `aria-describedby` and `role="alert"`, and required
- * fields expose `aria-required`.
+ * Form primitives (FE013; Tailwind migration W05). Every control is associated
+ * with a visible label, errors are announced via `aria-describedby` and
+ * `role="alert"`, and required fields expose `aria-required`.
+ *
+ * The public API is unchanged from the pre-migration version; only the styling
+ * mechanism changed, from inline style objects to token-backed utilities.
  */
 
 export interface FieldProps {
@@ -31,22 +34,19 @@ export function Field({ label, hint, error, required, children }: FieldProps) {
   const errorId = error ? `${id}-error` : undefined;
   const describedBy = [hintId, errorId].filter(Boolean).join(' ') || undefined;
   return (
-    <div style={{ display: 'grid', gap: 'var(--space-1, 4px)' }}>
-      <label htmlFor={inputId} style={{ fontWeight: 600 }}>
+    <div className="grid gap-1">
+      <label htmlFor={inputId} className="font-semibold">
         {label}
         {required ? <span aria-hidden="true"> *</span> : null}
       </label>
       {hint ? (
-        <span
-          id={hintId}
-          style={{ color: 'var(--text-secondary)', fontSize: 'var(--font-size-sm, 0.875rem)' }}
-        >
+        <span id={hintId} className="text-sm text-muted">
           {hint}
         </span>
       ) : null}
       {children({ inputId, describedBy, required: required === true })}
       {error ? (
-        <span id={errorId} role="alert" style={{ color: 'var(--status-danger-fg)' }}>
+        <span id={errorId} role="alert" className="text-status-danger-fg">
           {error}
         </span>
       ) : null}
@@ -54,16 +54,15 @@ export function Field({ label, hint, error, required, children }: FieldProps) {
   );
 }
 
-const CONTROL: React.CSSProperties = {
-  width: '100%',
-  minHeight: 44,
-  padding: '8px 10px',
-  borderRadius: 'var(--radius-sm, 6px)',
-  border: '1px solid var(--muted)',
-  background: 'var(--surface)',
-  color: 'var(--text-primary)',
-  font: 'inherit',
-};
+/**
+ * Shared control styling. `min-h-11` is the 44px touch target the pre-migration
+ * version enforced inline, so the accessible size is preserved rather than
+ * inherited from a browser default.
+ */
+const CONTROL =
+  'w-full min-h-11 rounded-sm border border-muted bg-surface px-2.5 py-2 ' +
+  'text-ink font-[inherit] focus-visible:outline-3 focus-visible:outline-focus-ring ' +
+  'focus-visible:outline-offset-2';
 
 export function Input({
   inputId,
@@ -79,7 +78,7 @@ export function Input({
       aria-required={required || undefined}
       required={required}
       aria-invalid={rest['aria-invalid']}
-      style={{ ...CONTROL, ...rest.style }}
+      className={`${CONTROL} ${rest.className ?? ''}`.trim()}
     />
   );
 }
@@ -100,7 +99,7 @@ export function Textarea({
       aria-describedby={describedBy}
       aria-required={required || undefined}
       required={required}
-      style={{ ...CONTROL, minHeight: 96, ...rest.style }}
+      className={`${CONTROL} min-h-24 ${rest.className ?? ''}`.trim()}
     />
   );
 }
@@ -119,7 +118,7 @@ export function Select({
       aria-describedby={describedBy}
       aria-required={required || undefined}
       required={required}
-      style={{ ...CONTROL, ...rest.style }}
+      className={`${CONTROL} ${rest.className ?? ''}`.trim()}
     >
       {children}
     </select>
@@ -139,13 +138,14 @@ export function Switch({
   disabled?: boolean;
 }) {
   return (
-    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-2, 8px)' }}>
+    <label className="inline-flex items-center gap-2">
       <input
         type="checkbox"
         role="switch"
         checked={checked}
         disabled={disabled}
         onChange={(event) => onChange(event.currentTarget.checked)}
+        className="size-4 accent-accent"
       />
       <span>{label}</span>
     </label>

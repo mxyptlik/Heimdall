@@ -3,6 +3,10 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     passWithNoTests: true,
+    // The suite's shared truncate serializes on an advisory lock, so a hook can
+    // legitimately wait for another file. 30s matches the per-test timeouts
+    // already raised for the same load sensitivity.
+    hookTimeout: 30000,
     include: ['**/*.test.ts'],
     exclude: [
       'deepseek-harness/**',

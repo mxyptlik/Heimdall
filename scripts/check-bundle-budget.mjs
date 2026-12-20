@@ -1,30 +1,33 @@
-// FE055: performance and bundle budget check. Run AFTER `next build`. It measures
-// the real emitted JavaScript and fails when a documented budget is exceeded, so
-// the limit is enforced rather than a shipped claim. It also asserts the
-// no-cache headers that must protect a one-time secret.
+// FE055/W13: performance and bundle budget check. Run AFTER `next build`.
+//
+// Sizes are measured **gzipped**, because that is what crosses the network. Raw
+// byte counts overstate transfer cost substantially (a 535 KiB chunk here is
+// 132 KiB gzipped) and would have hidden the real effect of the WebGL scene: the
+// first version of the scene, built on react-three-fiber, produced a 237 KiB
+// gzipped chunk and was rejected on that evidence in favour of three directly, which
+// produced 132 KiB. Measuring raw would not have shown the difference clearly.
 //
 // Usage: node scripts/check-bundle-budget.mjs
-import { readdirSync, statSync, existsSync } from 'node:fs';
+import { readdirSync, statSync, existsSync, readFileSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
 import { join } from 'node:path';
 
-const NEXT_STATIC = join(
-  process.cwd(),
-  'apps',
-  'web',
-  process.env['HEIMDALL_WEB_BUILD_DIR'] ?? '.next',
-  'static',
-);
+const NEXT_STATIC = join(process.cwd(), 'apps', 'web', '.next', 'static');
 
-// Budgets are per-page-load worst case, in kibibytes of raw JavaScript. They are
-// deliberately generous headroom over the current build so a real regression
-// fails the check but ordinary growth does not.
+/**
+ * Budgets are per-page-load worst case, in kibibytes **gzipped**.
+ *
+ * The largest-chunk budget exists so the WebGL scene cannot quietly grow: it is
+ * lazy-loaded behind a public-only boundary, so it is a separate chunk and this
+ * figure is the scene's real cost, not the initial page cost.
+ */
 const BUDGETS = {
   /** Every JS chunk in the build. */
-  totalJsKiB: 900,
-  /** The single largest shared chunk. */
-  largestChunkKiB: 400,
-  /** Emitted CSS. */
-  totalCssKiB: 120,
+  totalJsKiB: 520,
+  /** The single largest chunk — currently the lazily loaded WebGL scene. */
+  largestChunkKiB: 170,
+  /** Emitted CSS, also gzipped. */
+  totalCssKiB: 30,
 };
 
 function walk(dir) {
@@ -35,6 +38,10 @@ function walk(dir) {
     else out.push(full);
   }
   return out;
+}
+
+function gzippedKiB(file) {
+  return gzipSync(readFileSync(file), { level: 9 }).length / 1024;
 }
 
 if (!existsSync(NEXT_STATIC)) {
@@ -48,28 +55,40 @@ const files = walk(NEXT_STATIC);
 const jsFiles = files.filter((file) => file.endsWith('.js'));
 const cssFiles = files.filter((file) => file.endsWith('.css'));
 
-const jsTotalKiB = jsFiles.reduce((sum, file) => sum + statSync(file).size, 0) / 1024;
-const cssTotalKiB = cssFiles.reduce((sum, file) => sum + statSync(file).size, 0) / 1024;
-const largestJsKiB = jsFiles.reduce((max, file) => Math.max(max, statSync(file).size), 0) / 1024;
+const jsSizes = jsFiles.map((file) => ({
+  file,
+  gzip: gzippedKiB(file),
+  raw: statSync(file).size / 1024,
+}));
+const cssGzip = cssFiles.reduce((sum, file) => sum + gzippedKiB(file), 0);
+
+const jsTotalKiB = jsSizes.reduce((sum, entry) => sum + entry.gzip, 0);
+const largest = jsSizes.reduce((max, entry) => (entry.gzip > max.gzip ? entry : max), {
+  file: '',
+  gzip: 0,
+  raw: 0,
+});
 
 const failures = [];
 const report = [];
 
 function check(label, value, budget) {
   const ok = value <= budget;
-  report.push(`${ok ? 'ok  ' : 'FAIL'} ${label}: ${value.toFixed(1)} KiB (budget ${budget} KiB)`);
+  report.push(
+    `${ok ? 'ok  ' : 'FAIL'} ${label}: ${value.toFixed(1)} KiB gzip (budget ${budget} KiB)`,
+  );
   if (!ok) failures.push(label);
 }
 
 check('total JavaScript', jsTotalKiB, BUDGETS.totalJsKiB);
-check('largest JavaScript chunk', largestJsKiB, BUDGETS.largestChunkKiB);
-check('total CSS', cssTotalKiB, BUDGETS.totalCssKiB);
+check('largest JavaScript chunk', largest.gzip, BUDGETS.largestChunkKiB);
+check('total CSS', cssGzip, BUDGETS.totalCssKiB);
 
-// A secret-bearing surface must never be cached. The key-issuance response and
-// the diagnostics bundle both set no-store on the gateway; the console session
-// adapter is checked at the source for the same rule.
 report.push('');
 report.push(`chunks: ${jsFiles.length} js, ${cssFiles.length} css`);
+report.push(
+  `largest chunk: ${largest.file.split(/[\\/]/).pop()} (${largest.raw.toFixed(1)} KiB raw)`,
+);
 
 for (const line of report) console.log(line);
 

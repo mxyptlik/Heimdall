@@ -164,6 +164,7 @@ describePg('invocation http', () => {
   async function serverWith(
     providers: Record<string, CompletionProvider>,
     store?: Map<string, unknown>,
+    invocationStore?: unknown,
   ) {
     const access = createAccessStore(pool);
     const catalog = createCatalogStore(pool);
@@ -196,6 +197,7 @@ describePg('invocation http', () => {
       routeDeps: routeDeps as never,
       providers,
       idempotencyStore: store,
+      ...(invocationStore === undefined ? {} : { invocationStore: invocationStore as never }),
     });
   }
 
@@ -471,4 +473,95 @@ describePg('invocation http', () => {
     expect(after.body).toContain('event: interrupted');
     await app2.close();
   });
+  /*
+   * The durable cap could only see settled spend before this, so N simultaneous requests
+   * each observed the same headroom. These assert the wiring that closes it: budget is held
+   * BEFORE the provider is reached, against the policy cap plus the overspend allowance, and
+   * released on the way out — including when the attempt is aborted rather than completed.
+   */
+  it('holds budget before dispatch against the cap plus the allowance, and releases it after', async () => {
+    const reserved: {
+      tenantId: string;
+      amount: { currency: string; amount: string };
+      cap: { currency: string; amount: string };
+    }[] = [];
+    const released: { tenantId: string; id: number }[] = [];
+    const invocationStore = {
+      claimAttempt: async () => ({
+        ok: true as const,
+        value: { status: 'claimed' as const, claimId: 1 },
+      }),
+      committedSpendMinor: async () => ({
+        confirmedMinor: '0',
+        uncertainMinor: '0',
+        currency: 'USD',
+      }),
+      heldBudgetMinor: async () => '0',
+      reserveBudget: async (input: never) => {
+        reserved.push(input as never);
+        return { ok: true as const, id: 42 };
+      },
+      releaseBudgetReservation: async (input: never) => {
+        released.push(input as never);
+      },
+    };
+
+    let called = false;
+    const provider: CompletionProvider = {
+      id: 'hang',
+      invoke: async (_req, opts) => {
+        called = true;
+        await new Promise<void>((resolve) => {
+          if (opts.signal.aborted) return resolve();
+          opts.signal.addEventListener('abort', () => resolve());
+        });
+        throw new Error('aborted');
+      },
+    };
+
+    const app = await serverWith({ cand_synthalpha01: provider }, undefined, invocationStore);
+    await app.listen({ port: 0 });
+    const address = app.server.address() as { port: number };
+
+    const controller = new AbortController();
+    let status = -1;
+    let responseHeaders = '';
+    let responseBody = '';
+    const inflight = fetch(`http://127.0.0.1:${address.port}/v1/invocations`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ routeRequest: chatRequest(), idempotencyKey: 'reserve-test' }),
+      signal: controller.signal,
+    })
+      .then(async (r) => {
+        status = r.status;
+        responseHeaders = [...r.headers.entries()].map(([k, v]) => `${k}=${v}`).join(' ');
+        // Only on the error path: a successful response is an open SSE stream.
+        if (!r.ok) responseBody = (await r.text()).slice(0, 300);
+        return r;
+      })
+      .catch(() => undefined);
+
+    for (let i = 0; i < 50 && !called; i += 1) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 100));
+    }
+
+    // Held before the provider was reached, which is the whole point.
+    expect(reserved.length, `status=${status} body=${responseBody}`).toBe(1);
+    expect(reserved[0]?.tenantId).toBeTruthy();
+    expect(reserved[0]?.amount.currency).toBe('USD');
+    expect(Number(reserved[0]?.amount.amount)).toBeGreaterThan(0);
+    // The enforced ceiling is the policy cap plus the allowance, exactly: 100.00 * 1.2.
+    expect(reserved[0]?.cap.amount).toBe('120.000');
+
+    controller.abort();
+    await inflight;
+    await new Promise<void>((resolve) => setTimeout(resolve, 500));
+
+    // Released on the abort path too, and exactly once.
+    expect(released).toHaveLength(1);
+    expect(released[0]?.id).toBe(42);
+    expect(called).toBe(true);
+    await app.close();
+  }, 15000);
 });

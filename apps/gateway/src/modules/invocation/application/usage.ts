@@ -311,14 +311,27 @@ export function createUsageService(deps: UsageServiceDeps): UsageService {
         (l) => l.limitId === input.limitId,
       );
       if (!existing) return fail('NOT_FOUND', 'limit not found in this workspace');
-      // Restrictive-only: an increase above the current cap is refused server-side.
-      if (
-        existing.amountMinor !== null &&
-        input.amountMinor !== undefined &&
-        input.amountMinor !== null
-      ) {
-        const current = BigInt(existing.amountMinor.replace('.', ''));
-        const next = BigInt(input.amountMinor.replace('.', ''));
+      // Restrictive-only: the cap may only be narrowed, never widened.
+      //
+      // Clearing the cap (`null`) is a widening — it removes the ceiling entirely —
+      // so it is refused for the same reason an increase is. `undefined` is NOT the
+      // same thing: it means "not supplied", which is how a caller toggles
+      // `enabled` alone, and that must leave the cap untouched.
+      if (existing.amountMinor !== null && input.amountMinor === null) {
+        return fail(
+          'INVALID_REQUEST',
+          'limits may only be narrowed: clearing the cap would remove it',
+        );
+      }
+      if (existing.amountMinor !== null && input.amountMinor != null) {
+        // Compared through the canonical scaled-integer parser, not by stripping the
+        // decimal point. Dot-stripping is scale-sensitive: `10.00` and `99` become
+        // `1000n` and `99n`, so a ten-times widening would compare as a narrowing.
+        const current = parseDecimalToNanos(existing.amountMinor);
+        const next = parseDecimalToNanos(input.amountMinor);
+        if (current === undefined || next === undefined) {
+          return fail('INVALID_REQUEST', 'amountMinor must be a well-formed decimal');
+        }
         if (next > current) {
           return fail('INVALID_REQUEST', 'limits may only be narrowed, not widened');
         }

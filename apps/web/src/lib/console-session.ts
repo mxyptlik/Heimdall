@@ -43,8 +43,41 @@ export async function getConsoleSession(): Promise<ConsoleSession | null> {
   }
 }
 
-/** Fetch a console API resource with the caller's session cookie. */
-export async function consoleApi<T>(
+/**
+ * Revoke the session at the gateway.
+ *
+ * Clearing the browser's cookie is not a sign-out: the session token stays valid until it
+ * expires, so anyone who captured it keeps access. The gateway requires the CSRF token,
+ * which only a real session can supply, so this forwards both.
+ *
+ * Returns whether the gateway confirmed revocation. A caller must still clear the cookie
+ * either way — a local cookie that outlives a revoked session is a lie in the other
+ * direction — but it must not report a completed sign-out it did not get.
+ */
+export async function revokeConsoleSession(session: ConsoleSession): Promise<boolean> {
+  const csrfToken = session.context.csrfToken;
+  // The gateway requires the CSRF token. Without one there is nothing to forward, and
+  // guessing would be worse than reporting that revocation did not happen.
+  if (typeof csrfToken !== 'string' || csrfToken.length === 0) return false;
+  try {
+    const response = await fetch(`${DEFAULT_API_BASE}/console/v1/auth/logout`, {
+      method: 'POST',
+      headers: {
+        cookie: session.cookieHeader,
+        'x-csrf-token': csrfToken,
+        accept: 'application/json',
+      },
+      cache: 'no-store',
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Fetch a console API resource with the caller's session cookie. */ export async function consoleApi<
+  T,
+>(
   path: string,
   init: { method?: string; body?: unknown; cookieHeader: string; csrfToken?: string },
 ): Promise<{ ok: true; value: T } | { ok: false; status: number; message: string }> {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -116,5 +117,20 @@ describe('design tokens (FE007)', () => {
     // Console density uses the same scale; the difference is spacing, not type.
     expect(light['space-2']).toBeDefined();
     expect(light['space-6']).toBeDefined();
+  });
+
+  /*
+   * The delivery copy records the master's SHA-256 in its header. Until now nothing
+   * checked it, so the claim could drift while still reading as provenance — an
+   * assertion rather than a manifest. This is what makes it verified.
+   */
+  it('is the master token file unchanged, by recorded checksum', () => {
+    const recorded = css.match(/Source SHA-256:\s*([0-9A-Fa-f]{64})/);
+    expect(recorded, 'tokens.css must record the checksum of its source').not.toBeNull();
+    const master = join(WEB_ROOT, '..', '..', 'design', 'tokens', 'heimdall.css');
+    const actual = createHash('sha256').update(readFileSync(master)).digest('hex').toUpperCase();
+    expect(actual, 'the master token file has changed since this copy was taken').toBe(
+      (recorded as RegExpMatchArray)[1]?.toUpperCase(),
+    );
   });
 });

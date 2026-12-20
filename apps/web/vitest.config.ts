@@ -16,5 +16,11 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     include: ['test/**/*.test.ts', 'test/**/*.test.tsx'],
+    // Several suites compile Tailwind through the real PostCSS plugin or build
+    // large trees in jsdom. Both are seconds of work on an idle host and much more
+    // when files run in parallel, so the clock is not allowed to decide
+    // correctness; the assertions still guard it.
+    testTimeout: 30000,
+    hookTimeout: 30000,
   },
 });

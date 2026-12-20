@@ -190,6 +190,27 @@ describe('limits', () => {
     if (!missing.ok) expect(missing.error.code).toBe('NOT_FOUND');
   });
 
+  it('refuses a widening that only looks like a narrowing at a different scale', async () => {
+    // Dot-stripping compares `10.00` as 1000 against `99` as 99, so a ten-fold
+    // widening would be accepted. The canonical scaled parser compares values.
+    const { service: svc, updated } = service([], [{ ...base, amountMinor: '10.00' }]);
+    const widened = await svc.updateLimit('acc', WS, { limitId: 'lim_1', amountMinor: '99' });
+    expect(widened.ok).toBe(false);
+    if (!widened.ok) expect(widened.error.code).toBe('INVALID_REQUEST');
+    expect(updated).toHaveLength(0);
+  });
+
+  it('refuses clearing the cap, which is a widening, but allows toggling enabled', async () => {
+    const { service: svc } = service([], [base]);
+    // `null` clears the ceiling entirely.
+    const cleared = await svc.updateLimit('acc', WS, { limitId: 'lim_1', amountMinor: null });
+    expect(cleared.ok).toBe(false);
+    if (!cleared.ok) expect(cleared.error.code).toBe('INVALID_REQUEST');
+    // `undefined` means "not supplied" and must leave the cap alone.
+    const toggled = await svc.updateLimit('acc', WS, { limitId: 'lim_1', enabled: false });
+    expect(toggled.ok).toBe(true);
+  });
+
   it('denies a role without limits:write', async () => {
     const svc = createUsageService({
       reader: { read: async () => [] },

@@ -9,6 +9,7 @@ import { migrateDatabase } from '../src/platform/migrate.js';
 import { createAccessStore } from '../src/modules/access/adapters/postgres.js';
 import { createCatalogStore, publishStagedCatalog } from '../src/modules/catalog/public.js';
 import { createInvocationStore } from '../src/modules/invocation/adapters/postgres.js';
+import { invocationStoreDeps } from '../src/modules/invocation/public.js';
 import {
   createPreparedToken,
   requestDigestFor,
@@ -143,7 +144,7 @@ describePg('prepared token and durable idempotency', () => {
       } as never,
       providers,
       preparedTokens: { secret: SECRET, ttlMs: 60_000 },
-      invocationStore: createInvocationStore(pool),
+      invocationStore: invocationStoreDeps(createInvocationStore(pool)),
     });
   }
 

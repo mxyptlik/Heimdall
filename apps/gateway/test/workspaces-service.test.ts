@@ -91,6 +91,43 @@ describePg('workspace service', () => {
     expect(own.ok).toBe(true);
   });
 
+  it('refuses to revoke an invitation that belongs to another workspace', async () => {
+    // The store's UPDATE must carry the workspace predicate: without it an admin of
+    // one workspace could revoke a pending invitation in another by id alone, which
+    // is cross-tenant denial.
+    const h = service();
+    const alpha = await h.workspaces.bootstrap(aliceId, 'Alpha');
+    const beta = await h.workspaces.bootstrap(bobId, 'Beta');
+    if (!alpha.ok || !beta.ok) throw new Error('bootstrap failed');
+
+    const invite = await h.workspaces.invite({
+      actorAccountId: bobId,
+      workspaceId: beta.value.workspaceId,
+      email: 'invitee@example.test',
+      role: 'developer',
+    });
+    expect(invite.ok).toBe(true);
+    if (!invite.ok) return;
+
+    // Alice is a legitimate admin of her own workspace and supplies Beta's id.
+    const crossTenant = await h.workspaces.revokeInvitation({
+      actorAccountId: aliceId,
+      workspaceId: alpha.value.workspaceId,
+      invitationId: invite.value.invitation.invitationId,
+    });
+    expect(crossTenant.ok).toBe(false);
+    if (crossTenant.ok) return;
+    expect(crossTenant.error.code).toBe('NOT_FOUND');
+
+    // The invitation is untouched: Beta's admin can still revoke it.
+    const ownRevoke = await h.workspaces.revokeInvitation({
+      actorAccountId: bobId,
+      workspaceId: beta.value.workspaceId,
+      invitationId: invite.value.invitation.invitationId,
+    });
+    expect(ownRevoke.ok).toBe(true);
+  });
+
   it('invites, accepts once, and rejects replay, expiry and mismatched email', async () => {
     const h = service();
     const ws = await h.workspaces.bootstrap(aliceId, 'Team');

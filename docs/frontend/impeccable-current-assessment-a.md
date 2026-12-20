@@ -14,19 +14,19 @@ The reviewed sources are the current implementation, rather than the outdated co
 
 All ten heuristics apply to the whole product because this scope includes documentation, account flows and operational tools. Public persuasion by itself would permit 7 and 10 to be n/a; they are not excluded from this product-wide total.
 
-| # | Heuristic | Score / 4 | Evidence and implication |
-|---|---|---|---|
-| 1 | Visibility of system status | 3 | Textual pending, catalog, readiness and terminal states are useful. A failed console read replaces known workspace context with “No workspace yet.” |
-| 2 | Match between system and real world | 2 | The routing story is understandable, but raw identifiers, JSON rules and unlabeled minor-unit amounts require translation. |
-| 3 | User control and freedom | 3 | Native navigation and disclosures, auth back controls and a real stream abort exist. The aggregated invocation form has no cancellation control; failed/denied states offer weaker exits. |
-| 4 | Consistency and standards | 3 | Palette, type roles, rules and themes form a coherent family. The two playground forms have different profile defaults and input state; public navigation does not indicate the current page. |
-| 5 | Error prevention | 2 | Required fields, immutable policy preconditions and typed deletion confirmation help. Readiness is absent from the playground, destructive row actions use ordinary immediate submit buttons, and money units can be misread. |
-| 6 | Recognition rather than recall | 2 | Labeled navigation and docs help, but application IDs, policy references, tool application scope and assignee account IDs require remembering or finding values elsewhere. |
-| 7 | Flexibility and efficiency | 2 | Keyboard-capable native controls, tabs, search, filters and comparison are useful. Repeated credential/policy entry and separate invocation forms add friction; there is little acceleration for routine operators. |
-| 8 | Aesthetic and minimalist design | 3 | Spacious public composition and quiet reading/operating typography work. Auth adds substantial introductory height and four optional fields before the primary email action. |
-| 9 | Error recognition and recovery | 2 | Clear interruption and uncertain-cost explanations prevent false success. Resource errors lose context; operator denial returns to ordinary sign-in; streaming HTTP failures lose the typed recovery explanation. |
-| 10 | Help and documentation | 3 | Searchable semantic docs, working outlines and source-install guidance are substantial strengths. First-request setup still names prerequisites without enough contextual guidance from the actual forms. |
-| **Total** | | **25/40** | **Acceptable — significant task-flow work remains** |
+| #         | Heuristic                           | Score / 4 | Evidence and implication                                                                                                                                                                                                      |
+| --------- | ----------------------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1         | Visibility of system status         | 3         | Textual pending, catalog, readiness and terminal states are useful. A failed console read replaces known workspace context with “No workspace yet.”                                                                           |
+| 2         | Match between system and real world | 2         | The routing story is understandable, but raw identifiers, JSON rules and unlabeled minor-unit amounts require translation.                                                                                                    |
+| 3         | User control and freedom            | 3         | Native navigation and disclosures, auth back controls and a real stream abort exist. The aggregated invocation form has no cancellation control; failed/denied states offer weaker exits.                                     |
+| 4         | Consistency and standards           | 3         | Palette, type roles, rules and themes form a coherent family. The two playground forms have different profile defaults and input state; public navigation does not indicate the current page.                                 |
+| 5         | Error prevention                    | 2         | Required fields, immutable policy preconditions and typed deletion confirmation help. Readiness is absent from the playground, destructive row actions use ordinary immediate submit buttons, and money units can be misread. |
+| 6         | Recognition rather than recall      | 2         | Labeled navigation and docs help, but application IDs, policy references, tool application scope and assignee account IDs require remembering or finding values elsewhere.                                                    |
+| 7         | Flexibility and efficiency          | 2         | Keyboard-capable native controls, tabs, search, filters and comparison are useful. Repeated credential/policy entry and separate invocation forms add friction; there is little acceleration for routine operators.           |
+| 8         | Aesthetic and minimalist design     | 3         | Spacious public composition and quiet reading/operating typography work. Auth adds substantial introductory height and four optional fields before the primary email action.                                                  |
+| 9         | Error recognition and recovery      | 2         | Clear interruption and uncertain-cost explanations prevent false success. Resource errors lose context; operator denial returns to ordinary sign-in; streaming HTTP failures lose the typed recovery explanation.             |
+| 10        | Help and documentation              | 3         | Searchable semantic docs, working outlines and source-install guidance are substantial strengths. First-request setup still names prerequisites without enough contextual guidance from the actual forms.                     |
+| **Total** |                                     | **25/40** | **Acceptable — significant task-flow work remains**                                                                                                                                                                           |
 
 Scores reflect reviewed design and source behavior, not a certification or an executed live account/provider lifecycle. No P0 was established in this read-only assessment.
 
@@ -100,16 +100,16 @@ Scores reflect reviewed design and source behavior, not a certification or an ex
 
 ## Cognitive load
 
-| Checklist item | Finding |
-|---|---|
-| Single focus | Public hero and docs article pass. Playground splits one test into two equally available forms; settings mixes seven task sections. |
-| Chunking | Fail in the console's fifteen sibling destinations, docs' six concept siblings and signup's four optional profile decisions following the three required fields. |
-| Grouping | Visual rules and headings help. Console navigation lacks task-family grouping, and duplicated playground inputs form two competing groups. |
-| Visual hierarchy | Strong public promise and reading headings. Onboarding and execution need a stronger next-action hierarchy than repeated explanatory notices and form headings. |
-| One thing at a time | Fail for the first invocation: prerequisite discovery, credential entry, policy recall, profile choice and output mode are simultaneous concerns. |
-| Minimal choices | Fail at the fifteen-link console rail, six-link concept group, nine-result “policy” search, five operator inbox filters and five ticket states. Native select options are disclosed on demand; they are not all continuously visible. |
-| Working memory | Fail for policy references, application IDs, tool scope and assignee IDs. Request export and persistent workspace text are helpful recognition aids. |
-| Progressive disclosure | FAQ, event inspector, export snippets and mobile navigation pass. Optional signup details, advanced JSON and operational create/edit forms need similar restraint. |
+| Checklist item         | Finding                                                                                                                                                                                                                               |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Single focus           | Public hero and docs article pass. Playground splits one test into two equally available forms; settings mixes seven task sections.                                                                                                   |
+| Chunking               | Fail in the console's fifteen sibling destinations, docs' six concept siblings and signup's four optional profile decisions following the three required fields.                                                                      |
+| Grouping               | Visual rules and headings help. Console navigation lacks task-family grouping, and duplicated playground inputs form two competing groups.                                                                                            |
+| Visual hierarchy       | Strong public promise and reading headings. Onboarding and execution need a stronger next-action hierarchy than repeated explanatory notices and form headings.                                                                       |
+| One thing at a time    | Fail for the first invocation: prerequisite discovery, credential entry, policy recall, profile choice and output mode are simultaneous concerns.                                                                                     |
+| Minimal choices        | Fail at the fifteen-link console rail, six-link concept group, nine-result “policy” search, five operator inbox filters and five ticket states. Native select options are disclosed on demand; they are not all continuously visible. |
+| Working memory         | Fail for policy references, application IDs, tool scope and assignee IDs. Request export and persistent workspace text are helpful recognition aids.                                                                                  |
+| Progressive disclosure | FAQ, event inspector, export snippets and mobile navigation pass. Optional signup details, advanced JSON and operational create/edit forms need similar restraint.                                                                    |
 
 The first-request operational path fails at least four items and has high cognitive load. Reading has moderate load: the content is useful, but the shell spends considerable space on search/outline before the answer. Public hero decisions have low load. The report does not treat every list of more than four as inherently defective; it identifies points where the user must choose among peers.
 
@@ -146,46 +146,46 @@ The current inventory has **38 `page.tsx` sources**, **12 public docs articles**
 
 Evidence root: `apps/web/.impeccable/critique/current-a/`. Native PNGs show selected representative views. All route visits have saved AX observations (some are native diffs) plus viewport/overflow summaries in `route-register.json`; AX is rendered structural evidence, not screen-reader testing. Filenames replace route slashes with hyphens and append `-desktop` or `-mobile`; `/` uses `home`.
 
-| Page source beneath `apps/web/src/app` | Reviewed route(s) | Live evidence |
-|---|---|---|
-| `page.tsx` | `/` | Default 1024×576; 1280×900; 390×844; dark; four scroll positions |
-| `product/page.tsx` | `/product` | Desktop/mobile AX; desktop PNG |
-| `models/page.tsx` | `/models` | Desktop/mobile AX |
-| `self-host/page.tsx` | `/self-host` | Desktop/mobile AX |
-| `setup/page.tsx` | `/setup` | Desktop/mobile AX; desktop PNG |
-| `trust/page.tsx` | `/trust` | Desktop/mobile AX |
-| `support/page.tsx` | `/support` | Desktop/mobile AX |
-| `status/page.tsx` | `/status` | Desktop/mobile AX |
-| `changelog/page.tsx` | `/changelog` | Desktop/mobile AX |
-| `legal/[doc]/page.tsx` | `/legal/privacy`, `/legal/terms` | Desktop/mobile AX; privacy desktop PNG |
-| `signin/page.tsx` | `/signin` | Desktop/mobile AX; dark desktop; verify/recovery mobile images |
-| `signup/page.tsx` | `/signup` | Desktop/mobile AX/PNG |
-| `docs/page.tsx` | `/docs` | Desktop/mobile AX/PNG; mobile dark; search “policy” |
-| `docs/[...slug]/page.tsx` | Twelve articles listed below | Desktop/mobile AX; Python/recipes/errors desktop PNG; Python mobile/dark PNG |
-| `docs/reference/page.tsx` | `/docs/reference` | Desktop/mobile AX |
-| `console/page.tsx` | `/console` | Populated fixture desktop/mobile; desktop PNG |
-| `console/applications/page.tsx` | `/console/applications` | Desktop/mobile; 503 AX/PNG |
-| `console/keys/page.tsx` | `/console/keys` | Desktop/mobile AX |
-| `console/connections/page.tsx` | `/console/connections` | Desktop/mobile AX; desktop PNG |
-| `console/models/page.tsx` | `/console/models` | Desktop/mobile AX |
-| `console/policies/page.tsx` | `/console/policies` | Desktop/mobile AX/PNG |
-| `console/tools/page.tsx` | `/console/tools` | Desktop/mobile AX |
-| `console/routes/page.tsx` | `/console/routes` | Desktop/mobile AX; no classification submitted |
-| `console/playground/page.tsx` | `/console/playground` | Desktop/mobile AX/PNG; dark desktop; no invocation submitted |
-| `console/requests/page.tsx` | `/console/requests` | Desktop/mobile AX/PNG |
-| `console/requests/[requestId]/page.tsx` | `/console/requests/request-visual` | Desktop/mobile AX; interrupted/uncertain fixture |
-| `console/usage/page.tsx` | `/console/usage` | Desktop/mobile AX |
-| `console/billing/page.tsx` | `/console/billing` | Desktop/mobile AX; failed demo payment fixture |
-| `console/team/page.tsx` | `/console/team` | Desktop/mobile AX |
-| `console/settings/page.tsx` | `/console/settings` | Desktop/mobile AX/PNG |
-| `console/support/page.tsx` | `/console/support` | Desktop/mobile AX |
-| `console/support/[ticketId]/page.tsx` | `/console/support/ticket-visual` | Desktop/mobile AX |
-| `admin/page.tsx` | `/admin` | Desktop/mobile AX; operator denial redirect |
-| `admin/registration/page.tsx` | `/admin/registration` | Desktop/mobile AX |
-| `admin/flags/page.tsx` | `/admin/flags` | Desktop/mobile AX/PNG; dark desktop |
-| `admin/budget/page.tsx` | `/admin/budget` | Desktop/mobile AX |
-| `admin/support/page.tsx` | `/admin/support` | Desktop/mobile AX |
-| `admin/support/[ticketId]/page.tsx` | `/admin/support/ticket-visual` | Desktop/mobile AX/PNG |
+| Page source beneath `apps/web/src/app`  | Reviewed route(s)                  | Live evidence                                                                |
+| --------------------------------------- | ---------------------------------- | ---------------------------------------------------------------------------- |
+| `page.tsx`                              | `/`                                | Default 1024×576; 1280×900; 390×844; dark; four scroll positions             |
+| `product/page.tsx`                      | `/product`                         | Desktop/mobile AX; desktop PNG                                               |
+| `models/page.tsx`                       | `/models`                          | Desktop/mobile AX                                                            |
+| `self-host/page.tsx`                    | `/self-host`                       | Desktop/mobile AX                                                            |
+| `setup/page.tsx`                        | `/setup`                           | Desktop/mobile AX; desktop PNG                                               |
+| `trust/page.tsx`                        | `/trust`                           | Desktop/mobile AX                                                            |
+| `support/page.tsx`                      | `/support`                         | Desktop/mobile AX                                                            |
+| `status/page.tsx`                       | `/status`                          | Desktop/mobile AX                                                            |
+| `changelog/page.tsx`                    | `/changelog`                       | Desktop/mobile AX                                                            |
+| `legal/[doc]/page.tsx`                  | `/legal/privacy`, `/legal/terms`   | Desktop/mobile AX; privacy desktop PNG                                       |
+| `signin/page.tsx`                       | `/signin`                          | Desktop/mobile AX; dark desktop; verify/recovery mobile images               |
+| `signup/page.tsx`                       | `/signup`                          | Desktop/mobile AX/PNG                                                        |
+| `docs/page.tsx`                         | `/docs`                            | Desktop/mobile AX/PNG; mobile dark; search “policy”                          |
+| `docs/[...slug]/page.tsx`               | Twelve articles listed below       | Desktop/mobile AX; Python/recipes/errors desktop PNG; Python mobile/dark PNG |
+| `docs/reference/page.tsx`               | `/docs/reference`                  | Desktop/mobile AX                                                            |
+| `console/page.tsx`                      | `/console`                         | Populated fixture desktop/mobile; desktop PNG                                |
+| `console/applications/page.tsx`         | `/console/applications`            | Desktop/mobile; 503 AX/PNG                                                   |
+| `console/keys/page.tsx`                 | `/console/keys`                    | Desktop/mobile AX                                                            |
+| `console/connections/page.tsx`          | `/console/connections`             | Desktop/mobile AX; desktop PNG                                               |
+| `console/models/page.tsx`               | `/console/models`                  | Desktop/mobile AX                                                            |
+| `console/policies/page.tsx`             | `/console/policies`                | Desktop/mobile AX/PNG                                                        |
+| `console/tools/page.tsx`                | `/console/tools`                   | Desktop/mobile AX                                                            |
+| `console/routes/page.tsx`               | `/console/routes`                  | Desktop/mobile AX; no classification submitted                               |
+| `console/playground/page.tsx`           | `/console/playground`              | Desktop/mobile AX/PNG; dark desktop; no invocation submitted                 |
+| `console/requests/page.tsx`             | `/console/requests`                | Desktop/mobile AX/PNG                                                        |
+| `console/requests/[requestId]/page.tsx` | `/console/requests/request-visual` | Desktop/mobile AX; interrupted/uncertain fixture                             |
+| `console/usage/page.tsx`                | `/console/usage`                   | Desktop/mobile AX                                                            |
+| `console/billing/page.tsx`              | `/console/billing`                 | Desktop/mobile AX; failed demo payment fixture                               |
+| `console/team/page.tsx`                 | `/console/team`                    | Desktop/mobile AX                                                            |
+| `console/settings/page.tsx`             | `/console/settings`                | Desktop/mobile AX/PNG                                                        |
+| `console/support/page.tsx`              | `/console/support`                 | Desktop/mobile AX                                                            |
+| `console/support/[ticketId]/page.tsx`   | `/console/support/ticket-visual`   | Desktop/mobile AX                                                            |
+| `admin/page.tsx`                        | `/admin`                           | Desktop/mobile AX; operator denial redirect                                  |
+| `admin/registration/page.tsx`           | `/admin/registration`              | Desktop/mobile AX                                                            |
+| `admin/flags/page.tsx`                  | `/admin/flags`                     | Desktop/mobile AX/PNG; dark desktop                                          |
+| `admin/budget/page.tsx`                 | `/admin/budget`                    | Desktop/mobile AX                                                            |
+| `admin/support/page.tsx`                | `/admin/support`                   | Desktop/mobile AX                                                            |
+| `admin/support/[ticketId]/page.tsx`     | `/admin/support/ticket-visual`     | Desktop/mobile AX/PNG                                                        |
 
 All twelve article sources and URLs: `getting-started`; `concepts/routing`; `concepts/policies`; `concepts/activity-and-cost`; `concepts/idempotency-and-streaming`; `concepts/model-profiles`; `concepts/mock-billing`; `guides/quickstart-python`; `guides/quickstart-typescript`; `guides/recipes`; `guides/troubleshooting`; `reference/errors`. Each URL is `/docs/<slug>` and each source is `content/docs/<slug>.md`. `internal/notes` remains private and was not used as public content.
 

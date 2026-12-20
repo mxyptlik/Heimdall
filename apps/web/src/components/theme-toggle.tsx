@@ -71,7 +71,7 @@ export function ThemeToggle() {
             ? 'Switch to light theme'
             : 'Switch to dark theme'
       }
-      className="heimdall-theme-toggle"
+      className="min-h-11 rounded-sm border border-border bg-transparent px-3 py-2 text-[0.8125rem] text-muted hover:bg-surface-sunken hover:text-ink"
     >
       {theme === null ? 'Theme' : theme === 'dark' ? 'Light' : 'Dark'}
     </button>

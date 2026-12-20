@@ -62,13 +62,12 @@ catalog's facts or the policy's authority. See [routing](/docs/concepts/routing)
 
 ## Fixture versus live catalog
 
-This pre-release can show synthetic fixtures to exercise deterministic routing and interface states.
-Fixture records are not live provider availability or measured model intelligence. The console
-labels catalog status and evidence freshness; a saved provider connection alone does not turn
-fixtures into a trusted live catalog.
+A deployment can load synthetic fixtures to exercise deterministic routing and interface states.
+Fixture records are not live provider availability or measured model intelligence, and the console
+labels catalog status and evidence freshness so the two are never confused.
 
 A real invocation requires a permitted provider, a published policy, an active catalog snapshot
-and enough evidence for every hard requirement. Missing evidence can produce a typed refusal.
+and enough evidence for every hard requirement. Missing evidence produces a typed refusal.
 Do not lower a quality floor merely to make an unknown model appear eligible.
 
 ## Before enabling live inference

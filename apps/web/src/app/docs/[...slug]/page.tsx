@@ -1,15 +1,21 @@
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { DocsShell } from '@/components/docs-shell';
-import { findDoc, loadDocs } from '@/lib/docs';
-import { parseMarkdown } from '@heimdall/docs';
 import { MarkdownContent } from '@/components/markdown-content';
+import { findDoc, loadDocs } from '@/lib/docs';
+import { titleAnchorFor } from '@/lib/markdown';
 
 /**
- * One documentation page (FE031). The slug is a catch-all because docs are
- * authored in a nested layout (`concepts/routing`), so a deep link mirrors the
- * file path. A safe shared AST produces semantic content and the exact same
- * heading IDs used by navigation, link checks and search. Raw HTML stays text.
+ * One documentation page (W10).
+ *
+ * The body is rendered through the W10 Markdown renderer, so fenced code becomes a
+ * real copyable, syntax-coloured block and prose becomes semantic elements. The
+ * slug is a catch-all because docs are authored in a nested layout
+ * (`concepts/routing`), so a deep link mirrors the file path.
+ *
+ * Reading aids: an on-this-page outline built from the authored headings, and
+ * previous/next links following the same order as the sidebar, so a reader can move
+ * through the set without returning to the index.
  */
 export function generateStaticParams() {
   return loadDocs().map((doc) => ({ slug: doc.slug.split('/') }));
@@ -31,78 +37,67 @@ export default async function DocPage({ params }: { params: Promise<{ slug: stri
   const { slug } = await params;
   const doc = findDoc(slug.join('/'));
   if (!doc) notFound();
-  const parsed = parseMarkdown(doc.body);
-  const first = parsed.blocks[0];
-  const titleHeading =
-    first?.type === 'heading' && first.depth === 1 && first.text === doc.title ? first : null;
-  const headings = parsed.headings.filter((heading) => heading.id !== titleHeading?.id);
-  const docs = loadDocs();
-  const position = docs.findIndex((entry) => entry.slug === doc.slug);
-  const previous = docs[position - 1];
-  const next = docs[position + 1];
+
+  const all = loadDocs();
+  const index = all.findIndex((entry) => entry.slug === doc.slug);
+  const previous = index > 0 ? all[index - 1] : undefined;
+  const next = index >= 0 && index < all.length - 1 ? all[index + 1] : undefined;
 
   return (
     <DocsShell activeSlug={doc.slug}>
-      <article className="heimdall-doc">
+      <article className="pb-16">
         <header>
-          <h1 id={titleHeading?.id}>{doc.title}</h1>
-          <p className="heimdall-lede">{doc.description}</p>
-          <p className="heimdall-doc-meta">
+          <h1 id={titleAnchorFor(doc.body, doc.title)} className="mb-3 mt-0 scroll-mt-24">
+            {doc.title}
+          </h1>
+          <p className="mb-2 max-w-[62ch] text-lg text-muted">{doc.description}</p>
+          <p className="mb-8 text-xs text-muted">
             Updated {doc.updated} · {doc.version}
             {doc.tags.length > 0 ? ` · ${doc.tags.join(', ')}` : ''}
           </p>
         </header>
 
-        {headings.length > 0 ? (
-          <nav aria-label="On this page">
-            <div className="heimdall-doc-outline-desktop">
-              <h2>On this page</h2>
-              <ul>
-                {headings.map((heading) => (
-                  <li key={heading.id}>
-                    <a href={`#${heading.id}`}>{heading.text}</a>
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <details className="heimdall-doc-outline-mobile">
-              <summary>On this page</summary>
-              <ul>
-                {headings.map((heading) => (
-                  <li key={heading.id}>
-                    <a href={`#${heading.id}`}>{heading.text}</a>
-                  </li>
-                ))}
-              </ul>
-            </details>
+        {doc.headings.length > 0 ? (
+          <nav aria-label="On this page" className="mb-10 rounded-lg bg-surface-sunken p-4">
+            <h2 className="mb-2 mt-0 text-xs font-semibold uppercase tracking-[0.12em] text-muted">
+              On this page
+            </h2>
+            <ul className="m-0 list-none space-y-1 p-0">
+              {doc.headings.map((heading) => (
+                <li key={heading}>
+                  <a className="text-sm no-underline hover:text-accent" href={`#${heading}`}>
+                    {heading.replace(/-/g, ' ')}
+                  </a>
+                </li>
+              ))}
+            </ul>
           </nav>
         ) : null}
 
         <MarkdownContent body={doc.body} title={doc.title} />
-      </article>
 
-      <nav className="heimdall-doc-pagination" aria-label="Documentation sequence">
-        {previous ? (
-          <Link href={`/docs/${previous.slug}`}>
-            <span>Previous</span>
-            {previous.title}
-          </Link>
-        ) : (
-          <Link href="/docs">
-            <span>Overview</span>All documentation
-          </Link>
-        )}
-        {next ? (
-          <Link href={`/docs/${next.slug}`}>
-            <span>Next</span>
-            {next.title}
-          </Link>
-        ) : (
-          <Link href="/docs/reference">
-            <span>Reference</span>Explore the API
-          </Link>
-        )}
-      </nav>
+        <nav
+          aria-label="Article"
+          className="mt-14 flex flex-wrap justify-between gap-4 border-t border-border pt-6"
+        >
+          {previous ? (
+            <Link className="no-underline" href={`/docs/${previous.slug}`}>
+              ← {previous.title}
+            </Link>
+          ) : (
+            <span />
+          )}
+          {next ? (
+            <Link className="no-underline" href={`/docs/${next.slug}`}>
+              {next.title} →
+            </Link>
+          ) : null}
+        </nav>
+
+        <p className="mt-8">
+          <Link href="/docs">← All documentation</Link>
+        </p>
+      </article>
     </DocsShell>
   );
 }

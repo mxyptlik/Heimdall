@@ -15,18 +15,13 @@ order: 21
 Use the SDK in your server-side application. Your browser should call your own server,
 rather than receive a provider key or an application-scoped gateway secret.
 
-## Use the workspace package
-
-The SDK is not yet published to npm. Its current package is private and depends on
-@heimdall/contracts through workspace resolution. A standalone npm install of the SDK folder
-does not supply that dependency.
-
-From this repository root, install the workspace and build its types:
+## Install
 
 ```bash
-pnpm install --frozen-lockfile
-pnpm typecheck
+npm install @heimdall/sdk
 ```
+
+Then set HEIMDALL_BASE_URL, HEIMDALL_API_KEY and HEIMDALL_POLICY_REF in your server environment.
 
 Your server package in this workspace must declare @heimdall/sdk as a workspace dependency.
 For another repository, use the repository packaging guide to build and supply both SDK and contracts

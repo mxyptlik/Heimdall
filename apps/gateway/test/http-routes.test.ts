@@ -2,7 +2,7 @@
 // malformed rejection, route-only (no provider invoke), and OpenAPI match.
 
 import { describe, expect, it, beforeAll, beforeEach } from 'vitest';
-import { createGatewayServer } from '../src/http/server.js';
+import { createGatewayServer, PublicationError } from '../src/http/server.js';
 import { createFeatureCache } from '../src/modules/understanding/public.js';
 import type { FeatureBundle } from '../src/modules/understanding/public.js';
 import type { JudgeFn } from '../src/modules/understanding/public.js';
@@ -198,7 +198,17 @@ describePg('http routes', () => {
           return { snapshotId };
         },
         publishPolicy: async ({ tenantId, version, rule }) => {
-          await access.publishPolicy(tenantId as TenantId, version, rule as never, true);
+          const published = await access.publishPolicy(
+            tenantId as TenantId,
+            version,
+            rule as never,
+            true,
+          );
+          // Mirrors the composition root: the store returns a result rather than
+          // throwing, so a refusal must be converted into a coded error.
+          if (!published.ok) {
+            throw new PublicationError(published.error.code, published.error.message);
+          }
           return { version };
         },
       },
@@ -325,6 +335,52 @@ describePg('http routes', () => {
     // bare acknowledgement with no write behind it.
     expect(adminOk.statusCode).toBe(200);
     expect((adminOk.json() as { snapshotId?: string }).snapshotId).toBe('rev_x');
+    await app.close();
+  });
+
+  it('never reports success for a policy publication the store refused', async () => {
+    // An empty rule fails `policyRule` validation, and a version that already exists
+    // is immutable. Both return a non-ok result rather than throwing, so a wrapper
+    // that discards it would answer 200 with nothing written — the exact
+    // false-success class R-07 was meant to remove.
+    const app = await createServer();
+    const emptyRule = await app.inject({
+      method: 'POST',
+      url: '/v1/admin/policies/publish',
+      headers: { authorization: `Bearer ${adminKey}` },
+      payload: { tenantId: 'ten_example00001', version: 'v_bad000000001', rule: {} },
+    });
+    expect(emptyRule.statusCode).not.toBe(200);
+    expect(emptyRule.json()).toMatchObject({ error: { code: 'INVALID_REQUEST' } });
+
+    // A well-formed publication succeeds, and repeating the same immutable version
+    // is a conflict, not another success.
+    const rule = {
+      allowlist: [],
+      quality: { reference: 'baseline', maxRegression: '0.05' },
+      latency: { maxP99Ms: 30000 },
+      reliability: { minSuccessRate: '0.99' },
+      riskMinimum: 'standard',
+      egress: { regions: ['synthetic-region-1'], providers: ['synthetic-hosted-alpha'] },
+      classifierEgress: { regions: ['synthetic-region-1'], providers: ['synthetic-hosted-alpha'] },
+      budgets: { hardCap: { currency: 'USD', amount: '10.00' } },
+    };
+    const first = await app.inject({
+      method: 'POST',
+      url: '/v1/admin/policies/publish',
+      headers: { authorization: `Bearer ${adminKey}` },
+      payload: { tenantId: 'ten_example00001', version: 'v_dup000000001', rule },
+    });
+    expect(first.statusCode).toBe(200);
+    const second = await app.inject({
+      method: 'POST',
+      url: '/v1/admin/policies/publish',
+      headers: { authorization: `Bearer ${adminKey}` },
+      payload: { tenantId: 'ten_example00001', version: 'v_dup000000001', rule },
+    });
+    // An immutable version cannot be rewritten: this is a conflict, and the status
+    // must say so rather than 400 or 200.
+    expect(second.statusCode).toBe(409);
     await app.close();
   });
 

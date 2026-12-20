@@ -1,0 +1,651 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Heimdall Codex Security Scan</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #fff;
+      --bg-elev: #fafafa;
+      --bg-muted: #f5f5f7;
+      --fg: #111827;
+      --muted: #6b7280;
+      --border: #e5e7eb;
+      --accent: #2563eb;
+      --code: #f3f4f6;
+      --shadow: 0 4px 10px rgba(0, 0, 0, 0.06);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b0f14;
+        --bg-elev: #0f141b;
+        --bg-muted: #121923;
+        --fg: #e5e7eb;
+        --muted: #9ca3af;
+        --border: #243040;
+        --accent: #60a5fa;
+        --code: #111827;
+        --shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
+      }
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font: 15px/1.55 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 280px minmax(0, 1fr);
+      min-height: 100vh;
+    }
+
+    body.sidebar-collapsed .layout { grid-template-columns: 44px minmax(0, 1fr); }
+
+    .sidebar {
+      min-height: 100vh;
+      border-right: 1px solid var(--border);
+      background: var(--bg-muted);
+    }
+
+    .toc-inner {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow: auto;
+      padding: 10px 8px;
+    }
+
+    .nav-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      margin: 0 0 8px;
+      text-transform: uppercase;
+    }
+
+    .nav-toggle {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--fg);
+      border-radius: 8px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 5px;
+    }
+
+    .nav-toggle:hover { box-shadow: var(--shadow); }
+    .nav-meta { color: var(--muted); font-size: 12px; margin: 0 0 12px; padding: 0 4px; }
+
+    body.sidebar-collapsed .toc-inner {
+      display: flex;
+      align-items: center;
+      padding: 8px 6px;
+    }
+
+    body.sidebar-collapsed .nav-title span,
+    body.sidebar-collapsed .nav-meta,
+    body.sidebar-collapsed .toc { display: none; }
+
+    main { max-width: 1040px; padding: 32px 44px 80px; }
+    h1, h2, h3 { line-height: 1.2; margin-top: 1.7em; }
+    h1:first-child { margin-top: 0; }
+    h2 { border-top: 1px solid var(--border); padding-top: 1em; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code { background: var(--code); border-radius: 4px; padding: 0.1em 0.3em; }
+    pre { background: var(--code); border: 1px solid var(--border); border-radius: 8px; overflow: auto; padding: 16px; }
+    pre code { background: transparent; padding: 0; }
+    table { border-collapse: collapse; width: 100%; margin: 18px 0; }
+    th, td { border: 1px solid var(--border); padding: 8px 10px; vertical-align: top; }
+    th { text-align: left; background: var(--code); }
+
+    main h3[id^="0-"] + table,
+    main h3[id^="1-"] + table,
+    main h3[id^="2-"] + table,
+    main h3[id^="3-"] + table,
+    main h3[id^="4-"] + table,
+    main h3[id^="5-"] + table,
+    main h3[id^="6-"] + table,
+    main h3[id^="7-"] + table,
+    main h3[id^="8-"] + table,
+    main h3[id^="9-"] + table {
+      margin: 10px 0 24px;
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--accent);
+      background: var(--bg-elev);
+      box-shadow: var(--shadow);
+    }
+
+    main h3[id^="0-"] + table th,
+    main h3[id^="1-"] + table th,
+    main h3[id^="2-"] + table th,
+    main h3[id^="3-"] + table th,
+    main h3[id^="4-"] + table th,
+    main h3[id^="5-"] + table th,
+    main h3[id^="6-"] + table th,
+    main h3[id^="7-"] + table th,
+    main h3[id^="8-"] + table th,
+    main h3[id^="9-"] + table th { display: none; }
+
+    main h3[id^="0-"] + table td:first-child,
+    main h3[id^="1-"] + table td:first-child,
+    main h3[id^="2-"] + table td:first-child,
+    main h3[id^="3-"] + table td:first-child,
+    main h3[id^="4-"] + table td:first-child,
+    main h3[id^="5-"] + table td:first-child,
+    main h3[id^="6-"] + table td:first-child,
+    main h3[id^="7-"] + table td:first-child,
+    main h3[id^="8-"] + table td:first-child,
+    main h3[id^="9-"] + table td:first-child {
+      width: 170px;
+      color: var(--muted);
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    main h3[id^="0-"] + table td,
+    main h3[id^="1-"] + table td,
+    main h3[id^="2-"] + table td,
+    main h3[id^="3-"] + table td,
+    main h3[id^="4-"] + table td,
+    main h3[id^="5-"] + table td,
+    main h3[id^="6-"] + table td,
+    main h3[id^="7-"] + table td,
+    main h3[id^="8-"] + table td,
+    main h3[id^="9-"] + table td { border-left: 0; border-right: 0; }
+
+    .toc { list-style: none; padding: 0; margin: 0; }
+    .toc a {
+      display: block;
+      border-radius: 6px;
+      color: var(--fg);
+      font-size: 13px;
+      line-height: 1.3;
+      padding: 4px 6px;
+      position: relative;
+      transition: background 160ms ease, color 160ms ease, padding-left 160ms ease;
+    }
+
+    .toc a:hover { background: var(--bg-elev); text-decoration: none; }
+    .toc-item { list-style: none; margin: 1px 0; }
+    .toc-item.depth-1 > a { font-weight: 700; }
+    .toc-item.depth-2 { padding-left: 14px; }
+    .toc-item.depth-3 { padding-left: 28px; }
+
+    .toc-item.active > a {
+      color: var(--accent);
+      background: color-mix(in srgb, var(--accent) 12%, transparent);
+      font-weight: 700;
+      padding-left: 10px;
+    }
+
+    .toc-item.active > a::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 4px;
+      bottom: 4px;
+      width: 3px;
+      border-radius: 2px;
+      background: var(--accent);
+    }
+
+    @media (max-width: 900px) {
+      .layout { display: block; }
+      .sidebar { min-height: 0; border-right: 0; border-bottom: 1px solid var(--border); }
+      .toc-inner { position: static; height: auto; max-height: 45vh; }
+      main { padding: 24px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar" aria-label="Table of contents">
+      <div class="toc-inner">
+        <div class="nav-title">
+          <span>Outline</span>
+          <button id="navToggle" class="nav-toggle" aria-pressed="false" aria-label="Collapse sidebar" title="Collapse sidebar">
+            <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path id="navToggleIcon" d="M15 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+        <div class="nav-meta">Heimdall Codex Security Scan</div>
+        <ul class="toc">
+          <li class="toc-item depth-1"><a href="#security-review-heimdall">Security Review: Heimdall</a></li>
+<li class="toc-item depth-2"><a href="#scope">Scope</a></li>
+<li class="toc-item depth-2"><a href="#threat-model">Threat Model</a></li>
+<li class="toc-item depth-2"><a href="#findings">Findings</a></li>
+<li class="toc-item depth-3"><a href="#1-cross-tenant-invitation-revocation">[1] Cross-tenant invitation revocation</a></li>
+<li class="toc-item depth-3"><a href="#2-ipv6-ssrf-bypass-in-provider-endpoint-validation">[2] IPv6 SSRF bypass in provider endpoint validation</a></li>
+<li class="toc-item depth-3"><a href="#3-limits-narrowing-check-was-scale-sensitive-and-a-null-cleared-the-cap">[3] Limits narrowing check was scale-sensitive, and a null cleared the cap</a></li>
+<li class="toc-item depth-3"><a href="#4-the-durable-budget-cap-was-not-wired-into-the-live-invocation-path">[4] The durable budget cap was not wired into the live invocation path</a></li>
+<li class="toc-item depth-3"><a href="#recorded-residuals-and-coverage">Recorded residuals and coverage</a></li>
+        </ul>
+      </div>
+    </aside>
+    <main>
+      <h1 id="security-review-heimdall">Security Review: Heimdall</h1>
+
+<table>
+<thead><tr>
+<th>Field</th>
+<th>Value</th>
+</tr></thead>
+<tbody>
+<tr>
+<td>Target</td>
+<td>Heimdall — self-hostable model-routing gateway (monorepo: <code>apps/gateway</code>, <code>apps/web</code>, <code>packages/*</code>, <code>integrations/*</code>)</td>
+</tr>
+<tr>
+<td>Base revision</td>
+<td><code>49baf03</code></td>
+</tr>
+<tr>
+<td>Review date</td>
+<td>2026-09-28</td>
+</tr>
+<tr>
+<td>Method</td>
+<td>Codex Security diff-scan workflow — threat model, ranked inputs, scoped deep review, validation, attack path</td>
+</tr>
+<tr>
+<td>Report provenance</td>
+<td>Reconstructed 2026-10-06 from the retained findings record (<code>docs/frontend/webgl-w18-security-scan.md</code>); the workflow&#x27;s original <code>report.md</code> was not retained. Validated and rendered with the plugin&#x27;s own <code>validate_report_format.py</code> and <code>render_report_html.py</code>.</td>
+</tr>
+<tr>
+<td>Findings</td>
+<td>4 (all fixed); 1 closed residual, 2 open residuals, 1 coverage limitation</td>
+</tr>
+</tbody></table>
+
+<h2 id="scope">Scope</h2>
+
+<ul><li><strong>In scope:</strong> every file changed since the base revision, ranked into <code>rank_input.csv</code> (294 rows) and <code>deep_review_input.csv</code> under the scan root.</li><li><strong>Deep-reviewed in full:</strong> the gateway backend (approximately 50 files).</li><li><strong>Sampled, not swept:</strong> the web application, the SDKs and the shared packages.</li><li><strong>Out of scope:</strong> dependency supply-chain inspection, live provider traffic, deployed infrastructure, and the second deformed-transport review.</li><li><strong>Environment:</strong> local development stack only; no production credentials or customer data were used.</li></ul>
+
+<h2 id="threat-model">Threat Model</h2>
+
+<p>The retained repository threat model (<code>threat_model.md</code>, scan root) describes Heimdall as a</p>
+<p>self-hostable model-routing gateway: an application sends a workload request, the gateway</p>
+<p>decides which model and which tools to use under customer policy, then invokes the provider.</p>
+<p>The model&#x27;s load-bearing points, used to rank the findings below:</p>
+
+<ul><li><strong>Assets:</strong> tenant isolation between workspaces; provider credentials; console sessions and</li></ul>
+<p>  CSRF tokens; policy and budget controls; audit records.</p>
+<ul><li><strong>Trust boundaries:</strong> browser to console HTTP (session plus CSRF); API key to gateway</li></ul>
+<p>  (tenant scoping); gateway to provider endpoints (URL selection and egress); tenant to tenant</p>
+<p>  (every read and write must carry the workspace).</p>
+<ul><li><strong>Invariants:</strong> an id alone is never sufficient authorization; policy and limits may only be</li></ul>
+<p>  narrowed by a lower-privileged actor; budgets must bound spend before work is dispatched;</p>
+<p>  secrets must not leave through diagnostics or logs.</p>
+<ul><li><strong>Failure classes ranked first:</strong> cross-tenant access, server-side request forgery through</li></ul>
+<p>  endpoint selection, false-success responses, and resource exhaustion.</p>
+
+<h2 id="findings">Findings</h2>
+
+<h3 id="1-cross-tenant-invitation-revocation">[1] Cross-tenant invitation revocation</h3>
+
+<table>
+<thead><tr>
+<th>Field</th>
+<th>Value</th>
+</tr></thead>
+<tbody>
+<tr>
+<td>Severity</td>
+<td>High</td>
+</tr>
+<tr>
+<td>Confidence</td>
+<td>High</td>
+</tr>
+<tr>
+<td>Confidence rationale</td>
+<td>Predicate and sibling operations verified in source; the cross-tenant attempt is exercised by a passing regression test.</td>
+</tr>
+<tr>
+<td>Category</td>
+<td>Multi-tenant authorization</td>
+</tr>
+<tr>
+<td>CWE</td>
+<td>CWE-639</td>
+</tr>
+<tr>
+<td>Affected lines</td>
+<td><code>apps/gateway/src/modules/identity/adapters/workspaces-postgres.ts</code> (revoke predicate), <code>apps/gateway/src/modules/identity/application/workspaces.ts</code> (revoke service), <code>apps/gateway/src/http/console-auth.ts</code> (route)</td>
+</tr>
+</tbody></table>
+
+<h4 id="summary">Summary</h4>
+
+<p><code>identity.invitations</code> was revoked by id with no workspace predicate. An administrator of</p>
+<p>workspace A could revoke a pending invitation belonging to workspace B by supplying its id</p>
+<p>alone — cross-tenant denial, and a violation of the model&#x27;s rule that an id is never</p>
+<p>sufficient authorization.</p>
+
+<h4 id="validation">Validation</h4>
+
+<p>The reviewer read the revoke path end to end. Every sibling operation in the same service</p>
+<p>compares the workspace after fetching by id; the revoke path did not. The fix adds</p>
+<p><code>workspace_id</code> to the predicate, and the regression test</p>
+<p><code>refuses to revoke an invitation that belongs to another workspace</code> proves both the refusal</p>
+<p>and that the true owner can still revoke.</p>
+
+<h4 id="dataflow">Dataflow</h4>
+
+<p><code>POST /console/v1/workspaces/:workspaceId/invitations/:invitationId/revoke</code> → session and</p>
+<p>CSRF checks → <code>workspaces.revokeInvitation(actorAccountId, workspaceId, invitationId)</code> →</p>
+<p>store <code>UPDATE identity.invitations ... WHERE id = $1 AND workspace_id = $2 ...</code>.</p>
+
+<h4 id="reachability">Reachability</h4>
+
+<p>An authenticated workspace member with a role permitted to revoke invitations, from any</p>
+<p>network position. CSRF protection applies, so the attack requires a session the attacker</p>
+<p>already controls — the impact is cross-tenant rather than unauthenticated.</p>
+
+<h4 id="severity">Severity</h4>
+
+<p>High: a tenant can affect another tenant&#x27;s pending access decisions by guessing or obtaining</p>
+<p>an opaque id. No disclosure of invitation contents or credentials was demonstrated.</p>
+
+<h4 id="remediation">Remediation</h4>
+
+<p>Fixed. The predicate carries the workspace, and the regression test above holds the</p>
+<p>invariant &quot;an id is never sufficient authorization&quot; in place.</p>
+
+<h3 id="2-ipv6-ssrf-bypass-in-provider-endpoint-validation">[2] IPv6 SSRF bypass in provider endpoint validation</h3>
+
+<table>
+<thead><tr>
+<th>Field</th>
+<th>Value</th>
+</tr></thead>
+<tbody>
+<tr>
+<td>Severity</td>
+<td>High</td>
+</tr>
+<tr>
+<td>Confidence</td>
+<td>High</td>
+</tr>
+<tr>
+<td>Confidence rationale</td>
+<td>The reviewer replicated the shipped function and executed it, demonstrating the bypass; ten blocked IPv6 forms and the public-literal control are now covered by tests.</td>
+</tr>
+<tr>
+<td>Category</td>
+<td>Server-side request forgery / input validation</td>
+</tr>
+<tr>
+<td>CWE</td>
+<td>CWE-918</td>
+</tr>
+<tr>
+<td>Affected lines</td>
+<td><code>apps/gateway/src/modules/connections/domain/connections.ts</code> (endpoint validation, blocked-address matching, IPv4-mapped handling)</td>
+</tr>
+</tbody></table>
+
+<h4 id="summary">Summary</h4>
+
+<p>The private-address refusal compared a bare IPv6 literal, but the WHATWG URL parser</p>
+<p>serializes an IPv6 host with brackets: <code>new URL(&#x27;https://[::1]/&#x27;).hostname</code> is <code>[::1]</code>, so a</p>
+<p>comparison against <code>::1</code> could never match. <code>https://[::1]/</code>, <code>[fe80::1]</code>, <code>[fd12:3456::1]</code>,</p>
+<p><code>[::ffff:127.0.0.1]</code> and <code>[::ffff:7f00:1]</code> were all allowed without the private-network</p>
+<p>consent flag.</p>
+
+<h4 id="validation">Validation</h4>
+
+<p>The reviewer executed the shipped function against each form and captured the before state.</p>
+<p>After the fix, the tests cover ten blocked IPv6 forms (loopback, link-local, unique-local and</p>
+<p>IPv4-mapped spellings, including the hexadecimal-pair form <code>::ffff:7f00:1</code>), a public IPv6</p>
+<p>literal that must still pass, and the unspecified IPv4 range.</p>
+
+<h4 id="dataflow">Dataflow</h4>
+
+<p>Console or API endpoint input → connection validation → host extraction → private-address</p>
+<p>match → refusal unless <code>allowPrivateNetwork</code> is set. The bypass skipped the refusal for</p>
+<p>bracketed IPv6 hosts; the fix strips brackets before matching and shares one</p>
+<p><code>isBlockedIpv4</code> check across plain, mapped and hexadecimal-pair spellings.</p>
+
+<h4 id="reachability">Reachability</h4>
+
+<p>An authenticated tenant able to create or update a connection endpoint, which is the</p>
+<p>intended feature surface. The impact is the gateway being used to probe private networks,</p>
+<p>subject to provider call egress.</p>
+
+<h4 id="severity">Severity</h4>
+
+<p>High: SSRF against internal addresses is a standard escalation path, and the bypass made the</p>
+<p>existing control ineffective for an entire address family. No exploitation against a live</p>
+<p>deployment was attempted.</p>
+
+<h4 id="remediation">Remediation</h4>
+
+<p>Fixed. Brackets are stripped before matching, <code>0.0.0.0/8</code> and unspecified ranges are refused,</p>
+<p>and the mapped-address forms delegate to a single shared IPv4 checker.</p>
+
+<h3 id="3-limits-narrowing-check-was-scale-sensitive-and-a-null-cleared-the-cap">[3] Limits narrowing check was scale-sensitive, and a null cleared the cap</h3>
+
+<table>
+<thead><tr>
+<th>Field</th>
+<th>Value</th>
+</tr></thead>
+<tbody>
+<tr>
+<td>Severity</td>
+<td>Medium</td>
+</tr>
+<tr>
+<td>Confidence</td>
+<td>High</td>
+</tr>
+<tr>
+<td>Confidence rationale</td>
+<td>The comparison logic was demonstrated directly; the fix routes it through the canonical scaled-decimal parser and the clearing case is now refused.</td>
+</tr>
+<tr>
+<td>Category</td>
+<td>Business logic / policy enforcement</td>
+</tr>
+<tr>
+<td>CWE</td>
+<td>CWE-1284</td>
+</tr>
+<tr>
+<td>Affected lines</td>
+<td><code>apps/gateway/src/modules/invocation/application/usage.ts</code> (limit update and restrictive-only check), <code>apps/gateway/src/http/console-auth.ts</code> (limits route)</td>
+</tr>
+</tbody></table>
+
+<h4 id="summary">Summary</h4>
+
+<p>The restrictive-only check compared dot-stripped integers instead of normalised decimals:</p>
+<p>with an existing cap of <code>10.00</code>, a new value of <code>99</code> became <code>BigInt(&#x27;1000&#x27;)</code> versus</p>
+<p><code>BigInt(&#x27;99&#x27;)</code> — a ten-fold widening accepted as a narrowing. Separately, <code>amountMinor: null</code></p>
+<p>skipped both checks and wrote <code>NULL</code>, removing the ceiling entirely.</p>
+
+<h4 id="validation">Validation</h4>
+
+<p>The fix goes through the canonical scaled-decimal comparison, and clearing a cap is refused</p>
+<p>as the widening it is. The finding was latent in practice at review time — nothing in the</p>
+<p>live path reads <code>access.limits</code> — and would have become a real budget-widening path the</p>
+<p>moment limits were consumed at admission.</p>
+
+<h4 id="dataflow">Dataflow</h4>
+
+<p><code>PATCH /console/v1/workspaces/:workspaceId/limits</code> → session and CSRF checks →</p>
+<p><code>usage.updateLimit(actorAccountId, workspaceId, input)</code> → restrictive-only comparison →</p>
+<p>store update.</p>
+
+<h4 id="reachability">Reachability</h4>
+
+<p>An authenticated workspace member permitted to edit limits. Because the check is the only</p>
+<p>guard between a member and a widened ceiling, the latent state is a future risk rather than</p>
+<p>a present one.</p>
+
+<h4 id="severity">Severity</h4>
+
+<p>Medium: no live path consumed the value, so impact was prospective; the arithmetic itself was</p>
+<p>wrong and the null case removed the control outright.</p>
+
+<h4 id="remediation">Remediation</h4>
+
+<p>Fixed. Comparison uses the normalised decimal representation, and <code>null</code> no longer clears a</p>
+<p>cap.</p>
+
+<h3 id="4-the-durable-budget-cap-was-not-wired-into-the-live-invocation-path">[4] The durable budget cap was not wired into the live invocation path</h3>
+
+<table>
+<thead><tr>
+<th>Field</th>
+<th>Value</th>
+</tr></thead>
+<tbody>
+<tr>
+<td>Severity</td>
+<td>High</td>
+</tr>
+<tr>
+<td>Confidence</td>
+<td>High</td>
+</tr>
+<tr>
+<td>Confidence rationale</td>
+<td>Repository-wide search showed the reservation machinery was called only from tests; the wired path is now proven by an HTTP test that observes the reservation before the provider is reached.</td>
+</tr>
+<tr>
+<td>Category</td>
+<td>Resource control / financial guard</td>
+</tr>
+<tr>
+<td>CWE</td>
+<td>CWE-770</td>
+</tr>
+<tr>
+<td>Affected lines</td>
+<td><code>apps/gateway/src/http/server.ts</code> (ledger seeding and dispatch), <code>apps/gateway/src/modules/invocation/application/store-deps.ts</code>, <code>apps/gateway/src/modules/invocation/adapters/postgres.ts</code>, <code>apps/gateway/migrations/0025_budget_reservation_lease.sql</code></td>
+</tr>
+</tbody></table>
+
+<h4 id="summary">Summary</h4>
+
+<p><code>reserveBudget</code> contained the cap comparison, the per-tenant advisory lock and exact</p>
+<p><code>numeric</code> arithmetic — but a repository-wide search found callers only in tests.</p>
+<p><code>settleBudgetReservation</code> and <code>reconcileUsage</code> had no production caller either, and the live</p>
+<p>path built a fresh ledger per request, so simultaneous requests each observed the same</p>
+<p>headroom.</p>
+
+<h4 id="validation">Validation</h4>
+
+<p>The fix was verified at three levels: the store (lapsed rows excluded from both the held sum</p>
+<p>and the cap comparison, release, a refused cross-tenant release, the sweep, and currency</p>
+<p>scoping), the allowance arithmetic (including cases floating point gets wrong), and an HTTP</p>
+<p>test proving the wiring reserves before the provider is reached — at exactly <code>120.000</code> for a</p>
+<p><code>100.00</code> cap — and releases once on the abort path. Against the live gateway, a planted lapsed</p>
+<p>reservation was released on startup.</p>
+
+<h4 id="dataflow">Dataflow</h4>
+
+<p>Invocation request → policy hard cap resolution → committed-spend and held-budget seeding →</p>
+<p>reservation before dispatch (advisory lock, exact comparison, 20% overspend allowance) →</p>
+<p>provider call → settle on every path, with a <code>finally</code> for normal paths, an <code>expires_at</code></p>
+<p>lease for leaked reservations, and a startup sweep for lapsed rows.</p>
+
+<h4 id="reachability">Reachability</h4>
+
+<p>Every invocation on a tenant with a hard cap. No special position is needed; the impact is</p>
+<p>unbounded concurrent spend within a cap window.</p>
+
+<h4 id="severity">Severity</h4>
+
+<p>High: a budget ceiling that simultaneous requests can walk past is not a ceiling. No live</p>
+<p>overspend was observed; the defect is enforcement, not accounting.</p>
+
+<h4 id="remediation">Remediation</h4>
+
+<p>Fixed. Budget is held before dispatch and released on every path, with the lease and sweep</p>
+<p>covering process death, and the 20% allowance applied wherever the cap is compared so the</p>
+<p>in-memory ledger and the durable reservation cannot disagree.</p>
+
+<h3 id="recorded-residuals-and-coverage">Recorded residuals and coverage</h3>
+
+<table>
+<thead><tr>
+<th>Item</th>
+<th>State</th>
+</tr></thead>
+<tbody>
+<tr>
+<td>Held-sum mixed currencies across a tenant&#x27;s rows</td>
+<td>Closed 2026-09-28: the cap comparison now filters on the reservation currency, with a regression test holding a EUR reservation against a EUR cap.</td>
+</tr>
+<tr>
+<td>A DNS name that resolves privately passes the endpoint check</td>
+<td>Open, inherent: validating a hostname without resolving it cannot catch private resolution, and the residual is recorded rather than silently accepted.</td>
+</tr>
+<tr>
+<td>Strict concurrent budget enforcement under load</td>
+<td>Unit and HTTP verified; a load test requires a deployed origin and has not been run.</td>
+</tr>
+<tr>
+<td>Web, SDK and package surfaces swept file-by-file</td>
+<td>Not done; the gateway backend was the deep-reviewed surface. This is why the review is recorded as scoped rather than a completed full sweep.</td>
+</tr>
+</tbody></table>
+    </main>
+  </div>
+  <script>
+    const toggle = document.getElementById('navToggle');
+    const icon = document.getElementById('navToggleIcon');
+    const collapsedKey = 'codex-security-report:sidebar-collapsed';
+
+    function setCollapsed(collapsed) {
+      document.body.classList.toggle('sidebar-collapsed', collapsed);
+      if (toggle) {
+        toggle.setAttribute('aria-pressed', collapsed ? 'true' : 'false');
+        toggle.setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+        toggle.setAttribute('title', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+      }
+      if (icon) icon.setAttribute('d', collapsed ? 'M9 6l6 6-6 6' : 'M15 6l-6 6 6 6');
+      try { localStorage.setItem(collapsedKey, collapsed ? '1' : '0'); } catch {}
+    }
+
+    try { setCollapsed(localStorage.getItem(collapsedKey) === '1'); } catch {}
+    if (toggle) toggle.addEventListener('click', () => setCollapsed(!document.body.classList.contains('sidebar-collapsed')));
+
+    const tocLinks = Array.from(document.querySelectorAll('.toc a'));
+    const sections = tocLinks.map((link) => {
+      const id = decodeURIComponent(link.getAttribute('href').slice(1));
+      return [link, document.getElementById(id)];
+    }).filter((pair) => pair[1]);
+
+    const observer = new IntersectionObserver((entries) => {
+      const visible = entries
+        .filter((entry) => entry.isIntersecting)
+        .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
+      if (!visible) return;
+      tocLinks.forEach((link) => link.parentElement.classList.remove('active'));
+      const active = tocLinks.find((link) => link.getAttribute('href') === '#' + visible.target.id);
+      if (active) active.parentElement.classList.add('active');
+    }, { rootMargin: '-10% 0px -75% 0px', threshold: [0, 1] });
+
+    sections.forEach(([, section]) => observer.observe(section));
+  </script>
+</body>
+</html>

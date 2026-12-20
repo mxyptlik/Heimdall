@@ -81,11 +81,15 @@ describe('integration setup snippets (FE048)', () => {
     expect(page).not.toMatch(/hmk_[A-Za-z0-9]{6,}/);
     expect(page).not.toMatch(/127\.0\.0\.1/);
     expect(page).not.toMatch(/localhost/);
-    // The package situation is stated, not implied.
-    expect(page).toContain('not yet published');
+    // The install path is stated with the published package names. Those now live in
+    // the single `site-links` module, so the page and the snippet cannot drift.
+    const links = read('apps/web/src/lib/site-links.ts');
+    expect(links).toContain('pip install heimdall-sdk');
+    expect(links).toContain('npm install @heimdall/sdk');
+    expect(page).toContain('SDK_INSTALL');
   });
 
-  it('does not claim an SDK package version that has not been released', () => {
+  it('does not pin an arbitrary exact version in an install line', () => {
     const page = read('apps/web/src/app/setup/page.tsx');
     expect(page).not.toMatch(/@heimdall\/sdk@\d/);
     expect(page).not.toMatch(/pip install heimdall-sdk==\d/);

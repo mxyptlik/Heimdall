@@ -12,13 +12,22 @@ interface Overview {
   };
   readonly registrationMode: string;
   readonly allowlistCount: number;
+  /** Live database counts. Absent when the gateway could not read them. */
+  readonly counts?: {
+    readonly accounts: number;
+    readonly workspaces: number;
+    readonly applications: number;
+    readonly activeKeys: number;
+    readonly requests24h: number;
+  };
   readonly checkedAt: string;
 }
 
 /**
- * Operator overview (FE072). Shows only real, database-backed figures. A fresh
- * install reports the stored cap in the API's exact minor units — no fabricated
- * users, revenue or request volumes are inserted to make charts look populated.
+ * Operator overview (FE072). Every figure is a live database count or a stored
+ * value — there are no projections, estimates or placeholders, and a section whose
+ * source is unavailable says so rather than showing a zero that would read as
+ * measured.
  */
 export default async function AdminOverviewPage() {
   const session = await requireOperator();
@@ -33,7 +42,7 @@ export default async function AdminOverviewPage() {
       </>
     );
   }
-  const { budget, registrationMode, allowlistCount, checkedAt } = result.value;
+  const { budget, registrationMode, allowlistCount, counts, checkedAt } = result.value;
   return (
     <>
       <h1>Platform overview</h1>
@@ -78,11 +87,26 @@ export default async function AdminOverviewPage() {
         </p>
       </section>
       <section className="heimdall-card" aria-labelledby="figures-heading">
-        <h2 id="figures-heading">Users, tenants and requests</h2>
-        <p role="status">
-          Not yet projected. These figures are intentionally absent rather than filled with
-          placeholder values — no fabricated production activity appears in this dashboard.
-        </p>
+        <h2 id="figures-heading">Platform activity</h2>
+        {counts ? (
+          <dl>
+            <dt>Accounts</dt>
+            <dd>{counts.accounts.toLocaleString()}</dd>
+            <dt>Active workspaces</dt>
+            <dd>{counts.workspaces.toLocaleString()}</dd>
+            <dt>Active applications</dt>
+            <dd>{counts.applications.toLocaleString()}</dd>
+            <dt>Active API keys</dt>
+            <dd>{counts.activeKeys.toLocaleString()}</dd>
+            <dt>Requests, last 24 hours</dt>
+            <dd>{counts.requests24h.toLocaleString()}</dd>
+          </dl>
+        ) : (
+          <p role="status">
+            Counts are temporarily unavailable. They are read live from the database, so this
+            section reports nothing rather than a stale or estimated figure.
+          </p>
+        )}
       </section>
     </>
   );

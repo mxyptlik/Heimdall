@@ -31,6 +31,10 @@ function baseEnv(): Record<string, string> {
     DATABASE_URL: databaseUrlFor(DB_URL as string, TEST_DB),
     HEIMDALL_JUDGE: 'unavailable',
     HEIMDALL_ALLOW_FIXTURE: 'true',
+    // Password auth is enabled by default and fails closed without a challenge
+    // secret. This is a test fixture value, not a secret, and the length is the
+    // point: the validation is deliberately not weakened to make the boot pass.
+    HEIMDALL_AUTH_CHALLENGE_SECRET: 'test-challenge-secret-0123456789abcdef',
   };
 }
 

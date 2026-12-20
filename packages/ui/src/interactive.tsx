@@ -2,7 +2,14 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button } from './primitives.js';
 
-/** Overlays, navigation and data components (FE013). */
+/**
+ * Overlays, navigation and data components (FE013; Tailwind migration W05).
+ *
+ * Only the styling mechanism changed. The focus trap, `inert` sibling handling,
+ * Escape/Tab behaviour, roving tabindex and arrow/Home/End navigation are byte-for-
+ * byte the same logic as before, because those are the accessible behaviours the
+ * migration must not regress.
+ */
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -90,40 +97,20 @@ export function Dialog({ open, onClose, title, children, footer }: DialogProps) 
 
   if (!open) return null;
   return (
-    <div
-      style={{
-        position: 'fixed',
-        zIndex: 1000,
-        inset: 0,
-        background: 'rgba(0,0,0,0.4)',
-        display: 'grid',
-        placeItems: 'center',
-        padding: 'var(--space-4)',
-      }}
-    >
+    <div className="fixed inset-0 z-[1000] grid place-items-center bg-black/40 p-4">
       <div
         ref={ref}
         role="dialog"
         tabIndex={-1}
         aria-modal="true"
         aria-labelledby={titleId}
-        style={{
-          background: 'var(--surface-raised)',
-          color: 'var(--text-primary)',
-          borderRadius: 'var(--radius-lg, 14px)',
-          border: '1px solid var(--border)',
-          padding: 'var(--space-5, 24px)',
-          maxWidth: 560,
-          width: '100%',
-          maxHeight: 'calc(100dvh - 48px)',
-          overflowY: 'auto',
-        }}
+        className="w-full max-w-[560px] max-h-[calc(100dvh-48px)] overflow-y-auto rounded-lg border border-border bg-surface-raised p-6 text-ink"
       >
-        <h2 id={titleId} style={{ marginTop: 0 }}>
+        <h2 id={titleId} className="mt-0">
           {title}
         </h2>
         <div>{children}</div>
-        {footer ? <div style={{ marginTop: 'var(--space-4)' }}>{footer}</div> : null}
+        {footer ? <div className="mt-4">{footer}</div> : null}
       </div>
     </div>
   );
@@ -162,12 +149,7 @@ export function Tabs({
   const active = items.find((item) => item.id === activeId) ?? items[0];
   return (
     <div>
-      <div
-        ref={tabsRef}
-        role="tablist"
-        aria-label="Sections"
-        style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}
-      >
+      <div ref={tabsRef} role="tablist" aria-label="Sections" className="flex flex-wrap gap-2">
         {items.map((item) => {
           const selected = item.id === active?.id;
           return (
@@ -187,14 +169,9 @@ export function Tabs({
                 else return;
                 event.preventDefault();
               }}
-              style={{
-                padding: '6px 12px',
-                borderBottom: selected ? '2px solid var(--accent)' : '2px solid transparent',
-                background: 'transparent',
-                color: 'var(--text-primary)',
-                font: 'inherit',
-                cursor: 'pointer',
-              }}
+              className={`cursor-pointer border-b-2 bg-transparent px-3 py-1.5 text-ink font-[inherit] ${
+                selected ? 'border-accent' : 'border-transparent'
+              }`}
             >
               {item.label}
             </button>
@@ -207,7 +184,7 @@ export function Tabs({
           id={`${base}-panel-${active.id}`}
           aria-labelledby={`${base}-${active.id}`}
           tabIndex={0}
-          style={{ paddingTop: 'var(--space-3)' }}
+          className="pt-3"
         >
           {active.panel}
         </div>
@@ -240,16 +217,12 @@ export function DataTable<Row>({
     return <p role="status">{emptyMessage}</p>;
   }
   return (
-    <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-      <caption style={{ textAlign: 'left', paddingBottom: 'var(--space-2)' }}>{caption}</caption>
+    <table className="w-full border-collapse">
+      <caption className="pb-2 text-left">{caption}</caption>
       <thead>
         <tr>
           {columns.map((column) => (
-            <th
-              key={column.key}
-              scope="col"
-              style={{ textAlign: 'left', borderBottom: '1px solid var(--border)' }}
-            >
+            <th key={column.key} scope="col" className="border-b border-border text-left">
               {column.header}
             </th>
           ))}
@@ -259,10 +232,7 @@ export function DataTable<Row>({
         {rows.map((row) => (
           <tr key={getRowKey(row)}>
             {columns.map((column) => (
-              <td
-                key={column.key}
-                style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)' }}
-              >
+              <td key={column.key} className="border-b border-border px-5 py-4">
                 {column.render(row)}
               </td>
             ))}
@@ -288,15 +258,24 @@ export function Pagination({
   summary: string;
 }) {
   return (
-    <nav
-      aria-label="Pagination"
-      style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}
-    >
-      <button type="button" onClick={onPrevious} disabled={!hasPrevious} aria-label="Previous page">
+    <nav aria-label="Pagination" className="flex items-center gap-3">
+      <button
+        type="button"
+        onClick={onPrevious}
+        disabled={!hasPrevious}
+        aria-label="Previous page"
+        className="cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+      >
         Previous
       </button>
       <span aria-live="polite">{summary}</span>
-      <button type="button" onClick={onNext} disabled={!hasNext} aria-label="Next page">
+      <button
+        type="button"
+        onClick={onNext}
+        disabled={!hasNext}
+        aria-label="Next page"
+        className="cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+      >
         Next
       </button>
     </nav>
@@ -326,10 +305,8 @@ export function CodeBlock({
     }
   }, [code]);
   return (
-    <figure style={{ margin: 0 }}>
-      <figcaption
-        style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
-      >
+    <figure className="m-0">
+      <figcaption className="flex items-center justify-between">
         <span>{filename ?? language}</span>
         <Button variant="secondary" onClick={onCopy}>
           Copy
@@ -338,12 +315,7 @@ export function CodeBlock({
       <pre
         aria-label={`${language} code sample`}
         tabIndex={0}
-        style={{
-          overflowX: 'auto',
-          padding: 'var(--space-3)',
-          background: 'var(--surface-sunken)',
-          borderRadius: 'var(--radius-md, 10px)',
-        }}
+        className="overflow-x-auto rounded-md bg-surface-sunken p-3"
       >
         <code>{code}</code>
       </pre>

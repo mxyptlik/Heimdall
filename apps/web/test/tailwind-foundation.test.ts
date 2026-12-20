@@ -94,12 +94,25 @@ describe('Tailwind foundation (W04)', () => {
     expect(selector).not.toContain('prefers-color-scheme');
   });
 
-  it('does not import preflight while the legacy stylesheets are still in charge', async () => {
+  it('declares the shared UI package as a source, or its utilities vanish silently', () => {
+    // Tailwind cannot see `packages/ui` from this app, so the utilities used by
+    // the shared components would be dropped from the build without this.
+    const bridge = readFileSync(join(WEB, 'src', 'styles', 'tailwind-theme.css'), 'utf8');
+    expect(bridge).toMatch(/@source\s+['"][^'"]*packages\/ui\/src['"]/);
+  });
+
+  it('imports preflight deliberately, never as part of the all-in-one stylesheet', () => {
     const globals = readFileSync(join(WEB, 'src', 'app', 'globals.css'), 'utf8');
-    // Preflight would reset button/heading/list defaults the legacy CSS relies on.
+    // The bare `tailwindcss` import would pull preflight in implicitly. Preflight is imported
+    // explicitly instead, and the underline rule in `tailwind-theme.css` depends on that file
+    // being imported after it, in the same `base` layer.
     expect(globals).not.toMatch(/@import\s+['"]tailwindcss['"]/);
     expect(globals).toContain('tailwindcss/theme.css');
+    expect(globals).toContain('tailwindcss/preflight.css');
     expect(globals).toContain('tailwindcss/utilities.css');
+    expect(globals.indexOf('tailwindcss/preflight.css')).toBeLessThan(
+      globals.indexOf('styles/tailwind-theme.css'),
+    );
   });
 
   it('keeps the existing stylesheets imported, so nothing regressed during W04', async () => {

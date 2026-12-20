@@ -60,9 +60,7 @@ Language quickstarts:
 
 When a request fails, start from the [error reference](/docs/reference/errors).
 
-## What is not available yet
+## Availability
 
-This pre-release includes the public site, documentation and account console. Live inference needs
-a configured provider, active catalog and evidence that satisfies your policy. Billing and
-payment experiences are demonstrations only: no payment gateway is used and no card details are
-collected.
+Routing, the console, the API and support are all available. Billing is a demonstration: no
+payment gateway is used and no card details are collected.

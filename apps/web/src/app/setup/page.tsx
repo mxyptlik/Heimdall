@@ -1,96 +1,101 @@
 import Link from 'next/link';
 import { SiteChrome } from '@/components/site-chrome';
-import { CodeBlock } from '@/components/code-block';
-import { CodeTabs } from '@/components/code-tabs';
+import { CodePanes } from '@/components/code-panes';
+import {
+  Actions,
+  ButtonLink,
+  Lede,
+  Notice,
+  PageHero,
+  PageSection,
+  PageTitle,
+  SectionTitle,
+} from '@/components/page-primitives';
 import { loadExample } from '@/lib/examples';
+import { SDK_INSTALL } from '@/lib/site-links';
 
 export const metadata = { title: 'Integration setup', alternates: { canonical: '/setup' } };
+
+const PREREQUISITES: readonly string[] = [
+  'Create a workspace and an application. The application pins the workload profile.',
+  'Publish a policy version. A workspace policy can only narrow the platform baseline.',
+  'Issue a scoped key. The secret is shown once; store it server-side.',
+  'Add a provider connection (BYOK). Until one exists, readiness reports not ready.',
+];
 
 export default function SetupPage() {
   return (
     <SiteChrome>
-      <section className="heimdall-hero">
-        <h1>One gateway. Your application.</h1>
-        <p className="heimdall-lede">
-          Connect from Python, TypeScript or an OpenAI-compatible client. Keep your agent loop,
-          retrieval and tools where they are.
-        </p>
-        <div className="heimdall-actions">
-          <Link className="heimdall-button" href="/console">
-            Open your workspace
-          </Link>
-          <Link href="/docs/getting-started">Read the full setup guide</Link>
-        </div>
-      </section>
-      <section className="heimdall-section" aria-labelledby="prereq">
-        <h2 id="prereq">Before your first call</h2>
-        <ol>
-          <li>Create a workspace and an application for your workload.</li>
-          <li>Publish a policy and copy its actual reference.</li>
-          <li>Issue a scoped API key and save its one-time secret on your server.</li>
-          <li>
-            Add your provider connection. Confirm the catalog and classifier are ready for your
-            policy.
-          </li>
+      <PageHero>
+        <PageTitle>Ship your first routed request.</PageTitle>
+        <Lede>
+          One request shape across Python, TypeScript and raw HTTP. Heimdall returns the model it
+          chose, the tools to expose and the reasons — your application keeps execution.
+        </Lede>
+        <Actions>
+          <ButtonLink href="/console">Open the console</ButtonLink>
+          <ButtonLink href="/docs/getting-started" variant="secondary">
+            Getting started
+          </ButtonLink>
+        </Actions>
+      </PageHero>
+
+      <PageSection labelledBy="prereq">
+        <SectionTitle id="prereq">Before the first request</SectionTitle>
+        <ol className="max-w-[72ch] list-decimal space-y-2 pl-6">
+          {PREREQUISITES.map((item) => (
+            <li key={item}>{item}</li>
+          ))}
         </ol>
-        <p>
-          Set <code>HEIMDALL_BASE_URL</code>, <code>HEIMDALL_API_KEY</code> and{' '}
-          <code>HEIMDALL_POLICY_REF</code> in your application environment. Use a new idempotency
-          key for new work; reuse that key only when retrying the same request.
+        <div className="mt-6">
+          <Notice role="note">
+            Set <code>HEIMDALL_BASE_URL</code>, <code>HEIMDALL_API_KEY</code> and{' '}
+            <code>HEIMDALL_POLICY_REF</code> in your application environment. Use a new idempotency
+            key for new work; reuse that key only when retrying the same request.
+          </Notice>
+        </div>
+      </PageSection>
+
+      <PageSection labelledBy="install">
+        <SectionTitle id="install">Install</SectionTitle>
+        <div className="overflow-x-auto">
+          <pre
+            className="rounded-lg bg-surface-sunken p-4 text-sm leading-[1.8]"
+            aria-label="Install commands"
+            tabIndex={0}
+          >
+            <code>{`${SDK_INSTALL.python}\n${SDK_INSTALL.typescript}`}</code>
+          </pre>
+        </div>
+      </PageSection>
+
+      <PageSection labelledBy="sdk-examples">
+        <SectionTitle id="sdk-examples">Make your first request</SectionTitle>
+        <p className="mb-4">
+          Python and TypeScript share one request shape and one result envelope.
         </p>
-        <p className="heimdall-notice">
-          The SDKs are not yet published to registries. Python can be installed from the repository.
-          TypeScript currently requires the pnpm workspace or a rehearsed package build that also
-          supplies its contracts dependency. Registry links will be added after release approval.
-        </p>
-      </section>
-      <section className="heimdall-section" aria-labelledby="sdk-examples">
-        <h2 id="sdk-examples">Make your first request</h2>
-        <p>
-          Python installs from the repository root. TypeScript examples run in a server package in
-          this pnpm workspace; the quickstart explains the contracts dependency. The awaited Python
-          facade is instantiated directly, rather than used as an async context manager.
-        </p>
-        <CodeBlock language="bash" code="python -m pip install ./sdk/python" />
-        <CodeTabs
+        <CodePanes
           samples={[
-            {
-              id: 'python',
-              label: 'Python',
-              language: 'python',
-              code: loadExample('python-first-request.py'),
-            },
-            {
-              id: 'python-async',
-              label: 'Python async',
-              language: 'python',
-              code: loadExample('python-async-request.py'),
-            },
-            {
-              id: 'typescript',
-              label: 'TypeScript',
-              language: 'typescript',
-              code: loadExample('typescript-first-request.ts'),
-            },
+            { language: 'python', code: loadExample('python-first-request.py') },
+            { language: 'python-async', code: loadExample('python-async-request.py') },
+            { language: 'typescript', code: loadExample('typescript-first-request.ts') },
           ]}
         />
-        <div className="heimdall-actions">
-          <Link href="/docs/guides/quickstart-python">Python installation and streaming</Link>
-          <Link href="/docs/guides/quickstart-typescript">
-            TypeScript workspace setup and streaming
-          </Link>
-        </div>
-      </section>
-      <section className="heimdall-section">
-        <h2>Existing OpenAI clients</h2>
-        <p>
-          Point your server-side client at Heimdall&apos;s compatibility base URL and use a Heimdall
-          API key. The application must have a valid policy and provider connection. Compatibility
-          does not expose the native routing decision; use the native API when you need selected
-          tools, reasons or prepared routes.
+        <Actions>
+          <Link href="/docs/guides/quickstart-python">Python quickstart</Link>
+          <Link href="/docs/guides/quickstart-typescript">TypeScript quickstart</Link>
+        </Actions>
+      </PageSection>
+
+      <PageSection labelledBy="compat">
+        <SectionTitle id="compat">Existing OpenAI clients</SectionTitle>
+        <p className="max-w-[72ch]">
+          Point a server-side client at Heimdall&apos;s compatibility base URL and use a Heimdall
+          API key. The application still needs a valid policy and a provider connection.
+          Compatibility does not expose the native routing decision — use the native API when you
+          need selected tools, reasons or prepared routes.
         </p>
-        <Link href="/docs/guides/recipes">Integration recipes, including DeepSeek Harness</Link>
-      </section>
+      </PageSection>
     </SiteChrome>
   );
 }

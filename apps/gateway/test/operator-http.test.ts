@@ -114,6 +114,37 @@ describePg('operator surface', () => {
           store: createTestBudgetStore(pool),
           isOperator,
         }),
+        // Real database counts, including one live key, so the overview can be
+        // asserted against actual rows rather than a stub returning zeroes.
+        stats: {
+          counts: async () => {
+            const result = await pool.query<{
+              accounts: string;
+              workspaces: string;
+              applications: string;
+              active_keys: string;
+              requests_24h: string;
+            }>(
+              `SELECT
+                 (SELECT count(*) FROM identity.accounts) AS accounts,
+                 (SELECT count(*) FROM identity.workspaces WHERE status = 'active') AS workspaces,
+                 (SELECT count(*) FROM identity.applications WHERE status = 'active') AS applications,
+                 (SELECT count(*) FROM access.gateway_api_keys
+                   WHERE revoked_at IS NULL
+                     AND (expires_at IS NULL OR expires_at > now())) AS active_keys,
+                 (SELECT count(*) FROM invocation.request_activity
+                   WHERE started_at >= now() - interval '24 hours') AS requests_24h`,
+            );
+            const row = result.rows[0];
+            return {
+              accounts: Number(row?.accounts ?? 0),
+              workspaces: Number(row?.workspaces ?? 0),
+              applications: Number(row?.applications ?? 0),
+              activeKeys: Number(row?.active_keys ?? 0),
+              requests24h: Number(row?.requests_24h ?? 0),
+            };
+          },
+        },
         isOperator,
       },
     });
@@ -190,6 +221,40 @@ describePg('operator surface', () => {
     expect(body.budget.spentMinor).toBe('0');
     expect(body.registrationMode).toBe('invite-only');
     expect(body.allowlistCount).toBe(1);
+  });
+
+  it('reports live platform counts rather than a placeholder', async () => {
+    const founder = await loginFounder();
+    const res = await app.inject({
+      method: 'GET',
+      url: '/console/v1/operator/overview',
+      headers: { cookie: founder.cookie },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body) as {
+      counts?: {
+        accounts: number;
+        workspaces: number;
+        applications: number;
+        activeKeys: number;
+        requests24h: number;
+      };
+    };
+    // The counts must be present and numeric. A missing `counts` object would mean
+    // the gateway silently dropped the section, which is the failure this guards.
+    expect(body.counts).toBeDefined();
+    for (const key of [
+      'accounts',
+      'workspaces',
+      'applications',
+      'activeKeys',
+      'requests24h',
+    ] as const) {
+      expect(typeof body.counts?.[key], key).toBe('number');
+    }
+    // The founder account exists after logging in, so the count cannot be a stub
+    // returning a hardcoded zero.
+    expect(body.counts?.accounts, 'accounts').toBeGreaterThanOrEqual(1);
   });
 
   it('toggles registration mode and manages the allowlist with audit', async () => {

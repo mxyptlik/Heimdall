@@ -6,13 +6,13 @@ can be compared against a recorded starting point.
 
 ## 1. Git state (not modified by this workstream)
 
-| Fact | Value |
-| --- | --- |
-| Branch | `master` |
-| HEAD | `49baf03 document T047/T052 pilot environment variable names` |
-| Changed/untracked entries | **251** |
-| Full listing | [w01-git-status.txt](evidence/w01-git-status.txt) |
-| HEAD record | [w01-head.txt](evidence/w01-head.txt) |
+| Fact                      | Value                                                         |
+| ------------------------- | ------------------------------------------------------------- |
+| Branch                    | `master`                                                      |
+| HEAD                      | `49baf03 document T047/T052 pilot environment variable names` |
+| Changed/untracked entries | **251**                                                       |
+| Full listing              | [w01-git-status.txt](evidence/w01-git-status.txt)             |
+| HEAD record               | [w01-head.txt](evidence/w01-head.txt)                         |
 
 The tree is dirty and much of `apps/web` is untracked relative to HEAD. **No reset,
 clean, mass-format or deletion was performed.** No commit, push or deploy.
@@ -29,11 +29,11 @@ a file this workstream touched.
 
 ## 3. Inventory (recounted from source, not from task prose)
 
-| Surface | Count | Agreement with the plan |
-| --- | --- | --- |
-| Page files (`page.tsx`) | **39** | matches |
-| Application components (`src/components/*.tsx`) | **31** | matches |
-| Shared UI exports (`packages/ui`) | **16** | matches |
+| Surface                                         | Count  | Agreement with the plan |
+| ----------------------------------------------- | ------ | ----------------------- |
+| Page files (`page.tsx`)                         | **39** | matches                 |
+| Application components (`src/components/*.tsx`) | **31** | matches                 |
+| Shared UI exports (`packages/ui`)               | **16** | matches                 |
 
 The 31 components, verified against the plan's list:
 
@@ -49,12 +49,12 @@ The 16 shared UI exports: `Button`, `CodeBlock`, `DataTable`, `Dialog`, `Field`,
 
 ## 4. CSS state (recounted; the plan's estimates are close)
 
-| File | Lines (plan estimate) |
-| --- | --- |
-| `apps/web/src/app/globals.css` | **1681** (≈1670) |
-| `apps/web/src/components/home-hero.module.css` | **565** (≈561) |
-| `apps/web/src/app/console/console.css` | **465** (≈462) |
-| `apps/web/src/styles/tokens.css` | **117** (117) |
+| File                                           | Lines (plan estimate) |
+| ---------------------------------------------- | --------------------- |
+| `apps/web/src/app/globals.css`                 | **1681** (≈1670)      |
+| `apps/web/src/components/home-hero.module.css` | **565** (≈561)        |
+| `apps/web/src/app/console/console.css`         | **465** (≈462)        |
+| `apps/web/src/styles/tokens.css`               | **117** (117)         |
 
 Tailwind is **absent**: `apps/web/package.json` dependencies are
 `@heimdall/console-client`, `@heimdall/console-contracts`, `@heimdall/docs`,
@@ -62,10 +62,10 @@ Tailwind is **absent**: `apps/web/package.json` dependencies are
 
 ## 5. Stack versions
 
-| Package | Version |
-| --- | --- |
-| Next | 16.3.6 |
-| React / React DOM | 19.3.0 |
+| Package           | Version |
+| ----------------- | ------- |
+| Next              | 16.3.6  |
+| React / React DOM | 19.3.0  |
 
 Per the plan, Tailwind must be pinned compatible with these and R3F 9 is the
 React 19 line.
@@ -89,17 +89,17 @@ deleted.
 
 ## 7. Verification baseline (before this workstream)
 
-| Check | Result |
-| --- | --- |
-| Gateway suite | 99 files, **850 tests passed / 0 failures** |
-| Web suite | 11 files, **63 tests passed** |
-| Docs suite | 14 tests passed |
-| `tsc -b` | clean |
-| `pnpm lint` | clean |
-| Boundaries | 207 source files |
-| `docs:check` | 12 pages up to date |
-| Web production build | green |
-| Bundle budget | within budget (618.2 KiB JS / 900 budget) |
+| Check                | Result                                      |
+| -------------------- | ------------------------------------------- |
+| Gateway suite        | 99 files, **850 tests passed / 0 failures** |
+| Web suite            | 11 files, **63 tests passed**               |
+| Docs suite           | 14 tests passed                             |
+| `tsc -b`             | clean                                       |
+| `pnpm lint`          | clean                                       |
+| Boundaries           | 207 source files                            |
+| `docs:check`         | 12 pages up to date                         |
+| Web production build | green                                       |
+| Bundle budget        | within budget (618.2 KiB JS / 900 budget)   |
 
 These are the numbers later W-block claims must be compared against.
 

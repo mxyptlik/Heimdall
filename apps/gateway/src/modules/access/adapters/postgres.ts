@@ -20,7 +20,16 @@ export type AccessResult<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly error: HeimdallError };
 
-function fail<T>(code: 'INVALID_REQUEST' | 'POLICY_DENIED', message: string): AccessResult<T> {
+/**
+ * The store's error vocabulary. It is expressed in the contract's `ErrorCode`, so a
+ * duplicate immutable publication uses `IDEMPOTENCY_CONFLICT` — "this exact write
+ * already exists" — which callers can map to 409. A vocabulary that could not say
+ * "conflict" forced every caller to misreport it as malformed input.
+ */
+function fail<T>(
+  code: 'INVALID_REQUEST' | 'POLICY_DENIED' | 'IDEMPOTENCY_CONFLICT',
+  message: string,
+): AccessResult<T> {
   return { ok: false, error: makeError(code, message) };
 }
 
@@ -325,7 +334,10 @@ export function createAccessStore(pool: pg.Pool) {
       );
     } catch (error) {
       if ((error as { code?: string }).code === '23505') {
-        return fail('INVALID_REQUEST', `policy version ${version} already published and immutable`);
+        return fail(
+          'IDEMPOTENCY_CONFLICT',
+          `policy version ${version} already published and immutable`,
+        );
       }
       throw error;
     }

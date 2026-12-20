@@ -18,12 +18,12 @@ C:/Users/User/AppData/Local/Temp/heimdall-impeccable-runtime/bin/0.1.5/impeccabl
 
 Raw JSON: [detector.json](../../apps/web/.impeccable/critique/current-b/detector.json). Actual process exit: **0**, despite advisories being present. The engine completed, and the JSON was parsed; no second scan ran. The installed playbook describes exit 2 for findings, but this invocation's retained exit record is authoritative. There is no `apps/web/.impeccable/critique/ignore.md`; nothing was suppressed through an ignore list.
 
-| Rule | Count | Severity |
-| --- | ---: | --- |
-| `design-system-font-size` | 32 | advisory |
-| `design-system-color` | 11 | advisory |
-| `design-system-radius` | 2 | advisory |
-| Total | 45 | advisory |
+| Rule                      | Count | Severity |
+| ------------------------- | ----: | -------- |
+| `design-system-font-size` |    32 | advisory |
+| `design-system-color`     |    11 | advisory |
+| `design-system-radius`    |     2 | advisory |
+| Total                     |    45 | advisory |
 
 Files: `src/app/console/console.css` 3; `src/app/globals.css` 26; `src/components/home-hero.module.css` 14; `src/lib/demo-statement.ts` 2. No markup accessibility findings were emitted for `packages/ui/src`. That absence is not accessibility certification.
 
@@ -45,15 +45,15 @@ The Windows viewport override maps approximately 1.25 physical pixels to one CSS
 
 The pass inspected 50 concrete current page destinations, plus the private-doc 404 and representative states:
 
-| Family | Destinations | Runtime coverage |
-| --- | --- | --- |
-| Landing | `/` | 1280 light/dark, 390 dark, 1440 light; native scroll measurements and still narrow scene |
-| Public/read/auth | `/product`, `/models`, `/self-host`, `/setup`, `/trust`, `/support`, `/status`, `/changelog`, `/legal/privacy`, `/legal/terms`, `/signin`, `/signup` | All at 390 dark; product/signin representative desktop light; local recovery phase without submission |
-| Docs hubs | `/docs`, `/docs/reference` | 390 dark; search and documentation disclosure interaction |
-| Articles | getting-started; concepts/routing, policies, model-profiles, activity-and-cost, idempotency-and-streaming, mock-billing; guides/quickstart-python, quickstart-typescript, recipes, troubleshooting; reference/errors | All 12 current public articles at 320 dark; Python at 768/1280 light; fragment target checks and code overflow measurements |
-| Console | Overview, applications, keys, connections, models, policies, tools, routes, playground, requests, request detail, usage, billing, team, support, ticket detail, settings | All 17 at 320 dark with populated synthetic data; nine representative desktop light destinations and request detail desktop dark |
-| Platform | Overview, registration, flags, budget, support, ticket detail | All six at 320 dark; flags and ticket detail representative desktop light |
-| States | Empty workspace and models; unavailable settings; viewer keys; denied platform entry; `/docs/internal/notes` | Screenshots/AX retained; no real authentication or mutation performed |
+| Family           | Destinations                                                                                                                                                                                                         | Runtime coverage                                                                                                                 |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Landing          | `/`                                                                                                                                                                                                                  | 1280 light/dark, 390 dark, 1440 light; native scroll measurements and still narrow scene                                         |
+| Public/read/auth | `/product`, `/models`, `/self-host`, `/setup`, `/trust`, `/support`, `/status`, `/changelog`, `/legal/privacy`, `/legal/terms`, `/signin`, `/signup`                                                                 | All at 390 dark; product/signin representative desktop light; local recovery phase without submission                            |
+| Docs hubs        | `/docs`, `/docs/reference`                                                                                                                                                                                           | 390 dark; search and documentation disclosure interaction                                                                        |
+| Articles         | getting-started; concepts/routing, policies, model-profiles, activity-and-cost, idempotency-and-streaming, mock-billing; guides/quickstart-python, quickstart-typescript, recipes, troubleshooting; reference/errors | All 12 current public articles at 320 dark; Python at 768/1280 light; fragment target checks and code overflow measurements      |
+| Console          | Overview, applications, keys, connections, models, policies, tools, routes, playground, requests, request detail, usage, billing, team, support, ticket detail, settings                                             | All 17 at 320 dark with populated synthetic data; nine representative desktop light destinations and request detail desktop dark |
+| Platform         | Overview, registration, flags, budget, support, ticket detail                                                                                                                                                        | All six at 320 dark; flags and ticket detail representative desktop light                                                        |
+| States           | Empty workspace and models; unavailable settings; viewer keys; denied platform entry; `/docs/internal/notes`                                                                                                         | Screenshots/AX retained; no real authentication or mutation performed                                                            |
 
 The current tree has **12 public articles**, including the newer model-profiles article; the master's historical count of 11 does not warrant removing it. Internal notes returned the ordinary 404 recovery surface and did not appear in the documentation navigation observed here.
 

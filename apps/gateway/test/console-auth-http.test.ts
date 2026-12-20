@@ -218,4 +218,127 @@ describePg('console auth http', () => {
     expect(replay.headers['location']).toBe('/signin?error=login_failed');
     await app.app.close();
   });
+
+  /*
+   * The two console surfaces that had never been registered: the Models and Connections
+   * pages called paths the gateway did not implement, so both screens answered 404 in a
+   * browser while the API-key-keyed `/v1/models` route looked like coverage. These
+   * assert the routes themselves — registration, session requirement, the exact response
+   * contract and filter forwarding. `main.ts`'s real wiring is verified end-to-end
+   * against the running server, which is where the gap actually was.
+   */
+  async function consoleServer(overrides: Record<string, unknown>) {
+    const issuer = createLocalTestIssuer([ALICE]);
+    const service = createIdentityService({
+      store: createIdentityStore(pool),
+      oidc: issuer,
+      redirectUri: 'https://console.test/console/v1/auth/callback',
+      cookieSecure: false,
+    });
+    const app = await createGatewayServer({
+      routeDeps: STUB_ROUTE_DEPS,
+      identity: { service, cookieSecure: false, ...overrides },
+    });
+    return { app, issuer };
+  }
+
+  it('serves the model browser in the contract shape, forwarding only known filters', async () => {
+    const calls: { workspaceId: string; availability?: string; provider?: string }[] = [];
+    const app = await consoleServer({
+      models: {
+        list: async (input: { workspaceId: string; availability?: string; provider?: string }) => {
+          calls.push(input);
+          return {
+            ok: true as const,
+            value: {
+              models: [
+                {
+                  candidateId: 'cand_a',
+                  availability: 'unknown',
+                  unavailableReasons: ['fixture_record'],
+                },
+              ],
+              catalogStatus: 'fixture',
+              pagination: { limit: 200, total: 1, nextCursor: null },
+            },
+          };
+        },
+      },
+    });
+
+    const anonymous = await app.app.inject({
+      method: 'GET',
+      url: '/console/v1/workspaces/ws_1/models',
+    });
+    expect(anonymous.statusCode).toBe(401);
+
+    const { cookie } = await login(app);
+    const list = await app.app.inject({
+      method: 'GET',
+      url: '/console/v1/workspaces/ws_1/models?availability=available&provider=acme&unknown=ignored',
+      headers: { cookie },
+    });
+    expect(list.statusCode).toBe(200);
+    const body = JSON.parse(list.body) as Record<string, unknown>;
+    // The console contract is `additionalProperties: false`, so the key set is the test.
+    expect(Object.keys(body).sort()).toEqual(['catalogStatus', 'models', 'pagination']);
+    expect(body['catalogStatus']).toBe('fixture');
+    // Only documented filters reach the projection; `unknown` is dropped rather than
+    // forwarded, so it cannot widen a result by being silently ignored downstream.
+    expect(calls).toEqual([{ workspaceId: 'ws_1', availability: 'available', provider: 'acme' }]);
+    await app.app.close();
+  });
+
+  it('maps a refused model browser onto that service error code, not onto a 500', async () => {
+    const app = await consoleServer({
+      models: {
+        list: async () => ({
+          ok: false as const,
+          error: { code: 'FORBIDDEN', message: 'not a member of this workspace', retryable: false },
+        }),
+      },
+    });
+    const { cookie } = await login(app);
+    const refused = await app.app.inject({
+      method: 'GET',
+      url: '/console/v1/workspaces/ws_1/models',
+      headers: { cookie },
+    });
+    expect(refused.statusCode).toBe(403);
+    expect(refused.body).toContain('not a member of this workspace');
+    await app.app.close();
+  });
+
+  it('serves workspace connections to a session, keyed to that session, and never anonymously', async () => {
+    const calls: { accountId: string; workspaceId: string }[] = [];
+    const app = await consoleServer({
+      connections: {
+        list: async (input: { accountId: string; workspaceId: string }) => {
+          calls.push(input);
+          return { ok: true as const, value: [{ connectionId: 'conn_1' }] };
+        },
+      },
+    });
+
+    const anonymous = await app.app.inject({
+      method: 'GET',
+      url: '/console/v1/workspaces/ws_1/connections',
+    });
+    expect(anonymous.statusCode).toBe(401);
+
+    const { cookie } = await login(app);
+    const list = await app.app.inject({
+      method: 'GET',
+      url: '/console/v1/workspaces/ws_1/connections',
+      headers: { cookie },
+    });
+    expect(list.statusCode).toBe(200);
+    expect(JSON.parse(list.body)).toEqual({ connections: [{ connectionId: 'conn_1' }] });
+    // The actor is the session's account, never anything the caller supplied.
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.workspaceId).toBe('ws_1');
+    expect(typeof calls[0]?.accountId).toBe('string');
+    expect(calls[0]?.accountId.length).toBeGreaterThan(0);
+    await app.app.close();
+  });
 });

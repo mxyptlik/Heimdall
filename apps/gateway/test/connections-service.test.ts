@@ -65,6 +65,38 @@ describe('endpoint validation (SSRF)', () => {
     }
   });
 
+  it('blocks IPv6 loopback, private, link-local and IPv4-mapped targets', () => {
+    // The WHATWG URL parser returns an IPv6 host WITH brackets, so a bare
+    // `host === '::1'` comparison never matched and every IPv6 private target was
+    // allowed. These are the forms that slipped through.
+    for (const host of [
+      'https://[::1]/v1',
+      'https://[::]/v1',
+      'https://[fc00::1]/v1',
+      'https://[fd12:3456::1]/v1',
+      'https://[fe80::1]/v1',
+      'https://[fe8f::1]/v1',
+      'https://[::ffff:127.0.0.1]/v1',
+      'https://[::ffff:169.254.169.254]/latest',
+      // IPv4-mapped written with hexadecimal pairs rather than a dotted quad.
+      'https://[::ffff:7f00:1]/v1',
+      'https://[::ffff:a9fe:a9fe]/latest',
+    ]) {
+      expect(validateEndpoint(host, { allowPrivateNetwork: false }).allowed, host).toBe(false);
+    }
+    // A public IPv6 literal is still permitted.
+    expect(
+      validateEndpoint('https://[2606:4700:4700::1111]/v1', { allowPrivateNetwork: false }).allowed,
+      'public IPv6',
+    ).toBe(true);
+  });
+
+  it('blocks the unspecified IPv4 range, which resolves to the local host', () => {
+    for (const host of ['https://0.0.0.0/v1', 'https://0.1.2.3/v1']) {
+      expect(validateEndpoint(host, { allowPrivateNetwork: false }).allowed, host).toBe(false);
+    }
+  });
+
   it('blocks http unless a private-network self-host connection allows it', () => {
     expect(
       validateEndpoint('http://api.example.com/v1', { allowPrivateNetwork: false }).allowed,

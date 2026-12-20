@@ -23,6 +23,21 @@ export interface OperatorDeps {
   readonly budget: TestBudgetService;
   readonly connections?: ConnectionService | undefined;
   readonly support?: SupportService | undefined;
+  /**
+   * Real platform counts for the overview. Absent means the overview omits the
+   * section entirely rather than showing a placeholder.
+   */
+  readonly stats?:
+    | {
+        counts(): Promise<{
+          accounts: number;
+          workspaces: number;
+          applications: number;
+          activeKeys: number;
+          requests24h: number;
+        }>;
+      }
+    | undefined;
   /** Operator account ids from configuration; the only source of authority. */
   readonly isOperator: (accountId: string) => Promise<boolean> | boolean;
   readonly metrics?: MetricsRegistry | undefined;
@@ -79,17 +94,19 @@ export function registerOperatorRoutes(app: FastifyInstance, deps: OperatorDeps)
   app.get('/console/v1/operator/overview', async (request, reply) => {
     const operator = await requireOperator(request, reply);
     if (!operator) return;
-    const [budget, admission] = await Promise.all([
+    const [budget, admission, counts] = await Promise.all([
       deps.budget.status(),
       deps.admission.getConfig(operator.accountId),
+      // Real platform counts. A failure here degrades to the section being absent
+      // rather than to a fabricated zero that looks like measured data.
+      deps.stats === undefined ? Promise.resolve(null) : deps.stats.counts().catch(() => null),
     ]);
     reply.header('cache-control', 'no-store');
     return reply.code(200).send({
-      // Real, database-backed figures. Empty states are honest: a fresh install
-      // has zero users/tenants and no fabricated revenue.
       budget,
       registrationMode: admission.ok ? admission.value.mode : 'unavailable',
       allowlistCount: admission.ok ? admission.value.allowlist.length : 0,
+      ...(counts === null ? {} : { counts }),
       checkedAt: new Date().toISOString(),
     });
   });

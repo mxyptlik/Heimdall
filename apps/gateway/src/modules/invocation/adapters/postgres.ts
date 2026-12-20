@@ -235,17 +235,25 @@ export function createInvocationStore(pool: pg.Pool) {
     amount: Money,
     state: 'reserved' | 'confirmed' | 'uncertain',
     cap?: Money,
+    expiresAtIso?: string,
   ): Promise<number> {
     // Without a cap this is the historical insert. With a cap (R-13) the
     // comparison and the insert happen under one per-tenant advisory lock inside
     // a transaction, so two concurrent callers — replicas included — cannot both
     // observe headroom and both reserve. The arithmetic is Postgres `numeric`,
     // which is exact for decimals, so no floating point is involved.
+    //
+    // `expiresAtIso` is the reservation's lease. It exists because a reservation written
+    // before dispatch and never released — a killed process, a call that outlived every
+    // timeout — would otherwise consume budget forever. Lapsed rows stop counting whether
+    // or not anything is running to notice, and `sweepExpiredReservations` clears them.
+    // Omitting it falls back to the column default rather than to no expiry.
     if (cap === undefined) {
       const rows = await pool.query(
-        `INSERT INTO invocation.budget_reservations (tenant_id, amount, state)
-         VALUES ($1, $2, $3) RETURNING id`,
-        [tenantId, JSON.stringify(amount), state],
+        `INSERT INTO invocation.budget_reservations (tenant_id, amount, state, expires_at)
+         VALUES ($1, $2, $3, COALESCE($4::timestamptz, now() + interval '15 minutes'))
+         RETURNING id`,
+        [tenantId, JSON.stringify(amount), state, expiresAtIso ?? null],
       );
       return (rows.rows[0] as { id: number }).id;
     }
@@ -254,14 +262,26 @@ export function createInvocationStore(pool: pg.Pool) {
         `INVALID_REQUEST: reservation currency ${amount.currency} does not match cap currency ${cap.currency}`,
       );
     }
+    // A negative or zero reservation would *reduce* the summed held amount and let
+    // later reservations cross the cap, and the Money pattern permits a leading
+    // minus. A reservation is a positive commitment, so anything else is refused
+    // before it reaches the comparison.
+    const numeric = Number(amount.amount);
+    if (!Number.isFinite(numeric) || numeric <= 0) {
+      throw new Error(
+        `INVALID_REQUEST: reservation amount must be a finite positive value, received ${amount.amount}`,
+      );
+    }
     return withTransaction(pool, async (client) => {
       // Serialize reservations for this tenant for the life of the transaction.
       await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [tenantId]);
       const held = await client.query(
         `SELECT COALESCE(SUM((amount->>'amount')::numeric), 0) AS held
            FROM invocation.budget_reservations
-          WHERE tenant_id = $1 AND state IN ('reserved', 'confirmed', 'uncertain')`,
-        [tenantId],
+          WHERE tenant_id = $1 AND state IN ('reserved', 'confirmed', 'uncertain')
+            AND expires_at > now()
+            AND amount->>'currency' = $2`,
+        [tenantId, amount.currency],
       );
       const heldAmount = String((held.rows[0] as { held: string }).held);
       const comparison = await client.query(
@@ -274,12 +294,66 @@ export function createInvocationStore(pool: pg.Pool) {
         );
       }
       const rows = await client.query(
-        `INSERT INTO invocation.budget_reservations (tenant_id, amount, state)
-         VALUES ($1, $2, $3) RETURNING id`,
-        [tenantId, JSON.stringify(amount), state],
+        `INSERT INTO invocation.budget_reservations (tenant_id, amount, state, expires_at)
+         VALUES ($1, $2, $3, COALESCE($4::timestamptz, now() + interval '15 minutes'))
+         RETURNING id`,
+        [tenantId, JSON.stringify(amount), state, expiresAtIso ?? null],
       );
       return (rows.rows[0] as { id: number }).id;
     });
+  }
+
+  /**
+   * Budget currently held by unexpired reservations, in the cap's own currency.
+   *
+   * This is what makes a pre-dispatch reservation visible to a concurrent request: the
+   * reservation is written before the attempt starts, so the next request's held amount
+   * includes it. Lapsed rows are excluded here rather than being cleaned up first, which
+   * is why a leaked reservation can only ever consume budget for the length of its lease.
+   */
+  async function heldBudgetMinor(
+    tenantId: TenantId,
+    currency: string,
+  ): Promise<{ amount: string; count: number }> {
+    const result = await pool.query(
+      `SELECT COALESCE(SUM((amount->>'amount')::numeric), 0)::text AS amount,
+              COUNT(*)::int AS count
+         FROM invocation.budget_reservations
+        WHERE tenant_id = $1
+          AND state IN ('reserved', 'confirmed', 'uncertain')
+          AND amount->>'currency' = $2
+          AND expires_at > now()`,
+      [tenantId, currency],
+    );
+    const row = result.rows[0] as { amount: string; count: number } | undefined;
+    return { amount: row?.amount ?? '0', count: row?.count ?? 0 };
+  }
+
+  /** Release one reservation. Deleting is the release: settled spend lives elsewhere. */
+  async function releaseBudgetReservation(
+    id: number,
+    tenantId: TenantId,
+  ): Promise<InvocationResult<void>> {
+    const deleted = await pool.query(
+      `DELETE FROM invocation.budget_reservations WHERE id = $1 AND tenant_id = $2`,
+      [id, tenantId],
+    );
+    if ((deleted.rowCount ?? 0) !== 1) {
+      return fail('POLICY_DENIED', 'unknown budget reservation for tenant');
+    }
+    return { ok: true, value: undefined };
+  }
+
+  /**
+   * Delete lapsed reservations. The backstop for a reservation whose holder died before
+   * releasing it; correctness does not depend on this running, because a lapsed row stops
+   * counting on its own.
+   */
+  async function sweepExpiredReservations(): Promise<number> {
+    const deleted = await pool.query(
+      `DELETE FROM invocation.budget_reservations WHERE expires_at <= now()`,
+    );
+    return deleted.rowCount ?? 0;
   }
 
   async function settleBudgetReservation(
@@ -372,6 +446,40 @@ export function createInvocationStore(pool: pg.Pool) {
     return row ? row.content : null;
   }
 
+  /**
+   * Committed spend for a tenant, read from the durable activity projection.
+   *
+   * This is what makes the policy hard cap cumulative. The invocation path writes
+   * `confirmed_cost_minor` with a certainty label as each request settles, so summing
+   * the certain and uncertain amounts gives what the tenant has already committed. A
+   * zeroed ledger per request would let N concurrent requests each spend the full budget.
+   */
+  async function committedSpendMinor(
+    tenantId: string,
+  ): Promise<{ confirmedMinor: string; uncertainMinor: string; currency: string | null }> {
+    const result = await pool.query<{
+      confirmed_minor: string | null;
+      uncertain_minor: string | null;
+      currency: string | null;
+    }>(
+      `SELECT
+         COALESCE(SUM(CASE WHEN cost_certainty = 'confirmed' THEN confirmed_cost_minor::numeric END), 0)::text
+           AS confirmed_minor,
+         COALESCE(SUM(CASE WHEN cost_certainty = 'uncertain' THEN confirmed_cost_minor::numeric END), 0)::text
+           AS uncertain_minor,
+         max(currency) AS currency
+       FROM invocation.request_activity
+       WHERE tenant_id = $1 AND confirmed_cost_minor IS NOT NULL`,
+      [tenantId],
+    );
+    const row = result.rows[0];
+    return {
+      confirmedMinor: row?.confirmed_minor ?? '0',
+      uncertainMinor: row?.uncertain_minor ?? '0',
+      currency: row?.currency ?? null,
+    };
+  }
+
   return {
     claimAttempt,
     recordAttempt,
@@ -380,10 +488,14 @@ export function createInvocationStore(pool: pg.Pool) {
     recoverExpiredClaims,
     reserveBudget,
     settleBudgetReservation,
+    heldBudgetMinor,
+    releaseBudgetReservation,
+    sweepExpiredReservations,
     reconcileUsage,
     usageHistory,
     storeResultContent,
     readResultContent,
+    committedSpendMinor,
   };
 }
 

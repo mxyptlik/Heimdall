@@ -14,19 +14,19 @@ The reviewed sources are the current implementation, rather than the outdated co
 
 All ten heuristics apply to the whole product because this scope includes documentation, account flows and operational tools. Public persuasion by itself would permit 7 and 10 to be n/a; they are not excluded from this product-wide total.
 
-| # | Heuristic | Score / 4 | Evidence and implication |
-|---|---|---|---|
-| 1 | Visibility of system status | 3 | Textual pending, catalog, readiness and terminal states are useful. A failed console read replaces known workspace context with “No workspace yet.” |
-| 2 | Match between system and real world | 2 | The routing story is understandable, but raw identifiers, JSON rules and unlabeled minor-unit amounts require translation. |
-| 3 | User control and freedom | 3 | Native navigation and disclosures, auth back controls and a real stream abort exist. The aggregated invocation form has no cancellation control; failed/denied states offer weaker exits. |
-| 4 | Consistency and standards | 3 | Palette, type roles, rules and themes form a coherent family. The two playground forms have different profile defaults and input state; public navigation does not indicate the current page. |
-| 5 | Error prevention | 2 | Required fields, immutable policy preconditions and typed deletion confirmation help. Readiness is absent from the playground, destructive row actions use ordinary immediate submit buttons, and money units can be misread. |
-| 6 | Recognition rather than recall | 2 | Labeled navigation and docs help, but application IDs, policy references, tool application scope and assignee account IDs require remembering or finding values elsewhere. |
-| 7 | Flexibility and efficiency | 2 | Keyboard-capable native controls, tabs, search, filters and comparison are useful. Repeated credential/policy entry and separate invocation forms add friction; there is little acceleration for routine operators. |
-| 8 | Aesthetic and minimalist design | 3 | Spacious public composition and quiet reading/operating typography work. Auth adds substantial introductory height and four optional fields before the primary email action. |
-| 9 | Error recognition and recovery | 2 | Clear interruption and uncertain-cost explanations prevent false success. Resource errors lose context; operator denial returns to ordinary sign-in; streaming HTTP failures lose the typed recovery explanation. |
-| 10 | Help and documentation | 3 | Searchable semantic docs, working outlines and source-install guidance are substantial strengths. First-request setup still names prerequisites without enough contextual guidance from the actual forms. |
-| **Total** | | **25/40** | **Acceptable — significant task-flow work remains** |
+| #         | Heuristic                           | Score / 4 | Evidence and implication                                                                                                                                                                                                      |
+| --------- | ----------------------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1         | Visibility of system status         | 3         | Textual pending, catalog, readiness and terminal states are useful. A failed console read replaces known workspace context with “No workspace yet.”                                                                           |
+| 2         | Match between system and real world | 2         | The routing story is understandable, but raw identifiers, JSON rules and unlabeled minor-unit amounts require translation.                                                                                                    |
+| 3         | User control and freedom            | 3         | Native navigation and disclosures, auth back controls and a real stream abort exist. The aggregated invocation form has no cancellation control; failed/denied states offer weaker exits.                                     |
+| 4         | Consistency and standards           | 3         | Palette, type roles, rules and themes form a coherent family. The two playground forms have different profile defaults and input state; public navigation does not indicate the current page.                                 |
+| 5         | Error prevention                    | 2         | Required fields, immutable policy preconditions and typed deletion confirmation help. Readiness is absent from the playground, destructive row actions use ordinary immediate submit buttons, and money units can be misread. |
+| 6         | Recognition rather than recall      | 2         | Labeled navigation and docs help, but application IDs, policy references, tool application scope and assignee account IDs require remembering or finding values elsewhere.                                                    |
+| 7         | Flexibility and efficiency          | 2         | Keyboard-capable native controls, tabs, search, filters and comparison are useful. Repeated credential/policy entry and separate invocation forms add friction; there is little acceleration for routine operators.           |
+| 8         | Aesthetic and minimalist design     | 3         | Spacious public composition and quiet reading/operating typography work. Auth adds substantial introductory height and four optional fields before the primary email action.                                                  |
+| 9         | Error recognition and recovery      | 2         | Clear interruption and uncertain-cost explanations prevent false success. Resource errors lose context; operator denial returns to ordinary sign-in; streaming HTTP failures lose the typed recovery explanation.             |
+| 10        | Help and documentation              | 3         | Searchable semantic docs, working outlines and source-install guidance are substantial strengths. First-request setup still names prerequisites without enough contextual guidance from the actual forms.                     |
+| **Total** |                                     | **25/40** | **Acceptable — significant task-flow work remains**                                                                                                                                                                           |
 
 Scores reflect reviewed design and source behavior, not a certification or an executed live account/provider lifecycle. No P0 was established in this read-only assessment.
 
@@ -100,16 +100,16 @@ Scores reflect reviewed design and source behavior, not a certification or an ex
 
 ## Cognitive load
 
-| Checklist item | Finding |
-|---|---|
-| Single focus | Public hero and docs article pass. Playground splits one test into two equally available forms; settings mixes seven task sections. |
-| Chunking | Fail in the console's fifteen sibling destinations, docs' six concept siblings and signup's four optional profile decisions following the three required fields. |
-| Grouping | Visual rules and headings help. Console navigation lacks task-family grouping, and duplicated playground inputs form two competing groups. |
-| Visual hierarchy | Strong public promise and reading headings. Onboarding and execution need a stronger next-action hierarchy than repeated explanatory notices and form headings. |
-| One thing at a time | Fail for the first invocation: prerequisite discovery, credential entry, policy recall, profile choice and output mode are simultaneous concerns. |
-| Minimal choices | Fail at the fifteen-link console rail, six-link concept group, nine-result “policy” search, five operator inbox filters and five ticket states. Native select options are disclosed on demand; they are not all continuously visible. |
-| Working memory | Fail for policy references, application IDs, tool scope and assignee IDs. Request export and persistent workspace text are helpful recognition aids. |
-| Progressive disclosure | FAQ, event inspector, export snippets and mobile navigation pass. Optional signup details, advanced JSON and operational create/edit forms need similar restraint. |
+| Checklist item         | Finding                                                                                                                                                                                                                               |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Single focus           | Public hero and docs article pass. Playground splits one test into two equally available forms; settings mixes seven task sections.                                                                                                   |
+| Chunking               | Fail in the console's fifteen sibling destinations, docs' six concept siblings and signup's four optional profile decisions following the three required fields.                                                                      |
+| Grouping               | Visual rules and headings help. Console navigation lacks task-family grouping, and duplicated playground inputs form two competing groups.                                                                                            |
+| Visual hierarchy       | Strong public promise and reading headings. Onboarding and execution need a stronger next-action hierarchy than repeated explanatory notices and form headings.                                                                       |
+| One thing at a time    | Fail for the first invocation: prerequisite discovery, credential entry, policy recall, profile choice and output mode are simultaneous concerns.                                                                                     |
+| Minimal choices        | Fail at the fifteen-link console rail, six-link concept group, nine-result “policy” search, five operator inbox filters and five ticket states. Native select options are disclosed on demand; they are not all continuously visible. |
+| Working memory         | Fail for policy references, application IDs, tool scope and assignee IDs. Request export and persistent workspace text are helpful recognition aids.                                                                                  |
+| Progressive disclosure | FAQ, event inspector, export snippets and mobile navigation pass. Optional signup details, advanced JSON and operational create/edit forms need similar restraint.                                                                    |
 
 The first-request operational path fails at least four items and has high cognitive load. Reading has moderate load: the content is useful, but the shell spends considerable space on search/outline before the answer. Public hero decisions have low load. The report does not treat every list of more than four as inherently defective; it identifies points where the user must choose among peers.
 
@@ -140,10 +140,7 @@ Screen-reader output, actual 200% zoom and touch hardware were not exercised; do
 - The public animation exclusions preserve usable static mobile content. Reduced-motion and unsupported-browser behavior were source-reviewed; preference emulation is not supported by the available browser API and was not claimed as executed.
 - Empty ticket history currently renders an empty list beneath “History.” A compact “No history yet” message would distinguish absence from a failed read.
 
-
 ## Independent technical corroboration
-
-
 
 1. **P2 — Collapsed console and platform menus collide with the wordmark at 320px.** Screenshots show “HeimdallWorkspace menu” and the platform equivalent occupying the same visual space. `console.css:365–374` uses `minmax(0, 1fr) auto`, allowing the brand column to shrink below its nonshrinking SVG/text contents. Opening the menu moves it into a full row and removes the collision. Preserve that safe wrapping behavior for the collapsed state too. This fails RD008's narrow-shell clarity; it affects every protected page in this width class.
 2. **P2 — API-key application selection creates page-level horizontal overflow at 320px.** On `/console/keys`, `document.documentElement.scrollWidth` was **342px** against a **320px** viewport. The application `<select>` at `keys/page.tsx:115` has intrinsic width 321.6px and a right edge of 341.6px. It is a direct child of the inline form, outside the `.heimdall-field` control rules. Bound and style the selector consistently with other controls; do not hide the overflow. The keys table's separate scrolling is intentional and is not the cause.
@@ -158,6 +155,5 @@ Additional evidence-backed opportunities:
 - Desktop workspace navigation exposes 15 equally weighted destinations. Mobile disclosure contains the same list in two columns. Task groups and an explicit current destination in the collapsed summary would reduce the recognition burden while preserving every destination.
 - Viewer keys still render an enabled “Create key” form. No form was submitted. The server remains the authority; the presentation should explain the viewer's allowed actions instead of offering a known role-inappropriate path and waiting for failure.
 - `packages/ui/src/forms.tsx` destructures `required` in `Input`, `Textarea`, and `Select`, then only forwards `aria-required`; native HTML `required` is omitted. Current reviewed page forms generally use their own native required controls, so this is a shared-primitive source defect, not an observed failure of those page forms. Preserve native constraint semantics when these primitives are consumed and verify meaningfully.
-
 
 Both passes covered 38 current page sources and 50 route URLs using the existing synthetic fixture. A finished before B findings entered the parent context. B performed exactly one detector invocation with 45 advisories (32 font-size, 11 color, 2 radius); no ignore entries existed. The current critique concerns local frontend behavior, not live release readiness. Existing approved scope and master-prompt decisions authorize the repair batch. No new material design decision is needed.

@@ -14,7 +14,7 @@
         "getting-started",
         "how-routing-works",
         "make-a-first-request",
-        "what-is-not-available-yet"
+        "availability"
       ],
       "excerpt": "Getting started Heimdall is a routing gateway between your application and one or more model providers. For each request it selects a model and the tools to expose, under a policy you control, and returns the decision with reasons. Heimdall"
     },
@@ -128,13 +128,13 @@
       ],
       "headings": [
         "python-quickstart",
-        "install-from-source",
+        "install",
         "make-a-request",
         "async",
         "stream-and-cancel",
         "next-steps"
       ],
-      "excerpt": "Python quickstart Call Heimdall from your server and handle both a complete answer and an interrupted response. You need an application-scoped Heimdall key, a published policy and a live-ready provider connection. Install from source The SD"
+      "excerpt": "Python quickstart Call Heimdall from your server and handle both a complete answer and an interrupted response. You need an application-scoped Heimdall key, a published policy and a live-ready provider connection. Install Set HEIMDALL_BASE_"
     },
     {
       "slug": "guides/quickstart-typescript",
@@ -146,12 +146,12 @@
       ],
       "headings": [
         "typescript-quickstart",
-        "use-the-workspace-package",
+        "install",
         "make-a-request",
         "stream-a-response",
         "continue-building"
       ],
-      "excerpt": "TypeScript quickstart Use the SDK in your server-side application. Your browser should call your own server, rather than receive a provider key or an application-scoped gateway secret. Use the workspace package The SDK is not yet published "
+      "excerpt": "TypeScript quickstart Use the SDK in your server-side application. Your browser should call your own server, rather than receive a provider key or an application-scoped gateway secret. Install Then set HEIMDALL_BASE_URL, HEIMDALL_API_KEY an"
     },
     {
       "slug": "guides/recipes",

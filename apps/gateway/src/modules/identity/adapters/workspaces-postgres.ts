@@ -75,7 +75,7 @@ export interface WorkspaceStore {
   }): Promise<InvitationRecord>;
   findActiveInvitation(workspaceId: string, email: string): Promise<InvitationRecord | null>;
   claimInvitation(token: string, email: string, nowMs: number): Promise<InvitationRecord | null>;
-  revokeInvitation(invitationId: string, nowMs: number): Promise<boolean>;
+  revokeInvitation(invitationId: string, workspaceId: string, nowMs: number): Promise<boolean>;
 }
 
 function newId(prefix: string): string {
@@ -314,11 +314,14 @@ export function createWorkspaceStore(pool: Pool): WorkspaceStore {
       return row ? mapInvitation(row) : null;
     },
 
-    async revokeInvitation(invitationId, nowMs) {
+    async revokeInvitation(invitationId, workspaceId, nowMs) {
+      // The workspace predicate is required. Without it an admin of one workspace
+      // could revoke a pending invitation belonging to another by id alone, which
+      // is cross-tenant denial — the same rule every sibling operation follows.
       const result = await pool.query(
-        `UPDATE identity.invitations SET status = 'revoked', revoked_at = to_timestamp($2 / 1000.0)
-          WHERE id = $1 AND status = 'sent'`,
-        [invitationId, nowMs],
+        `UPDATE identity.invitations SET status = 'revoked', revoked_at = to_timestamp($3 / 1000.0)
+          WHERE id = $1 AND workspace_id = $2 AND status = 'sent'`,
+        [invitationId, workspaceId, nowMs],
       );
       return (result.rowCount ?? 0) > 0;
     },

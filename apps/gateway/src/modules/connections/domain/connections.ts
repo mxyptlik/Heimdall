@@ -116,37 +116,75 @@ export function validateEndpoint(
     return { allowed: false, reason: 'endpoint targets a blocked host' };
   }
   const isIpv4 = /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
-  const isIpv6 = host.includes(':');
+  // The WHATWG URL parser serializes an IPv6 host WITH brackets, so `new URL(
+  // 'https://[::1]/').hostname` is `[::1]` and every bare comparison against `::1`
+  // silently fails. Strip them before matching.
+  const bareHost = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
+  const isIpv6 = bareHost.includes(':');
   if (!options.allowPrivateNetwork) {
-    if (isIpv4) {
-      const [a, b] = host.split('.').map((n) => Number(n));
-      const isLoopback = a === 127;
-      const isPrivate =
-        a === 10 ||
-        (a === 172 && typeof b === 'number' && b >= 16 && b <= 31) ||
-        (a === 192 && b === 168);
-      const isLinkLocal = a === 169 && b === 254;
-      if (isLoopback || isPrivate || isLinkLocal) {
-        return {
-          allowed: false,
-          reason: 'endpoint resolves to a private, loopback or link-local address',
-        };
-      }
-    }
-    if (
-      isIpv6 &&
-      (host === '::1' || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80'))
-    ) {
+    if (isIpv4 && isBlockedIpv4(host)) {
       return {
         allowed: false,
-        reason: 'endpoint resolves to a private or link-local IPv6 address',
+        reason: 'endpoint resolves to a private, loopback or link-local address',
       };
     }
-    if (host.endsWith('.local') || host.endsWith('.internal')) {
+    if (isIpv6 && isBlockedIpv6(bareHost)) {
+      return {
+        allowed: false,
+        reason: 'endpoint resolves to a private, loopback or link-local IPv6 address',
+      };
+    }
+    if (bareHost.endsWith('.local') || bareHost.endsWith('.internal')) {
       return { allowed: false, reason: 'endpoint targets an internal-only hostname' };
     }
   }
   return { allowed: true, reason: 'ok' };
+}
+
+/**
+ * Whether an unbracketed, lowercased IPv6 literal is loopback, unspecified,
+ * unique-local, link-local, or an IPv4-mapped/embedded form of one of those.
+ *
+ * IPv4-mapped addresses matter because `::ffff:127.0.0.1` and `::ffff:7f00:1` are
+ * both loopback, and a check that only understood the dotted form would let the
+ * hexadecimal form through.
+ */
+function isBlockedIpv6(address: string): boolean {
+  const value = address.toLowerCase();
+
+  if (value === '::1' || value === '::') return true;
+  // fc00::/7 unique-local.
+  if (/^f[cd]/.test(value)) return true;
+  // fe80::/10 link-local.
+  if (/^fe[89ab]/.test(value)) return true;
+
+  // IPv4-mapped (::ffff:a.b.c.d) and IPv4-compatible (::a.b.c.d): delegate to the
+  // IPv4 rules for the trailing dotted quad.
+  const dotted = value.match(/:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
+  if (dotted) return isBlockedIpv4(dotted[1] as string);
+
+  // IPv4-mapped written with hexadecimal pairs, e.g. ::ffff:7f00:1.
+  const hexMapped = value.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (hexMapped) {
+    const high = Number.parseInt(hexMapped[1] as string, 16);
+    const low = Number.parseInt(hexMapped[2] as string, 16);
+    return isBlockedIpv4(`${high >> 8}.${high & 0xff}.${low >> 8}.${low & 0xff}`);
+  }
+
+  return false;
+}
+
+/** The IPv4 rules, reused for IPv4-mapped IPv6 literals. */
+function isBlockedIpv4(address: string): boolean {
+  const [a, b] = address.split('.').map((part) => Number(part));
+  if (a === 127) return true;
+  if (a === 10) return true;
+  if (a === 172 && typeof b === 'number' && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 169 && b === 254) return true;
+  // 0.0.0.0/8 and the unspecified address resolve to the local host.
+  if (a === 0) return true;
+  return false;
 }
 
 export function constantTimeEquals(a: string, b: string): boolean {

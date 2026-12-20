@@ -7,7 +7,7 @@ tags:
   - python
   - patterns
 version: v1
-updated: 2026-09-27
+updated: 2026-09-28
 order: 22
 ---
 
@@ -38,6 +38,28 @@ if not response.ok:
     raise RuntimeError(f"{response.code}: {response.message}")
 print(response.value["selectedToolIds"])
 print(response.value["routingState"])
+```
+
+```typescript
+import { createHeimdallClient } from '@heimdall/sdk';
+
+const client = createHeimdallClient({
+  baseUrl: process.env.HEIMDALL_BASE_URL!,
+  apiKey: process.env.HEIMDALL_API_KEY!,
+});
+
+const response = await client.route({
+  applicationProfile: 'coding-agent',
+  policyRef: process.env.HEIMDALL_POLICY_REF!,
+  messages: [{ role: 'user', content: [{ type: 'text', text: 'Explain this repository.' }] }],
+  toolSelection: { enabled: true, catalog: [] },
+});
+
+if (!response.ok) {
+  throw new Error(`${response.error.code}: ${response.error.message}`);
+}
+console.log(response.value.selectedToolIds);
+console.log(response.value.routingState);
 ```
 
 The empty catalog intentionally exposes no tools. Replace it with complete tool definitions from
@@ -92,6 +114,26 @@ response = client.record_outcome(
 )
 if not response.ok:
     raise RuntimeError(f"{response.code}: {response.message}")
+```
+
+```typescript
+import { createHeimdallClient } from '@heimdall/sdk';
+
+const client = createHeimdallClient({
+  baseUrl: process.env.HEIMDALL_BASE_URL!,
+  apiKey: process.env.HEIMDALL_API_KEY!,
+});
+
+const response = await client.recordOutcome({
+  eventKey: 'coding-observation-1',
+  label: 'tests_passed',
+  payload: { test_command: 'project test command', exit_code: 0 },
+  consent: true,
+});
+
+if (!response.ok) {
+  throw new Error(`${response.error.code}: ${response.error.message}`);
+}
 ```
 
 See [activity and cost](/docs/concepts/activity-and-cost) and the

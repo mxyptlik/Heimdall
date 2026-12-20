@@ -72,8 +72,9 @@ describe('accessibility invariants (FE054)', () => {
       const tables = file.source.match(/<table\b[^>]*>/gs) ?? [];
       for (const table of tables) {
         if (/\baria-label(ledby)?\s*=/.test(table)) continue;
-        // Otherwise the file must contain a <caption> for the table.
-        if (!/<caption>/.test(file.source)) offenders.push(file.path);
+        // Otherwise the file must contain a <caption> for the table. Attributes are
+        // allowed: the migration adds a class to the element.
+        if (!/<caption[\s>]/.test(file.source)) offenders.push(file.path);
       }
     }
     expect(offenders).toEqual([]);
@@ -134,10 +135,15 @@ describe('responsive invariants (FE053)', () => {
       // A min-width media-query threshold is not a fixed element width.
       for (const match of file.source.matchAll(/(?<![-\w])width\s*[:=]\s*\{?(\d{3,})/g)) {
         const value = Number(match[1]);
-        // Decorative figures may scale; a fixed px above 360 would clip on the
-        // narrowest supported width only if it cannot shrink. `style` widths with
-        // maxWidth guards are allowed.
-        if (value > 360 && !file.source.includes('maxWidth')) offenders.push(file.path);
+        if (value <= 360) continue;
+        // A large intrinsic width is fine when the element can shrink. That guard
+        // is expressed either as a legacy inline `maxWidth` or, after the Tailwind
+        // migration, as a width utility. Both are accepted because both give the
+        // same guarantee; only an unconstrained fixed width is a defect.
+        const constrained =
+          file.source.includes('maxWidth') ||
+          /\b(?:w-full|w-auto|size-full|max-w-[\w[\]().,%-]+)\b/.test(file.source);
+        if (!constrained) offenders.push(file.path);
       }
     }
     expect(offenders).toEqual([]);

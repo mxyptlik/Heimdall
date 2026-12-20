@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import localFont from 'next/font/local';
+import { CODE_LANGUAGE_INIT_SCRIPT } from '@/lib/code-language';
 import './globals.css';
 
 const displayFont = localFont({
@@ -53,6 +54,16 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={`${displayFont.variable} ${bodyFont.variable}`}>
+      <head>
+        {/*
+          Applies the reader's stored code-language preference before the first
+          paint, so a TypeScript reader never sees the Python pane flash. Kept
+          inline and tiny on purpose: it must run before any bundle loads, and it
+          reads exactly one preference key. A blocked localStorage leaves the SSR
+          default in place.
+        */}
+        <script dangerouslySetInnerHTML={{ __html: CODE_LANGUAGE_INIT_SCRIPT }} />
+      </head>
       <body>{children}</body>
     </html>
   );

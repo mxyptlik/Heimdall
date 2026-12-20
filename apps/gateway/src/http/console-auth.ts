@@ -91,7 +91,44 @@ export interface ConsoleAuthDeps {
   readonly support?: SupportService | undefined;
   /** Audit, retention, export and deletion (FE025). Absent means those routes are not registered. */
   readonly management?: ManagementService | undefined;
+  /** Model browser (FE039). Absent means the route is not registered. */
+  readonly models?: ModelBrowser | undefined;
+  /** BYOK connection metadata (FE021). Absent means the route is not registered. */
+  readonly connections?: ConnectionLister | undefined;
   readonly metrics?: MetricsRegistry | undefined;
+}
+
+/**
+ * The model browser's projection, declared as the shape this layer renders rather than
+ * as the catalog service, so the console routes depend on what they actually use.
+ * `main.ts` injects the implementation.
+ */
+export interface ModelBrowser {
+  list(input: { workspaceId: string; availability?: string; provider?: string }): Promise<
+    | {
+        ok: true;
+        value: {
+          models: readonly unknown[];
+          catalogStatus: string;
+        };
+      }
+    | { ok: false; error: { code: string; message: string; retryable: boolean } }
+  >;
+}
+
+/**
+ * Workspace-scoped BYOK connection metadata. The injected service authorises by
+ * membership and the `connection:read` permission, so a session route needs no
+ * operator check; the projection never carries a secret value.
+ */
+export interface ConnectionLister {
+  list(input: {
+    accountId: string;
+    workspaceId: string;
+  }): Promise<
+    | { ok: true; value: readonly unknown[] }
+    | { ok: false; error: { code: string; message: string; retryable: boolean } }
+  >;
 }
 
 const STATUS: Record<IdentityError['code'], number> = {
@@ -107,6 +144,9 @@ const STATUS: Record<IdentityError['code'], number> = {
 
 const POLICY_STATUS = {
   ...STATUS,
+  // A duplicate immutable publication is a conflict on an existing resource, and the
+  // store now reports it as `IDEMPOTENCY_CONFLICT` rather than as malformed input.
+  IDEMPOTENCY_CONFLICT: 409,
   POLICY_WIDENING_DENIED: 422,
 } as const;
 
@@ -115,6 +155,17 @@ function errorBody(
   requestId: string,
 ): unknown {
   return { error: { ...error, requestId } };
+}
+
+/**
+ * Map a service error code onto an HTTP status, falling back rather than throwing.
+ *
+ * Other modules' error codes are deliberately not all present in `STATUS` (which is the
+ * identity vocabulary), and an unrecognised code arriving from a service is not a reason
+ * to turn a 403 into a 500.
+ */
+function statusForCode(code: string, fallback: number): number {
+  return (STATUS as Record<string, number>)[code] ?? fallback;
 }
 
 function readCookie(request: FastifyRequest, name: string): string | undefined {
@@ -1303,6 +1354,54 @@ export function registerConsoleAuthRoutes(app: FastifyInstance, deps: ConsoleAut
         checkedAt: result.value.publicView.checkedAt.toISOString(),
         components: result.value.publicView.components,
       });
+    });
+  }
+
+  if (deps.models) {
+    const models = deps.models;
+    /*
+     * The model browser (FE039). Filtering, pagination and the tenant-safe projection
+     * live in the catalog service; the route forwards only the documented filters, so an
+     * unrecognised one cannot widen the result by being ignored.
+     */
+    app.get('/console/v1/workspaces/:workspaceId/models', async (request, reply) => {
+      const session = await requireSession(request, reply);
+      if (!session) return;
+      const { workspaceId } = request.params as { workspaceId: string };
+      const query = (request.query ?? {}) as Record<string, string | undefined>;
+      const result = await models.list({
+        workspaceId,
+        ...(query['availability'] === undefined ? {} : { availability: query['availability'] }),
+        ...(query['provider'] === undefined ? {} : { provider: query['provider'] }),
+      });
+      if (!result.ok)
+        return reply
+          .code(statusForCode(result.error.code, 400))
+          .send(errorBody(result.error, request.id));
+      reply.header('cache-control', 'no-store');
+      return reply.code(200).send(result.value);
+    });
+  }
+
+  if (deps.connections) {
+    const connections = deps.connections;
+    /*
+     * Workspace-scoped BYOK connection metadata. The operator surface has its own route
+     * under `/operator`; this one is reached with a session, and the injected service
+     * authorises by membership and the `connection:read` permission rather than by
+     * operator status. Metadata only: the projection never carries a secret value.
+     */
+    app.get('/console/v1/workspaces/:workspaceId/connections', async (request, reply) => {
+      const session = await requireSession(request, reply);
+      if (!session) return;
+      const { workspaceId } = request.params as { workspaceId: string };
+      const result = await connections.list({ accountId: session.accountId, workspaceId });
+      if (!result.ok)
+        return reply
+          .code(statusForCode(result.error.code, 403))
+          .send(errorBody(result.error, request.id));
+      reply.header('cache-control', 'no-store');
+      return reply.code(200).send({ connections: result.value });
     });
   }
 

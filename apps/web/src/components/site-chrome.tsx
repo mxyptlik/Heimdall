@@ -1,8 +1,10 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { BrandMark } from './brand';
-import { ThemeToggle } from './theme-toggle';
 import { NavigationLink } from './navigation-link';
+import { ThemeToggle } from './theme-toggle';
+import { SessionLinks } from './session-links';
+import { APP_VERSION } from '@/lib/site-links';
 
 interface NavItem {
   readonly href: string;
@@ -27,13 +29,46 @@ const FOOTER_NAV: readonly NavItem[] = [
   { href: '/legal/terms', label: 'Terms' },
 ];
 
-const APP_VERSION = 'v0.0.0 pre-release';
+/**
+ * The shared page gutter. Written once because every shell was repeating it.
+ *
+ * `w-[min(100%,1200px)]` and the `px-5 sm:px-8` step reproduce the approved
+ * composition exactly; the narrow gutter is 20px, which is not a Tailwind default
+ * spacing stop, so it is expressed rather than approximated.
+ */
+const SHELL = 'mx-auto w-[min(100%,1200px)] px-5 sm:px-8';
 
 /**
- * Public shell (FE028): accessible landmark navigation, a no-JS responsive menu
- * (`<details>` keeps focus on its summary), a footer with real destinations, and
- * a theme control. No private data is rendered into static HTML.
+ * Public shell (FE028; Tailwind migration W07).
+ *
+ * The chrome is now Tailwind. What is deliberately preserved:
+ *
+ * - the **no-JS menu**: `<details>`/`<summary>` means navigation works with
+ *   JavaScript disabled, which a state-driven disclosure would not;
+ * - the two real breakpoints (960px and 640px) via the `nav`/`narrow` variants
+ *   declared in the theme, rather than Tailwind's default stops, so the layout
+ *   changes at the widths the approved design uses;
+ * - the docs surface's wider measure and its gutters. These used to arrive from a
+ *   `heimdall-surface-*` compatibility class on `<main>` whose name was built by string
+ *   interpolation, which made it invisible to any search for the class. That class is
+ *   gone: the surface now carries its own utilities, so nothing that styles this shell
+ *   is unreachable by name.
  */
+/**
+ * Per-surface styling for `<main>`.
+ *
+ * Only the docs surface needs anything: it takes a wider measure than the prose
+ * surfaces and its own gutters. The breakpoint is written `max-[641px]:` because
+ * Tailwind's `max-*` variants are exclusive — `max-[641px]:` compiles to
+ * `width < 641`, i.e. `width <= 640`, which is exactly the retired
+ * `@media (max-width: 640px)`.
+ */
+const SURFACE: Record<'public' | 'docs' | 'auth', string> = {
+  public: '',
+  docs: 'max-w-[1600px] px-8 max-[641px]:px-5',
+  auth: '',
+};
+
 export function SiteChrome({
   children,
   surface = 'public',
@@ -43,23 +78,32 @@ export function SiteChrome({
 }) {
   return (
     <>
-      <a className="heimdall-sr-only" href="#main">
+      <a
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-sm focus:border focus:border-border focus:bg-surface focus:px-3 focus:py-2"
+        href="#main"
+      >
         Skip to content
       </a>
-      <header className="heimdall-header heimdall-shell">
+      <header
+        className={`${SHELL} flex min-h-24 items-center justify-between gap-4 border-b border-border max-nav:grid max-nav:grid-cols-[1fr_auto] max-nav:py-5 max-narrow:gap-x-3 max-narrow:gap-y-3.5`}
+      >
         <BrandMark />
-        <nav aria-label="Primary" className="heimdall-nav">
-          <details className="heimdall-nav-menu">
-            <summary>Menu</summary>
-            <ul>
+        <nav aria-label="Primary" className="min-w-0 max-narrow:col-start-2 max-narrow:row-start-1">
+          <details className="hidden max-narrow:block">
+            <summary className="cursor-pointer rounded-sm border border-border px-3.5 py-2.5 text-sm">
+              Menu
+            </summary>
+            <ul className="mt-3 flex list-none flex-col p-0">
               {PRIMARY_NAV.map((item) => (
                 <li key={item.href}>
-                  <NavigationLink href={item.href}>{item.label}</NavigationLink>
+                  <NavigationLink href={item.href} className="block py-2.5">
+                    {item.label}
+                  </NavigationLink>
                 </li>
               ))}
             </ul>
           </details>
-          <ul className="heimdall-nav-desktop">
+          <ul className="m-0 flex list-none gap-6 p-0 max-nav:gap-4 max-narrow:hidden">
             {PRIMARY_NAV.map((item) => (
               <li key={item.href}>
                 <NavigationLink href={item.href}>{item.label}</NavigationLink>
@@ -67,23 +111,18 @@ export function SiteChrome({
             ))}
           </ul>
         </nav>
-        <div className="heimdall-nav-actions">
+        <div className="flex shrink-0 items-center gap-4 max-narrow:col-span-2 max-narrow:row-start-2 max-narrow:flex-wrap max-narrow:justify-start max-narrow:gap-x-4 max-narrow:gap-y-2">
           <ThemeToggle />
-          <Link className="heimdall-nav-signin" href="/signin">
-            Sign in
-          </Link>
-          <Link className="heimdall-button" href="/signup">
-            Start building
-          </Link>
+          <SessionLinks />
         </div>
       </header>
-      <main id="main" className={`heimdall-shell heimdall-surface-${surface}`}>
+      <main id="main" className={`${SHELL} ${SURFACE[surface]}`.trim()}>
         {children}
       </main>
-      <footer className="heimdall-footer">
-        <div className="heimdall-shell heimdall-footer-inner">
+      <footer className="mt-16 border-t border-border bg-surface-sunken py-10 text-sm text-muted">
+        <div className={`${SHELL} grid gap-8`}>
           <nav aria-label="Footer">
-            <ul>
+            <ul className="m-0 flex list-none flex-wrap gap-x-7 gap-y-4 p-0">
               {FOOTER_NAV.map((item) => (
                 <li key={item.href}>
                   <Link href={item.href}>{item.label}</Link>

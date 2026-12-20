@@ -15,12 +15,10 @@ order: 20
 Call Heimdall from your server and handle both a complete answer and an interrupted response.
 You need an application-scoped Heimdall key, a published policy and a live-ready provider connection.
 
-## Install from source
-
-The SDK is not yet published to PyPI. From the repository root:
+## Install
 
 ```bash
-python -m pip install ./sdk/python
+pip install heimdall-sdk
 ```
 
 Set HEIMDALL_BASE_URL, HEIMDALL_API_KEY and HEIMDALL_POLICY_REF in your server environment.
