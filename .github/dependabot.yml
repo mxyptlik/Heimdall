@@ -1,0 +1,36 @@
+# One grouped pull request a month for each ecosystem. npm is left out on purpose: see docs/ci-cd.md.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ['*']
+
+  - package-ecosystem: uv
+    directory: /apps/api
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      api:
+        patterns: ['*']
+
+  - package-ecosystem: docker
+    directory: /apps/api
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      image:
+        patterns: ['*']
+    ignore:
+      # Moving to a newer Python is a decision, not an update.
+      - dependency-name: python
+        update-types: [version-update:semver-major, version-update:semver-minor]

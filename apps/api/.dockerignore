@@ -1,0 +1,7 @@
+# Only what the image needs. New files stay out unless listed here.
+*
+!pyproject.toml
+!uv.lock
+!migrations
+!src
+**/__pycache__
