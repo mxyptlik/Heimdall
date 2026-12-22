@@ -14,7 +14,8 @@ node integrations/deepseek-harness/e2e/run.mjs --case new-task   # one case
 
 Prerequisites: the upstream checkout at `deepseek-harness/` with
 dependencies installed (`pnpm --dir deepseek-harness install
---frozen-lockfile`), Node 24. Each case takes ~30-60s (a full Loader boot
+--frozen-lockfile`) and built (`pnpm --dir deepseek-harness run
+build:native-system`, then `build:lib:host`), Node 24. Each case takes ~30-60s (a full Loader boot
 per driver run); the matrix takes ~5 minutes.
 
 ## How it works
@@ -85,5 +86,5 @@ Related details the matrix established:
 ## CI
 
 The `e2e` job runs this matrix on ubuntu and Windows after installing both
-workspaces. It needs no credentials and no Postgres (the stub replaces the
+workspaces and building the harness. It needs no credentials and no Postgres (the stub replaces the
 gateway; no durability beyond the temp session dir is exercised).

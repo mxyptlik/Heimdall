@@ -104,6 +104,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --dir deepseek-harness install --frozen-lockfile
+      # The harness loads its own built files. The first step does nothing on Windows.
+      - run: pnpm --dir deepseek-harness run build:native-system
+      - run: pnpm --dir deepseek-harness run build:lib:host
       - run: pnpm typecheck
       - run: pnpm e2e
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

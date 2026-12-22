@@ -73,7 +73,8 @@ function forwardSlashes(path) {
 
 /** Per-run patch: template with the live plugin path baked absolute. */
 function writePatch(world, sessionId) {
-  const template = readFileSync(TEMPLATE, 'utf8');
+  // Git may check the template out with Windows line endings.
+  const template = readFileSync(TEMPLATE, 'utf8').replaceAll('\r\n', '\n');
   const needle = "name: '../src/live.ts'";
   if (!template.includes(needle)) fail('patch template lost its live plugin entry');
   let patch = template.replace(needle, `name: '${forwardSlashes(LIVE_TS)}'`);
