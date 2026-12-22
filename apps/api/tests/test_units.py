@@ -55,6 +55,8 @@ def test_settings_fail_closed(tmp_path: Path) -> None:
         {"HEIMDALL_PUBLIC_URL": "http://api.example"},
         {"HEIMDALL_PUBLIC_URL": "https://api.example/path"},
         {"HEIMDALL_OIDC_ISSUER": "http://issuer.example"},
+        {"HEIMDALL_SMTP_HOST": "smtp.example"},
+        {"HEIMDALL_SMTP_HOST": "smtp.example", "HEIMDALL_MAIL_FROM": "a@b.example"},
         {"HEIMDALL_OPERATOR_KEY": "short"},
         {"HEIMDALL_OPERATOR_KEY": good["HEIMDALL_API_KEY"]},
         {"HEIMDALL_REQUESTS_PER_MINUTE": "0"},

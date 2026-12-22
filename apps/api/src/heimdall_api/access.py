@@ -19,6 +19,7 @@ MANAGES_KEYS = ("owner", "admin", "developer")
 MANAGES_PEOPLE = ("owner", "admin")
 LOGIN_HOURS = 12
 INVITATION_DAYS = 7
+INVITATIONS_A_DAY = 50
 
 
 @dataclass(frozen=True)
@@ -161,7 +162,9 @@ class Access:
                 )
             if account is None:
                 if not invited:
-                    raise _forbidden("This address has no invitation. Ask a workspace owner.")
+                    raise ApiError(
+                        403, "NOT_INVITED", "This address has no invitation. Ask a workspace owner."
+                    )
                 account = await conn.fetchval(
                     "INSERT INTO core.accounts (issuer, subject, email) VALUES ($1, $2, $3)"
                     " ON CONFLICT (issuer, subject) DO UPDATE SET email = excluded.email"
@@ -322,7 +325,8 @@ class Access:
                 )
         return {"members": [dict(m) for m in members], "invited": [dict(i) for i in invited]}
 
-    async def invite(self, person: Person, workspace: str, email: str, role: Role) -> None:
+    async def invite(self, person: Person, workspace: str, email: str, role: Role) -> str:
+        """Record an invitation. Returns the workspace's name, for the email."""
         async with self._pool.acquire(timeout=10) as conn, conn.transaction():
             own = await self._role(conn, person, workspace, MANAGES_PEOPLE, grants=True)
             earlier = await conn.fetchval(
@@ -332,7 +336,20 @@ class Access:
             )
             if own != "owner" and "owner" in (role, earlier):
                 raise _forbidden("Only an owner can invite an owner.")
+            name = await conn.fetchval(
+                "UPDATE core.workspaces SET invite_day = current_date, invites_sent ="
+                " CASE WHEN invite_day = current_date THEN invites_sent + 1 ELSE 1 END"
+                " WHERE id = $1 AND (invite_day <> current_date OR invites_sent < $2)"
+                " RETURNING name",
+                workspace,
+                INVITATIONS_A_DAY,
+            )
+            if name is None:
+                raise ApiError(
+                    429, "TOO_MANY_INVITATIONS", "This workspace has sent today's 50 invitations."
+                )
             await self._invite(conn, workspace, email, role, person.account_id)
+        return str(name)
 
     @staticmethod
     async def _invite(
@@ -424,8 +441,8 @@ class Access:
             target,
         )
 
-    async def remove(self, person: Person, workspace: str, target: uuid.UUID) -> list[uuid.UUID]:
-        """Remove a member and their open invitations. Returns their keys that still work."""
+    async def remove(self, person: Person, workspace: str, target: uuid.UUID) -> list[str]:
+        """Remove a member with their open invitations and keys. Returns the revoked keys' names."""
         async with self._pool.acquire(timeout=10) as conn, conn.transaction():
             await self._change(conn, person, workspace, target, None)
             await self._withdraw(conn, workspace, target)
@@ -435,12 +452,13 @@ class Access:
                 target,
             )
             rows = await conn.fetch(
-                "SELECT id FROM core.api_keys WHERE workspace_id = $1 AND created_by = $2"
-                " AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())",
+                "UPDATE core.api_keys SET revoked_at = now()"
+                " WHERE workspace_id = $1 AND created_by = $2 AND revoked_at IS NULL"
+                " RETURNING name",
                 workspace,
                 target,
             )
-        return [r["id"] for r in rows]
+        return sorted(r["name"] for r in rows)
 
     # --- The operator, who pays the provider ---------------------------------------------------
 

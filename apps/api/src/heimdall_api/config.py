@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .mail import LOCAL, MailSettings
 from .money import usd_to_nanos
 from .pool import DEFAULT_POOL, Pool, PoolError, load_pool
 from .signin import GOOGLE, SignInSettings, is_loopback
@@ -23,6 +24,7 @@ class Settings:
     operator_key: str = field(repr=False)
     """Empty when nobody may use the operator routes."""
     sign_in: SignInSettings | None
+    mail: MailSettings | None
     workspace_id: str
     cap_nanos: int
     requests_per_minute: int
@@ -54,6 +56,26 @@ def _sign_in(env: Mapping[str, str]) -> SignInSettings | None:
     return SignInSettings(client_id, secret, url, issuer)
 
 
+def _mail(env: Mapping[str, str], sign_in: SignInSettings | None) -> MailSettings | None:
+    host = env.get("HEIMDALL_SMTP_HOST", "").strip()
+    sender = env.get("HEIMDALL_MAIL_FROM", "").strip()
+    username = env.get("HEIMDALL_SMTP_USERNAME", "").strip()
+    password = env.get("HEIMDALL_SMTP_PASSWORD", "")
+    if not (host or sender or username or password):
+        return None
+    if not host or "@" not in sender or any(c.isspace() for c in sender):
+        raise ConfigError("email needs HEIMDALL_SMTP_HOST and an address in HEIMDALL_MAIL_FROM")
+    if bool(username) != bool(password) or not (username or host in LOCAL):
+        raise ConfigError("email needs HEIMDALL_SMTP_USERNAME and HEIMDALL_SMTP_PASSWORD")
+    if sign_in is None:
+        raise ConfigError("invitation emails need Google sign-in to be set up")
+    try:
+        port = int(env.get("HEIMDALL_SMTP_PORT", "587"))
+    except ValueError as exc:
+        raise ConfigError("HEIMDALL_SMTP_PORT must be a number") from exc
+    return MailSettings(host, port, username, password, sender)
+
+
 def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
     def need(name: str) -> str:
         value = env.get(name, "").strip()
@@ -82,6 +104,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         raise ConfigError(
             "HEIMDALL_OPERATOR_KEY must be at least 24 characters and not the API key"
         )
+    sign_in = _sign_in(env)
     collection = env.get("HEIMDALL_DATA_COLLECTION", "deny")
     if collection not in ("allow", "deny"):
         raise ConfigError("HEIMDALL_DATA_COLLECTION must be 'allow' or 'deny'")
@@ -93,7 +116,8 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         database_url=need("HEIMDALL_DATABASE_URL"),
         api_key=api_key,
         operator_key=operator_key,
-        sign_in=_sign_in(env),
+        sign_in=sign_in,
+        mail=_mail(env, sign_in),
         requests_per_minute=per_minute,
         concurrent_requests=at_once,
         provider_key=need("OPENROUTER_API_KEY"),

@@ -19,7 +19,7 @@ from heimdall_api.access import Access, Limits
 from heimdall_api.errors import ApiError
 from heimdall_api.ledger import Ledger, Suspended
 
-from .conftest import CHAT, KEY, OPERATOR_KEY, Database, Gateway, Google, Start, Upstream
+from .conftest import CHAT, KEY, OPERATOR_KEY, Database, Gateway, Google, Post, Start, Upstream
 
 Json = dict[str, Any]
 Browser = httpx.AsyncClient
@@ -110,9 +110,9 @@ async def test_an_account_needs_an_invitation_and_a_proven_address(
     # A Google account opened long ago with someone else's work address.
     outdated = await try_sign_in(google, browser(), work, sub="squatter")
     assert [code_of(r) for r in (stranger, unproven, outdated)] == [
-        (403, "FORBIDDEN"),
+        (403, "NOT_INVITED"),
         (403, "EMAIL_NOT_VERIFIED"),
-        (403, "FORBIDDEN"),
+        (403, "NOT_INVITED"),
     ]
     assert not await database.rows("SELECT 1 FROM core.accounts WHERE subject = 'squatter'")
     rightful = browser()
@@ -132,7 +132,7 @@ async def test_people_are_known_by_google_id_not_by_address(
     _, moved = await signed_in(address("renamed"), sub="person-1" + email)
     assert moved == first
     other = await try_sign_in(google, browser(), email, sub="person-2" + email)
-    assert code_of(other) == (403, "FORBIDDEN")
+    assert code_of(other) == (403, "NOT_INVITED")
 
 
 FORGERIES: dict[str, Json] = {
@@ -316,7 +316,7 @@ async def test_roles_limit_what_people_can_do(gateway: Gateway, signed_in: SignI
     ids = {"owner": owner_id}
     for role in ("admin", "developer", "viewer"):
         invited = {"email": emails[role].upper(), "role": role}
-        assert (await owner.post(f"{base}/invitations", json=invited)).status_code == 204
+        assert (await owner.post(f"{base}/invitations", json=invited)).status_code == 201
         people[role], ids[role] = await signed_in(emails[role])
 
     async def status(role: str, method: str, path: str, body: Json | None = None) -> int:
@@ -324,7 +324,7 @@ async def test_roles_limit_what_people_can_do(gateway: Gateway, signed_in: SignI
 
     new = {"name": "k"}
     guest = {"email": address("guest"), "role": "viewer"}
-    for role, keys, invites in (("viewer", 403, 403), ("developer", 201, 403), ("admin", 201, 204)):
+    for role, keys, invites in (("viewer", 403, 403), ("developer", 201, 403), ("admin", 201, 201)):
         assert await status(role, "GET", "") == 200
         assert await status(role, "POST", "/keys", new) == keys
         assert await status(role, "POST", "/invitations", guest) == invites
@@ -345,12 +345,17 @@ async def test_removal_is_immediate_and_leaves_no_way_back(
     base = f"/v1/workspaces/{workspace}"
     owner, _ = await signed_in(owner_email)
     await owner.post(f"{base}/invitations", json={"email": admin_email, "role": "admin"})
+    elsewhere = await new_workspace(gateway, admin_email)
     admin, admin_id = await signed_in(admin_email)
     key = await new_key(admin, workspace)
+    kept = [await new_key(owner, workspace), await new_key(admin, elsewhere)]
+    assert (await call(gateway, key["key"])).status_code == 200
     for email in (friend, admin_email):  # a friend, and a spare way in for later
         await admin.post(f"{base}/invitations", json={"email": email, "role": "admin"})
     removed = await owner.delete(f"{base}/members/{admin_id}")
-    assert removed.json() == {"keys_still_active": [key["id"]]}
+    assert removed.json() == {"keys_revoked": ["app"]}
+    assert code_of(await call(gateway, key["key"])) == (401, "UNAUTHENTICATED")
+    assert [(await call(gateway, k["key"])).status_code for k in kept] == [200, 200]
     assert (await admin.get(base)).status_code == 404
     assert (await try_sign_in(google, browser(), friend)).status_code == 403
     again, _ = await signed_in(admin_email)
@@ -372,6 +377,43 @@ async def test_two_owners_cannot_remove_each_other_at_once(
         two.patch(f"{base}/members/{one_id}", json=demote),
     )
     assert sorted(r.status_code for r in replies) == [204, 403]
+
+
+async def test_an_invitation_is_emailed_and_says_if_it_was_not(
+    gateway: Gateway, post: Post, signed_in: SignIn, database: Database
+) -> None:
+    post.sent.clear()
+    email, friend = address("owner"), address("friend")
+    workspace = await new_workspace(gateway, email)
+    owner, _ = await signed_in(email)
+    path = f"/v1/workspaces/{workspace}/invitations"
+    made = await owner.post(path, json={"email": friend, "role": "admin"})
+    assert (made.status_code, made.json()) == (201, {"emailed": True})
+    assert [to for to, _ in post.sent] == [email, friend]
+    text = post.sent[1][1]
+    assert f'{email} has invited you to join the workspace "Acme" as an admin' in text
+    assert f"{gateway.client.base_url}/workspaces".replace("//work", "/work") in text
+    post.refuse = True
+    unsent = await owner.post(path, json={"email": address("other")})
+    post.refuse = False
+    assert (unsent.status_code, unsent.json()) == (201, {"emailed": False})
+    for bad in ("a@b.example\r\nBcc: x@y.example", "nobody", "a b@c.example"):
+        assert (await owner.post(path, json={"email": bad})).status_code == 400
+    await database.rows("UPDATE core.workspaces SET invites_sent = 49 WHERE invites_sent = 2")
+    replies = await asyncio.gather(
+        *(owner.post(path, json={"email": address("many")}) for _ in range(4))
+    )
+    assert sorted(r.status_code for r in replies) == [201, 429, 429, 429]
+
+
+async def test_people_see_a_page_when_signing_in_fails(
+    gateway: Gateway, google: Google, browser: Callable[[], Browser]
+) -> None:
+    visitor = browser()
+    visitor.headers["Accept"] = "text/html,*/*"
+    reply = await try_sign_in(google, visitor, address("stranger"))
+    assert reply.status_code == 303
+    assert reply.headers["location"] == "/workspaces?problem=NOT_INVITED"
 
 
 # --- Limits ------------------------------------------------------------------------------------

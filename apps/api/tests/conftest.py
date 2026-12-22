@@ -16,6 +16,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from email import message_from_bytes, policy
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
@@ -101,6 +102,7 @@ class Upstream:
     status: int = 200
     raw: bytes | None = None
     delay: float = 0
+    mail_port: int = 0
     down: dict[str, int] = field(default_factory=dict)
     """Models that refuse, and the status they refuse with."""
     headers: dict[str, str] = field(default_factory=dict)
@@ -253,13 +255,49 @@ class Google:
         await JSONResponse(reply, status)(scope, receive, send)
 
 
+class Post:
+    """A stand-in mail service that keeps what it is sent."""
+
+    def __init__(self) -> None:
+        self.port = 0
+        self.refuse = False
+        self.sent: list[tuple[str, str]] = []
+
+    async def talk(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        writer.write(b"220 ready\r\n")
+        to = ""
+        while line := (await reader.readline()).decode():
+            word = line[:4].upper()
+            if word == "RCPT":
+                to = line.partition("<")[2].partition(">")[0]
+                writer.write(b"550 no\r\n" if self.refuse else b"250 ok\r\n")
+            elif word == "DATA":
+                writer.write(b"354 go\r\n")
+                raw = await reader.readuntil(b"\r\n.\r\n")
+                text = message_from_bytes(raw[:-5], policy=policy.default)
+                self.sent.append((to, text.get_content()))
+                writer.write(b"250 ok\r\n")
+            else:
+                writer.write(b"221 bye\r\n" if word == "QUIT" else b"250 ok\r\n")
+        writer.close()
+
+
+@pytest.fixture(scope="session")
+async def post() -> AsyncIterator[Post]:
+    found = Post()
+    server = await asyncio.start_server(found.talk, "127.0.0.1", 0)
+    found.port = server.sockets[0].getsockname()[1]
+    yield found
+    server.close()
+
+
 @pytest.fixture(scope="session")
 def google() -> Google:
     return Google()
 
 
 @pytest.fixture(scope="session")
-async def upstream_server(google: Google) -> AsyncIterator[dict[str, Upstream]]:
+async def upstream_server(google: Google, post: Post) -> AsyncIterator[dict[str, Upstream]]:
     current: dict[str, Upstream] = {}
 
     async def app(scope: Any, receive: Any, send: Any) -> None:
@@ -274,7 +312,7 @@ async def upstream_server(google: Google) -> AsyncIterator[dict[str, Upstream]]:
     task = asyncio.create_task(server.serve())
     while not server.started:
         await asyncio.sleep(0.02)
-    current["state"] = Upstream(url=f"http://127.0.0.1:{port}")
+    current["state"] = Upstream(url=f"http://127.0.0.1:{port}", mail_port=post.port)
     yield current
     server.should_exit = True
     server.force_exit = True
@@ -283,7 +321,9 @@ async def upstream_server(google: Google) -> AsyncIterator[dict[str, Upstream]]:
 
 @pytest.fixture
 def upstream(upstream_server: dict[str, Upstream]) -> Upstream:
-    upstream_server["state"] = Upstream(url=upstream_server["state"].url)
+    upstream_server["state"] = Upstream(
+        url=upstream_server["state"].url, mail_port=upstream_server["state"].mail_port
+    )
     return upstream_server["state"]
 
 
@@ -403,6 +443,9 @@ async def launch(
         "HEIMDALL_GOOGLE_CLIENT_ID": "our-client",
         "HEIMDALL_GOOGLE_CLIENT_SECRET": "stand-in",
         "HEIMDALL_PUBLIC_URL": f"http://127.0.0.1:{port}",
+        "HEIMDALL_SMTP_HOST": "127.0.0.1",
+        "HEIMDALL_SMTP_PORT": str(upstream.mail_port),
+        "HEIMDALL_MAIL_FROM": "invites@heimdall.example",
         "HEIMDALL_OIDC_ISSUER": f"{upstream.url}/google",
         **extra,
     }

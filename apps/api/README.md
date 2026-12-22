@@ -45,7 +45,7 @@ If an `auto` model is unavailable and nothing was billed, one backup is tried.
 
 **Programs** use an API key. It belongs to one workspace, is shown once, and only a hash is stored. It can make model calls and read that workspace's usage and receipts. It cannot manage people or keys.
 
-**People** sign in with Google at `/auth/sign-in`. There is no password login and no open registration. An account is made only for someone invited, once Google confirms they control the address. Google confirms that only for Gmail and Google Workspace addresses, so others are refused. A sign-in lasts 12 hours.
+**People** sign in with Google and manage keys and people on the web app's `/workspaces` page. There is no password login and no open registration. An account is made only for someone invited, once Google confirms they control the address. Google confirms that only for Gmail and Google Workspace addresses, so others are refused. A sign-in lasts 12 hours.
 
 | Role        | Can                                                        |
 | ----------- | ---------------------------------------------------------- |
@@ -56,17 +56,19 @@ If an `auto` model is unavailable and nothing was billed, one backup is tried.
 
 **The operator** pays the provider, so only the operator can create workspaces, set caps and limits, or suspend a workspace. This uses `HEIMDALL_OPERATOR_KEY` at `/v1/operator/workspaces`. Without that setting the routes do not exist.
 
-| Path                                                            | Use                                                  |
-| --------------------------------------------------------------- | ---------------------------------------------------- |
-| `GET /auth/me`                                                  | Who is signed in, and their workspaces               |
-| `POST /auth/sign-out`                                           | Add `?everywhere=true` to end every sign-in          |
-| `GET /v1/workspaces/{id}`                                       | Cap, spending and limits                             |
-| `GET`, `POST /v1/workspaces/{id}/keys`, `DELETE …/keys/{key}`   | List, create and revoke keys                         |
-| `GET /v1/workspaces/{id}/members`, `PATCH`, `DELETE …/{member}` | List, change and remove people                       |
-| `POST /v1/workspaces/{id}/invitations`, `DELETE …/{email}`      | Invite or cancel. Heimdall sends no email: tell them |
-| `GET`, `POST /v1/operator/workspaces`, `PATCH …/{id}`           | Operator only                                        |
+| Path                                                            | Use                                         |
+| --------------------------------------------------------------- | ------------------------------------------- |
+| `GET /auth/me`                                                  | Who is signed in, and their workspaces      |
+| `POST /auth/sign-out`                                           | Add `?everywhere=true` to end every sign-in |
+| `GET /v1/workspaces/{id}`                                       | Cap, spending and limits                    |
+| `GET`, `POST /v1/workspaces/{id}/keys`, `DELETE …/keys/{key}`   | List, create and revoke keys                |
+| `GET /v1/workspaces/{id}/members`, `PATCH`, `DELETE …/{member}` | List, change and remove people              |
+| `POST /v1/workspaces/{id}/invitations`, `DELETE …/{email}`      | Invite, by email if set up, or cancel       |
+| `GET`, `POST /v1/operator/workspaces`, `PATCH …/{id}`           | Operator only                               |
 
-Suspending a workspace stops its keys at once. Removing a person ends their access at once, but keys they made belong to the workspace and keep working; the reply lists them so they can be revoked.
+Suspending a workspace stops its keys at once. Removing a person ends their access and revokes every key they created, at once. The reply names those keys, so replace any that programs rely on first. Changing someone's role does not revoke their keys.
+
+Invitations are emailed when a mail service is set up, at most 50 a day for each workspace. If no email went out, the reply says so and the inviter passes on the link.
 
 Each workspace has two limits: model requests per clock minute, and calls running at once. Beyond either, the reply is 429 with `Retry-After`.
 
@@ -95,10 +97,20 @@ Optional, for people and limits:
 | Variable                                                     | Meaning                                                                                            |
 | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
 | `HEIMDALL_GOOGLE_CLIENT_ID`, `HEIMDALL_GOOGLE_CLIENT_SECRET` | From a Google Cloud OAuth web client. Its redirect address is the public URL plus `/auth/callback` |
-| `HEIMDALL_PUBLIC_URL`                                        | This server's address as people see it, such as `https://api.example.com`                          |
+| `HEIMDALL_PUBLIC_URL`                                        | The web app's address, such as `https://app.example.com`. It passes `/auth` on to this server      |
 | `HEIMDALL_OPERATOR_KEY`                                      | At least 24 characters, and not the API key                                                        |
 | `HEIMDALL_REQUESTS_PER_MINUTE`                               | 600 unless set                                                                                     |
 | `HEIMDALL_CONCURRENT_REQUESTS`                               | 50 unless set                                                                                      |
+
+To email invitations, use any SMTP service:
+
+| Variable                                           | Meaning                                                                                             |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `HEIMDALL_SMTP_HOST`, `HEIMDALL_SMTP_PORT`         | The service's address. The port is 587 unless set; 465 also works. The connection must be encrypted |
+| `HEIMDALL_SMTP_USERNAME`, `HEIMDALL_SMTP_PASSWORD` | From the mail service                                                                               |
+| `HEIMDALL_MAIL_FROM`                               | The sending address, such as `invites@example.com`                                                  |
+
+The web app finds this server through its own setting, `HEIMDALL_API_URL`, which is `http://127.0.0.1:8080` unless set. Set it both when building the web app and when running it.
 
 The workspace named in the settings takes its key, cap and limits from them at every start. Changing `HEIMDALL_API_KEY` revokes the old one. A suspension survives a restart.
 
@@ -118,4 +130,4 @@ uv run pytest
 
 ## Not built yet
 
-Images and files are refused, not ignored. `anthropic-beta` headers are not passed on. Uninvited sign-up, emailed invitations and web pages for all this are not built; the console is step 9. Answers are stored for 24 hours only when the caller sends an `Idempotency-Key`.
+Images and files are refused, not ignored. `anthropic-beta` headers are not passed on. Uninvited sign-up is not offered. Web pages for receipts, routing and the operator are part of step 9. Answers are stored for 24 hours only when the caller sends an `Idempotency-Key`.

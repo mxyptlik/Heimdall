@@ -15,6 +15,7 @@ from .access import LOGIN_HOURS, Access, Limits, Person, Role
 from .books import DB_ERRORS
 from .config import Settings
 from .errors import ApiError, invalid
+from .mail import Mailer
 from .money import nanos_to_usd, usd_to_nanos
 from .signin import SignIn, SignInSettings
 
@@ -103,7 +104,10 @@ def _private(response: Response) -> None:
 
 
 def sign_in_routes(
-    ours: SignInSettings, access: Callable[[], Access], sign_in: Callable[[], SignIn]
+    ours: SignInSettings,
+    access: Callable[[], Access],
+    sign_in: Callable[[], SignIn],
+    mailer: Mailer | None,
 ) -> APIRouter:
     routes = APIRouter(dependencies=[Depends(_private)])
     secure = ours.public_url.startswith("https://")
@@ -128,9 +132,20 @@ def sign_in_routes(
 
     Me = Annotated[Person, Depends(signed_in)]
 
+    def explain(exc: ApiError, accept: str) -> Response:
+        """People get a page that says what went wrong; programs get the error itself."""
+        if "text/html" not in accept:
+            raise exc
+        return RedirectResponse(
+            f"/workspaces?problem={exc.code}", 303, {"Cache-Control": "no-store"}
+        )
+
     @routes.get("/auth/sign-in")
-    async def start(return_to: str = "/") -> Response:
-        url, ticket = await sign_in().start(return_to)
+    async def start(return_to: str = "/", accept: Annotated[str, Header()] = "") -> Response:
+        try:
+            url, ticket = await sign_in().start(return_to)
+        except ApiError as exc:
+            return explain(exc, accept)
         reply = RedirectResponse(url, 303, {"Cache-Control": "no-store"})
         keep(reply, ticket_cookie, ticket, 600)
         return reply
@@ -140,12 +155,16 @@ def sign_in_routes(
         state: str = "",
         code: str = "",
         ticket: Annotated[str, Cookie(alias=ticket_cookie)] = "",
+        accept: Annotated[str, Header()] = "",
     ) -> Response:
-        if not state or not code or not ticket:
-            raise invalid("Sign-in was not completed. Start again.")
-        who, return_to = await sign_in().finish(ticket, state, code)
-        async with database():
-            secret = await access().sign_in(who)
+        try:
+            if not state or not code or not ticket:
+                raise invalid("Sign-in was not completed. Start again.")
+            who, return_to = await sign_in().finish(ticket, state, code)
+            async with database():
+                secret = await access().sign_in(who)
+        except ApiError as exc:
+            return explain(exc, accept)
         reply = RedirectResponse(return_to, 303, {"Cache-Control": "no-store"})
         keep(reply, ticket_cookie, "", 0)
         keep(reply, login_cookie, secret, LOGIN_HOURS * 3600)
@@ -201,14 +220,18 @@ def sign_in_routes(
 
     @routes.delete("/v1/workspaces/{workspace}/members/{member}")
     async def remove(workspace: str, member: uuid.UUID, me: Me) -> dict[str, Any]:
-        """Keys belong to the workspace, so any this person made are listed for review."""
+        """Their keys stop working too. The names say which programs need a new one."""
         async with database():
-            return {"keys_still_active": await access().remove(me, workspace, member)}
+            return {"keys_revoked": await access().remove(me, workspace, member)}
 
-    @routes.post("/v1/workspaces/{workspace}/invitations", status_code=204)
-    async def invite(workspace: str, body: Invitation, me: Me) -> None:
+    @routes.post("/v1/workspaces/{workspace}/invitations", status_code=201)
+    async def invite(workspace: str, body: Invitation, me: Me) -> dict[str, bool]:
+        """Says whether an email went out. If not, the inviter must pass on the link."""
+        email = _email(body.email)
         async with database():
-            await access().invite(me, workspace, _email(body.email), body.role)
+            name = await access().invite(me, workspace, email, body.role)
+        sent = mailer is not None and await mailer.invite(email, name, body.role, me.email)
+        return {"emailed": sent}
 
     @routes.delete("/v1/workspaces/{workspace}/invitations/{email}", status_code=204)
     async def cancel(workspace: str, email: str, me: Me) -> None:
@@ -218,7 +241,9 @@ def sign_in_routes(
     return routes
 
 
-def operator_routes(settings: Settings, access: Callable[[], Access]) -> APIRouter:
+def operator_routes(
+    settings: Settings, access: Callable[[], Access], mailer: Mailer | None
+) -> APIRouter:
     async def operator(authorization: Annotated[str, Header()] = "") -> None:
         given = authorization.removeprefix("Bearer ").encode()
         if not hmac.compare_digest(given, settings.operator_key.encode()):
@@ -234,15 +259,17 @@ def operator_routes(settings: Settings, access: Callable[[], Access]) -> APIRout
             return {"workspaces": [_show(w) for w in await access().all_workspaces()]}
 
     @routes.post("", status_code=201)
-    async def create(body: NewWorkspace) -> dict[str, str]:
+    async def create(body: NewWorkspace) -> dict[str, str | bool]:
+        email = _email(body.owner_email)
         limits = Limits(
             _cap(body.cap_usd),
             body.requests_per_minute or settings.requests_per_minute,
             body.concurrent_requests or settings.concurrent_requests,
         )
         async with database():
-            made = await access().create_workspace(body.name, _email(body.owner_email), limits)
-        return {"id": made}
+            made = await access().create_workspace(body.name, email, limits)
+        sent = mailer is not None and await mailer.invite(email, body.name, "owner", None)
+        return {"id": made, "emailed": sent}
 
     @routes.patch("/{workspace}", status_code=204)
     async def change(workspace: str, body: WorkspaceChange) -> None:

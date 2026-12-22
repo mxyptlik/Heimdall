@@ -25,6 +25,7 @@ from .config import Settings
 from .errors import ApiError, invalid
 from .formats import FORMATS, Format, Json
 from .ledger import Ledger, Replay, Session
+from .mail import Mailer
 from .money import nanos_to_usd
 from .people import operator_routes, sign_in_routes
 from .pool import Choice, Pool
@@ -332,10 +333,15 @@ def create_app(settings: Settings) -> FastAPI:
 
     for each in FORMATS:
         mount(each)
+    mailer = None
     if settings.sign_in is not None:
+        if settings.mail is not None:
+            mailer = Mailer(settings.mail, settings.sign_in.public_url)
         app.include_router(
-            sign_in_routes(settings.sign_in, lambda: app.state.access, lambda: app.state.sign_in)
+            sign_in_routes(
+                settings.sign_in, lambda: app.state.access, lambda: app.state.sign_in, mailer
+            )
         )
     if settings.operator_key:
-        app.include_router(operator_routes(settings, lambda: app.state.access))
+        app.include_router(operator_routes(settings, lambda: app.state.access, mailer))
     return app

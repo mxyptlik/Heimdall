@@ -23,6 +23,8 @@
 // origin must be permitted in connect-src. Absent configuration means the app is
 // served from the same origin as the gateway it talks to.
 const gatewayOrigin = process.env['NEXT_PUBLIC_HEIMDALL_BASE_URL'] ?? '';
+// The Python API, which serves the /workspaces pages and Google sign-in.
+const api = process.env['HEIMDALL_API_URL'] ?? 'http://127.0.0.1:8080';
 const consoleGateway = process.env['HEIMDALL_CONSOLE_API_URL'] ?? 'http://127.0.0.1:8080';
 
 function contentSecurityPolicy() {
@@ -60,6 +62,10 @@ const nextConfig = {
   async rewrites() {
     const gateway = new URL(consoleGateway);
     return [
+      {
+        source: '/auth/:path*',
+        destination: `${new URL(api).origin}/auth/:path*`,
+      },
       {
         source: '/console/v1/:path*',
         destination: `${gateway.origin}/console/v1/:path*`,
