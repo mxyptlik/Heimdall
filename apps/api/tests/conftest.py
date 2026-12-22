@@ -4,23 +4,31 @@ Only the provider is a stand-in: a local HTTP server answering in OpenRouter's s
 """
 
 import asyncio
+import base64
+import hashlib
 import json
 import os
 import socket
 import subprocess
 import sys
+import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
 import asyncpg
 import httpx
+import jwt
 import pytest
 import uvicorn
+from cryptography.hazmat.primitives.asymmetric import rsa
+from jwt.algorithms import RSAAlgorithm
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 KEY = "test-key-that-is-long-enough-0001"
 MODEL = "test/model"
@@ -76,6 +84,7 @@ POOL: dict[str, Any] = {
     ],
 }
 CUT = "cut"
+OPERATOR_KEY = "operator-key-for-tests-only"
 """In a scripted stream: drop the connection without ending the reply."""
 
 
@@ -183,14 +192,84 @@ class Upstream:
         await send({"type": "http.response.body", "body": body})
 
 
+class Google:
+    """A stand-in for Google sign-in that signs real tokens and checks the PKCE proof."""
+
+    def __init__(self) -> None:
+        self.url = ""
+        self.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        self.codes: dict[str, tuple[str, dict[str, Any]]] = {}
+        """Code to the PKCE challenge it was issued for, and the claims to return."""
+        self.sign: Callable[[dict[str, Any]], str] = self.usual
+
+    def usual(self, claims: dict[str, Any]) -> str:
+        return jwt.encode(claims, self.key, algorithm="RS256", headers={"kid": "1"})
+
+    def approve(self, url: str, email: str, **claims: Any) -> tuple[str, str]:
+        """Act as the person pressing "Continue": returns the state and a one-use code."""
+        asked = dict(parse_qsl(urlsplit(url).query))
+        assert asked["code_challenge_method"] == "S256"
+        code = uuid.uuid4().hex
+        now = int(time.time())
+        self.codes[code] = (
+            asked["code_challenge"],
+            {
+                "iss": self.url,
+                "aud": asked["client_id"],
+                "sub": email,
+                "email": email,
+                "email_verified": True,
+                "nonce": asked["nonce"],
+                "iat": now,
+                "exp": now + 3600,
+                **claims,
+            },
+        )
+        return asked["state"], code
+
+    async def app(self, scope: Any, receive: Any, send: Any) -> None:
+        request = Request(scope, receive)
+        path = scope["path"].removeprefix("/google")
+        reply: dict[str, Any] = {"error": "invalid_grant"}
+        status = 200
+        if path == "/.well-known/openid-configuration":
+            reply = {
+                "issuer": self.url,
+                "authorization_endpoint": f"{self.url}/authorize",
+                "token_endpoint": f"{self.url}/token",
+                "jwks_uri": f"{self.url}/keys",
+            }
+        elif path == "/keys":
+            public = json.loads(RSAAlgorithm.to_jwk(self.key.public_key()))
+            reply = {"keys": [{**public, "kid": "1", "alg": "RS256", "use": "sig"}]}
+        else:
+            form = dict(parse_qsl((await request.body()).decode()))
+            challenge, claims = self.codes.pop(form.get("code", ""), ("", {}))
+            proof = hashlib.sha256(form.get("code_verifier", "").encode()).digest()
+            if base64.urlsafe_b64encode(proof).rstrip(b"=").decode() == challenge:
+                reply = {"id_token": self.sign(claims)}
+            else:
+                status = 400
+        await JSONResponse(reply, status)(scope, receive, send)
+
+
 @pytest.fixture(scope="session")
-async def upstream_server() -> AsyncIterator[dict[str, Upstream]]:
+def google() -> Google:
+    return Google()
+
+
+@pytest.fixture(scope="session")
+async def upstream_server(google: Google) -> AsyncIterator[dict[str, Upstream]]:
     current: dict[str, Upstream] = {}
 
     async def app(scope: Any, receive: Any, send: Any) -> None:
+        if scope["path"].startswith("/google/"):
+            await google.app(scope, receive, send)
+            return
         await current["state"].app(scope, receive, send)
 
     port = free_port()
+    google.url = f"http://127.0.0.1:{port}/google"
     server = uvicorn.Server(uvicorn.Config(app, port=port, log_level="critical", lifespan="off"))
     task = asyncio.create_task(server.serve())
     while not server.started:
@@ -306,10 +385,11 @@ async def launch(
     pool = folder / "pool.json"
     pool.write_text(json.dumps(POOL))
     port = free_port()
+    key = KEY if workspace == "shared" else f"{KEY}-{workspace}"  # a key has one workspace
     env = {
         **os.environ,
         "HEIMDALL_DATABASE_URL": database.url,
-        "HEIMDALL_API_KEY": KEY,
+        "HEIMDALL_API_KEY": key,
         "OPENROUTER_API_KEY": "stand-in",
         "HEIMDALL_WORKSPACE_ID": workspace,
         "HEIMDALL_CAP_USD": "1",
@@ -317,6 +397,13 @@ async def launch(
         "HEIMDALL_PROVIDER_URL": upstream.url,
         "HEIMDALL_PROVIDER_TIMEOUT_S": "40",
         "HEIMDALL_PORT": str(port),
+        "HEIMDALL_REQUESTS_PER_MINUTE": "100000",
+        "HEIMDALL_CONCURRENT_REQUESTS": "10000",
+        "HEIMDALL_OPERATOR_KEY": OPERATOR_KEY,
+        "HEIMDALL_GOOGLE_CLIENT_ID": "our-client",
+        "HEIMDALL_GOOGLE_CLIENT_SECRET": "stand-in",
+        "HEIMDALL_PUBLIC_URL": f"http://127.0.0.1:{port}",
+        "HEIMDALL_OIDC_ISSUER": f"{upstream.url}/google",
         **extra,
     }
     log = (folder / f"server-{port}.log").open("wb")
@@ -326,7 +413,7 @@ async def launch(
     log.close()
     client = httpx.AsyncClient(
         base_url=f"http://127.0.0.1:{port}",
-        headers={"Authorization": f"Bearer {KEY}"},
+        headers={"Authorization": f"Bearer {key}"},
         timeout=60,
         limits=httpx.Limits(max_connections=300),
     )
@@ -385,5 +472,6 @@ async def start(
             "WITH a AS (DELETE FROM core.attempts),"
             " o AS (DELETE FROM core.outcomes), s AS (DELETE FROM core.sessions),"
             " r AS (DELETE FROM core.requests)"
-            " UPDATE core.workspaces SET held_nanos = 0, spent_nanos = 0 WHERE id = 'shared'"
+            " UPDATE core.workspaces SET held_nanos = 0, spent_nanos = 0,"
+            " status = 'active' WHERE id = 'shared'"
         )

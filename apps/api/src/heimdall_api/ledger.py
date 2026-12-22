@@ -18,6 +18,14 @@ class OverCap(Exception):
     pass
 
 
+class Suspended(Exception):
+    """The workspace was suspended after the call was let in."""
+
+
+class TooManyRunning(Exception):
+    """The workspace already has its limit of calls in progress."""
+
+
 class KeyReused(Exception):
     """The idempotency key was already used with a different request."""
 
@@ -99,14 +107,6 @@ class Ledger:
         self._pool = pool
         self._lease = lease_seconds
 
-    async def set_cap(self, workspace: str, cap_nanos: int) -> None:
-        await self._pool.execute(
-            "INSERT INTO core.workspaces (id, cap_nanos) VALUES ($1, $2)"
-            " ON CONFLICT (id) DO UPDATE SET cap_nanos = excluded.cap_nanos",
-            workspace,
-            cap_nanos,
-        )
-
     async def balance(self, workspace: str) -> Balance:
         row = await self._pool.fetchrow(
             "SELECT cap_nanos, held_nanos, spent_nanos FROM core.workspaces WHERE id = $1",
@@ -160,14 +160,25 @@ class Ledger:
         model: str,
         nanos: int,
     ) -> None:
-        held = await conn.fetchval(
-            "UPDATE core.workspaces SET held_nanos = held_nanos + $2"
-            " WHERE id = $1 AND held_nanos + spent_nanos + $2 <= cap_nanos RETURNING id",
+        # Each refusal rolls everything back, so the idempotency key stays usable. The row stays
+        # locked from here, so two calls cannot both take the last slot.
+        limits = await conn.fetchrow(
+            "UPDATE core.workspaces SET held_nanos = held_nanos + $2 WHERE id = $1"
+            " RETURNING status, concurrent_requests,"
+            " held_nanos + spent_nanos <= cap_nanos AS within_cap",
             workspace,
             nanos,
         )
-        if held is None:
-            raise OverCap  # rolls everything back, so the key stays usable
+        if limits is None or limits["status"] != "active":
+            raise Suspended
+        if not limits["within_cap"]:
+            raise OverCap
+        running = await conn.fetchval(
+            "SELECT count(*) FROM core.attempts WHERE workspace_id = $1 AND state = 'held'",
+            workspace,
+        )
+        if running >= limits["concurrent_requests"]:
+            raise TooManyRunning
         await conn.execute(
             "INSERT INTO core.attempts"
             " (id, request_id, workspace_id, model, state, held_nanos, lease_expires_at)"

@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 
 import asyncpg
 
+from .access import Access, suspended
 from .errors import ApiError
 from .ledger import (
     KeyReused,
@@ -15,6 +16,8 @@ from .ledger import (
     OverCap,
     ResponseExpired,
     StillRunning,
+    Suspended,
+    TooManyRunning,
 )
 from .provider import OpenRouter
 
@@ -43,6 +46,12 @@ async def ledger_errors() -> AsyncIterator[None]:
         yield
     except OverCap as exc:
         raise ApiError(402, "BUDGET_EXCEEDED", "This request could pass the spending cap.") from exc
+    except Suspended as exc:
+        raise suspended() from exc
+    except TooManyRunning as exc:
+        raise ApiError(
+            429, "TOO_MANY_RUNNING", "Too many requests are running at once.", retry_after=5
+        ) from exc
     except KeyReused as exc:
         raise ApiError(
             422, "IDEMPOTENCY_KEY_REUSED", "That key was used for a different request."
@@ -82,10 +91,11 @@ async def book(action: Callable[[], Awaitable[None]]) -> None:
     log.error("outcome not recorded; the full hold stays counted against the cap")
 
 
-async def keep_books(ledger: Ledger, provider: OpenRouter) -> None:
+async def keep_books(ledger: Ledger, access: Access, provider: OpenRouter) -> None:
     """Find abandoned calls, and replace assumed costs with real ones."""
     while True:
         try:
+            await access.tidy()
             swept = await ledger.sweep()
             if swept:
                 log.warning("counted %d abandoned calls as spent", swept)

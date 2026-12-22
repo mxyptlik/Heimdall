@@ -1,0 +1,257 @@
+"""Routes for people and the operator. Programs with API keys cannot use them."""
+
+import hmac
+import re
+import uuid
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Cookie, Depends, Header, Request, Response
+from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from .access import LOGIN_HOURS, Access, Limits, Person, Role
+from .books import DB_ERRORS
+from .config import Settings
+from .errors import ApiError, invalid
+from .money import nanos_to_usd, usd_to_nanos
+from .signin import SignIn, SignInSettings
+
+MAX_CAP_NANOS = usd_to_nanos("1000000")
+_EMAIL = re.compile(r"[^@\s\x00-\x1f]{1,64}@[^@\s\x00-\x1f]{1,255}")
+
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+PerMinute = Annotated[int, Field(ge=1, le=100_000)]
+AtOnce = Annotated[int, Field(ge=1, le=10_000)]
+
+
+class Body(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class NewKey(Body):
+    name: Name
+    expires_in_days: Annotated[int, Field(ge=1, le=365)] | None = None
+
+
+class Invitation(Body):
+    email: str
+    role: Role = "developer"
+
+
+class RoleChange(Body):
+    role: Role
+
+
+class NewWorkspace(Body):
+    name: Name
+    owner_email: str
+    cap_usd: str
+    requests_per_minute: PerMinute | None = None
+    concurrent_requests: AtOnce | None = None
+
+
+class WorkspaceChange(Body):
+    status: Literal["active", "suspended"] | None = None
+    cap_usd: str | None = None
+    requests_per_minute: PerMinute | None = None
+    concurrent_requests: AtOnce | None = None
+
+
+def _email(given: str) -> str:
+    found = given.strip().lower()
+    if not _EMAIL.fullmatch(found):
+        raise invalid("That is not an email address.")
+    return found
+
+
+def _cap(given: str) -> int:
+    try:
+        nanos = usd_to_nanos(given)
+    except ValueError as exc:
+        raise invalid("cap_usd must be an amount such as '25.00'.") from exc
+    if not 0 <= nanos <= MAX_CAP_NANOS:
+        raise invalid("cap_usd must be between 0 and 1000000.")
+    return nanos
+
+
+def _show(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "status": row["status"],
+        "cap": nanos_to_usd(row["cap_nanos"]),
+        "held": nanos_to_usd(row["held_nanos"]),
+        "spent": nanos_to_usd(row["spent_nanos"]),
+        "requests_per_minute": row["requests_per_minute"],
+        "concurrent_requests": row["concurrent_requests"],
+        **({"role": row["role"]} if "role" in row else {}),
+    }
+
+
+@asynccontextmanager
+async def database() -> AsyncIterator[None]:
+    try:
+        yield
+    except DB_ERRORS as exc:
+        raise ApiError(503, "DATABASE_UNAVAILABLE", "Please try again soon.") from exc
+
+
+def _private(response: Response) -> None:
+    response.headers["Cache-Control"] = "no-store"
+
+
+def sign_in_routes(
+    ours: SignInSettings, access: Callable[[], Access], sign_in: Callable[[], SignIn]
+) -> APIRouter:
+    routes = APIRouter(dependencies=[Depends(_private)])
+    secure = ours.public_url.startswith("https://")
+    prefix = "__Host-" if secure else ""
+    login_cookie, ticket_cookie = f"{prefix}heimdall", f"{prefix}heimdall-sign-in"
+
+    def keep(response: Response, name: str, value: str, seconds: int) -> None:
+        response.set_cookie(
+            name, value, max_age=seconds, path="/", secure=secure, httponly=True, samesite="lax"
+        )
+
+    async def signed_in(
+        request: Request,
+        login: Annotated[str, Cookie(alias=login_cookie)] = "",
+        origin: Annotated[str, Header()] = "",
+    ) -> Person:
+        # Another site can make a browser send the cookie, but cannot fake this header.
+        if request.method not in ("GET", "HEAD") and origin != ours.public_url:
+            raise ApiError(403, "WRONG_ORIGIN", "Changes must come from this site.")
+        async with database():
+            return await access().person(login)
+
+    Me = Annotated[Person, Depends(signed_in)]
+
+    @routes.get("/auth/sign-in")
+    async def start(return_to: str = "/") -> Response:
+        url, ticket = await sign_in().start(return_to)
+        reply = RedirectResponse(url, 303, {"Cache-Control": "no-store"})
+        keep(reply, ticket_cookie, ticket, 600)
+        return reply
+
+    @routes.get("/auth/callback")
+    async def finish(
+        state: str = "",
+        code: str = "",
+        ticket: Annotated[str, Cookie(alias=ticket_cookie)] = "",
+    ) -> Response:
+        if not state or not code or not ticket:
+            raise invalid("Sign-in was not completed. Start again.")
+        who, return_to = await sign_in().finish(ticket, state, code)
+        async with database():
+            secret = await access().sign_in(who)
+        reply = RedirectResponse(return_to, 303, {"Cache-Control": "no-store"})
+        keep(reply, ticket_cookie, "", 0)
+        keep(reply, login_cookie, secret, LOGIN_HOURS * 3600)
+        return reply
+
+    @routes.post("/auth/sign-out", status_code=204)
+    async def sign_out(
+        me: Me,
+        response: Response,
+        everywhere: bool = False,
+        login: Annotated[str, Cookie(alias=login_cookie)] = "",
+    ) -> None:
+        async with database():
+            await access().sign_out(login, everywhere=everywhere)
+        keep(response, login_cookie, "", 0)
+
+    @routes.get("/auth/me")
+    async def about_me(me: Me) -> dict[str, Any]:
+        async with database():
+            workspaces = await access().workspaces(me)
+        return {"id": me.account_id, "email": me.email, "workspaces": workspaces}
+
+    @routes.get("/v1/workspaces/{workspace}")
+    async def show(workspace: str, me: Me) -> dict[str, Any]:
+        async with database():
+            return _show(await access().workspace(me, workspace))
+
+    @routes.get("/v1/workspaces/{workspace}/keys")
+    async def keys(workspace: str, me: Me) -> dict[str, Any]:
+        async with database():
+            return {"keys": await access().keys(me, workspace)}
+
+    @routes.post("/v1/workspaces/{workspace}/keys", status_code=201)
+    async def create_key(workspace: str, body: NewKey, me: Me) -> dict[str, Any]:
+        """The only reply that ever contains the key."""
+        async with database():
+            return await access().create_key(me, workspace, body.name, body.expires_in_days)
+
+    @routes.delete("/v1/workspaces/{workspace}/keys/{key}", status_code=204)
+    async def revoke_key(workspace: str, key: uuid.UUID, me: Me) -> None:
+        async with database():
+            await access().revoke_key(me, workspace, key)
+
+    @routes.get("/v1/workspaces/{workspace}/members")
+    async def members(workspace: str, me: Me) -> dict[str, Any]:
+        async with database():
+            return await access().members(me, workspace)
+
+    @routes.patch("/v1/workspaces/{workspace}/members/{member}", status_code=204)
+    async def set_role(workspace: str, member: uuid.UUID, body: RoleChange, me: Me) -> None:
+        async with database():
+            await access().set_role(me, workspace, member, body.role)
+
+    @routes.delete("/v1/workspaces/{workspace}/members/{member}")
+    async def remove(workspace: str, member: uuid.UUID, me: Me) -> dict[str, Any]:
+        """Keys belong to the workspace, so any this person made are listed for review."""
+        async with database():
+            return {"keys_still_active": await access().remove(me, workspace, member)}
+
+    @routes.post("/v1/workspaces/{workspace}/invitations", status_code=204)
+    async def invite(workspace: str, body: Invitation, me: Me) -> None:
+        async with database():
+            await access().invite(me, workspace, _email(body.email), body.role)
+
+    @routes.delete("/v1/workspaces/{workspace}/invitations/{email}", status_code=204)
+    async def cancel(workspace: str, email: str, me: Me) -> None:
+        async with database():
+            await access().cancel_invitation(me, workspace, _email(email))
+
+    return routes
+
+
+def operator_routes(settings: Settings, access: Callable[[], Access]) -> APIRouter:
+    async def operator(authorization: Annotated[str, Header()] = "") -> None:
+        given = authorization.removeprefix("Bearer ").encode()
+        if not hmac.compare_digest(given, settings.operator_key.encode()):
+            raise ApiError(401, "UNAUTHENTICATED", "The operator key is required.")
+
+    routes = APIRouter(
+        prefix="/v1/operator/workspaces", dependencies=[Depends(operator), Depends(_private)]
+    )
+
+    @routes.get("")
+    async def every() -> dict[str, Any]:
+        async with database():
+            return {"workspaces": [_show(w) for w in await access().all_workspaces()]}
+
+    @routes.post("", status_code=201)
+    async def create(body: NewWorkspace) -> dict[str, str]:
+        limits = Limits(
+            _cap(body.cap_usd),
+            body.requests_per_minute or settings.requests_per_minute,
+            body.concurrent_requests or settings.concurrent_requests,
+        )
+        async with database():
+            made = await access().create_workspace(body.name, _email(body.owner_email), limits)
+        return {"id": made}
+
+    @routes.patch("/{workspace}", status_code=204)
+    async def change(workspace: str, body: WorkspaceChange) -> None:
+        cap = None if body.cap_usd is None else _cap(body.cap_usd)
+        limits = (cap, body.requests_per_minute, body.concurrent_requests)
+        if workspace == settings.workspace_id and any(x is not None for x in limits):
+            # The settings are applied at every start and would undo the change.
+            raise ApiError(409, "SET_BY_ENVIRONMENT", "Change this workspace's settings instead.")
+        async with database():
+            await access().change_workspace(workspace, body.status, *limits)
+
+    return routes

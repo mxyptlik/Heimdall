@@ -43,6 +43,25 @@ def test_settings_fail_closed(tmp_path: Path) -> None:
     for name, bad in [("HEIMDALL_CAP_USD", "-1"), ("HEIMDALL_DATA_COLLECTION", "maybe")]:
         with pytest.raises(ConfigError):
             load_settings({**good, name: bad})
+    google = {
+        "HEIMDALL_GOOGLE_CLIENT_ID": "id",
+        "HEIMDALL_GOOGLE_CLIENT_SECRET": "google-secret",
+        "HEIMDALL_PUBLIC_URL": "https://api.example",
+    }
+    assert settings.sign_in is None and settings.operator_key == ""
+    assert "google-secret" not in repr(load_settings({**good, **google}))
+    for change in [
+        {"HEIMDALL_GOOGLE_CLIENT_SECRET": ""},
+        {"HEIMDALL_PUBLIC_URL": "http://api.example"},
+        {"HEIMDALL_PUBLIC_URL": "https://api.example/path"},
+        {"HEIMDALL_OIDC_ISSUER": "http://issuer.example"},
+        {"HEIMDALL_OPERATOR_KEY": "short"},
+        {"HEIMDALL_OPERATOR_KEY": good["HEIMDALL_API_KEY"]},
+        {"HEIMDALL_REQUESTS_PER_MINUTE": "0"},
+        {"HEIMDALL_CONCURRENT_REQUESTS": "many"},
+    ]:
+        with pytest.raises(ConfigError):
+            load_settings({**good, **google, **change})
     broken: list[dict[str, Any]] = [
         {**POOL, "safe_default": {"model": "gone", "effort": None}},
         {**POOL, "safe_default": {"model": "test/model", "effort": "max"}},

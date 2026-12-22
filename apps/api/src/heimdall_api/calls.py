@@ -20,7 +20,7 @@ from starlette.types import Receive, Scope, Send
 from .books import DB_ERRORS, book
 from .errors import ApiError
 from .formats import Format, Outcome
-from .ledger import Ending, FinalState, Hold, Ledger, OverCap, Session
+from .ledger import Ending, FinalState, Hold, Ledger, OverCap, Session, Suspended, TooManyRunning
 from .provider import OpenRouter, ProviderRefused, ProviderUncertain, Upstream, read_all
 from .routing import Router
 from .sse import EventTooLarge, Splitter, data_of
@@ -239,7 +239,7 @@ class Calls:
             hold = await self._ledger.replace(
                 call.hold, plan.model, plan.held_nanos, decision, plan.session
             )
-        except (OverCap, LookupError, *DB_ERRORS):
+        except (OverCap, Suspended, TooManyRunning, LookupError, *DB_ERRORS):
             return None
         log.warning("%s unavailable (status %s); using backup", call.plan.model, exc.status)
         return Call(call.fmt, hold, plan, None, call.keep_reply)

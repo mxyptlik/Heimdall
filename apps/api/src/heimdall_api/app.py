@@ -2,7 +2,6 @@
 
 import asyncio
 import hashlib
-import hmac
 import json
 import logging
 import re
@@ -19,6 +18,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
 from . import db
+from .access import Access, Limits
 from .books import DB_ERRORS, keep_books, ledger_down, ledger_errors
 from .calls import Call, Calls, Plan
 from .config import Settings
@@ -26,10 +26,12 @@ from .errors import ApiError, invalid
 from .formats import FORMATS, Format, Json
 from .ledger import Ledger, Replay, Session
 from .money import nanos_to_usd
+from .people import operator_routes, sign_in_routes
 from .pool import Choice, Pool
 from .provider import OpenRouter, host_rules
 from .receipts import show_receipt
 from .routing import AUTO, Ask, Pin, Router, session_key
+from .signin import SignIn
 
 log = logging.getLogger("heimdall")
 
@@ -150,13 +152,20 @@ def create_app(settings: Settings) -> FastAPI:
         try:
             await db.migrate(pool)
             ledger = Ledger(pool, lease)
-            await ledger.set_cap(settings.workspace_id, settings.cap_nanos)
+            access = Access(pool)
+            limits = Limits(
+                settings.cap_nanos, settings.requests_per_minute, settings.concurrent_requests
+            )
+            await access.set_environment(settings.workspace_id, limits, settings.api_key)
             provider = OpenRouter(
                 client, settings.provider_url, settings.provider_key, settings.provider_idle_s
             )
             app.state.ledger = ledger
+            app.state.access = access
+            if settings.sign_in is not None:
+                app.state.sign_in = SignIn(client, settings.sign_in)
             app.state.calls = Calls(ledger, provider, router, settings.provider_timeout_s, spawn)
-            keeper = asyncio.create_task(keep_books(ledger, provider))
+            keeper = asyncio.create_task(keep_books(ledger, access, provider))
             try:
                 yield
             finally:
@@ -177,6 +186,8 @@ def create_app(settings: Settings) -> FastAPI:
         body = fmt.error_body(exc.code, exc.message, exc.billed, exc.status)
         # Official clients retry server errors by themselves, which could pay twice.
         headers = {"x-should-retry": "false"} if exc.billed == "maybe" else {}
+        if exc.retry_after is not None:
+            headers["Retry-After"] = str(exc.retry_after)
         return JSONResponse(body, status_code=exc.status, headers=headers)
 
     @app.exception_handler(ApiError)
@@ -195,9 +206,9 @@ def create_app(settings: Settings) -> FastAPI:
         authorization: Annotated[str, Header()] = "", x_api_key: Annotated[str, Header()] = ""
     ) -> str:
         given = x_api_key or authorization.removeprefix("Bearer ")
-        if not hmac.compare_digest(given.encode(), settings.api_key.encode()):
-            raise ApiError(401, "UNAUTHENTICATED", "A valid API key is required.")
-        return settings.workspace_id
+        async with ledger_errors():
+            found: str = await app.state.access.workspace_for(given)
+        return found
 
     Workspace = Annotated[str, Depends(workspace)]
 
@@ -251,6 +262,8 @@ def create_app(settings: Settings) -> FastAPI:
     ) -> Response:
         if key is not None and not _KEY.fullmatch(key):
             raise invalid("Idempotency-Key must be 1-200 characters.")
+        async with ledger_errors():
+            await app.state.access.admit(workspace_id)
         task = request.headers.get("heimdall-task")
         if task is not None and not _TASK.fullmatch(task):
             raise invalid("Heimdall-Task must be lower-case letters, digits and hyphens.")
@@ -319,4 +332,10 @@ def create_app(settings: Settings) -> FastAPI:
 
     for each in FORMATS:
         mount(each)
+    if settings.sign_in is not None:
+        app.include_router(
+            sign_in_routes(settings.sign_in, lambda: app.state.access, lambda: app.state.sign_in)
+        )
+    if settings.operator_key:
+        app.include_router(operator_routes(settings, lambda: app.state.access))
     return app
