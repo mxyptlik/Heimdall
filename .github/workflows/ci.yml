@@ -51,6 +51,8 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm --filter @heimdall/contracts gen:check
       - run: pnpm --filter @heimdall/console-contracts gen:check
+      # Test files run at once, and each would try to create this shared role.
+      - run: psql "$TEST_DATABASE_URL" -c 'CREATE ROLE heimdall_app NOLOGIN'
       - run: pnpm test
       - run: pnpm docs:check
       - run: pnpm test:web
