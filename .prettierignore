@@ -8,6 +8,7 @@ build/
 out/
 coverage/
 apps/web/.impeccable/
+apps/api/.*_cache/
 /tmp/
 apps/web/next-env.d.ts
 pnpm-lock.yaml
