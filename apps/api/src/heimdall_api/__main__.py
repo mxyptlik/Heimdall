@@ -14,7 +14,13 @@ def main() -> None:
         settings = load_settings()
     except ConfigError as exc:
         sys.exit(f"configuration error: {exc}")
-    uvicorn.run(create_app(settings), host=settings.host, port=settings.port, log_config=None)
+    uvicorn.run(
+        create_app(settings),
+        host=settings.host,
+        port=settings.port,
+        log_config=None,
+        timeout_graceful_shutdown=60,
+    )
 
 
 if __name__ == "__main__":

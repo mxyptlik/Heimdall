@@ -10,7 +10,8 @@ import socket
 import subprocess
 import sys
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -20,19 +21,24 @@ import asyncpg
 import httpx
 import pytest
 import uvicorn
-from fastapi import FastAPI, Request
-from fastapi.responses import Response
 
 KEY = "test-key-that-is-long-enough-0001"
 MODEL = "test/model"
-# "hi" is 2 bytes, plus 64 per message and 512 per request: 578 tokens at $1 per million,
-# and 1000 output tokens at $2 per million.
-HOLD = "0.002578000"
 CHAT: dict[str, Any] = {
     "model": MODEL,
     "max_tokens": 1000,
     "messages": [{"role": "user", "content": "hi"}],
 }
+# Exactly what the provider should receive for CHAT.
+SENT = (
+    '{"model":"test/model","messages":[{"role":"user","content":"hi"}],"max_tokens":1000,'
+    '"provider":{"max_price":{"prompt":1.0,"completion":2.0,"request":0}}}'
+)
+# One token per byte plus 2048 at $1 per million, and 1000 output tokens at $2 per million.
+HOLD_NANOS = (len(SENT) + 2048) * 1000 + 1000 * 2000
+HOLD = f"0.{HOLD_NANOS:09d}"
+CUT = "cut"
+"""In a scripted stream: drop the connection without ending the reply."""
 
 
 def free_port() -> int:
@@ -48,59 +54,114 @@ class Upstream:
     status: int = 200
     raw: bytes | None = None
     delay: float = 0
+    headers: dict[str, str] = field(default_factory=dict)
+    script: Callable[[str, dict[str, Any]], Sequence[bytes | str | asyncio.Event]] | None = None
+    """Given the path and request, the stream to send. An Event pauses until it is set."""
+    lookups: dict[str, Any] = field(default_factory=dict)
+    looked_up: list[str] = field(default_factory=list)
     calls: list[dict[str, Any]] = field(default_factory=list)
-    running: int = 0
-    peak: int = 0
+    bodies: list[bytes] = field(default_factory=list)
+    abandoned: asyncio.Event = field(default_factory=asyncio.Event)
+    """Set when Heimdall closes a call before its reply is complete."""
 
     def answer(self) -> bytes:
         if self.raw is not None:
             return self.raw
-        usage: dict[str, Any] = {"prompt_tokens": 9, "completion_tokens": 3, "total_tokens": 12}
-        body = {
-            "id": "gen-1",
-            "model": "test/model-20261201",
-            "object": "chat.completion",
-            "choices": [
-                {
-                    "index": 0,
-                    "message": {"role": "assistant", "content": "hello \u0000 there"},
-                    "finish_reason": "stop",
-                }
-            ],
-            "usage": usage,
-        }
-        text = json.dumps(body)
+        text = json.dumps(
+            {
+                "id": "gen-1",
+                "model": "test/model-20261201",
+                "object": "chat.completion",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "hello \u0000 there"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 9, "completion_tokens": 3, "total_tokens": 12},
+            }
+        )
         if self.cost is not None:
             text = text.replace('"total_tokens": 12', f'"total_tokens": 12, "cost": {self.cost}')
         return text.encode()
 
+    async def app(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["method"] == "GET":
+            wanted = scope["query_string"].decode().removeprefix("id=")
+            self.looked_up.append(wanted)
+            found = self.lookups.get(wanted)
+            await self._reply(send, 200 if found else 404, json.dumps({"data": found}).encode())
+            return
+        body = b""
+        while True:
+            part = await receive()
+            body += part.get("body", b"")
+            if not part.get("more_body"):
+                break
+        request = json.loads(body)
+        self.calls.append(request)
+        self.bodies.append(body)
+        work = asyncio.create_task(self._serve(scope["path"], request, send))
+        gone = asyncio.create_task(receive())
+        await asyncio.wait({work, gone}, return_when=asyncio.FIRST_COMPLETED)
+        if work.done():
+            gone.cancel()
+            work.result()
+        else:
+            self.abandoned.set()
+            work.cancel()
 
-@pytest.fixture
-async def upstream() -> AsyncIterator[Upstream]:
-    state = Upstream()
-    app = FastAPI()
+    async def _serve(self, path: str, request: dict[str, Any], send: Any) -> None:
+        await asyncio.sleep(self.delay)
+        if self.script is None or self.status != 200:
+            await self._reply(send, self.status, self.answer())
+            return
+        await self._start(send, 200, "text/event-stream")
+        for step in self.script(path, request):
+            if isinstance(step, asyncio.Event):
+                await step.wait()
+            elif step == CUT:
+                await asyncio.sleep(0.1)
+                raise ConnectionResetError("scripted cut")
+            else:
+                assert isinstance(step, bytes)
+                await send({"type": "http.response.body", "body": step, "more_body": True})
+        await send({"type": "http.response.body", "body": b""})
 
-    @app.post("/chat/completions")
-    async def complete(request: Request) -> Response:
-        state.calls.append(await request.json())
-        state.running += 1
-        state.peak = max(state.peak, state.running)
-        try:
-            await asyncio.sleep(state.delay)
-        finally:
-            state.running -= 1
-        return Response(state.answer(), state.status, media_type="application/json")
+    async def _start(self, send: Any, status: int, kind: str) -> None:
+        headers = {"content-type": kind, **self.headers}
+        raw = [(k.encode(), v.encode()) for k, v in headers.items()]
+        await send({"type": "http.response.start", "status": status, "headers": raw})
+
+    async def _reply(self, send: Any, status: int, body: bytes) -> None:
+        await self._start(send, status, "application/json")
+        await send({"type": "http.response.body", "body": body})
+
+
+@pytest.fixture(scope="session")
+async def upstream_server() -> AsyncIterator[dict[str, Upstream]]:
+    current: dict[str, Upstream] = {}
+
+    async def app(scope: Any, receive: Any, send: Any) -> None:
+        await current["state"].app(scope, receive, send)
 
     port = free_port()
-    server = uvicorn.Server(uvicorn.Config(app, port=port, log_level="error", lifespan="off"))
+    server = uvicorn.Server(uvicorn.Config(app, port=port, log_level="critical", lifespan="off"))
     task = asyncio.create_task(server.serve())
     while not server.started:
         await asyncio.sleep(0.02)
-    state.url = f"http://127.0.0.1:{port}"
-    yield state
+    current["state"] = Upstream(url=f"http://127.0.0.1:{port}")
+    yield current
     server.should_exit = True
     server.force_exit = True
     await task
+
+
+@pytest.fixture
+def upstream(upstream_server: dict[str, Upstream]) -> Upstream:
+    upstream_server["state"] = Upstream(url=upstream_server["state"].url)
+    return upstream_server["state"]
 
 
 @dataclass
@@ -127,8 +188,8 @@ class Database:
             await conn.close()
 
 
-@pytest.fixture
-async def database() -> AsyncIterator[Database]:
+@asynccontextmanager
+async def new_database() -> AsyncIterator[Database]:
     base = os.environ.get("TEST_DATABASE_URL")
     if not base:
         pytest.fail("TEST_DATABASE_URL is required; these tests never skip")
@@ -138,6 +199,23 @@ async def database() -> AsyncIterator[Database]:
     yield Database(name, urlunsplit(urlsplit(base)._replace(path=f"/{name}")), admin)
     await admin.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
     await admin.close()
+
+
+@pytest.fixture(scope="session")
+async def shared_database() -> AsyncIterator[Database]:
+    async with new_database() as found:
+        yield found
+
+
+@pytest.fixture
+async def database(
+    request: pytest.FixtureRequest, shared_database: Database
+) -> AsyncIterator[Database]:
+    if request.node.get_closest_marker("own_database"):
+        async with new_database() as found:
+            yield found
+        return
+    yield shared_database
 
 
 @dataclass
@@ -160,6 +238,16 @@ class Gateway:
         data: dict[str, str] = reply.json()
         return data
 
+    async def settled(self, spent: str, seconds: float = 12) -> None:
+        """Wait until nothing is held and exactly this much is spent."""
+        usage = {}
+        for _ in range(int(seconds * 10)):
+            usage = await self.usage()
+            if (usage["held"], usage["spent"]) == ("0.000000000", spent):
+                return
+            await asyncio.sleep(0.1)
+        pytest.fail(f"never settled at {spent}: {usage}")
+
     def kill(self) -> None:
         self.process.kill()
         self.process.wait()
@@ -168,9 +256,10 @@ class Gateway:
 type Start = Callable[..., Any]
 
 
-@pytest.fixture
-async def start(upstream: Upstream, database: Database, tmp_path: Path) -> AsyncIterator[Start]:
-    models = tmp_path / "models.json"
+async def launch(
+    folder: Path, database: Database, upstream: Upstream, workspace: str, extra: dict[str, str]
+) -> Gateway:
+    models = folder / "models.json"
     model = {
         "id": MODEL,
         "input_usd_per_million": "1",
@@ -179,47 +268,83 @@ async def start(upstream: Upstream, database: Database, tmp_path: Path) -> Async
         "max_output_tokens": 8000,
     }
     models.write_text(json.dumps({"models": [model]}))
+    port = free_port()
+    env = {
+        **os.environ,
+        "HEIMDALL_DATABASE_URL": database.url,
+        "HEIMDALL_API_KEY": KEY,
+        "OPENROUTER_API_KEY": "stand-in",
+        "HEIMDALL_WORKSPACE_ID": workspace,
+        "HEIMDALL_CAP_USD": "1",
+        "HEIMDALL_MODELS_FILE": str(models),
+        "HEIMDALL_PROVIDER_URL": upstream.url,
+        "HEIMDALL_PROVIDER_TIMEOUT_S": "40",
+        "HEIMDALL_PORT": str(port),
+        **extra,
+    }
+    log = (folder / f"server-{port}.log").open("wb")
+    process = subprocess.Popen(
+        [sys.executable, "-m", "heimdall_api"], env=env, stdout=log, stderr=log
+    )
+    log.close()
+    client = httpx.AsyncClient(
+        base_url=f"http://127.0.0.1:{port}",
+        headers={"Authorization": f"Bearer {KEY}"},
+        timeout=60,
+        limits=httpx.Limits(max_connections=300),
+    )
+    for _ in range(300):
+        if process.poll() is not None:
+            pytest.fail(Path(log.name).read_text())
+        try:
+            await client.get("/healthz")
+            return Gateway(client, process)
+        except httpx.TransportError:
+            await asyncio.sleep(0.1)
+    pytest.fail("server did not start")
+
+
+@pytest.fixture(scope="session")
+async def shared_gateways() -> AsyncIterator[dict[str, Gateway]]:
+    found: dict[str, Gateway] = {}
+    yield found
+    for gateway in found.values():
+        await gateway.client.aclose()
+        gateway.kill()
+
+
+@pytest.fixture
+async def start(
+    request: pytest.FixtureRequest,
+    upstream: Upstream,
+    database: Database,
+    shared_gateways: dict[str, Gateway],
+    tmp_path: Path,
+) -> AsyncIterator[Start]:
+    """Start a real server. Tests wanting the usual settings share one, wiped between tests."""
+    own = request.node.get_closest_marker("own_database") is not None
+    workspace = f"ws-{uuid.uuid4().hex[:8]}"
     running: list[Gateway] = []
 
-    async def launch(cap: str = "1", timeout: str = "20", **extra: str) -> Gateway:
-        port = free_port()
-        env = {
-            **os.environ,
-            "HEIMDALL_DATABASE_URL": database.url,
-            "HEIMDALL_API_KEY": KEY,
-            "OPENROUTER_API_KEY": "stand-in",
-            "HEIMDALL_WORKSPACE_ID": "ws",
-            "HEIMDALL_CAP_USD": cap,
-            "HEIMDALL_MODELS_FILE": str(models),
-            "HEIMDALL_PROVIDER_URL": upstream.url,
-            "HEIMDALL_PROVIDER_TIMEOUT_S": timeout,
-            "HEIMDALL_PORT": str(port),
-            **extra,
-        }
-        log = (tmp_path / f"server-{port}.log").open("wb")
-        process = subprocess.Popen(
-            [sys.executable, "-m", "heimdall_api"], env=env, stdout=log, stderr=log
-        )
-        log.close()
-        client = httpx.AsyncClient(
-            base_url=f"http://127.0.0.1:{port}",
-            headers={"Authorization": f"Bearer {KEY}"},
-            timeout=60,
-            limits=httpx.Limits(max_connections=300),
-        )
-        gateway = Gateway(client, process)
-        running.append(gateway)
-        for _ in range(300):
-            if process.poll() is not None:
-                pytest.fail(Path(log.name).read_text())
-            try:
-                await client.get("/healthz")
-                return gateway
-            except httpx.TransportError:
-                await asyncio.sleep(0.1)
-        pytest.fail("server did not start")
+    async def begin(cap: str | None = None, timeout: str | None = None) -> Gateway:
+        chosen = {"HEIMDALL_CAP_USD": cap, "HEIMDALL_PROVIDER_TIMEOUT_S": timeout}
+        extra = {k: v for k, v in chosen.items() if v is not None}
+        if own or extra:
+            gateway = await launch(tmp_path, database, upstream, workspace, extra)
+            running.append(gateway)
+            return gateway
+        shared = shared_gateways.get("usual")
+        if shared is None or shared.process.poll() is not None:
+            shared = await launch(tmp_path, database, upstream, "shared", {})
+            shared_gateways["usual"] = shared
+        return shared
 
-    yield launch
+    yield begin
     for gateway in running:
         await gateway.client.aclose()
         gateway.kill()
+    if not own and "usual" in shared_gateways:
+        await database.rows(
+            "WITH a AS (DELETE FROM core.attempts), r AS (DELETE FROM core.requests)"
+            " UPDATE core.workspaces SET held_nanos = 0, spent_nanos = 0 WHERE id = 'shared'"
+        )

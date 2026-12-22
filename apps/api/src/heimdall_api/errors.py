@@ -1,0 +1,18 @@
+from typing import Literal
+
+Billed = Literal["no", "maybe"]
+
+
+class ApiError(Exception):
+    """An error the caller sees, always saying whether the call may have been billed."""
+
+    def __init__(self, status: int, code: str, message: str, *, billed: Billed = "no") -> None:
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.message = message
+        self.billed = billed
+
+
+def invalid(message: str) -> ApiError:
+    return ApiError(400, "INVALID_REQUEST", message)

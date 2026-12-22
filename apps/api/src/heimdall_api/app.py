@@ -3,90 +3,34 @@
 import asyncio
 import hashlib
 import hmac
+import json
 import logging
 import re
-import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager, suppress
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
-import asyncpg
 import httpx
 from fastapi import Depends, FastAPI, Header, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import db
+from .books import DB_ERRORS, keep_books, ledger_down, reserve
+from .calls import Call, Calls
 from .config import Model, Settings
-from .ledger import (
-    Hold,
-    KeyReused,
-    Ledger,
-    OutcomeUnknown,
-    OverCap,
-    Replay,
-    ResponseExpired,
-    StillRunning,
-)
+from .errors import ApiError, invalid
+from .formats import FORMATS, Format, Json
+from .ledger import Ledger, Replay
 from .money import nanos_to_usd, token_cost_ceiling
-from .provider import OpenRouter, ProviderRefused, ProviderUncertain
+from .provider import OpenRouter, price_limits
 
 log = logging.getLogger("heimdall")
 
-MAX_BODY_BYTES = 4 * 1024 * 1024
-DEFAULT_OUTPUT_TOKENS = 4096
-# Room for the chat template a provider wraps around the text.
-TOKENS_PER_MESSAGE = 64
-TOKENS_PER_REQUEST = 512
-SWEEP_SECONDS = 30
+MAX_BODY_BYTES = 8 * 1024 * 1024
+DEFAULT_OUTPUT_TOKENS = 32_000
+# Room for the template and tool instructions a provider wraps around the request.
+OVERHEAD_TOKENS = 2048
 _KEY = re.compile(r"[\x21-\x7e]{1,200}")
-_DB_ERRORS = (OSError, TimeoutError, asyncpg.PostgresError, asyncpg.InterfaceError)
-
-
-class ApiError(Exception):
-    def __init__(
-        self, status: int, code: str, message: str, *, billed: Literal["no", "maybe"] = "no"
-    ) -> None:
-        super().__init__(message)
-        self.status = status
-        self.code = code
-        self.message = message
-        self.billed = billed
-
-
-class Message(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    role: Literal["system", "user", "assistant"]
-    content: str
-
-
-class ChatRequest(BaseModel):
-    """Unknown fields are refused rather than silently dropped."""
-
-    model_config = ConfigDict(extra="forbid")
-    model: str
-    messages: list[Message] = Field(min_length=1)
-    max_tokens: int | None = Field(default=None, ge=1)
-    max_completion_tokens: int | None = Field(default=None, ge=1)
-    temperature: float | None = Field(default=None, ge=0, le=2)
-    top_p: float | None = Field(default=None, gt=0, le=1)
-    stop: str | list[str] | None = None
-    stream: Literal[False] = False
-
-
-def output_limit(body: ChatRequest, model: Model) -> int:
-    asked = body.max_completion_tokens or body.max_tokens or DEFAULT_OUTPUT_TOKENS
-    return min(asked, model.max_output_tokens)
-
-
-def worst_case_nanos(body: ChatRequest, model: Model, max_output: int) -> int:
-    """An upper bound: a token is at least one byte, so bytes bound the token count."""
-    text_bytes = sum(len(m.content.encode()) for m in body.messages)
-    tokens = text_bytes + TOKENS_PER_MESSAGE * len(body.messages) + TOKENS_PER_REQUEST
-    tokens = min(tokens, model.context_tokens)
-    return token_cost_ceiling(tokens, model.input_nanos_per_million) + token_cost_ceiling(
-        max_output, model.output_nanos_per_million
-    )
 
 
 async def read_body(request: Request) -> bytes:
@@ -94,59 +38,78 @@ async def read_body(request: Request) -> bytes:
     async for chunk in request.stream():
         chunks += chunk
         if len(chunks) > MAX_BODY_BYTES:
-            raise ApiError(413, "REQUEST_TOO_LARGE", "The request is larger than 4 MB.")
+            raise ApiError(413, "REQUEST_TOO_LARGE", "The request is larger than 8 MB.")
     return bytes(chunks)
 
 
-def parse(raw: bytes) -> ChatRequest:
+def _no_constants(name: str) -> None:
+    raise ValueError(f"{name} is not valid JSON")
+
+
+def parse(raw: bytes, fmt: Format) -> Json:
     try:
-        body = ChatRequest.model_validate_json(raw)
-        for message in body.messages:
-            message.content.encode()
-        return body
-    except ValidationError as exc:
-        first = exc.errors(include_url=False, include_input=False, include_context=False)[0]
-        where = ".".join(str(part) for part in first["loc"]) or "body"
-        raise ApiError(400, "INVALID_REQUEST", f"{where}: {first['msg']}") from exc
-    except UnicodeEncodeError as exc:
-        raise ApiError(400, "INVALID_REQUEST", "messages: text is not valid Unicode") from exc
+        body = json.loads(raw, parse_constant=_no_constants)
+    except (ValueError, RecursionError) as exc:
+        raise invalid("The body is not valid JSON.") from exc
+    if not isinstance(body, dict):
+        raise invalid("The body must be a JSON object.")
+    fmt.check(body)
+    return body
 
 
-async def book(action: Callable[[], Awaitable[None]]) -> None:
-    """Record the outcome of a finished call. If this fails, the hold stays counted."""
-    for delay in (0.0, 0.2, 1.0):
-        await asyncio.sleep(delay)
-        try:
-            await action()
-            return
-        except _DB_ERRORS as exc:
-            log.warning("ledger write failed: %s", type(exc).__name__)
-    log.error("outcome not recorded; the full hold stays counted against the cap")
+def serialise(body: Json) -> bytes:
+    try:
+        return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
+    except (UnicodeEncodeError, RecursionError) as exc:
+        raise invalid("The body contains text that is not valid Unicode.") from exc
+
+
+def worst_case_nanos(payload: bytes, model: Model, max_output: int) -> int:
+    """An upper bound: a token is at least one byte, so bytes bound the token count."""
+    tokens = min(len(payload) + OVERHEAD_TOKENS, model.context_tokens)
+    rate = max(model.input_nanos_per_million, model.cache_write_nanos_per_million)
+    if b'"1h"' in payload:  # hour-long cache writes cost up to twice the input price
+        rate = max(rate, 2 * model.input_nanos_per_million)
+    return token_cost_ceiling(tokens, rate) + token_cost_ceiling(
+        max_output, model.output_nanos_per_million
+    )
 
 
 def create_app(settings: Settings) -> FastAPI:
     lease = settings.provider_timeout_s + 60
+    background: set[asyncio.Task[Any]] = set()
+
+    def spawn[T](work: Coroutine[Any, Any, T]) -> asyncio.Task[T]:
+        """Run work that must finish even if its request goes away."""
+        task = asyncio.create_task(work)
+        background.add(task)
+        task.add_done_callback(background.discard)
+        return task
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         pool = await db.connect(settings.database_url)
         client = httpx.AsyncClient(
-            timeout=httpx.Timeout(settings.provider_timeout_s, connect=10, pool=30),
-            limits=httpx.Limits(max_connections=200, max_keepalive_connections=20),
+            limits=httpx.Limits(max_connections=500, max_keepalive_connections=20)
         )
         try:
             await db.migrate(pool)
             ledger = Ledger(pool, lease)
             await ledger.set_cap(settings.workspace_id, settings.cap_nanos)
+            provider = OpenRouter(
+                client, settings.provider_url, settings.provider_key, settings.provider_idle_s
+            )
             app.state.ledger = ledger
-            app.state.provider = OpenRouter(client, settings.provider_url, settings.provider_key)
-            sweeper = asyncio.create_task(sweep_forever(ledger))
+            app.state.calls = Calls(ledger, provider, settings.provider_timeout_s, spawn)
+            keeper = asyncio.create_task(keep_books(ledger, provider))
             try:
                 yield
             finally:
-                sweeper.cancel()
+                keeper.cancel()
                 with suppress(asyncio.CancelledError):
-                    await sweeper
+                    await keeper
+                if background:
+                    await asyncio.wait(background, timeout=10)
         finally:
             await client.aclose()
             with suppress(TimeoutError):
@@ -154,19 +117,26 @@ def create_app(settings: Settings) -> FastAPI:
 
     app = FastAPI(title="Heimdall", lifespan=lifespan, docs_url=None, redoc_url=None)
 
+    def error(request: Request, exc: ApiError) -> JSONResponse:
+        fmt = next((f for f in FORMATS if request.url.path == f"/v1{f.path}"), FORMATS[0])
+        body = fmt.error_body(exc.code, exc.message, exc.billed, exc.status)
+        # Official clients retry server errors by themselves, which could pay twice.
+        headers = {"x-should-retry": "false"} if exc.billed == "maybe" else {}
+        return JSONResponse(body, status_code=exc.status, headers=headers)
+
     @app.exception_handler(ApiError)
-    async def on_api_error(_: Request, exc: ApiError) -> JSONResponse:
-        error = {"code": exc.code, "message": exc.message, "billed": exc.billed}
-        return JSONResponse({"error": error}, status_code=exc.status)
+    async def on_api_error(request: Request, exc: ApiError) -> JSONResponse:
+        return error(request, exc)
 
     @app.exception_handler(Exception)
-    async def on_unexpected(_: Request, exc: Exception) -> JSONResponse:
-        error = {"code": "INTERNAL", "message": "Something went wrong.", "billed": "maybe"}
-        return JSONResponse({"error": error}, status_code=500)
+    async def on_unexpected(request: Request, _: Exception) -> JSONResponse:
+        return error(request, ApiError(500, "INTERNAL", "Something went wrong.", billed="maybe"))
 
-    async def workspace(authorization: Annotated[str, Header()] = "") -> str:
-        expected = f"Bearer {settings.api_key}".encode()
-        if not hmac.compare_digest(authorization.encode(), expected):
+    async def workspace(
+        authorization: Annotated[str, Header()] = "", x_api_key: Annotated[str, Header()] = ""
+    ) -> str:
+        given = x_api_key or authorization.removeprefix("Bearer ")
+        if not hmac.compare_digest(given.encode(), settings.api_key.encode()):
             raise ApiError(401, "UNAUTHENTICATED", "A valid API key is required.")
         return settings.workspace_id
 
@@ -180,7 +150,7 @@ def create_app(settings: Settings) -> FastAPI:
     async def usage(workspace_id: Workspace) -> dict[str, str]:
         try:
             balance = await app.state.ledger.balance(workspace_id)
-        except _DB_ERRORS as exc:
+        except DB_ERRORS as exc:
             raise ledger_down() from exc
         left = balance.cap_nanos - balance.held_nanos - balance.spent_nanos
         return {
@@ -191,115 +161,47 @@ def create_app(settings: Settings) -> FastAPI:
             "remaining": nanos_to_usd(max(0, left)),
         }
 
-    @app.post("/v1/chat/completions")
-    async def chat(
-        request: Request,
-        workspace_id: Workspace,
-        idempotency_key: Annotated[str | None, Header()] = None,
+    async def generate(
+        fmt: Format, request: Request, workspace_id: str, key: str | None
     ) -> Response:
-        if idempotency_key is not None and not _KEY.fullmatch(idempotency_key):
-            raise ApiError(400, "INVALID_REQUEST", "Idempotency-Key must be 1-200 characters.")
+        if key is not None and not _KEY.fullmatch(key):
+            raise invalid("Idempotency-Key must be 1-200 characters.")
         raw = await read_body(request)
-        body = parse(raw)
-        model = settings.models.get(body.model)
+        body = parse(raw, fmt)
+        model = settings.models.get(body["model"])
         if model is None:
             raise ApiError(404, "MODEL_NOT_FOUND", "That model is not available.")
-        max_output = output_limit(body, model)
-        hold_nanos = worst_case_nanos(body, model, max_output)
-        ledger: Ledger = app.state.ledger
-        claim = await reserve(ledger, workspace_id, model, hold_nanos, raw, idempotency_key)
+        asked = fmt.take_limit(body)
+        limit = min(asked or DEFAULT_OUTPUT_TOKENS, model.max_output_tokens)
+        stream = body.get("stream", False)
+        payload = serialise(
+            {**body, fmt.limit_field: limit, "model": model.id, "provider": price_limits(model)}
+        )
+        held = worst_case_nanos(payload, model, limit)
+        digest = hashlib.sha256(fmt.name.encode() + b"\n" + raw).digest()
+        claim = await reserve(app.state.ledger, workspace_id, model, held, digest, key, fmt.name)
         if isinstance(claim, Replay):
-            return reply(claim.response, str(claim.request_id), replayed=True)
-        payload: dict[str, Any] = body.model_dump(
-            exclude_none=True, exclude={"model", "stream", "max_completion_tokens"}
-        )
-        payload["max_tokens"] = max_output
-        # Shielded: once a call is paid for, a dropped client must not lose its record.
-        return await asyncio.shield(asyncio.create_task(run(claim, model, payload, hold_nanos)))
+            return Response(
+                claim.response,
+                media_type="text/event-stream" if stream else "application/json",
+                headers={
+                    "Heimdall-Request-Id": str(claim.request_id),
+                    "Idempotency-Replayed": "true",
+                },
+            )
+        call = Call(fmt, claim, payload, held, keep_reply=key is not None)
+        calls: Calls = app.state.calls
+        return await (calls.stream(call, request) if stream else calls.whole(call))
 
-    async def run(hold: Hold, model: Model, payload: dict[str, Any], held: int) -> Response:
-        ledger: Ledger = app.state.ledger
-        try:
-            async with asyncio.timeout(settings.provider_timeout_s):
-                done = await app.state.provider.complete(model, payload)
-        except ProviderRefused as exc:
-            log.warning("provider refused a call: status %s", exc.status)
-            await book(lambda: ledger.release(hold, "PROVIDER_REFUSED"))
-            busy = exc.status == 429
-            raise ApiError(
-                429 if busy else 502,
-                "PROVIDER_BUSY" if busy else "PROVIDER_REFUSED",
-                "The provider did not accept the request.",
-            ) from exc
-        except (ProviderUncertain, TimeoutError) as exc:
-            await book(lambda: ledger.settle_unknown(hold, "PROVIDER_FAILED"))
-            raise ApiError(
-                502, "PROVIDER_FAILED", "The provider failed part-way.", billed="maybe"
-            ) from exc
-        usage = done.usage
-        if usage is None:
-            await book(lambda: ledger.settle_unknown(hold, "COST_UNKNOWN", done.body))
-        else:
-            if usage.cost_nanos > held:
-                log.error("provider billed more than the hold for attempt %s", hold.attempt_id)
-            await book(lambda: ledger.settle(hold, usage, done.body))
-        return reply(done.body, str(hold.request_id), replayed=False)
+    def mount(fmt: Format) -> None:
+        @app.post(f"/v1{fmt.path}", name=fmt.name)
+        async def endpoint(
+            request: Request,
+            workspace_id: Workspace,
+            idempotency_key: Annotated[str | None, Header()] = None,
+        ) -> Response:
+            return await generate(fmt, request, workspace_id, idempotency_key)
 
+    for each in FORMATS:
+        mount(each)
     return app
-
-
-async def reserve(
-    ledger: Ledger, workspace: str, model: Model, hold_nanos: int, raw: bytes, key: str | None
-) -> Hold | Replay:
-    started = time.monotonic()
-    try:
-        return await ledger.reserve(
-            workspace, model.id, hold_nanos, hashlib.sha256(raw).digest(), key
-        )
-    except OverCap as exc:
-        raise ApiError(402, "BUDGET_EXCEEDED", "This request could pass the spending cap.") from exc
-    except KeyReused as exc:
-        raise ApiError(
-            422, "IDEMPOTENCY_KEY_REUSED", "That key was used for a different request."
-        ) from exc
-    except StillRunning as exc:
-        raise ApiError(
-            409, "REQUEST_IN_PROGRESS", "The first request with that key is still running."
-        ) from exc
-    except OutcomeUnknown as exc:
-        raise ApiError(
-            409,
-            "OUTCOME_UNKNOWN",
-            "The first request may have been billed but has no answer. Use a new key to retry.",
-            billed="maybe",
-        ) from exc
-    except ResponseExpired as exc:
-        raise ApiError(
-            409, "RESPONSE_EXPIRED", "That request succeeded; its answer is no longer kept."
-        ) from exc
-    except _DB_ERRORS as exc:
-        log.error("ledger down after %.1fs: %s", time.monotonic() - started, type(exc).__name__)
-        raise ledger_down() from exc
-
-
-def ledger_down() -> ApiError:
-    return ApiError(503, "LEDGER_UNAVAILABLE", "Spending cannot be checked, so nothing was sent.")
-
-
-def reply(body: bytes, request_id: str, *, replayed: bool) -> Response:
-    headers = {
-        "Heimdall-Request-Id": request_id,
-        "Idempotency-Replayed": "true" if replayed else "false",
-    }
-    return Response(body, media_type="application/json", headers=headers)
-
-
-async def sweep_forever(ledger: Ledger) -> None:
-    while True:
-        try:
-            swept = await ledger.sweep()
-            if swept:
-                log.warning("counted %d abandoned calls as spent", swept)
-        except _DB_ERRORS as exc:
-            log.warning("sweep failed: %s", type(exc).__name__)
-        await asyncio.sleep(SWEEP_SECONDS)

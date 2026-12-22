@@ -5,6 +5,7 @@ import pytest
 
 from heimdall_api.config import ConfigError, load_settings
 from heimdall_api.money import nanos_to_usd, token_cost_ceiling, usd_to_nanos
+from heimdall_api.sse import Splitter, data_of
 
 
 def test_money_is_exact_and_holds_round_up() -> None:
@@ -47,3 +48,15 @@ def test_settings_fail_closed(tmp_path: Path) -> None:
             load_settings({k: v for k, v in good.items() if k != name})
     with pytest.raises(ConfigError):
         load_settings({**good, "HEIMDALL_CAP_USD": "-1"})
+
+
+def test_events_survive_any_split() -> None:
+    whole = b": hi\n\ndata: a\r\n\r\nevent: x\ndata: b\ndata: c\n\ndata: tail"
+    for cut in range(len(whole) + 1):
+        for size in (1, 2, 3, 100):
+            splitter = Splitter()
+            events = splitter.feed(whole[:cut])
+            for at in range(cut, len(whole), size):
+                events += splitter.feed(whole[at : at + size])
+            assert [data_of(e) for e in events] == [None, b"a", b"b\nc"]
+            assert b"".join(events) == whole[: -len(b"data: tail")]

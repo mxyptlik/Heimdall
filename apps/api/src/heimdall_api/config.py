@@ -19,6 +19,7 @@ class Model:
     id: str
     input_nanos_per_million: int
     output_nanos_per_million: int
+    cache_write_nanos_per_million: int
     context_tokens: int
     max_output_tokens: int
 
@@ -33,6 +34,7 @@ class Settings:
     models: Mapping[str, Model]
     provider_url: str
     provider_timeout_s: float
+    provider_idle_s: float
     host: str
     port: int
 
@@ -48,6 +50,10 @@ def load_models(path: Path) -> dict[str, Model]:
                 ),
                 output_nanos_per_million=usd_to_nanos(
                     str(item["output_usd_per_million"]), round_up=True
+                ),
+                cache_write_nanos_per_million=usd_to_nanos(
+                    str(item.get("cache_write_usd_per_million", item["input_usd_per_million"])),
+                    round_up=True,
                 ),
                 context_tokens=int(item["context_tokens"]),
                 max_output_tokens=int(item["max_output_tokens"]),
@@ -75,12 +81,13 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         raise ConfigError("HEIMDALL_API_KEY must be at least 24 characters")
     try:
         cap = usd_to_nanos(need("HEIMDALL_CAP_USD"))
-        timeout = float(env.get("HEIMDALL_PROVIDER_TIMEOUT_S", "600"))
+        timeout = float(env.get("HEIMDALL_PROVIDER_TIMEOUT_S", "1800"))
+        idle = float(env.get("HEIMDALL_PROVIDER_IDLE_S", "300"))
         port = int(env.get("HEIMDALL_PORT", "8080"))
     except ValueError as exc:
         raise ConfigError("cap, timeout and port must be valid numbers") from exc
-    if not 0 < timeout <= 3600:
-        raise ConfigError("HEIMDALL_PROVIDER_TIMEOUT_S must be between 0 and 3600")
+    if not 0 < timeout <= 7200 or not 0 < idle <= 7200:
+        raise ConfigError("provider timeouts must be between 0 and 7200 seconds")
     return Settings(
         database_url=need("HEIMDALL_DATABASE_URL"),
         api_key=api_key,
@@ -90,6 +97,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         models=load_models(Path(need("HEIMDALL_MODELS_FILE"))),
         provider_url=env.get("HEIMDALL_PROVIDER_URL", "https://openrouter.ai/api/v1").rstrip("/"),
         provider_timeout_s=timeout,
+        provider_idle_s=idle,
         host=env.get("HEIMDALL_HOST", "127.0.0.1"),
         port=port,
     )

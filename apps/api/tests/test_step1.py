@@ -6,27 +6,27 @@ from typing import Any
 import httpx
 import pytest
 
-from .conftest import CHAT, HOLD, Database, Start, Upstream
+from .conftest import CHAT, HOLD, HOLD_NANOS, SENT, Database, Start, Upstream
 
 
 async def test_200_at_once_never_pass_the_cap(start: Start, upstream: Upstream) -> None:
     upstream.delay, upstream.cost = 1.5, HOLD
-    gateway = await start(cap="0.02578")  # exactly ten worst-case calls
+    gateway = await start(cap=f"0.{HOLD_NANOS * 10:09d}")  # exactly ten worst-case calls
     replies = await asyncio.gather(*(gateway.chat() for _ in range(200)))
     codes = [r.status_code for r in replies]
     assert (codes.count(200), codes.count(402)) == (10, 190)
     assert len(upstream.calls) == 10
     usage = await gateway.usage()
-    assert usage["spent"] == usage["cap"] == "0.025780000"
+    assert usage["spent"] == usage["cap"] == f"0.{HOLD_NANOS * 10:09d}"
     assert (usage["held"], usage["remaining"]) == ("0.000000000", "0.000000000")
 
 
 async def test_spend_accumulates_and_survives_a_restart(start: Start, upstream: Upstream) -> None:
     upstream.cost = "0.001"
-    gateway = await start(cap="0.004")
+    gateway = await start(cap="0.006")
     assert [(await gateway.chat()).status_code for _ in range(3)] == [200, 200, 402]
     gateway.kill()
-    again = await start(cap="0.004")
+    again = await start(cap="0.006")
     assert (await again.usage())["spent"] == "0.002000000"
     assert (await again.chat()).status_code == 402
     assert len(upstream.calls) == 2
@@ -50,6 +50,7 @@ async def test_same_key_at_once_makes_one_call(start: Start, upstream: Upstream)
     assert (await gateway.usage())["spent"] == "0.000100000"
 
 
+@pytest.mark.own_database
 async def test_no_database_means_no_call(
     start: Start, upstream: Upstream, database: Database
 ) -> None:
@@ -63,6 +64,7 @@ async def test_no_database_means_no_call(
     assert (await gateway.chat()).status_code == 200
 
 
+@pytest.mark.own_database
 async def test_database_lost_mid_call_keeps_the_hold(
     start: Start, upstream: Upstream, database: Database
 ) -> None:
@@ -80,6 +82,7 @@ async def test_database_lost_mid_call_keeps_the_hold(
     assert len(upstream.calls) == 1
 
 
+@pytest.mark.own_database
 async def test_crash_mid_call_counts_as_spent(
     start: Start, upstream: Upstream, database: Database
 ) -> None:
@@ -99,11 +102,8 @@ async def test_crash_mid_call_counts_as_spent(
         await asyncio.sleep(0.1)
     assert (await again.usage())["spent"] == HOLD
     retry = await again.chat("k")
-    assert retry.json()["error"] | {"message": ""} == {
-        "code": "OUTCOME_UNKNOWN",
-        "message": "",
-        "billed": "maybe",
-    }
+    error = retry.json()["error"]
+    assert (error["code"], error["billed"]) == ("OUTCOME_UNKNOWN", "maybe")
     assert len(upstream.calls) == 1
 
 
@@ -139,7 +139,7 @@ async def test_provider_failures(
 ) -> None:
     for name, value in change.items():
         setattr(upstream, name, value)
-    gateway = await start(timeout="2")
+    gateway = await (start(timeout="2") if "delay" in change else start())
     reply = await gateway.chat("k")
     error = reply.json()["error"]
     assert (reply.status_code, error["code"], error["billed"]) == (status, code, billed)
@@ -162,32 +162,27 @@ async def test_what_is_sent_and_recorded(
     start: Start, upstream: Upstream, database: Database
 ) -> None:
     gateway = await start()
-    assert (await gateway.chat(body={**CHAT, "max_tokens": 16})).status_code == 200
-    assert upstream.calls[0] == {
-        "messages": CHAT["messages"],
-        "max_tokens": 16,
-        "model": "test/model",
-        "stream": False,
-        "usage": {"include": True},
-        "provider": {"max_price": {"prompt": 1.0, "completion": 2.0}},
-    }
-    (attempt,) = await database.rows("SELECT * FROM core.attempts")
+    assert (await gateway.chat()).status_code == 200
+    assert upstream.bodies == [SENT.encode()]
+    await gateway.chat(body={**CHAT, "max_tokens": 16})
+    assert upstream.calls[1]["max_tokens"] == 16
+    attempt, _ = await database.rows("SELECT * FROM core.attempts")
     assert attempt["cost_nanos"] == 100_000
     assert attempt["served_model"] == "test/model-20261201"
     assert (attempt["input_tokens"], attempt["output_tokens"]) == (9, 3)
-    (request,) = await database.rows("SELECT response FROM core.requests")
+    request, _ = await database.rows("SELECT response FROM core.requests")
     assert request["response"] is None  # answers are kept only for keyed requests
 
 
 async def test_bad_requests_reach_nobody(start: Start, upstream: Upstream) -> None:
     gateway = await start()
     for body, status in [
-        ({**CHAT, "stream": True}, 400),
-        ({**CHAT, "tools": []}, 400),
+        ({**CHAT, "stream": "yes"}, 400),
+        ({**CHAT, "plugins": []}, 400),
         ({**CHAT, "max_tokens": 0}, 400),
         ({**CHAT, "messages": [{"role": "user", "content": "\ud800"}]}, 400),
         ({**CHAT, "model": "other"}, 404),
-        ({**CHAT, "messages": [{"role": "user", "content": "x" * 4_200_000}]}, 413),
+        ({**CHAT, "messages": [{"role": "user", "content": "x" * 8_400_000}]}, 413),
     ]:
         assert (await gateway.chat(body=body)).status_code == status
     for value in ("", "Bearer wrong", "Bearer \xe9"):
