@@ -20,8 +20,9 @@ from starlette.types import Receive, Scope, Send
 from .books import DB_ERRORS, book
 from .errors import ApiError
 from .formats import Format, Outcome
-from .ledger import Ending, FinalState, Hold, Ledger
+from .ledger import Ending, FinalState, Hold, Ledger, OverCap, Session
 from .provider import OpenRouter, ProviderRefused, ProviderUncertain, Upstream, read_all
+from .routing import Router
 from .sse import EventTooLarge, Splitter, data_of
 
 log = logging.getLogger("heimdall")
@@ -32,17 +33,31 @@ class Spawn(Protocol):
 
 
 @dataclass(frozen=True)
+class Plan:
+    """One way to send a request: to which model, and at what worst-case cost."""
+
+    model: str
+    effort: str | None
+    payload: bytes
+    held_nanos: int
+    decision: dict[str, Any]
+    session: Session | None
+
+
+@dataclass(frozen=True)
 class Call:
     fmt: Format
     hold: Hold
-    payload: bytes
-    held_nanos: int
+    plan: Plan
+    backup: Plan | None
     keep_reply: bool
 
     @property
     def headers(self) -> dict[str, str]:
         return {
             "Heimdall-Request-Id": str(self.hold.request_id),
+            "Heimdall-Model": self.plan.model,
+            "Heimdall-Reason": str(self.plan.decision["reason"]),
             "Idempotency-Replayed": "false",
         }
 
@@ -56,6 +71,8 @@ def _refused(exc: ProviderRefused) -> ApiError:
 
 
 _FAILED = "The provider failed part-way."
+# Unreachable, not offered, or too busy: another model may still be able to answer.
+_UNAVAILABLE = (None, 404, 429)
 
 
 async def _caller_gone(request: Request) -> None:
@@ -65,10 +82,16 @@ async def _caller_gone(request: Request) -> None:
 
 class Calls:
     def __init__(
-        self, ledger: Ledger, provider: OpenRouter, timeout_s: float, spawn: Spawn
+        self,
+        ledger: Ledger,
+        provider: OpenRouter,
+        router: Router,
+        timeout_s: float,
+        spawn: Spawn,
     ) -> None:
         self._ledger = ledger
         self._provider = provider
+        self._router = router
         self._timeout = timeout_s
         self._spawn = spawn
 
@@ -80,7 +103,7 @@ class Calls:
         outcome = Outcome()
         try:
             async with asyncio.timeout(self._timeout):
-                upstream = await self._provider.open(call.fmt, call.payload, stream=False)
+                upstream = await self._provider.open(call.fmt, call.plan.payload, stream=False)
                 try:
                     self._note(call, upstream)
                     content = await read_all(upstream.reply)
@@ -88,6 +111,9 @@ class Calls:
                     await upstream.reply.aclose()
             call.fmt.read(json.loads(content, parse_float=Decimal), outcome)
         except ProviderRefused as exc:
+            backup = await self._fall_back(call, exc)
+            if backup is not None:
+                return await self._whole(backup)
             await self._release(call, exc)
             raise _refused(exc) from exc
         except (ProviderUncertain, TimeoutError, ValueError, RecursionError) as exc:
@@ -104,14 +130,14 @@ class Calls:
         gone = asyncio.create_task(_caller_gone(request))
         opening = self._spawn(self._open_stream(call, gone))
         try:
-            upstream = await asyncio.shield(opening)
+            call, upstream = await asyncio.shield(opening)
         except BaseException:
             gone.cancel()
             raise
         return _Relay(self, call, upstream, gone)
 
-    async def _open_stream(self, call: Call, gone: asyncio.Task[None]) -> Upstream:
-        opening = asyncio.create_task(self._provider.open(call.fmt, call.payload, stream=True))
+    async def _open_stream(self, call: Call, gone: asyncio.Task[None]) -> tuple[Call, Upstream]:
+        opening = asyncio.create_task(self._provider.open(call.fmt, call.plan.payload, stream=True))
         await asyncio.wait(
             {opening, gone}, timeout=self._timeout, return_when=asyncio.FIRST_COMPLETED
         )
@@ -128,13 +154,16 @@ class Calls:
         try:
             upstream = opening.result()
         except ProviderRefused as exc:
+            backup = None if gone.done() else await self._fall_back(call, exc)
+            if backup is not None:
+                return await self._open_stream(backup, gone)
             await self._release(call, exc)
             raise _refused(exc) from exc
         except ProviderUncertain as exc:
             await self._finish(call, Outcome(), "unknown", "PROVIDER_FAILED", None)
             raise ApiError(502, "PROVIDER_FAILED", _FAILED, billed="maybe") from exc
         self._note(call, upstream)
-        return upstream
+        return call, upstream
 
     async def relay(
         self, call: Call, upstream: Upstream, gone: asyncio.Task[None], send: Send
@@ -197,6 +226,24 @@ class Calls:
         if upstream.generation_id is not None:
             self._spawn(note(upstream.generation_id))
 
+    async def _fall_back(self, call: Call, exc: ProviderRefused) -> Call | None:
+        """After an outage that certainly cost nothing, hold and prepare the backup model."""
+        if exc.status not in _UNAVAILABLE:
+            return None
+        self._router.rest(call.plan.model)
+        plan = call.backup
+        if plan is None:
+            return None
+        decision = {**plan.decision, "instead_of": call.plan.model}
+        try:
+            hold = await self._ledger.replace(
+                call.hold, plan.model, plan.held_nanos, decision, plan.session
+            )
+        except (OverCap, LookupError, *DB_ERRORS):
+            return None
+        log.warning("%s unavailable (status %s); using backup", call.plan.model, exc.status)
+        return Call(call.fmt, hold, plan, None, call.keep_reply)
+
     async def _release(self, call: Call, exc: ProviderRefused) -> None:
         log.warning("provider refused a call: status %s", exc.status)
         await book(lambda: self._ledger.release(call.hold, "PROVIDER_REFUSED"))
@@ -214,7 +261,7 @@ class Calls:
         if usage is None:
             await book(lambda: self._ledger.settle_unknown(call.hold, ending))
             return
-        if usage.cost_nanos > call.held_nanos:
+        if usage.cost_nanos > call.plan.held_nanos:
             log.error("provider billed more than the hold for attempt %s", call.hold.attempt_id)
         await book(lambda: self._ledger.settle(call.hold, usage, ending))
 

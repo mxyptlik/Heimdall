@@ -1,27 +1,16 @@
 """Settings from the environment. Anything missing or malformed stops start-up."""
 
-import json
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from decimal import Decimal
 from pathlib import Path
 
 from .money import usd_to_nanos
+from .pool import DEFAULT_POOL, Pool, PoolError, load_pool
 
 
 class ConfigError(Exception):
     pass
-
-
-@dataclass(frozen=True)
-class Model:
-    id: str
-    input_nanos_per_million: int
-    output_nanos_per_million: int
-    cache_write_nanos_per_million: int
-    context_tokens: int
-    max_output_tokens: int
 
 
 @dataclass(frozen=True)
@@ -31,42 +20,13 @@ class Settings:
     provider_key: str = field(repr=False)
     workspace_id: str
     cap_nanos: int
-    models: Mapping[str, Model]
+    pool: Pool
+    allow_data_collection: bool
     provider_url: str
     provider_timeout_s: float
     provider_idle_s: float
     host: str
     port: int
-
-
-def load_models(path: Path) -> dict[str, Model]:
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"), parse_float=Decimal)
-        models = [
-            Model(
-                id=str(item["id"]),
-                input_nanos_per_million=usd_to_nanos(
-                    str(item["input_usd_per_million"]), round_up=True
-                ),
-                output_nanos_per_million=usd_to_nanos(
-                    str(item["output_usd_per_million"]), round_up=True
-                ),
-                cache_write_nanos_per_million=usd_to_nanos(
-                    str(item.get("cache_write_usd_per_million", item["input_usd_per_million"])),
-                    round_up=True,
-                ),
-                context_tokens=int(item["context_tokens"]),
-                max_output_tokens=int(item["max_output_tokens"]),
-            )
-            for item in raw["models"]
-        ]
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise ConfigError(f"cannot read the model list: {type(exc).__name__}") from exc
-    if not models or len({m.id for m in models}) != len(models):
-        raise ConfigError("the model list must be non-empty with unique ids")
-    if any(m.context_tokens < 1 or m.max_output_tokens < 1 for m in models):
-        raise ConfigError("model token limits must be positive")
-    return {m.id: m for m in models}
 
 
 def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
@@ -88,13 +48,21 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         raise ConfigError("cap, timeout and port must be valid numbers") from exc
     if not 0 < timeout <= 7200 or not 0 < idle <= 7200:
         raise ConfigError("provider timeouts must be between 0 and 7200 seconds")
+    collection = env.get("HEIMDALL_DATA_COLLECTION", "deny")
+    if collection not in ("allow", "deny"):
+        raise ConfigError("HEIMDALL_DATA_COLLECTION must be 'allow' or 'deny'")
+    try:
+        pool = load_pool(Path(env.get("HEIMDALL_POOL_FILE") or DEFAULT_POOL))
+    except PoolError as exc:
+        raise ConfigError(str(exc)) from exc
     return Settings(
         database_url=need("HEIMDALL_DATABASE_URL"),
         api_key=api_key,
         provider_key=need("OPENROUTER_API_KEY"),
         workspace_id=need("HEIMDALL_WORKSPACE_ID"),
         cap_nanos=cap,
-        models=load_models(Path(need("HEIMDALL_MODELS_FILE"))),
+        pool=pool,
+        allow_data_collection=collection == "allow",
         provider_url=env.get("HEIMDALL_PROVIDER_URL", "https://openrouter.ai/api/v1").rstrip("/"),
         provider_timeout_s=timeout,
         provider_idle_s=idle,

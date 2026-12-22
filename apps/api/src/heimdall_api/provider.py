@@ -8,10 +8,10 @@ from typing import Any
 
 import httpx
 
-from .config import Model
 from .formats import Format, cost_nanos
 from .ledger import Usage
 from .money import NANOS
+from .pool import Model
 
 # Refused before any model ran, so nothing was generated or billed.
 _REFUSED = {400, 401, 402, 403, 404, 413, 422, 429}
@@ -54,14 +54,15 @@ def _reason(content: bytes) -> str | None:
     return message[:500] if isinstance(message, str) else None
 
 
-def price_limits(model: Model) -> dict[str, Any]:
-    """Refuse any host dearer than the prices the hold was based on."""
+def host_rules(model: Model, *, allow_data_collection: bool) -> dict[str, Any]:
+    """Refuse any host dearer than the hold allows for, or that keeps customers' data."""
     return {
         "max_price": {
-            "prompt": _price(model.input_nanos_per_million),
-            "completion": _price(model.output_nanos_per_million),
+            "prompt": _price(model.prices[0].input),
+            "completion": _price(model.prices[0].output),
             "request": 0,
-        }
+        },
+        "data_collection": "allow" if allow_data_collection else "deny",
     }
 
 

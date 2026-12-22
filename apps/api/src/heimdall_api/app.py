@@ -6,23 +6,30 @@ import hmac
 import json
 import logging
 import re
+import uuid
 from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager, suppress
-from typing import Annotated, Any
+from dataclasses import dataclass, replace
+from typing import Annotated, Any, Literal
 
 import httpx
 from fastapi import Depends, FastAPI, Header, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict
 
 from . import db
-from .books import DB_ERRORS, keep_books, ledger_down, reserve
-from .calls import Call, Calls
-from .config import Model, Settings
+from .books import DB_ERRORS, keep_books, ledger_down, ledger_errors
+from .calls import Call, Calls, Plan
+from .config import Settings
 from .errors import ApiError, invalid
 from .formats import FORMATS, Format, Json
-from .ledger import Ledger, Replay
-from .money import nanos_to_usd, token_cost_ceiling
-from .provider import OpenRouter, price_limits
+from .ledger import Ledger, Replay, Session
+from .money import nanos_to_usd
+from .pool import Choice, Pool
+from .provider import OpenRouter, host_rules
+from .receipts import show_receipt
+from .routing import AUTO, Ask, Pin, Router, session_key
 
 log = logging.getLogger("heimdall")
 
@@ -31,6 +38,7 @@ DEFAULT_OUTPUT_TOKENS = 32_000
 # Room for the template and tool instructions a provider wraps around the request.
 OVERHEAD_TOKENS = 2048
 _KEY = re.compile(r"[\x21-\x7e]{1,200}")
+_TASK = re.compile(r"[a-z0-9-]{1,40}")
 
 
 async def read_body(request: Request) -> bytes:
@@ -64,20 +72,67 @@ def serialise(body: Json) -> bytes:
         raise invalid("The body contains text that is not valid Unicode.") from exc
 
 
-def worst_case_nanos(payload: bytes, model: Model, max_output: int) -> int:
-    """An upper bound: a token is at least one byte, so bytes bound the token count."""
-    tokens = min(len(payload) + OVERHEAD_TOKENS, model.context_tokens)
-    rate = max(model.input_nanos_per_million, model.cache_write_nanos_per_million)
-    if b'"1h"' in payload:  # hour-long cache writes cost up to twice the input price
-        rate = max(rate, 2 * model.input_nanos_per_million)
-    return token_cost_ceiling(tokens, rate) + token_cost_ceiling(
-        max_output, model.output_nanos_per_million
+@dataclass(frozen=True)
+class PlanRules:
+    pool: Pool
+    allow_data_collection: bool
+    record: dict[str, Any]
+    session_key: bytes | None
+    task: str | None
+
+
+def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules: PlanRules) -> Plan:
+    """The exact call to send for one choice of model, and the most it could cost."""
+    model = rules.pool.models[choice.model]
+    limit = min(asked or DEFAULT_OUTPUT_TOKENS, model.max_output_tokens)
+    sent = {
+        **body,
+        fmt.limit_field: limit,
+        "model": model.id,
+        "provider": host_rules(model, allow_data_collection=rules.allow_data_collection),
+    }
+    callers_effort = fmt.has_effort(body)
+    if choice.effort is not None and not callers_effort:
+        fmt.set_effort(sent, choice.effort)
+    payload = serialise(sent)
+    # An upper bound: a token is at least one byte, so bytes bound the token count.
+    held = model.worst_case(len(payload) + OVERHEAD_TOKENS, limit, hour_cache=b'"1h"' in payload)
+    effort = None if callers_effort else choice.effort
+    decision = {
+        **rules.record,
+        "model": model.id,
+        "effort": effort,
+        "effort_set_by": "caller" if callers_effort else "heimdall" if effort else "provider",
+        "data_collection": "allow" if rules.allow_data_collection else "deny",
+        "held": nanos_to_usd(held),
+    }
+    session = None
+    if rules.session_key is not None:
+        session = Session(rules.session_key, model.id, choice.effort, rules.task)
+    return Plan(model.id, effort, payload, held, decision, session)
+
+
+def replayed(earlier: Replay, stream: bool) -> Response:
+    return Response(
+        earlier.response,
+        media_type="text/event-stream" if stream else "application/json",
+        headers={
+            "Heimdall-Request-Id": str(earlier.request_id),
+            "Idempotency-Replayed": "true",
+        },
     )
+
+
+class OutcomeReport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source: Literal["tests", "user", "judge"]
+    result: Literal["success", "failure"]
 
 
 def create_app(settings: Settings) -> FastAPI:
     lease = settings.provider_timeout_s + 60
     background: set[asyncio.Task[Any]] = set()
+    router = Router(settings.pool)
 
     def spawn[T](work: Coroutine[Any, Any, T]) -> asyncio.Task[T]:
         """Run work that must finish even if its request goes away."""
@@ -100,7 +155,7 @@ def create_app(settings: Settings) -> FastAPI:
                 client, settings.provider_url, settings.provider_key, settings.provider_idle_s
             )
             app.state.ledger = ledger
-            app.state.calls = Calls(ledger, provider, settings.provider_timeout_s, spawn)
+            app.state.calls = Calls(ledger, provider, router, settings.provider_timeout_s, spawn)
             keeper = asyncio.create_task(keep_books(ledger, provider))
             try:
                 yield
@@ -127,6 +182,10 @@ def create_app(settings: Settings) -> FastAPI:
     @app.exception_handler(ApiError)
     async def on_api_error(request: Request, exc: ApiError) -> JSONResponse:
         return error(request, exc)
+
+    @app.exception_handler(RequestValidationError)
+    async def on_bad_input(request: Request, _: RequestValidationError) -> JSONResponse:
+        return error(request, invalid("The request is not in the expected form."))
 
     @app.exception_handler(Exception)
     async def on_unexpected(request: Request, _: Exception) -> JSONResponse:
@@ -161,35 +220,91 @@ def create_app(settings: Settings) -> FastAPI:
             "remaining": nanos_to_usd(max(0, left)),
         }
 
+    @app.get("/v1/models")
+    async def models(_: Workspace) -> dict[str, Any]:
+        names = ["auto", *settings.pool.models]
+        return {
+            "object": "list",
+            "data": [{"id": n, "object": "model", "owned_by": "heimdall"} for n in names],
+        }
+
+    @app.get("/v1/requests/{request_id}")
+    async def receipt(request_id: uuid.UUID, workspace_id: Workspace) -> dict[str, Any]:
+        async with ledger_errors():
+            found = await app.state.ledger.receipt(workspace_id, request_id)
+        if found is None:
+            raise ApiError(404, "NOT_FOUND", "There is no such request.")
+        return show_receipt(found)
+
+    @app.post("/v1/requests/{request_id}/outcome", status_code=204)
+    async def outcome(request_id: uuid.UUID, body: OutcomeReport, workspace_id: Workspace) -> None:
+        """Record how a request turned out, for later comparison and learning."""
+        async with ledger_errors():
+            known = await app.state.ledger.record_outcome(
+                workspace_id, request_id, body.source, body.result
+            )
+        if not known:
+            raise ApiError(404, "NOT_FOUND", "There is no such request.")
+
     async def generate(
         fmt: Format, request: Request, workspace_id: str, key: str | None
     ) -> Response:
         if key is not None and not _KEY.fullmatch(key):
             raise invalid("Idempotency-Key must be 1-200 characters.")
+        task = request.headers.get("heimdall-task")
+        if task is not None and not _TASK.fullmatch(task):
+            raise invalid("Heimdall-Task must be lower-case letters, digits and hyphens.")
+        risk = request.headers.get("heimdall-risk", "normal")
+        if risk not in ("normal", "high"):
+            raise invalid("Heimdall-Risk must be 'normal' or 'high'.")
         raw = await read_body(request)
         body = parse(raw, fmt)
-        model = settings.models.get(body["model"])
-        if model is None:
-            raise ApiError(404, "MODEL_NOT_FOUND", "That model is not available.")
-        asked = fmt.take_limit(body)
-        limit = min(asked or DEFAULT_OUTPUT_TOKENS, model.max_output_tokens)
+        about = json.dumps([fmt.name, task, risk]).encode()
+        digest = hashlib.sha256(about + b"\n" + raw).digest()
+        ledger: Ledger = app.state.ledger
         stream = body.get("stream", False)
-        payload = serialise(
-            {**body, fmt.limit_field: limit, "model": model.id, "provider": price_limits(model)}
+        if key is not None:
+            async with ledger_errors():
+                earlier = await ledger.replay(workspace_id, key, digest)
+            if earlier is not None:
+                return replayed(earlier, stream)
+
+        asked = fmt.take_limit(body)
+        turns = fmt.turns(body)
+        ask = Ask(body["model"], task, risk == "high", len(raw), asked, turns)
+        named = fmt.session_id(body) or request.headers.get("heimdall-session")
+        session = session_key(named, turns) if ask.model == AUTO else None
+        pin = None
+        if session is not None and turns.assistant_turns:
+            async with ledger_errors():
+                row = await ledger.session(workspace_id, session)
+            pin = None if row is None else Pin(**row)
+        chosen = router.decide(ask, pin)
+        rules = PlanRules(
+            settings.pool, settings.allow_data_collection, chosen.record, session, task
         )
-        held = worst_case_nanos(payload, model, limit)
-        digest = hashlib.sha256(fmt.name.encode() + b"\n" + raw).digest()
-        claim = await reserve(app.state.ledger, workspace_id, model, held, digest, key, fmt.name)
-        if isinstance(claim, Replay):
-            return Response(
-                claim.response,
-                media_type="text/event-stream" if stream else "application/json",
-                headers={
-                    "Heimdall-Request-Id": str(claim.request_id),
-                    "Idempotency-Replayed": "true",
-                },
+        plan = make_plan(fmt, body, chosen.choice, asked, rules)
+        backup = None
+        if chosen.backups:
+            record = {**chosen.record, "reason": "backup", "session": chosen.session}
+            if chosen.session == "stayed":
+                record["session"] = "switched"
+            backup = make_plan(fmt, body, chosen.backups[0], asked, replace(rules, record=record))
+        async with ledger_errors():
+            claim = await ledger.reserve(
+                workspace_id,
+                plan.model,
+                plan.held_nanos,
+                digest,
+                key,
+                fmt.name,
+                ask.model,
+                plan.decision,
+                plan.session,
             )
-        call = Call(fmt, claim, payload, held, keep_reply=key is not None)
+        if isinstance(claim, Replay):
+            return replayed(claim, stream)
+        call = Call(fmt, claim, plan, backup, keep_reply=key is not None)
         calls: Calls = app.state.calls
         return await (calls.stream(call, request) if stream else calls.whole(call))
 

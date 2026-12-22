@@ -1,11 +1,15 @@
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from heimdall_api.config import ConfigError, load_settings
 from heimdall_api.money import nanos_to_usd, token_cost_ceiling, usd_to_nanos
+from heimdall_api.pool import load_pool
 from heimdall_api.sse import Splitter, data_of
+
+from .conftest import POOL
 
 
 def test_money_is_exact_and_holds_round_up() -> None:
@@ -23,31 +27,44 @@ def test_bad_amounts_are_refused(bad: str) -> None:
 
 
 def test_settings_fail_closed(tmp_path: Path) -> None:
-    models = tmp_path / "m.json"
-    item = {
-        "id": "m",
-        "input_usd_per_million": 0.05,
-        "output_usd_per_million": 1,
-        "context_tokens": 10,
-        "max_output_tokens": 5,
-    }
-    models.write_text(json.dumps({"models": [item]}))
     good = {
         "HEIMDALL_DATABASE_URL": "postgresql://db",
         "HEIMDALL_API_KEY": "k" * 24,
         "OPENROUTER_API_KEY": "provider-secret",
         "HEIMDALL_WORKSPACE_ID": "ws",
         "HEIMDALL_CAP_USD": "1",
-        "HEIMDALL_MODELS_FILE": str(models),
     }
     settings = load_settings(good)
-    assert settings.models["m"].input_nanos_per_million == 50_000_000
+    assert settings.allow_data_collection is False
     assert "provider-secret" not in repr(settings)
     for name in good:
         with pytest.raises(ConfigError):
             load_settings({k: v for k, v in good.items() if k != name})
-    with pytest.raises(ConfigError):
-        load_settings({**good, "HEIMDALL_CAP_USD": "-1"})
+    for name, bad in [("HEIMDALL_CAP_USD", "-1"), ("HEIMDALL_DATA_COLLECTION", "maybe")]:
+        with pytest.raises(ConfigError):
+            load_settings({**good, name: bad})
+    broken: list[dict[str, Any]] = [
+        {**POOL, "safe_default": {"model": "gone", "effort": None}},
+        {**POOL, "safe_default": {"model": "test/model", "effort": "max"}},
+        {**POOL, "high_risk": []},
+        {**POOL, "tasks": {"classify": []}},
+        {**POOL, "models": [*POOL["models"], POOL["models"][0]]},
+        {k: v for k, v in POOL.items() if k != "safe_default"},
+    ]
+    file = tmp_path / "pool.json"
+    for pool in broken:
+        file.write_text(json.dumps(pool))
+        with pytest.raises(ConfigError):
+            load_settings({**good, "HEIMDALL_POOL_FILE": str(file)})
+
+
+def test_long_prompts_are_held_at_the_long_prompt_price() -> None:
+    haiku = load_pool().models["anthropic/claude-haiku-5.5"]
+    short = haiku.worst_case(100_000, 1000, hour_cache=False)
+    long = haiku.worst_case(100_001, 1000, hour_cache=False)
+    assert short == 100_000 * 125 + 1000 * 500
+    assert long == 100_001 * 625 + 1000 * 2500
+    assert haiku.worst_case(100_000, 1000, hour_cache=True) == 100_000 * 200 + 1000 * 500
 
 
 def test_events_survive_any_split() -> None:

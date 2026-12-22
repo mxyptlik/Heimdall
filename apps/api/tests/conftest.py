@@ -32,11 +32,49 @@ CHAT: dict[str, Any] = {
 # Exactly what the provider should receive for CHAT.
 SENT = (
     '{"model":"test/model","messages":[{"role":"user","content":"hi"}],"max_tokens":1000,'
-    '"provider":{"max_price":{"prompt":1.0,"completion":2.0,"request":0}}}'
+    '"provider":{"max_price":{"prompt":1.0,"completion":2.0,"request":0},"data_collection":"deny"}}'
 )
 # One token per byte plus 2048 at $1 per million, and 1000 output tokens at $2 per million.
 HOLD_NANOS = (len(SENT) + 2048) * 1000 + 1000 * 2000
 HOLD = f"0.{HOLD_NANOS:09d}"
+
+
+def model(name: str, price: str, **extra: Any) -> dict[str, Any]:
+    return {
+        "id": f"test/{name}",
+        "input_usd_per_million": price,
+        "output_usd_per_million": str(2 * float(price)),
+        "cache_read_usd_per_million": str(float(price) / 10),
+        "context_tokens": 100_000,
+        "max_output_tokens": 8000,
+        "tools": True,
+        "json_schema": True,
+        "efforts": ["low", "medium", "high"],
+        **extra,
+    }
+
+
+POOL: dict[str, Any] = {
+    "version": "test-pool",
+    "basis": "estimate",
+    "safe_default": {"model": MODEL, "effort": "medium"},
+    "high_risk": [
+        {"model": MODEL, "effort": "high"},
+        {"model": "test/strong", "effort": "high"},
+    ],
+    "tasks": {
+        "classify": [
+            {"model": "test/cheap", "effort": "low"},
+            {"model": "test/plain", "effort": None},
+        ],
+    },
+    "models": [
+        model("model", "1"),
+        model("strong", "3"),
+        model("cheap", "0.1"),
+        model("plain", "0.05", tools=False, json_schema=False, context_tokens=20_000),
+    ],
+}
 CUT = "cut"
 """In a scripted stream: drop the connection without ending the reply."""
 
@@ -54,6 +92,8 @@ class Upstream:
     status: int = 200
     raw: bytes | None = None
     delay: float = 0
+    down: dict[str, int] = field(default_factory=dict)
+    """Models that refuse, and the status they refuse with."""
     headers: dict[str, str] = field(default_factory=dict)
     script: Callable[[str, dict[str, Any]], Sequence[bytes | str | asyncio.Event]] | None = None
     """Given the path and request, the stream to send. An Event pauses until it is set."""
@@ -114,6 +154,10 @@ class Upstream:
 
     async def _serve(self, path: str, request: dict[str, Any], send: Any) -> None:
         await asyncio.sleep(self.delay)
+        if request["model"] in self.down:
+            status = self.down[request["model"]]
+            await self._reply(send, status, b'{"error": {"message": "unavailable"}}')
+            return
         if self.script is None or self.status != 200:
             await self._reply(send, self.status, self.answer())
             return
@@ -259,15 +303,8 @@ type Start = Callable[..., Any]
 async def launch(
     folder: Path, database: Database, upstream: Upstream, workspace: str, extra: dict[str, str]
 ) -> Gateway:
-    models = folder / "models.json"
-    model = {
-        "id": MODEL,
-        "input_usd_per_million": "1",
-        "output_usd_per_million": "2",
-        "context_tokens": 100_000,
-        "max_output_tokens": 8000,
-    }
-    models.write_text(json.dumps({"models": [model]}))
+    pool = folder / "pool.json"
+    pool.write_text(json.dumps(POOL))
     port = free_port()
     env = {
         **os.environ,
@@ -276,7 +313,7 @@ async def launch(
         "OPENROUTER_API_KEY": "stand-in",
         "HEIMDALL_WORKSPACE_ID": workspace,
         "HEIMDALL_CAP_USD": "1",
-        "HEIMDALL_MODELS_FILE": str(models),
+        "HEIMDALL_POOL_FILE": str(pool),
         "HEIMDALL_PROVIDER_URL": upstream.url,
         "HEIMDALL_PROVIDER_TIMEOUT_S": "40",
         "HEIMDALL_PORT": str(port),
@@ -345,6 +382,8 @@ async def start(
         gateway.kill()
     if not own and "usual" in shared_gateways:
         await database.rows(
-            "WITH a AS (DELETE FROM core.attempts), r AS (DELETE FROM core.requests)"
+            "WITH a AS (DELETE FROM core.attempts),"
+            " o AS (DELETE FROM core.outcomes), s AS (DELETE FROM core.sessions),"
+            " r AS (DELETE FROM core.requests)"
             " UPDATE core.workspaces SET held_nanos = 0, spent_nanos = 0 WHERE id = 'shared'"
         )

@@ -4,9 +4,10 @@ A call holds its worst-case cost before it is sent. A known cost replaces the ho
 unknown cost keeps the whole hold as spent, because silence never proves a call was free.
 """
 
+import json
 import uuid
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 import asyncpg
 
@@ -68,6 +69,16 @@ class Ending:
 
 
 @dataclass(frozen=True)
+class Session:
+    """Which model a conversation is to stay on."""
+
+    key: bytes
+    model: str
+    effort: str | None
+    task: str | None
+
+
+@dataclass(frozen=True)
 class Lookup:
     """A call whose cost should be asked for again."""
 
@@ -113,44 +124,166 @@ class Ledger:
         body_hash: bytes,
         key: str | None,
         api: str,
+        requested: str,
+        decision: dict[str, Any],
+        session: Session | None,
     ) -> Hold | Replay:
         """Claim the key and hold the money together, or do neither."""
         hold = Hold(uuid.uuid4(), uuid.uuid4())
         async with self._pool.acquire(timeout=10) as conn, conn.transaction():
             claimed = await conn.fetchval(
                 "INSERT INTO core.requests"
-                " (id, workspace_id, idempotency_key, body_hash, requested_model, state, api)"
-                " VALUES ($1, $2, $3, $4, $5, 'running', $6)"
+                " (id, workspace_id, idempotency_key, body_hash, requested_model, state, api,"
+                " decision)"
+                " VALUES ($1, $2, $3, $4, $5, 'running', $6, $7::jsonb)"
                 " ON CONFLICT (workspace_id, idempotency_key) DO NOTHING RETURNING id",
                 hold.request_id,
                 workspace,
                 key,
                 body_hash,
-                model,
+                requested,
                 api,
+                json.dumps(decision),
             )
             if claimed is None:
                 return await self._earlier(conn, workspace, key, body_hash)
-            held = await conn.fetchval(
-                "UPDATE core.workspaces SET held_nanos = held_nanos + $2"
-                " WHERE id = $1 AND held_nanos + spent_nanos + $2 <= cap_nanos RETURNING id",
-                workspace,
-                hold_nanos,
-            )
-            if held is None:
-                raise OverCap  # rolls the claim back, so the key stays usable
-            await conn.execute(
-                "INSERT INTO core.attempts"
-                " (id, request_id, workspace_id, model, state, held_nanos, lease_expires_at)"
-                " VALUES ($1, $2, $3, $4, 'held', $5, now() + make_interval(secs => $6))",
-                hold.attempt_id,
-                hold.request_id,
-                workspace,
-                model,
-                hold_nanos,
-                self._lease,
-            )
+            await self._hold(conn, hold, workspace, model, hold_nanos)
+            if session is not None:
+                await self._stay(conn, workspace, session)
         return hold
+
+    async def _hold(
+        self,
+        conn: asyncpg.pool.PoolConnectionProxy,
+        hold: Hold,
+        workspace: str,
+        model: str,
+        nanos: int,
+    ) -> None:
+        held = await conn.fetchval(
+            "UPDATE core.workspaces SET held_nanos = held_nanos + $2"
+            " WHERE id = $1 AND held_nanos + spent_nanos + $2 <= cap_nanos RETURNING id",
+            workspace,
+            nanos,
+        )
+        if held is None:
+            raise OverCap  # rolls everything back, so the key stays usable
+        await conn.execute(
+            "INSERT INTO core.attempts"
+            " (id, request_id, workspace_id, model, state, held_nanos, lease_expires_at)"
+            " VALUES ($1, $2, $3, $4, 'held', $5, now() + make_interval(secs => $6))",
+            hold.attempt_id,
+            hold.request_id,
+            workspace,
+            model,
+            nanos,
+            self._lease,
+        )
+
+    @staticmethod
+    async def _stay(
+        conn: asyncpg.pool.PoolConnectionProxy, workspace: str, session: Session
+    ) -> None:
+        await conn.execute(
+            "INSERT INTO core.sessions (workspace_id, key, model, effort, task)"
+            " VALUES ($1, $2, $3, $4, $5) ON CONFLICT (workspace_id, key) DO UPDATE"
+            " SET model = excluded.model, effort = excluded.effort,"
+            " task = coalesce(excluded.task, core.sessions.task), used_at = now()",
+            workspace,
+            session.key,
+            session.model,
+            session.effort,
+            session.task,
+        )
+
+    async def replay(self, workspace: str, key: str, body_hash: bytes) -> Replay | None:
+        """The stored answer if this key has been used, or None if it is new."""
+        async with self._pool.acquire(timeout=10) as conn:
+            used = await conn.fetchval(
+                "SELECT 1 FROM core.requests WHERE workspace_id = $1 AND idempotency_key = $2",
+                workspace,
+                key,
+            )
+            return await self._earlier(conn, workspace, key, body_hash) if used else None
+
+    async def session(self, workspace: str, key: bytes) -> asyncpg.Record | None:
+        return await self._pool.fetchrow(
+            "SELECT model, effort, task,"
+            " extract(epoch FROM now() - used_at)::float8 AS idle_seconds"
+            " FROM core.sessions WHERE workspace_id = $1 AND key = $2",
+            workspace,
+            key,
+        )
+
+    async def replace(
+        self,
+        hold: Hold,
+        model: str,
+        hold_nanos: int,
+        decision: dict[str, Any],
+        session: Session | None,
+    ) -> Hold:
+        """Swap a call that certainly cost nothing for one to another model, in one step."""
+        fresh = Hold(hold.request_id, uuid.uuid4())
+        async with self._pool.acquire(timeout=10) as conn, conn.transaction():
+            attempt = await self._lock(conn, hold.attempt_id)
+            if attempt["state"] != "held":
+                raise LookupError("the first attempt is already closed")
+            await self._free(conn, attempt)
+            await self._hold(conn, fresh, attempt["workspace_id"], model, hold_nanos)
+            await conn.execute(
+                "UPDATE core.requests SET decision = $2::jsonb WHERE id = $1",
+                hold.request_id,
+                json.dumps(decision),
+            )
+            if session is not None:
+                await self._stay(conn, attempt["workspace_id"], session)
+        return fresh
+
+    async def _free(self, conn: asyncpg.pool.PoolConnectionProxy, attempt: asyncpg.Record) -> None:
+        await self._move(conn, attempt, 0)
+        await conn.execute(
+            "UPDATE core.attempts SET state = 'released', cost_nanos = 0,"
+            " finished_at = now() WHERE id = $1",
+            attempt["id"],
+        )
+
+    async def receipt(self, workspace: str, request_id: uuid.UUID) -> dict[str, Any] | None:
+        async with self._pool.acquire(timeout=10) as conn:
+            request = await conn.fetchrow(
+                "SELECT * FROM core.requests WHERE id = $1 AND workspace_id = $2",
+                request_id,
+                workspace,
+            )
+            if request is None:
+                return None
+            attempts = await conn.fetch(
+                "SELECT * FROM core.attempts WHERE request_id = $1 ORDER BY created_at", request_id
+            )
+            outcomes = await conn.fetch(
+                "SELECT source, result FROM core.outcomes WHERE request_id = $1 ORDER BY source",
+                request_id,
+            )
+        return {
+            "request": request,
+            "attempts": attempts,
+            "outcomes": [dict(o) for o in outcomes],
+        }
+
+    async def record_outcome(
+        self, workspace: str, request_id: uuid.UUID, source: str, result: str
+    ) -> bool:
+        done = await self._pool.fetchval(
+            "INSERT INTO core.outcomes (request_id, source, result)"
+            " SELECT id, $3, $4 FROM core.requests WHERE id = $1 AND workspace_id = $2"
+            " ON CONFLICT (request_id, source) DO UPDATE"
+            " SET result = excluded.result, created_at = now() RETURNING request_id",
+            request_id,
+            workspace,
+            source,
+            result,
+        )
+        return done is not None
 
     @staticmethod
     async def _earlier(
@@ -232,12 +365,7 @@ class Ledger:
             attempt = await self._lock(conn, hold.attempt_id)
             if attempt["state"] not in ("held", "unknown"):
                 return
-            await self._move(conn, attempt, 0)
-            await conn.execute(
-                "UPDATE core.attempts SET state = 'released', cost_nanos = 0,"
-                " finished_at = now() WHERE id = $1",
-                hold.attempt_id,
-            )
+            await self._free(conn, attempt)
             await conn.execute(
                 "UPDATE core.requests SET state = 'failed', error_code = $2,"
                 " idempotency_key = NULL, finished_at = now() WHERE id = $1",
@@ -265,6 +393,9 @@ class Ledger:
             await conn.execute(
                 "UPDATE core.requests SET response = NULL"
                 " WHERE response IS NOT NULL AND response_expires_at <= now()"
+            )
+            await conn.execute(
+                "DELETE FROM core.sessions WHERE used_at < now() - interval '30 days'"
             )
         return swept
 

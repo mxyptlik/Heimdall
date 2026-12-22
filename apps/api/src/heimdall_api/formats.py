@@ -30,6 +30,27 @@ class Outcome:
     usage: Json = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class Turns:
+    """The shape of a conversation. Only `first_user_text` holds content, for its hash."""
+
+    first_user_text: str
+    assistant_turns: int
+    tool_results: int
+    tool_errors: int
+    tool_result_last: bool
+    tools: int
+    json_schema: bool
+
+
+def _plain(content: Any) -> str:
+    """The text of a message, ignoring cache marks that move from turn to turn."""
+    if isinstance(content, str):
+        return content
+    blocks = content if isinstance(content, list) else []
+    return "\n".join(b["text"] for b in blocks if isinstance(b.get("text"), str))
+
+
 def _only(value: Any, allowed: Iterable[str], where: str) -> Json:
     if not isinstance(value, dict):
         raise invalid(f"{where} must be an object")
@@ -91,6 +112,9 @@ class Format:
             raise invalid("stream must be true or false")
         if body.get("service_tier") not in (None, "default"):
             raise invalid("service_tier: only 'default' is supported")
+        for name in ("response_format", "output_config", "text", "metadata"):
+            if body.get(name) is not None and not isinstance(body[name], dict):
+                raise invalid(f"{name} must be an object")
         for tool in _items(body.get("tools") or [], "tools"):
             self.check_tool(tool)
         self.check_input(body)
@@ -100,6 +124,23 @@ class Format:
 
     def check_input(self, body: Json) -> None:
         raise NotImplementedError
+
+    def turns(self, body: Json) -> Turns:
+        raise NotImplementedError
+
+    def has_effort(self, body: Json) -> bool:
+        """Whether the caller already said how hard the model should think."""
+        return body.get("reasoning") is not None
+
+    def set_effort(self, body: Json, effort: str) -> None:
+        body["reasoning"] = {"effort": effort}
+
+    def session_id(self, body: Json) -> str | None:
+        """The caller's own name for the conversation, if it sent one."""
+        for name in ("session_id", "prompt_cache_key"):
+            if isinstance(body.get(name), str) and body[name]:
+                return str(body[name])
+        return None
 
     def take_limit(self, body: Json) -> int | None:
         """Remove the caller's output limit, whichever name it used, and return it."""
@@ -184,6 +225,24 @@ class Chat(Format):
         if body.get("store"):
             raise invalid("store: only false is supported")
         _reasoning(body)
+
+    def turns(self, body: Json) -> Turns:
+        messages = body["messages"]
+        users = [_plain(m.get("content")) for m in messages if m["role"] == "user"]
+        results = sum(m["role"] == "tool" for m in messages)
+        shape = body.get("response_format")
+        return Turns(
+            first_user_text=users[0] if users else "",
+            assistant_turns=sum(m["role"] == "assistant" for m in messages),
+            tool_results=results,
+            tool_errors=0,  # this format does not mark them
+            tool_result_last=messages[-1]["role"] == "tool",
+            tools=len(body.get("tools") or []),
+            json_schema=isinstance(shape, dict) and shape.get("type") == "json_schema",
+        )
+
+    def has_effort(self, body: Json) -> bool:
+        return super().has_effort(body) or body.get("reasoning_effort") is not None
 
     def error_event(self, code: str, message: str) -> bytes:
         body = {
@@ -281,6 +340,39 @@ class Messages(Format):
                 if not str(edit.get("type")).startswith("clear_"):
                     raise invalid("context_management: only clearing edits are supported")
 
+    def turns(self, body: Json) -> Turns:
+        messages = body["messages"]
+        users = [_plain(m.get("content")) for m in messages if m["role"] == "user"]
+        blocks = [
+            [b for b in m["content"] if b["type"] == "tool_result"]
+            if isinstance(m.get("content"), list)
+            else []
+            for m in messages
+        ]
+        results = [b for found in blocks for b in found]
+        config = body.get("output_config") or {}
+        return Turns(
+            first_user_text=users[0] if users else "",
+            assistant_turns=sum(m["role"] == "assistant" for m in messages),
+            tool_results=len(results),
+            tool_errors=sum(b.get("is_error") is True for b in results),
+            tool_result_last=bool(blocks[-1]),
+            tools=len(body.get("tools") or []),
+            json_schema=config.get("format") is not None,
+        )
+
+    def has_effort(self, body: Json) -> bool:
+        config = body.get("output_config") or {}
+        return body.get("thinking") is not None or config.get("effort") is not None
+
+    def set_effort(self, body: Json, effort: str) -> None:
+        body["output_config"] = {**(body.get("output_config") or {}), "effort": effort}
+
+    def session_id(self, body: Json) -> str | None:
+        metadata = body.get("metadata")
+        user = metadata.get("user_id") if isinstance(metadata, dict) else None
+        return super().session_id(body) or (user if isinstance(user, str) else None)
+
     def error_body(self, code: str, message: str, billed: Billed, status: int) -> Json:
         kinds = {
             400: "invalid_request_error",
@@ -350,6 +442,9 @@ class Responses(Format):
             raise invalid("store: only false is supported")
         if any(i != "reasoning.encrypted_content" for i in body.get("include") or []):
             raise invalid("include: only 'reasoning.encrypted_content' is supported")
+        shape = (body.get("text") or {}).get("format")
+        if shape is not None and not isinstance(shape, dict):
+            raise invalid("text.format must be an object")
         if body.get("truncation") not in (None, "disabled", "auto"):
             raise invalid("truncation must be 'auto' or 'disabled'")
         _reasoning(body)
@@ -372,6 +467,26 @@ class Responses(Format):
                 _blocks(item.get("output"), texts, "input")
             elif kind != "reasoning":
                 raise invalid(f"input: item type '{str(kind)[:40]}' is not supported")
+
+    def turns(self, body: Json) -> Turns:
+        given = body["input"]
+        items = [{"role": "user", "content": given}] if isinstance(given, str) else given
+        users = [_plain(i.get("content")) for i in items if i.get("role") == "user"]
+        kinds = [i.get("type", "message") for i in items]
+        outputs = ("function_call_output", "custom_tool_call_output")
+        made = ("function_call", "custom_tool_call", "reasoning")
+        shape = (body.get("text") or {}).get("format") or {}
+        return Turns(
+            first_user_text=users[0] if users else "",
+            assistant_turns=sum(
+                k in made or i.get("role") == "assistant" for k, i in zip(kinds, items, strict=True)
+            ),
+            tool_results=sum(k in outputs for k in kinds),
+            tool_errors=0,  # this format does not mark them
+            tool_result_last=kinds[-1] in outputs,
+            tools=len(body.get("tools") or []),
+            json_schema=shape.get("type") == "json_schema",
+        )
 
     def error_event(self, code: str, message: str) -> bytes:
         error = {"code": code, "message": message, "billed": "maybe"}

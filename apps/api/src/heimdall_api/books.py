@@ -2,19 +2,17 @@
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 
 import asyncpg
 
-from .config import Model
 from .errors import ApiError
 from .ledger import (
-    Hold,
     KeyReused,
     Ledger,
     OutcomeUnknown,
     OverCap,
-    Replay,
     ResponseExpired,
     StillRunning,
 )
@@ -38,17 +36,11 @@ def ledger_down() -> ApiError:
     return ApiError(503, "LEDGER_UNAVAILABLE", "Spending cannot be checked, so nothing was sent.")
 
 
-async def reserve(
-    ledger: Ledger,
-    workspace: str,
-    model: Model,
-    hold_nanos: int,
-    digest: bytes,
-    key: str | None,
-    api: str,
-) -> Hold | Replay:
+@asynccontextmanager
+async def ledger_errors() -> AsyncIterator[None]:
+    """Turn ledger refusals and outages into answers for the caller."""
     try:
-        return await ledger.reserve(workspace, model.id, hold_nanos, digest, key, api)
+        yield
     except OverCap as exc:
         raise ApiError(402, "BUDGET_EXCEEDED", "This request could pass the spending cap.") from exc
     except KeyReused as exc:
