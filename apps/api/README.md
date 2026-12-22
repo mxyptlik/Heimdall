@@ -33,7 +33,7 @@ A conversation stays on its model. It can move only when its task or risk change
 
 If an `auto` model is unavailable and nothing was billed, one backup is tried.
 
-**The lists in `pool.json` are estimates, not measurements.** Step 5 replaces them with test results. Prices were read from the OpenRouter catalog on 2026-12-22 and do not update themselves.
+**The lists in `pool.json` are estimates, not measurements.** Measuring them needs paid model calls, which are part of step 7. Prices were read from the OpenRouter catalog on 2026-12-22 and do not update themselves.
 
 ## Receipts
 
@@ -125,8 +125,22 @@ Without a limit from the caller, a reply may use up to 32,000 tokens.
 `TEST_DATABASE_URL` must point to a PostgreSQL server where databases can be created. The tests never call a real provider.
 
 ```powershell
-uv run pytest
+uv run pytest -m "not container"
 ```
+
+The `container` tests run code in a locked-down container, so they need Docker. GitHub runs them with all the others.
+
+## The evaluation lab
+
+`lab` measures whether choosing a model for each request beats always using one good model. It is not part of the server or its image.
+
+```powershell
+uv run python -m lab replay
+```
+
+- `replay` runs the gateway's own routing code on [recorded public results](lab/embedllm.md). It compares the router with the best single model, the cheapest model, a task table and its own choices shuffled. Models are chosen on one set of questions and scored on another. It says "routing wins" only if the 95% ranges show it is cheaper for each success and at most 2 points less successful.
+- `tasks` checks eight small coding tasks against a right and a wrong answer, in the container. The container has no network, no writable disk and little memory. It never receives the expected answers, so code cannot pass by reading them or by printing "passed".
+- `fetch` downloads the recorded results again, about 555 MB, and keeps only which model was right.
 
 ## Not built yet
 
