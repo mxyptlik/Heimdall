@@ -15,7 +15,7 @@ A push to another branch runs nothing until it has a pull request. A draft is en
 
 **`api`** ([api.yml](../.github/workflows/api.yml)) covers the Python gateway:
 
-- `api`: formatting, types, the wheel's contents, and all tests against PostgreSQL. The tests stay in one job, so a new test file is always included.
+- `api`: formatting, types, the wheel's contents, and all tests against PostgreSQL, including the coding tasks that run in a container. The tests stay in one job, so a new test file is always included.
 - `image`: builds [the Dockerfile](../apps/api/Dockerfile), starts it with an empty PostgreSQL and checks `/healthz` and the migrations. The provider key is fake and its address is a closed port, so no provider is called.
 - `publish`: pushes the image that was just tested. It needs both jobs above to pass.
 
