@@ -1,0 +1,80 @@
+{
+  "version": "shortlist.v1",
+  "decidedAt": "2026-12-20",
+  "note": "Founder-approved first real shortlist (all four tiers). The tier priors below are STARTING ESTIMATES, not measurements: they let routing operate before evaluation evidence exists (hybrid evidence decision, 2026-12-20). Measured evaluation results replace them field by field per model and intent, and every route reports which kind of evidence chose the model.",
+  "priorSource": "heimdall:prior:shortlist.v1",
+  "baselineModel": "anthropic/claude-opus-5.5",
+  "tierPriors": {
+    "strong": {
+      "quality": {
+        "default": "0.92",
+        "bug-fix": "0.92",
+        "test-writing": "0.92",
+        "refactor": "0.92",
+        "documentation": "0.92",
+        "explanation": "0.92",
+        "code-generation": "0.92",
+        "review": "0.92",
+        "other": "0.90"
+      },
+      "successRate": "0.97",
+      "p99Ms": 180000
+    },
+    "mid": {
+      "quality": {
+        "default": "0.85",
+        "bug-fix": "0.85",
+        "test-writing": "0.87",
+        "refactor": "0.85",
+        "documentation": "0.90",
+        "explanation": "0.90",
+        "code-generation": "0.86",
+        "review": "0.85",
+        "other": "0.85"
+      },
+      "successRate": "0.97",
+      "p99Ms": 120000
+    },
+    "open-weight": {
+      "quality": {
+        "default": "0.78",
+        "bug-fix": "0.78",
+        "test-writing": "0.82",
+        "refactor": "0.78",
+        "documentation": "0.88",
+        "explanation": "0.88",
+        "code-generation": "0.80",
+        "review": "0.78",
+        "other": "0.78"
+      },
+      "successRate": "0.97",
+      "p99Ms": 150000
+    },
+    "cheap": {
+      "quality": {
+        "default": "0.70",
+        "bug-fix": "0.70",
+        "test-writing": "0.78",
+        "refactor": "0.70",
+        "documentation": "0.86",
+        "explanation": "0.86",
+        "code-generation": "0.74",
+        "review": "0.72",
+        "other": "0.72"
+      },
+      "successRate": "0.97",
+      "p99Ms": 90000
+    }
+  },
+  "models": [
+    { "openRouterId": "anthropic/claude-opus-5.5", "tier": "strong" },
+    { "openRouterId": "openai/gpt-6.1-sol", "tier": "strong" },
+    { "openRouterId": "anthropic/claude-sonnet-5.5", "tier": "mid" },
+    { "openRouterId": "google/gemini-3.8-flash", "tier": "mid" },
+    { "openRouterId": "z-ai/glm-5.3", "tier": "open-weight" },
+    { "openRouterId": "moonshotai/kimi-k3.1-pro", "tier": "open-weight" },
+    { "openRouterId": "deepseek/deepseek-v4.1-flash", "tier": "cheap" },
+    { "openRouterId": "anthropic/claude-haiku-5.5", "tier": "cheap" },
+    { "openRouterId": "qwen/qwen4-35b-a3b", "tier": "cheap" }
+  ]
+}

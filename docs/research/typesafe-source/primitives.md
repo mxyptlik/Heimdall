@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -7,232 +8,233 @@
 > The three TypeSafe question types (Choice, Score, Noul), the typed answers they return, how to choose between them, and how to ask several at once.
 
 export function TypesafeExample({example, display, title}) {
-  const keyStrUriSafe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-$";
-  function compressToEncodedURIComponent(input) {
-    if (input == null) return "";
-    return _compress(input, 6, function (a) {
-      return keyStrUriSafe.charAt(a);
-    });
-  }
-  function _compress(uncompressed, bitsPerChar, getCharFromInt) {
-    if (uncompressed == null) return "";
-    var i, value, context_dictionary = {}, context_dictionaryToCreate = {}, context_c = "", context_wc = "", context_w = "", context_enlargeIn = 2, context_dictSize = 3, context_numBits = 2, context_data = [], context_data_val = 0, context_data_position = 0, ii;
-    for (ii = 0; ii < uncompressed.length; ii += 1) {
-      context_c = uncompressed.charAt(ii);
-      if (!Object.prototype.hasOwnProperty.call(context_dictionary, context_c)) {
-        context_dictionary[context_c] = context_dictSize++;
-        context_dictionaryToCreate[context_c] = true;
-      }
-      context_wc = context_w + context_c;
-      if (Object.prototype.hasOwnProperty.call(context_dictionary, context_wc)) {
-        context_w = context_wc;
-      } else {
-        if (Object.prototype.hasOwnProperty.call(context_dictionaryToCreate, context_w)) {
-          if (context_w.charCodeAt(0) < 256) {
-            for (i = 0; i < context_numBits; i++) {
-              context_data_val = context_data_val << 1;
-              if (context_data_position == bitsPerChar - 1) {
-                context_data_position = 0;
-                context_data.push(getCharFromInt(context_data_val));
-                context_data_val = 0;
-              } else {
-                context_data_position++;
-              }
-            }
-            value = context_w.charCodeAt(0);
-            for (i = 0; i < 8; i++) {
-              context_data_val = context_data_val << 1 | value & 1;
-              if (context_data_position == bitsPerChar - 1) {
-                context_data_position = 0;
-                context_data.push(getCharFromInt(context_data_val));
-                context_data_val = 0;
-              } else {
-                context_data_position++;
-              }
-              value = value >> 1;
-            }
-          } else {
-            value = 1;
-            for (i = 0; i < context_numBits; i++) {
-              context_data_val = context_data_val << 1 | value;
-              if (context_data_position == bitsPerChar - 1) {
-                context_data_position = 0;
-                context_data.push(getCharFromInt(context_data_val));
-                context_data_val = 0;
-              } else {
-                context_data_position++;
-              }
-              value = 0;
-            }
-            value = context_w.charCodeAt(0);
-            for (i = 0; i < 16; i++) {
-              context_data_val = context_data_val << 1 | value & 1;
-              if (context_data_position == bitsPerChar - 1) {
-                context_data_position = 0;
-                context_data.push(getCharFromInt(context_data_val));
-                context_data_val = 0;
-              } else {
-                context_data_position++;
-              }
-              value = value >> 1;
-            }
-          }
-          context_enlargeIn--;
-          if (context_enlargeIn == 0) {
-            context_enlargeIn = Math.pow(2, context_numBits);
-            context_numBits++;
-          }
-          delete context_dictionaryToCreate[context_w];
-        } else {
-          value = context_dictionary[context_w];
-          for (i = 0; i < context_numBits; i++) {
-            context_data_val = context_data_val << 1 | value & 1;
-            if (context_data_position == bitsPerChar - 1) {
-              context_data_position = 0;
-              context_data.push(getCharFromInt(context_data_val));
-              context_data_val = 0;
-            } else {
-              context_data_position++;
-            }
-            value = value >> 1;
-          }
-        }
-        context_enlargeIn--;
-        if (context_enlargeIn == 0) {
-          context_enlargeIn = Math.pow(2, context_numBits);
-          context_numBits++;
-        }
-        context_dictionary[context_wc] = context_dictSize++;
-        context_w = String(context_c);
-      }
-    }
-    if (context_w !== "") {
-      if (Object.prototype.hasOwnProperty.call(context_dictionaryToCreate, context_w)) {
-        if (context_w.charCodeAt(0) < 256) {
-          for (i = 0; i < context_numBits; i++) {
-            context_data_val = context_data_val << 1;
-            if (context_data_position == bitsPerChar - 1) {
-              context_data_position = 0;
-              context_data.push(getCharFromInt(context_data_val));
-              context_data_val = 0;
-            } else {
-              context_data_position++;
-            }
-          }
-          value = context_w.charCodeAt(0);
-          for (i = 0; i < 8; i++) {
-            context_data_val = context_data_val << 1 | value & 1;
-            if (context_data_position == bitsPerChar - 1) {
-              context_data_position = 0;
-              context_data.push(getCharFromInt(context_data_val));
-              context_data_val = 0;
-            } else {
-              context_data_position++;
-            }
-            value = value >> 1;
-          }
-        } else {
-          value = 1;
-          for (i = 0; i < context_numBits; i++) {
-            context_data_val = context_data_val << 1 | value;
-            if (context_data_position == bitsPerChar - 1) {
-              context_data_position = 0;
-              context_data.push(getCharFromInt(context_data_val));
-              context_data_val = 0;
-            } else {
-              context_data_position++;
-            }
-            value = 0;
-          }
-          value = context_w.charCodeAt(0);
-          for (i = 0; i < 16; i++) {
-            context_data_val = context_data_val << 1 | value & 1;
-            if (context_data_position == bitsPerChar - 1) {
-              context_data_position = 0;
-              context_data.push(getCharFromInt(context_data_val));
-              context_data_val = 0;
-            } else {
-              context_data_position++;
-            }
-            value = value >> 1;
-          }
-        }
-        context_enlargeIn--;
-        if (context_enlargeIn == 0) {
-          context_enlargeIn = Math.pow(2, context_numBits);
-          context_numBits++;
-        }
-        delete context_dictionaryToCreate[context_w];
-      } else {
-        value = context_dictionary[context_w];
-        for (i = 0; i < context_numBits; i++) {
-          context_data_val = context_data_val << 1 | value & 1;
-          if (context_data_position == bitsPerChar - 1) {
-            context_data_position = 0;
-            context_data.push(getCharFromInt(context_data_val));
-            context_data_val = 0;
-          } else {
-            context_data_position++;
-          }
-          value = value >> 1;
-        }
-      }
-      context_enlargeIn--;
-      if (context_enlargeIn == 0) {
-        context_enlargeIn = Math.pow(2, context_numBits);
-        context_numBits++;
-      }
-    }
-    value = 2;
-    for (i = 0; i < context_numBits; i++) {
-      context_data_val = context_data_val << 1 | value & 1;
-      if (context_data_position == bitsPerChar - 1) {
-        context_data_position = 0;
-        context_data.push(getCharFromInt(context_data_val));
-        context_data_val = 0;
-      } else {
-        context_data_position++;
-      }
-      value = value >> 1;
-    }
-    while (true) {
-      context_data_val = context_data_val << 1;
-      if (context_data_position == bitsPerChar - 1) {
-        context_data.push(getCharFromInt(context_data_val));
-        break;
-      } else context_data_position++;
-    }
-    return context_data.join("");
-  }
-  function buildHref(ex) {
-    const documentText = ex.state === undefined ? "" : typeof ex.state === "string" ? ex.state : JSON.stringify(ex.state, null, 2);
-    return "https://console.typesafe.ai/decode#share/" + compressToEncodedURIComponent(JSON.stringify({
-      apiVersion: "v1",
-      documentText,
-      promptsText: JSON.stringify(ex.questions, null, 2),
-      selectedModels: ex.selectedModels
-    }));
-  }
-  const displayedExample = display === "questions" ? example.questions : example.state === undefined ? {
-    questions: example.questions
-  } : {
-    state: example.state,
-    questions: example.questions
-  };
-  const code = JSON.stringify(displayedExample, null, 2);
-  const href = buildHref(example);
-  return <div style={{
+const keyStrUriSafe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-$";
+function compressToEncodedURIComponent(input) {
+if (input == null) return "";
+return \_compress(input, 6, function (a) {
+return keyStrUriSafe.charAt(a);
+});
+}
+function \_compress(uncompressed, bitsPerChar, getCharFromInt) {
+if (uncompressed == null) return "";
+var i, value, context_dictionary = {}, context_dictionaryToCreate = {}, context_c = "", context_wc = "", context_w = "", context_enlargeIn = 2, context_dictSize = 3, context_numBits = 2, context_data = [], context_data_val = 0, context_data_position = 0, ii;
+for (ii = 0; ii < uncompressed.length; ii += 1) {
+context_c = uncompressed.charAt(ii);
+if (!Object.prototype.hasOwnProperty.call(context_dictionary, context_c)) {
+context_dictionary[context_c] = context_dictSize++;
+context_dictionaryToCreate[context_c] = true;
+}
+context_wc = context_w + context_c;
+if (Object.prototype.hasOwnProperty.call(context_dictionary, context_wc)) {
+context_w = context_wc;
+} else {
+if (Object.prototype.hasOwnProperty.call(context_dictionaryToCreate, context_w)) {
+if (context_w.charCodeAt(0) < 256) {
+for (i = 0; i < context_numBits; i++) {
+context_data_val = context_data_val << 1;
+if (context_data_position == bitsPerChar - 1) {
+context_data_position = 0;
+context_data.push(getCharFromInt(context_data_val));
+context_data_val = 0;
+} else {
+context_data_position++;
+}
+}
+value = context_w.charCodeAt(0);
+for (i = 0; i < 8; i++) {
+context_data_val = context_data_val << 1 | value & 1;
+if (context_data_position == bitsPerChar - 1) {
+context_data_position = 0;
+context_data.push(getCharFromInt(context_data_val));
+context_data_val = 0;
+} else {
+context_data_position++;
+}
+value = value >> 1;
+}
+} else {
+value = 1;
+for (i = 0; i < context_numBits; i++) {
+context_data_val = context_data_val << 1 | value;
+if (context_data_position == bitsPerChar - 1) {
+context_data_position = 0;
+context_data.push(getCharFromInt(context_data_val));
+context_data_val = 0;
+} else {
+context_data_position++;
+}
+value = 0;
+}
+value = context_w.charCodeAt(0);
+for (i = 0; i < 16; i++) {
+context_data_val = context_data_val << 1 | value & 1;
+if (context_data_position == bitsPerChar - 1) {
+context_data_position = 0;
+context_data.push(getCharFromInt(context_data_val));
+context_data_val = 0;
+} else {
+context_data_position++;
+}
+value = value >> 1;
+}
+}
+context_enlargeIn--;
+if (context_enlargeIn == 0) {
+context_enlargeIn = Math.pow(2, context_numBits);
+context_numBits++;
+}
+delete context_dictionaryToCreate[context_w];
+} else {
+value = context_dictionary[context_w];
+for (i = 0; i < context_numBits; i++) {
+context_data_val = context_data_val << 1 | value & 1;
+if (context_data_position == bitsPerChar - 1) {
+context_data_position = 0;
+context_data.push(getCharFromInt(context_data_val));
+context_data_val = 0;
+} else {
+context_data_position++;
+}
+value = value >> 1;
+}
+}
+context_enlargeIn--;
+if (context_enlargeIn == 0) {
+context_enlargeIn = Math.pow(2, context_numBits);
+context_numBits++;
+}
+context_dictionary[context_wc] = context_dictSize++;
+context_w = String(context_c);
+}
+}
+if (context_w !== "") {
+if (Object.prototype.hasOwnProperty.call(context_dictionaryToCreate, context_w)) {
+if (context_w.charCodeAt(0) < 256) {
+for (i = 0; i < context_numBits; i++) {
+context_data_val = context_data_val << 1;
+if (context_data_position == bitsPerChar - 1) {
+context_data_position = 0;
+context_data.push(getCharFromInt(context_data_val));
+context_data_val = 0;
+} else {
+context_data_position++;
+}
+}
+value = context_w.charCodeAt(0);
+for (i = 0; i < 8; i++) {
+context_data_val = context_data_val << 1 | value & 1;
+if (context_data_position == bitsPerChar - 1) {
+context_data_position = 0;
+context_data.push(getCharFromInt(context_data_val));
+context_data_val = 0;
+} else {
+context_data_position++;
+}
+value = value >> 1;
+}
+} else {
+value = 1;
+for (i = 0; i < context_numBits; i++) {
+context_data_val = context_data_val << 1 | value;
+if (context_data_position == bitsPerChar - 1) {
+context_data_position = 0;
+context_data.push(getCharFromInt(context_data_val));
+context_data_val = 0;
+} else {
+context_data_position++;
+}
+value = 0;
+}
+value = context_w.charCodeAt(0);
+for (i = 0; i < 16; i++) {
+context_data_val = context_data_val << 1 | value & 1;
+if (context_data_position == bitsPerChar - 1) {
+context_data_position = 0;
+context_data.push(getCharFromInt(context_data_val));
+context_data_val = 0;
+} else {
+context_data_position++;
+}
+value = value >> 1;
+}
+}
+context_enlargeIn--;
+if (context_enlargeIn == 0) {
+context_enlargeIn = Math.pow(2, context_numBits);
+context_numBits++;
+}
+delete context_dictionaryToCreate[context_w];
+} else {
+value = context_dictionary[context_w];
+for (i = 0; i < context_numBits; i++) {
+context_data_val = context_data_val << 1 | value & 1;
+if (context_data_position == bitsPerChar - 1) {
+context_data_position = 0;
+context_data.push(getCharFromInt(context_data_val));
+context_data_val = 0;
+} else {
+context_data_position++;
+}
+value = value >> 1;
+}
+}
+context_enlargeIn--;
+if (context_enlargeIn == 0) {
+context_enlargeIn = Math.pow(2, context_numBits);
+context_numBits++;
+}
+}
+value = 2;
+for (i = 0; i < context_numBits; i++) {
+context_data_val = context_data_val << 1 | value & 1;
+if (context_data_position == bitsPerChar - 1) {
+context_data_position = 0;
+context_data.push(getCharFromInt(context_data_val));
+context_data_val = 0;
+} else {
+context_data_position++;
+}
+value = value >> 1;
+}
+while (true) {
+context_data_val = context_data_val << 1;
+if (context_data_position == bitsPerChar - 1) {
+context_data.push(getCharFromInt(context_data_val));
+break;
+} else context_data_position++;
+}
+return context_data.join("");
+}
+function buildHref(ex) {
+const documentText = ex.state === undefined ? "" : typeof ex.state === "string" ? ex.state : JSON.stringify(ex.state, null, 2);
+return "https://console.typesafe.ai/decode#share/" + compressToEncodedURIComponent(JSON.stringify({
+apiVersion: "v1",
+documentText,
+promptsText: JSON.stringify(ex.questions, null, 2),
+selectedModels: ex.selectedModels
+}));
+}
+const displayedExample = display === "questions" ? example.questions : example.state === undefined ? {
+questions: example.questions
+} : {
+state: example.state,
+questions: example.questions
+};
+const code = JSON.stringify(displayedExample, null, 2);
+const href = buildHref(example);
+return <div style={{
     margin: "1.25rem 0"
   }}>
-      <CodeBlock language="json" filename={title ?? "request"}>
-        {code}
-      </CodeBlock>
-      <div className="pb-8">
-        <a href={href} target="_blank" rel="noreferrer" className="text-primary">
-          Try it in the Playground →
-        </a>
-      </div>
-    </div>;
+<CodeBlock language="json" filename={title ?? "request"}>
+{code}
+</CodeBlock>
+
+<div className="pb-8">
+<a href={href} target="_blank" rel="noreferrer" className="text-primary">
+Try it in the Playground →
+</a>
+</div>
+</div>;
 }
 
 TypeSafe's primitives are the small, typed building blocks you compose in code. They come in pairs: a question defines one judgment for a [System One model](/concepts/system-one) to make about a [state](/concepts/state), and its answer is the typed value that comes back. You compose the answers in your code to make decisions. There are three question types, each returning a different shape of answer.
@@ -255,10 +257,10 @@ If the judgment you want depends on several independent factors, ask about each 
 
 Every question has an ID, a `type`, and `instructions`. Choice and Score questions also take `criteria`, which define the options for a Choice question or the levels for a Score. Noul questions accept `criteria` as an optional clarification of what yes and no mean.
 
-* ID. The key you pick, such as `refund_requested`. It identifies the answer in the response.
-* `type`. One of `choice`, `score`, or `noul`.
-* `instructions`. The question you are asking about the state. This is where your evaluation logic goes. Write it as a clear, specific question, or as a statement for the model to judge. A string is enough for most questions. It can also be an object or an array, which puts the question in one field and the data it refers to in others; see [Use structure in the questions](/concepts/how-to-build-with-system-one#use-structure-in-the-questions).
-* `criteria`. The possible answers: a map of options for a Choice question, an ordered list of levels for a Score, and an optional description of yes and no for a Noul. Each question type's page covers its shape.
+- ID. The key you pick, such as `refund_requested`. It identifies the answer in the response.
+- `type`. One of `choice`, `score`, or `noul`.
+- `instructions`. The question you are asking about the state. This is where your evaluation logic goes. Write it as a clear, specific question, or as a statement for the model to judge. A string is enough for most questions. It can also be an object or an array, which puts the question in one field and the data it refers to in others; see [Use structure in the questions](/concepts/how-to-build-with-system-one#use-structure-in-the-questions).
+- `criteria`. The possible answers: a map of options for a Choice question, an ordered list of levels for a Score, and an optional description of yes and no for a Noul. Each question type's page covers its shape.
 
 This question asks whether a customer requested a refund:
 
@@ -280,16 +282,16 @@ questions = {
 
 Pick the type that matches the shape of the answer you need.
 
-* **Choice** fits when the answer is one of a known set of options with no order between them: routing a ticket to a department, classifying a document type, detecting a programming language. Give the full list of options, and add an `other` or `none of the above` option when the list might not cover every input.
+- **Choice** fits when the answer is one of a known set of options with no order between them: routing a ticket to a department, classifying a document type, detecting a programming language. Give the full list of options, and add an `other` or `none of the above` option when the list might not cover every input.
 
-* **Score** fits when the answer falls on a spectrum and you can describe what each point on that spectrum means: bug severity, customer frustration, skill level. The levels are yours to define, and the model returns a position along them.
+- **Score** fits when the answer falls on a spectrum and you can describe what each point on that spectrum means: bug severity, customer frustration, skill level. The levels are yours to define, and the model returns a position along them.
 
-* **Noul** fits a clean yes/no question where the probability itself is the useful signal: does this message contain personally identifiable information, is the customer requesting a refund, does the resume mention distributed systems.
+- **Noul** fits a clean yes/no question where the probability itself is the useful signal: does this message contain personally identifiable information, is the customer requesting a refund, does the resume mention distributed systems.
 
 <Note>
   Use Noul for a yes/no judgment and Score to measure a position on a spectrum. "Is this candidate strong in Python?" needs a clear definition of "strong". A Noul value of 0.5 means the model gives yes and no equal probability. It does not mean the candidate has a medium skill level. An unclear definition makes that probability hard to interpret.
 
-  If you want to measure skill level, use a Score with defined levels, such as no experience, some familiarity, daily use, and deep expertise. If you need a yes/no decision, define the condition clearly, such as "Does the resume state that the candidate has used Python at work?"
+If you want to measure skill level, use a Score with defined levels, such as no experience, some familiarity, daily use, and deep expertise. If you need a yes/no decision, define the condition clearly, such as "Does the resume state that the candidate has used Python at work?"
 </Note>
 
 If two types both seem to fit, prefer the one whose answer your code can act on directly. A Choice between `refund`, `rebook`, and `information` maps straight onto three code paths. A Score of customer frustration maps onto a threshold. A Noul maps onto an `if`.
@@ -306,8 +308,8 @@ Answers are primitives too. Each question type returns a typed value that your c
 
 Two properties of these answers make them composable:
 
-* **Every answer is constrained to the options you supplied.** The model returns a probability distribution over your options or levels, never a value outside them. Your code never has to recover a value from generated prose.
-* **Every answer is independent.** One question's answer is not hidden context for another. You can add or remove questions without changing the others' results.
+- **Every answer is constrained to the options you supplied.** The model returns a probability distribution over your options or levels, never a value outside them. Your code never has to recover a value from generated prose.
+- **Every answer is independent.** One question's answer is not hidden context for another. You can add or remove questions without changing the others' results.
 
 [Confidence](/confidence) explains how `confidence` is derived from `probabilities` and how to use it to decide when to act automatically and when to escalate to a person.
 
@@ -322,15 +324,18 @@ Take the support conversation from the State page:
   "ticket": {
     "subject": "Duplicate charge",
     "messages": [
-      {"from": "customer", "text": "I was charged twice for order A-104. Please refund the duplicate."},
-      {"from": "support", "text": "We are checking the charges."}
+      {
+        "from": "customer",
+        "text": "I was charged twice for order A-104. Please refund the duplicate."
+      },
+      { "from": "support", "text": "We are checking the charges." }
     ]
   },
   "order": {
     "id": "A-104",
     "charges": [
-      {"amount_usd": 49, "status": "captured"},
-      {"amount_usd": 49, "status": "captured"}
+      { "amount_usd": 49, "status": "captured" },
+      { "amount_usd": 49, "status": "captured" }
     ]
   },
   "refund_policy": "Duplicate charges are eligible for a refund."
@@ -364,7 +369,7 @@ Send every question that uses the same state in one request. You can mix questio
 This request classifies a customer message, checks for urgency, and scores frustration all at once:
 
 <TypesafeExample
-  example={{
+example={{
 state:
   "Our API integration started returning 500 errors on every request about 20 minutes ago, and we can't process any customer orders until this is fixed.",
 questions: {
@@ -476,4 +481,3 @@ See [How to build with TypeSafe](/concepts/how-to-build-with-system-one) for gui
 </Columns>
 
 To see how these compose into system architectures, head to [Patterns](/patterns).
-

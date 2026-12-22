@@ -10,6 +10,7 @@ import {
   compareDecimals,
   type CandidateProfile,
   type ContentBlock,
+  type EvidenceRecord,
   type Modality,
   type PolicyRule,
   type RouteRequest,
@@ -52,6 +53,7 @@ export interface CandidateMeasurements {
   readonly qualityLowerBound?: string;
   readonly successRate?: string;
   readonly p99Ms?: number;
+  readonly timeToFirstTokenMs?: number;
 }
 
 export interface EligibilityInputs {
@@ -89,6 +91,38 @@ function overlaps(a: readonly string[], b: readonly string[]): boolean {
   return a.some((v) => b.includes(v));
 }
 
+/** Exact token fit against one candidate's safe capacity including its output reserve. */
+export function fitsCapacity(
+  capacity: CandidateProfile['capacity'],
+  inputTokens: number,
+  schemaTokens: number,
+  requiredOutputTokens: number,
+): boolean {
+  return (
+    inputTokens + schemaTokens <= capacity.safeInputTokens &&
+    requiredOutputTokens + capacity.outputReserveTokens <= capacity.safeOutputTokens
+  );
+}
+
+/**
+ * Field-scoped liveness: every scope family needs live evidence. Unscoped
+ * records cover every family; scoped records cover their family and anything
+ * beneath it (for example `modality` covers `modality:image`). An unrelated
+ * permanent record can no longer mask expired capability or price evidence.
+ */
+export function hasLiveEvidenceFor(
+  records: EvidenceRecord[],
+  scopes: string[],
+  nowMs: number,
+): boolean {
+  if (scopes.length === 0) return true;
+  return records.some((record) => {
+    if (record.expiresAt !== undefined && Date.parse(record.expiresAt) <= nowMs) return false;
+    if (record.scope === undefined) return true;
+    return scopes.some((scope) => scope === record.scope || scope.startsWith(`${record.scope}:`));
+  });
+}
+
 function verdictFor(
   candidate: CandidateProfile,
   inputs: EligibilityInputs,
@@ -110,9 +144,12 @@ function verdictFor(
     }
   }
   if (
-    tokenNeeds.inputTokens + tokenNeeds.toolSchemaTokens > candidate.capacity.safeInputTokens ||
-    tokenNeeds.requiredOutputTokens + candidate.capacity.outputReserveTokens >
-      candidate.capacity.safeOutputTokens
+    !fitsCapacity(
+      candidate.capacity,
+      tokenNeeds.inputTokens,
+      tokenNeeds.toolSchemaTokens,
+      tokenNeeds.requiredOutputTokens,
+    )
   ) {
     rejections.push('context_exceeds_safe_capacity');
   }
@@ -141,6 +178,13 @@ function verdictFor(
     (record) => record.expiresAt === undefined || Date.parse(record.expiresAt) > nowMs,
   );
   if (!hasLiveEvidence) rejections.push('evidence_stale');
+  const modalityScopes = required.map((modality) => `modality:${modality}`);
+  if (!hasLiveEvidenceFor(candidate.evidence, modalityScopes, nowMs)) {
+    rejections.push('evidence_stale');
+  }
+  if (!hasLiveEvidenceFor(candidate.evidence, ['price'], nowMs)) {
+    rejections.push('evidence_stale');
+  }
 
   const measured = measurements[candidate.candidateId];
   if (measured?.qualityLowerBound === undefined) {
@@ -160,6 +204,13 @@ function verdictFor(
     rejections.push('insufficient_evidence');
   } else if (measured.p99Ms > policy.latency.maxP99Ms) {
     rejections.push('latency_above_limit');
+  }
+  if (policy.latency.maxTimeToFirstTokenMs !== undefined) {
+    if (measured?.timeToFirstTokenMs === undefined) {
+      rejections.push('insufficient_evidence');
+    } else if (measured.timeToFirstTokenMs > policy.latency.maxTimeToFirstTokenMs) {
+      rejections.push('latency_above_limit');
+    }
   }
 
   return { candidateId: candidate.candidateId, eligible: rejections.length === 0, rejections };

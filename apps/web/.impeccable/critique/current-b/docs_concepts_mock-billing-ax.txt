@@ -1,0 +1,123 @@
+Browser tab: 1, Title: "Mock billing isolation · Heimdall", URL: "http://127.0.0.1:3100/docs/concepts/mock-billing".
+1 AXWebArea Mock billing isolation · Heimdall, URL: 127.0.0.1:3100/docs/concepts/mock-billing
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/docs/concepts/mock-billing#main
+	3 container
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 container Primary
+			6 button (collapsed) Menu, Secondary Actions: Expand
+				7 text Menu
+		8 button Switch to light theme
+		9 link Description: Sign in, Value: 127.0.0.1:3100/signin
+		10 link Description: Start building, Value: 127.0.0.1:3100/signup
+	11 container main
+		12 container Documentation navigation
+			13 button (collapsed) Browse documentation, Secondary Actions: Expand
+				14 text Browse documentation
+		15 text Search the documentation
+		16 search text field (settable) Search the documentation, ID: docs-search
+		17 text Type at least two characters. Nothing is sent to a server.
+		18 container
+			19 heading Mock billing isolation, Value: 1, ID: mock-billing-isolation
+				20 text Mock billing isolation
+			21 text Why the demonstration billing domain can never touch real spend, and how to tell it apart from a real payment path.
+			22 container
+				23 text Updated  2026-09-26  ·  v1  · concepts, billing, safety
+			24 container On this page
+				25 heading On this page, Value: 2
+					26 text On this page
+				27 content list
+					28 link Description: Two separate ledgers, Value: 127.0.0.1:3100/docs/concepts/mock-billing#two-separate-ledgers
+					29 link Description: What the numbers mean, Value: 127.0.0.1:3100/docs/concepts/mock-billing#what-the-numbers-mean
+					30 link Description: Why this matters for a shared budget, Value: 127.0.0.1:3100/docs/concepts/mock-billing#why-this-matters-for-a-shared-budget
+					31 link Description: Rules the interface follows, Value: 127.0.0.1:3100/docs/concepts/mock-billing#rules-the-interface-follows
+			32 text Billing in this build is a 
+			33 text demonstration
+			34 text . There is no payment gateway, no card or bank detail is collected, and no commercial price is published. The point of this page is to be precise about the boundary, because a billing screen is exactly where a false impression is most costly.
+			35 heading Two separate ledgers, Value: 2, ID: two-separate-ledgers
+				36 link Description: Two separate ledgers, Value: 127.0.0.1:3100/docs/concepts/mock-billing#two-separate-ledgers
+			37 container Reference table
+				38 table Reference table
+					39 row
+						40 cell
+							41 text Ledger
+						42 cell
+							43 text What it holds
+						44 cell
+							45 text Can it spend real money?
+					46 row
+						47 cell
+							48 text Demonstration billing
+						49 cell
+							50 text Plans, subscriptions, demo balances, demo payments
+						51 cell
+							52 text No
+					53 row
+						54 cell
+							55 text Budget and usage ledger
+						56 cell
+							57 text Real reservations, attempts and confirmed cost
+						58 cell
+							59 text It is the real accounting
+			60 text The demonstration domain is isolated. A demo checkout cannot call the gateway, and it cannot change the real budget authority. Accepting a demo payment does not increase any real balance, and a demo balance is not spendable against a provider.
+			61 heading What the numbers mean, Value: 2, ID: what-the-numbers-mean
+				62 link Description: What the numbers mean, Value: 127.0.0.1:3100/docs/concepts/mock-billing#what-the-numbers-mean
+			63 content list
+				64 container
+					65 AXListMarker • 
+					66 text A 
+					67 text demo balance
+					68 text  is a fixture for the interface. It is not a credit.
+				69 container
+					70 AXListMarker • 
+					71 text A 
+					72 text demo payment
+					73 text  is recorded so the interface can show a state change. It is never counted as revenue.
+				74 container
+					75 AXListMarker • 
+					76 text A 
+					77 text reservation
+					78 text  on the real ledger is a promise to spend against a hard cap. A 
+					79 text confirmed cost
+					80 text  is what was actually charged.
+			81 text Anything described as estimated is an estimate. Cost certainty is labelled 
+			82 text estimated
+			83 text , 
+			84 text reserved
+			85 text , 
+			86 text confirmed
+			87 text  or 
+			88 text uncertain
+			89 text , and an uncertain outcome offers no automatic retry — the attempt may already have been charged.
+			90 heading Why this matters for a shared budget, Value: 2, ID: why-this-matters-for-a-shared-budget
+				91 link Description: Why this matters for a shared budget, Value: 127.0.0.1:3100/docs/concepts/mock-billing#why-this-matters-for-a-shared-budget
+			92 text The platform-funded mode runs against a bounded test budget. A demonstration payment must never be able to refill it, and the analytics that count funnel events must never fold a demo checkout into a revenue figure. Both rules are enforced in code, not by convention.
+			93 heading Rules the interface follows, Value: 2, ID: rules-the-interface-follows
+				94 link Description: Rules the interface follows, Value: 127.0.0.1:3100/docs/concepts/mock-billing#rules-the-interface-follows
+			95 content list
+				96 container
+					97 AXListMarker • 
+					98 text Every billing screen states that it is a demonstration.
+				99 container
+					100 AXListMarker • 
+					101 text No price, plan or discount is presented as an offer.
+				102 container
+					103 AXListMarker • 
+					104 text A mock success is labelled a mock success, never a receipt.
+		105 container Documentation sequence
+			106 link Description: Previous Model profiles and evidence, Value: 127.0.0.1:3100/docs/concepts/model-profiles
+			107 link Description: Next Python quickstart, Value: 127.0.0.1:3100/docs/guides/quickstart-python
+	108 container
+		109 container Footer
+			110 content list
+				111 link Description: Documentation, Value: 127.0.0.1:3100/docs
+				112 link Description: Trust, Value: 127.0.0.1:3100/trust
+				113 link Description: Support, Value: 127.0.0.1:3100/support
+				114 link Description: Status, Value: 127.0.0.1:3100/status
+				115 link Description: Changelog, Value: 127.0.0.1:3100/changelog
+				116 link Description: Privacy, Value: 127.0.0.1:3100/legal/privacy
+				117 link Description: Terms, Value: 127.0.0.1:3100/legal/terms
+		118 text Heimdall routes coding-agent, chat and RAG requests under your policy. Tools are selected, never executed.
+		119 container version v0.0.0 pre-release
+			120 text v0.0.0 pre-release
+
+The focused UI element is 1 AXWebArea Mock billing isolation · Heimdall, URL: 127.0.0.1:3100/docs/concepts/mock-billing

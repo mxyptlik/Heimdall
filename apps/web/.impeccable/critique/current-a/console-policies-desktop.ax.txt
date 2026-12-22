@@ -1,0 +1,72 @@
+Browser tab: 1, Title: "Policies · Heimdall", URL: "http://127.0.0.1:3100/console/policies".
+The following is a diff from the previous accessibility tree with ~ and + representing changed and added elements, respectively. Removed elements are summarized by ID range.
+Removed element IDs: 35-94
+~1 AXWebArea Policies · Heimdall, URL: 127.0.0.1:3100/console/policies
+~	2 link Description: Skip to content, Value: 127.0.0.1:3100/console/policies#main
+~		32 heading Policies, Value: 1
+~			33 text Policies
+~		34 container Version history
++			35 heading Version history, Value: 2, ID: versions-heading
++				36 text Version history
++			37 container
++				38 text Active version:  fixture-v1
++			39 table Immutable policy versions, newest first
++				40 text Immutable policy versions, newest first
++				41 row
++					42 cell
++						43 text Version
++					44 cell
++						45 text Active
++					46 cell
++						47 text Published
++				48 row
++					49 cell
++						50 link Description: fixture-v1, Value: 127.0.0.1:3100/console/policies?workspace=ws-visual&version=fixture-v1
++					51 cell
++						52 text yes
++					53 cell
++						54 text 2026-09-27
++				55 row
++					56 cell
++						57 link Description: fixture-v0, Value: 127.0.0.1:3100/console/policies?workspace=ws-visual&version=fixture-v0
++					58 cell
++						59 text no
++					60 cell
++						61 text 2026-09-27
++		62 container Rule: fixture-v1
++			63 heading Rule: fixture-v1, Value: 2, ID: rule-heading
++				64 text Rule:  fixture-v1
++			65 text {
+  "allowedCandidateIds": [
+    "fixture/model-a"
+  ],
+  "minimumQuality": 0.8
+}
++		66 text A workspace rule may only narrow the platform baseline, never widen it — the server rejects a widening rule and writes nothing. Publishing a new version never rewrites an old one.
++		67 container Compare policy versions
++			68 heading Compare policy versions, Value: 2, ID: policy-comparison
++				69 text Compare policy versions
++			70 container
++				71 text Compare against
++				72 pop up button (collapsed, settable) Compare against, Value: Select a version, ID: compare-policy, Secondary Actions: Expand
++					73 menu
++						74 (selected) Select a version
++						75 fixture-v0
++				76 button Compare rules
++			77 text Comparison displays stored rule values. It does not activate a version or change an application's binding.
++		78 container Publish a version
++			79 heading Publish a version, Value: 2, ID: publish-policy
++				80 text Publish a version
++			81 container
++				82 text Version
++				83 text field (settable) Version, ID: policy-version
++				84 text Rule (JSON)
++				85 text entry area (settable) Rule (JSON), ID: policy-rule, Value: {
+  "allowedCandidateIds": [
+    "fixture/model-a"
+  ],
+  "minimumQuality": 0.8
+}
++				86 button Publish
++			87 text The publish carries the currently active version as a precondition: if someone else published first, the save is refused as a stale revision instead of overwriting theirs.
+The focused UI element is 1 AXWebArea Policies · Heimdall, URL: 127.0.0.1:3100/console/policies

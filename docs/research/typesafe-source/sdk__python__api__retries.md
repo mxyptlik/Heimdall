@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -7,30 +8,31 @@
 > Configure retries with RetryPolicy — attempt count, retryable statuses, backoff, and retry headers handling.
 
 export function SdkSignature({children}) {
-  async function copy(event) {
-    const button = event.currentTarget;
-    const code = button.parentElement.querySelector("pre code");
-    try {
-      await navigator.clipboard.writeText(code.textContent);
-      button.setAttribute("aria-label", "Signature copied");
-      button.dataset.copied = "true";
-    } catch {
-      button.setAttribute("aria-label", "Copy failed; select the signature to copy");
-    }
-    setTimeout(() => {
-      button.setAttribute("aria-label", "Copy signature");
-      delete button.dataset.copied;
-    }, 2000);
-  }
-  return <div className="sdk-signature not-prose">
-      <button type="button" className="sdk-signature-copy" aria-label="Copy signature" onClick={copy}>
-        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-          <rect x="8" y="8" width="12" height="12" rx="2" />
-          <path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" />
-        </svg>
-      </button>
-      <pre tabIndex={0} aria-label="SDK signature"><code>{children}</code></pre>
-    </div>;
+async function copy(event) {
+const button = event.currentTarget;
+const code = button.parentElement.querySelector("pre code");
+try {
+await navigator.clipboard.writeText(code.textContent);
+button.setAttribute("aria-label", "Signature copied");
+button.dataset.copied = "true";
+} catch {
+button.setAttribute("aria-label", "Copy failed; select the signature to copy");
+}
+setTimeout(() => {
+button.setAttribute("aria-label", "Copy signature");
+delete button.dataset.copied;
+}, 2000);
+}
+return <div className="sdk-signature not-prose">
+<button type="button" className="sdk-signature-copy" aria-label="Copy signature" onClick={copy}>
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+<rect x="8" y="8" width="12" height="12" rx="2" />
+<path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" />
+</svg>
+</button>
+
+<pre tabIndex={0} aria-label="SDK signature"><code>{children}</code></pre>
+</div>;
 }
 
 <a id="retries" />
@@ -74,7 +76,7 @@ client = TypeSafeClient(
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/functions.html#int">
@@ -82,19 +84,19 @@ client = TypeSafeClient(
     </a>
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"="}
   </span>
 
-  {" "}
+{" "}
 
   <span className="mi">
     {"2"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Maximum retries after the initial attempt; `0` disables retries.
@@ -114,7 +116,7 @@ Maximum retries after the initial attempt; `0` disables retries.
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/functions.html#float">
@@ -122,19 +124,19 @@ Maximum retries after the initial attempt; `0` disables retries.
     </a>
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"="}
   </span>
 
-  {" "}
+{" "}
 
   <span className="mf">
     {"0.5"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 First backoff delay in seconds, doubled each attempt up to `backoff_max`; zero disables backoff.
@@ -154,7 +156,7 @@ First backoff delay in seconds, doubled each attempt up to `backoff_max`; zero d
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/functions.html#float">
@@ -162,19 +164,19 @@ First backoff delay in seconds, doubled each attempt up to `backoff_max`; zero d
     </a>
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"="}
   </span>
 
-  {" "}
+{" "}
 
   <span className="mf">
     {"5.0"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Maximum backoff delay in seconds; zero disables backoff.
@@ -194,7 +196,7 @@ Maximum backoff delay in seconds; zero disables backoff.
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/functions.html#float">
@@ -202,19 +204,19 @@ Maximum backoff delay in seconds; zero disables backoff.
     </a>
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"="}
   </span>
 
-  {" "}
+{" "}
 
   <span className="mf">
     {"0.25"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Fraction of each backoff delay randomly subtracted, between 0 and 1.
@@ -246,7 +248,7 @@ HTTP status codes that are retried.
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/functions.html#bool">
@@ -254,19 +256,19 @@ HTTP status codes that are retried.
     </a>
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"="}
   </span>
 
-  {" "}
+{" "}
 
   <span className="kc">
     {"True"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Whether to honor `Retry-After` and `retry-after-ms` response headers.
@@ -286,7 +288,7 @@ Whether to honor `Retry-After` and `retry-after-ms` response headers.
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/functions.html#bool">
@@ -294,19 +296,19 @@ Whether to honor `Retry-After` and `retry-after-ms` response headers.
     </a>
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"="}
   </span>
 
-  {" "}
+{" "}
 
   <span className="kc">
     {"True"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Whether to retry `TypeSafeAPIConnectionError`, raised when the request cannot reach or read from the server.
@@ -326,7 +328,7 @@ Whether to retry `TypeSafeAPIConnectionError`, raised when the request cannot re
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/functions.html#bool">
@@ -334,19 +336,19 @@ Whether to retry `TypeSafeAPIConnectionError`, raised when the request cannot re
     </a>
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"="}
   </span>
 
-  {" "}
+{" "}
 
   <span className="kc">
     {"True"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Whether to retry `TypeSafeAPITimeoutError`, raised when the request exceeds its timeout.
@@ -390,7 +392,7 @@ An optional predicate called with the raised exception; returning `True` trigger
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/functions.html#float">
@@ -398,34 +400,33 @@ An optional predicate called with the raised exception; returning `True` trigger
     </a>
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"|"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="kc">
     {"None"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"="}
   </span>
 
-  {" "}
+{" "}
 
   <span className="mf">
     {"30.0"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Total retry budget in seconds per SDK call, including the initial attempt and delays; `None` disables the limit.
 
 Stops before a retry whose delay would reach or exceed the budget, re-raising the last error.
-

@@ -22,7 +22,7 @@ This file records founder answers to the comprehensive questionnaire. `Partial` 
 
 **B1 — Answered by default, subject to V1 API design.** Require messages and a routing policy/profile. Application type, available models, constraints, output schema, attachments, RAG context, tool-selection flag, tool catalog, tenant/user IDs, and metadata are structured optional fields. A formal task-ID field and goal-definition stage are outside V1. Caller-supplied goal text may remain ordinary context; the exact V1 request schema is still to be designed.
 
-**B2 — Answered by default.** A caller-supplied goal overrides inference; infer only when absent. Goal *definition* as a routing stage is excluded from V1 under G3, so this field is treated as caller context rather than a separately generated artifact.
+**B2 — Answered by default.** A caller-supplied goal overrides inference; infer only when absent. Goal _definition_ as a routing stage is excluded from V1 under G3, so this field is treated as caller context rather than a separately generated artifact.
 
 **B3 — Answered by default.** The caller declares an application profile because agent, chat, and RAG integrations have different routing and state semantics.
 

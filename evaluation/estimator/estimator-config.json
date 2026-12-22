@@ -1,0 +1,13 @@
+{
+  "estimatorId": "task-cost-fixture-2026-09-24",
+  "datasetFile": "task-traces.v1.json",
+  "outDir": ".",
+  "params": {
+    "minGroupSamples": 4,
+    "minFamilySamples": 4,
+    "admissionQuantile": "0.9",
+    "maxUnderPredictionRate": "0.25",
+    "minMaeImprovementRatio": "0.1"
+  },
+  "fixedNow": "2026-09-24T00:00:00.000Z"
+}

@@ -3,6 +3,45 @@ deepseek-harness/
 node_modules/
 dist/
 build/
+.next/
+.next-*/
+out/
 coverage/
+apps/web/.impeccable/
+apps/api/.*_cache/
+/tmp/
+apps/web/next-env.d.ts
 pnpm-lock.yaml
 *.tsbuildinfo
+
+# Generated report artifacts: byte-pinned by their regeneration tests, not
+# hand-formatted (the calibration markdown does not follow Prettier rules by
+# design; the JSON is canonical-sorted, also not Prettier's shape). Datasets
+# are byte-pinned too because their SHA-256 feeds observations and artifacts.
+evaluation/calibration/calibration-report.md
+evaluation/calibration/classifier-cases.v1.json
+evaluation/calibration/calibration-report.json
+evaluation/calibration/thresholds.json
+evaluation/ablations/tool-selection-report.md
+evaluation/ablations/tool-selection.v1.json
+evaluation/ablations/tool-selection.observations.v1.json
+evaluation/ablations/tool-selection-report.json
+evaluation/estimator/task-traces.v1.json
+evaluation/estimator/task-cost-estimator.json
+evaluation/estimator/task-cost-evaluation.json
+evaluation/estimator/task-cost-evaluation.md
+evaluation/gates/gate-report.json
+evaluation/gates/gate-report.md
+evaluation/gates/gate-report-underpowered.json
+evaluation/gates/gate-report-underpowered.md
+evaluation/gates/gate-report-failing.json
+evaluation/gates/gate-report-failing.md
+evaluation/benchmarks/load-benchmarks.json
+evaluation/benchmarks/load-benchmarks.md
+evaluation/runs/out/
+
+# Generated documentation output (byte-pinned by `pnpm docs:check`)
+apps/web/public/docs-search.json
+apps/web/public/llms.txt
+apps/web/public/sitemap.xml
+apps/web/public/generated/

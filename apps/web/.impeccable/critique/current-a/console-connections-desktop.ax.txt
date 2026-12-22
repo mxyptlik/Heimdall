@@ -1,0 +1,97 @@
+Browser tab: 1, Title: "Connections · Heimdall", URL: "http://127.0.0.1:3100/console/connections".
+The following is a diff from the previous accessibility tree with ~ and + representing changed and added elements, respectively. Removed elements are summarized by ID range.
+Removed element IDs: 36-85
+~1 AXWebArea Connections · Heimdall, URL: 127.0.0.1:3100/console/connections
+~	2 link Description: Skip to content, Value: 127.0.0.1:3100/console/connections#main
+~		32 heading Connections and readiness, Value: 1
+~			33 text Connections and readiness
+~			35 text Account:  ready  · Inference: not ready  · Checked 2026-09-27 09:00:00
++		36 table Component readiness
++			37 text Component readiness
++			38 row
++				39 cell
++					40 text Component
++				41 cell
++					42 text State
++				43 cell
++					44 text Reason
++				45 cell
++					46 text Action
++			47 row
++				48 cell
++					49 text provider
++				50 cell
++					51 text not_ready
++				52 cell
++					53 text This isolated fixture has no inference credentials
++				54 cell
++					55 text in this workspace
++			56 row
++				57 cell
++					58 text Catalog snapshot
++				59 cell
++					60 text not_ready
++				61 cell
++					62 text Synthetic profiles cannot establish live eligibility
++				63 cell
++					64 text operator / self-host
++		65 text A customer connects their own provider key (BYOK) — the secret is write-only and never returned. Until a connection and measured evidence exist, inference is correctly reported as not ready.
++		66 container Your connections
++			67 heading Your connections, Value: 2, ID: existing-connections
++				68 text Your connections
++			69 table Provider connections (secrets never shown)
++				70 text Provider connections (secrets never shown)
++				71 row
++					72 cell
++						73 text Label
++					74 cell
++						75 text Provider
++					76 cell
++						77 text Models
++					78 cell
++						79 text Status
++					80 cell
++						81 text Secret version
++					82 cell
++						83 text Rotate
++					84 cell
++						85 text Revoke
++				86 row
++					87 cell
++						88 text Synthetic disconnected provider
++					89 cell
++						90 text openrouter
++					91 cell
++						92 text unavailable
++					93 cell
++						94 text 0
++					95 cell
++						96 container
++							97 text New key
++							98 text field (settable) New key
++							99 button Rotate
++					100 cell
++						101 button Revoke
++		102 container Add a connection
++			103 heading Add a connection, Value: 2, ID: add-connection
++				104 text Add a connection
++			105 container
++				106 text Provider
++				107 pop up button (collapsed, settable) Provider, Value: OpenRouter, ID: conn-provider, Secondary Actions: Expand
++					108 menu
++						109 (selected) OpenRouter
++						110 OpenAI (native)
++						111 Anthropic (native)
++						112 OpenAI-compatible endpoint
++				113 text Label
++				114 text field (settable) Label, ID: conn-label
++				115 text Model ids (comma separated)
++				116 text field (settable) Model ids (comma separated), ID: conn-models
++				117 text Provider key (write-only)
++				118 text field (settable) Provider key (write-only)
++				119 text Base URL (compatible endpoints only)
++				120 text field (settable) Base URL (compatible endpoints only), ID: conn-base
++				121 checkbox (settable, integer) Description: This is an explicitly approved private-network self-host endpoint, Value: 0, ID: conn-private
++				122 button Connect
++			123 text A hosted endpoint may not target loopback, private, link-local or metadata addresses. A private-network endpoint requires the explicit checkbox above.
+The focused UI element is 1 AXWebArea Connections · Heimdall, URL: 127.0.0.1:3100/console/connections

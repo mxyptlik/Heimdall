@@ -1,0 +1,537 @@
+{
+  "date": "2026-09-27",
+  "purpose": "Frontend text/source and redesign prompt review snapshot; supporting files include targeted contract/API evidence, not a repository-wide runtime audit.",
+  "scope": {
+    "uiSourceCount": 4,
+    "pageSourceCount": 38,
+    "componentCount": 12,
+    "publicDocCount": 11,
+    "frontendLibCount": 6,
+    "privateDocCount": 1
+  },
+  "runtimeLimits": [
+    "Only representative public local pages were visually observed",
+    "No authenticated database/provider lifecycle exercised",
+    "No paid classifier/provider calls",
+    "No ignored environment file read",
+    "No frontend implementation changed"
+  ],
+  "sources": [
+    {
+      "path": "apps/web/src/app/layout.tsx",
+      "role": "page-or-layout",
+      "sha256": "55444c6d7aff7143bb6a5892d09e8e8398ff412fb3d59f430096291b85b367da",
+      "bytes": 1420
+    },
+    {
+      "path": "packages/ui/src/primitives.tsx",
+      "role": "shared-ui",
+      "sha256": "6e0c83c5a579324cabc1d32b015e00e4b2908199e334b738789b2c0e28003432",
+      "bytes": 4874
+    },
+    {
+      "path": "packages/ui/src/interactive.tsx",
+      "role": "shared-ui",
+      "sha256": "9620cb95f3bc8b94acefc04a5727d721e6c51eecc4f5314dd7f60e929ee710ac",
+      "bytes": 8910
+    },
+    {
+      "path": "packages/ui/src/index.ts",
+      "role": "shared-ui",
+      "sha256": "29a3d38ebb0ce4fcc3d16588f68bd32f59b7ee018dfcc3eadd7a49b8677a488e",
+      "bytes": 233
+    },
+    {
+      "path": "packages/ui/src/forms.tsx",
+      "role": "shared-ui",
+      "sha256": "f5ec29421e8775d0b7562fe15ffea591b3075886ce0c02f7efc6220e6445fb46",
+      "bytes": 3693
+    },
+    {
+      "path": "apps/web/src/lib/operator-session.ts",
+      "role": "frontend-data-or-action",
+      "sha256": "79ae83ebdda435c53829393d9ae80131a79775dd69a6af371329089e2561a9b8",
+      "bytes": 3117
+    },
+    {
+      "path": "apps/web/src/lib/operator-actions.ts",
+      "role": "frontend-data-or-action",
+      "sha256": "e30abf3a1c2e4df2f033777b942554bb0925be9aac2a5a5561459d203b3bd8c7",
+      "bytes": 7460
+    },
+    {
+      "path": "apps/web/src/lib/docs.ts",
+      "role": "frontend-data-or-action",
+      "sha256": "317fb3bff88d97339f7b46e52e97328cc241b5bc99cb11f833e6ab835b9511c3",
+      "bytes": 3627
+    },
+    {
+      "path": "apps/web/src/lib/console-session.ts",
+      "role": "frontend-data-or-action",
+      "sha256": "9951fdd1f4b62e21f44bbf74d1262d87bf09bd14e3847c965ab2e8e5d1ecd8f2",
+      "bytes": 2820
+    },
+    {
+      "path": "apps/web/src/lib/console-page.ts",
+      "role": "frontend-data-or-action",
+      "sha256": "9203f3a2097aedc6e1a4c300af22bd06ee0a350e8f4f66100803aa04c882987c",
+      "bytes": 2308
+    },
+    {
+      "path": "apps/web/src/lib/console-actions.ts",
+      "role": "frontend-data-or-action",
+      "sha256": "79b66c75564bc87966d4398e36f1c5be6c3fc4c3156ab5e50509d848c005a7bf",
+      "bytes": 33945
+    },
+    {
+      "path": "apps/web/src/components/theme-toggle.tsx",
+      "role": "shared-component",
+      "sha256": "bd00f51648d096fea48e2ede5c77b175dd8610facce5003fe2968a6026ff3a45",
+      "bytes": 1181
+    },
+    {
+      "path": "apps/web/src/components/status-label.tsx",
+      "role": "shared-component",
+      "sha256": "b425aabec7d538cd532034e8c2af0abd0607497bf3c6a7ef50c1952ab006f8c5",
+      "bytes": 908
+    },
+    {
+      "path": "apps/web/src/components/site-chrome.tsx",
+      "role": "shared-component",
+      "sha256": "3b81ad17a0f40647ae8c16e34adb251d7a28ca7b41844278749eae84774656dc",
+      "bytes": 3047
+    },
+    {
+      "path": "apps/web/src/components/route-preview-form.tsx",
+      "role": "shared-component",
+      "sha256": "ac2c489d0348d27f5a7f75ee9017b9f0a241dd92f3ac73741a3408cfcb587217",
+      "bytes": 5955
+    },
+    {
+      "path": "apps/web/src/components/playground-stream.tsx",
+      "role": "shared-component",
+      "sha256": "dafc0916f7b587a45cc77ab745d4308b428d1bc01e746d7c35f0665b83bd85ad",
+      "bytes": 7512
+    },
+    {
+      "path": "apps/web/src/components/playground-form.tsx",
+      "role": "shared-component",
+      "sha256": "8727675a80600c4de4a6844655fc85ec05237250f66563d1f4f19b39687da6c9",
+      "bytes": 3092
+    },
+    {
+      "path": "apps/web/src/components/operator-form.tsx",
+      "role": "shared-component",
+      "sha256": "87e5d4604ad9cbdd7c191328f0222eef256f86ec2a3571ed6d19342652257da9",
+      "bytes": 1395
+    },
+    {
+      "path": "content/docs/getting-started.md",
+      "role": "documentation-content",
+      "sha256": "13d8b0205729e696662f8c029e35e5d349ed9ee2f8b8f3f5bbc56839270f737d",
+      "bytes": 1623
+    },
+    {
+      "path": "content/docs/concepts/activity-and-cost.md",
+      "role": "documentation-content",
+      "sha256": "9eafc5100937be5ba8a103fd6885e13cbea7f58775b546d9ab384a9275c4f10f",
+      "bytes": 1398
+    },
+    {
+      "path": "content/docs/concepts/idempotency-and-streaming.md",
+      "role": "documentation-content",
+      "sha256": "6e6e39f33e8dbafa44c2b890a6ac2a41a53896d59b93f689b10d74e4b60a4cfd",
+      "bytes": 2862
+    },
+    {
+      "path": "content/docs/concepts/mock-billing.md",
+      "role": "documentation-content",
+      "sha256": "198d0a8a67238b1aff1a85b99a9df6871b096144ad7bb453afdced8505583b38",
+      "bytes": 2388
+    },
+    {
+      "path": "apps/gateway/src/modules/notifications/domain/email.ts",
+      "role": "supporting-evidence",
+      "sha256": "be00df8448265b051218471fe2363befaea76b77577367e1eb43cd8bfb7262a7",
+      "bytes": 5979
+    },
+    {
+      "path": "apps/web/public/generated/api-reference.md",
+      "role": "supporting-evidence",
+      "sha256": "4698189b7d55e90d6891d6c480966ca4c9ac779608fccc85d7a1813f80151de4",
+      "bytes": 7296
+    },
+    {
+      "path": "packages/contracts/src/schemas/heimdall.v1.json",
+      "role": "supporting-evidence",
+      "sha256": "3fedd68d608e5dee8d87667eab9e6b5033d477c2fed9ed69fec2a44cb0485c7b",
+      "bytes": 43732
+    },
+    {
+      "path": "sdk/typescript/package.json",
+      "role": "supporting-evidence",
+      "sha256": "da27f3d6720a1b75ff6fed070c96cd59cfb6680bd8f0cefe9d44ee26a13452d5",
+      "bytes": 619
+    },
+    {
+      "path": "sdk/typescript/src/client.ts",
+      "role": "supporting-evidence",
+      "sha256": "398aa2cbcdf70273e747ee33ffb3b46d5f67410a2323674e960129dc1756ba4b",
+      "bytes": 19438
+    },
+    {
+      "path": "sdk/typescript/src/index.ts",
+      "role": "supporting-evidence",
+      "sha256": "96cfb1d5a4302e52defee1d2d1409a99a8c82521b66e8cba976230b596b965e0",
+      "bytes": 1036
+    },
+    {
+      "path": "sdk/python/pyproject.toml",
+      "role": "supporting-evidence",
+      "sha256": "d551fe0d87956b8cc190582059eb8068ed34fa9c6afd07a506cd8f33da13cb22",
+      "bytes": 733
+    },
+    {
+      "path": "sdk/python/src/heimdall_sdk/__init__.py",
+      "role": "supporting-evidence",
+      "sha256": "82b3c3ba027254c03ab1d1523efdd27c628e7fa056ba0452907466a2cafcc8df",
+      "bytes": 1007
+    },
+    {
+      "path": "apps/web/src/components/docs-search.tsx",
+      "role": "shared-component",
+      "sha256": "160b825cc95c6b6895ce7fade0a821a30e23a5e10c3048c6f079a6fe529dfd55",
+      "bytes": 2649
+    },
+    {
+      "path": "sdk/python/src/heimdall_sdk/client.py",
+      "role": "supporting-evidence",
+      "sha256": "a27082abc17b5d5c4607d425eb2c33efa85f06db2e43809e2354910696490094",
+      "bytes": 16815
+    },
+    {
+      "path": "content/docs/reference/errors.md",
+      "role": "documentation-content",
+      "sha256": "76a6289dd1b61a5541a1601d218d7e297b15adecf46f40aae751b65762d11005",
+      "bytes": 3473
+    },
+    {
+      "path": "content/docs/internal/notes.md",
+      "role": "documentation-content",
+      "sha256": "9e9887954248250100f81541f9d1e5e1c88ee5ccaedb249d11f2ff23c1a4f7f4",
+      "bytes": 661
+    },
+    {
+      "path": "content/docs/guides/troubleshooting.md",
+      "role": "documentation-content",
+      "sha256": "725fc91e392736acfa92ec664d57d81dedab5946c726165d3edd78bc6a526b6d",
+      "bytes": 3195
+    },
+    {
+      "path": "content/docs/guides/recipes.md",
+      "role": "documentation-content",
+      "sha256": "80a25386d10424c278d8b017bbc22178d4da971dddca72038299199465b6695e",
+      "bytes": 3635
+    },
+    {
+      "path": "content/docs/guides/quickstart-typescript.md",
+      "role": "documentation-content",
+      "sha256": "0eab2e6cc8ca9c75db0f4cfc28a9274bc8b034b0c98ec315ef433e12b4026f40",
+      "bytes": 1450
+    },
+    {
+      "path": "content/docs/guides/quickstart-python.md",
+      "role": "documentation-content",
+      "sha256": "78fc2444e6a8d5b8feeb40c3323e37117c2925232e5de1ce73cff0e7cf2728cb",
+      "bytes": 4136
+    },
+    {
+      "path": "content/docs/concepts/routing.md",
+      "role": "documentation-content",
+      "sha256": "8c16e664fe0da09304306dae13e01ec421bb3786c2f3e7dbcd324228aa372d44",
+      "bytes": 1755
+    },
+    {
+      "path": "content/docs/concepts/policies.md",
+      "role": "documentation-content",
+      "sha256": "5849713d3f3c02c496bca976b1dda865c528fde47f869fb6933eda55f0da0f39",
+      "bytes": 1369
+    },
+    {
+      "path": "sdk/python/src/heimdall_sdk/types.py",
+      "role": "supporting-evidence",
+      "sha256": "585c861814a5c11e5601d70fc0949bba05260a303afbddbdb8ba176e9913bbea",
+      "bytes": 3101
+    },
+    {
+      "path": "apps/web/src/components/console-shell.tsx",
+      "role": "shared-component",
+      "sha256": "4a0d2f676780207b191c6f9cc8fb21ffd564ce4ba2b17d4de58f23aaa9831800",
+      "bytes": 3510
+    },
+    {
+      "path": "apps/web/src/components/brand.tsx",
+      "role": "shared-component",
+      "sha256": "169b77036c42a92555ddcc9049bb1b7ca0a1755e10982bba0a0a468566d32c6c",
+      "bytes": 700
+    },
+    {
+      "path": "apps/web/src/components/auth-forms.tsx",
+      "role": "shared-component",
+      "sha256": "cc33999e2710f85064a864f001cb1ebec010ee2fe9acf4bbafc1a5bb71da2665",
+      "bytes": 10764
+    },
+    {
+      "path": "apps/web/src/app/console/requests/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "5cb6926d3b1de06806a203b0f27c90d2facc71703658195bb7d927728cb3273d",
+      "bytes": 5532
+    },
+    {
+      "path": "apps/web/src/app/console/policies/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "cc49596e8cf309e30de64b9d8e089e0c5ee0560fc918ba693279fce61519c99d",
+      "bytes": 7071
+    },
+    {
+      "path": "apps/web/src/app/console/playground/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "cac7ce4d6a59f74e5894504ea6f53c61b3d8d592d40fee001dcfe40362da9f32",
+      "bytes": 2850
+    },
+    {
+      "path": "apps/web/src/app/console/models/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "8e6bf5d44ebe85bece46f5907a9a6cedb3ebb37c2c32d9862f68f833a14b6dc3",
+      "bytes": 10186
+    },
+    {
+      "path": "apps/web/src/app/console/keys/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "407de0cdc7644a397871c76312098ddadc81d46d3a04b023bcd28a8c25098df0",
+      "bytes": 7258
+    },
+    {
+      "path": "apps/web/src/app/console/connections/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "ffa3793d5d2b37a8bbb8e8dc51280d928d642cd6c97d4b5fa043ae45b7c96c78",
+      "bytes": 9854
+    },
+    {
+      "path": "apps/web/src/app/console/billing/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "0fb3cacc991ea5641de68bfdf24890ec4b53cffbf26f0ee5358ebac86390f6ec",
+      "bytes": 6094
+    },
+    {
+      "path": "apps/web/src/app/console/applications/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "9b283a396650b5fee8ef73844b58f905801444be61604b2902e2454544d454b6",
+      "bytes": 5680
+    },
+    {
+      "path": "apps/web/src/app/console/requests/[requestId]/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "d8dc436db8caee2842378a0a021383a4e8f218acc9c007104068cef44b32319c",
+      "bytes": 6104
+    },
+    {
+      "path": "apps/web/src/app/console/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "b1f438a6cab6e11b95eda8f55b5bdc1e9507851e819add68a64cc45120c670e0",
+      "bytes": 4471
+    },
+    {
+      "path": "apps/web/src/app/admin/support/[ticketId]/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "baeb42c6f0bfddfa7645a5f4057793e553f06e4c6b73adf0c67555f11e7b5b08",
+      "bytes": 5530
+    },
+    {
+      "path": "apps/web/src/app/admin/support/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "ad5d2a6625f9e0d8d6e099d98a458ef984500fc831c1df85c79e1decf0ebc6b2",
+      "bytes": 3724
+    },
+    {
+      "path": "apps/web/src/app/admin/registration/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "192e0856ab29547a13dc597b757a66133cc20905ffe709e2a143ac7618b8501c",
+      "bytes": 4647
+    },
+    {
+      "path": "apps/web/src/app/admin/flags/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "350442ed6545cead6fa46d661d0c4d3f2bd1533ce33d242a8c79ac39971acd98",
+      "bytes": 6090
+    },
+    {
+      "path": "apps/web/src/app/admin/budget/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "d73b5ac49d0ee4592cd2d02664f27a4e08af431012d22a17ce89e5e32062500d",
+      "bytes": 3019
+    },
+    {
+      "path": "apps/web/src/app/admin/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "ade93a22a4cd27700a371c51d45999bc18e7117cf7380e65b4840cfc4f303ea2",
+      "bytes": 3029
+    },
+    {
+      "path": "apps/web/src/app/admin/layout.tsx",
+      "role": "page-or-layout",
+      "sha256": "bd37075c7bf30dc25ab57d6b5604fa5cf62c7d0dac94d839bfa2fb4be31d537c",
+      "bytes": 2170
+    },
+    {
+      "path": "apps/web/src/app/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "85a9a9a289fe7910bfd48cc2f1b97ef7f6dc3c4d993620ddc73a90fc6b46d1c6",
+      "bytes": 9286
+    },
+    {
+      "path": "apps/web/src/app/changelog/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "0bf699edcfb777ef43b714281af6353fbedb68071e1c4b93f562b4afba496f21",
+      "bytes": 745
+    },
+    {
+      "path": "content/brand-copy.md",
+      "role": "supporting-evidence",
+      "sha256": "7ba6ab774d0461b90d3445686bf5bba3eb88593a0bd9286a4c3b3477b0c6e577",
+      "bytes": 7641
+    },
+    {
+      "path": "apps/web/src/app/console/routes/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "17397fca4d668c0156b3dbae661665a957f444bb206d89bc5278eafe818b4bf3",
+      "bytes": 2677
+    },
+    {
+      "path": "apps/web/src/app/console/support/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "ac88ac9b9e73cd15b90ef88b8e6d8f7cee9d9caedddc1c76ef1be55ba60b190d",
+      "bytes": 6014
+    },
+    {
+      "path": "apps/web/src/components/action-form.tsx",
+      "role": "shared-component",
+      "sha256": "eca425bda3e4145ccf472b8a4cf102fdd3d6408238c7cad449c197436e05525a",
+      "bytes": 1828
+    },
+    {
+      "path": "apps/web/src/app/trust/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "9d49ddf57ddef66067fba3eff6edacb6a6d3220dfff578d4f5dbc6cf12e0f593",
+      "bytes": 5066
+    },
+    {
+      "path": "apps/web/src/app/support/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "c6706fa6b3420f886913d11cf4afb702d3ed0c82f39d7a028fb537eb75e86c86",
+      "bytes": 2376
+    },
+    {
+      "path": "apps/web/src/app/status/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "31364c15e80b2249c8269ce2fc1497259eda29949c87bf4ee65ea7e775af750d",
+      "bytes": 664
+    },
+    {
+      "path": "apps/web/src/app/signup/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "0563a17484da9b6e9e797982081d4c844082167f45df881753a3f4b402892610",
+      "bytes": 388
+    },
+    {
+      "path": "apps/web/src/app/signin/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "dcf5fffb82e56418ac813000768149e8910351fa8692695077f6d5239730091e",
+      "bytes": 621
+    },
+    {
+      "path": "apps/web/src/app/setup/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "63df1fc9d47afdf9d34e3af4a5cd1cb9a7998bc6e40277bec406a79c6ba6bd79",
+      "bytes": 7278
+    },
+    {
+      "path": "apps/web/src/app/self-host/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "3f81cade8f45b81720f8dd0fd24051ebbd64e7a4b5706fb9f98c84ea5433217e",
+      "bytes": 3882
+    },
+    {
+      "path": "apps/web/src/app/console/settings/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "f6409385e16374900643624af31bdc75296500dbadc76509e8de9c09922cf469",
+      "bytes": 15233
+    },
+    {
+      "path": "apps/web/src/app/product/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "42699390fb340f8e4c341832908845aafe4f46f341e6e9523383ee055f6dbe0c",
+      "bytes": 4980
+    },
+    {
+      "path": "apps/web/src/app/legal/[doc]/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "a250f41d03848304a642f4edc66e79dd662ee4c7a8184d7f6bb27a89881ecdf0",
+      "bytes": 1511
+    },
+    {
+      "path": "apps/web/src/app/docs/[...slug]/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "29187f97e87a38683054e4626ca0c77c3573986afd51eb4f4bd0ebe89dc5a560",
+      "bytes": 2212
+    },
+    {
+      "path": "apps/web/src/app/docs/reference/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "b0528bcf922aef7bab34d8ea5db6a7fe5d80c05341c0c1f0503b64e248a706db",
+      "bytes": 5521
+    },
+    {
+      "path": "apps/web/src/app/docs/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "da666648801c516694b846489b344a72075ce473e332c62f9796b677e04be3f7",
+      "bytes": 2668
+    },
+    {
+      "path": "apps/web/src/app/console/usage/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "061966a03efe4fccbaa7d84ef33e6ee04bff1170861c5af1c5f981ae6b623663",
+      "bytes": 9988
+    },
+    {
+      "path": "apps/web/src/app/console/tools/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "d4757b58d922b4d7bb93d7b79885b52e80d40474abc411fca95605f52f57dc62",
+      "bytes": 7613
+    },
+    {
+      "path": "apps/web/src/app/console/team/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "e6f592190fe666362327c04d0305087fd26b7ec36c0c3d92c9e3db942ec9cabf",
+      "bytes": 6861
+    },
+    {
+      "path": "apps/web/src/app/console/support/[ticketId]/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "02bf56fec5e0fcdb0f68b58e7dab08253efefb5799e85df548ec79635803d4e2",
+      "bytes": 4663
+    },
+    {
+      "path": "apps/web/src/app/models/page.tsx",
+      "role": "page-or-layout",
+      "sha256": "f55a0bf611bfdc0dd3d82c732ea258293a7e4f1d920831147530fb59fac2e744",
+      "bytes": 813
+    },
+    {
+      "path": "design/brand/brand-guide.md",
+      "role": "supporting-evidence",
+      "sha256": "3907cd949761cdd7c55d7cf0979440dbb0d41298d119c706143af2ce713560f9",
+      "bytes": 2315
+    }
+  ]
+}

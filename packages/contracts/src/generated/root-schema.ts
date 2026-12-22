@@ -602,7 +602,7 @@ export const ROOT_SCHEMA: SchemaObject = {
     evidenceRecord: {
       title: 'EvidenceRecord',
       description:
-        'One sourced claim with observation time, optional expiry and sample size, and uncertainty. No unattributed specialization labels.',
+        'One sourced claim with observation time, optional expiry, sample size, and uncertainty. An optional scope binds the claim to one fact family (for example modality:image, price, or quality:bug-fix); unscoped records cover every family but prove none specifically. No unattributed specialization labels.',
       type: 'object',
       properties: {
         kind: {
@@ -626,6 +626,11 @@ export const ROOT_SCHEMA: SchemaObject = {
         },
         uncertainty: {
           $ref: '#/$defs/fraction',
+        },
+        scope: {
+          type: 'string',
+          pattern: '^[a-z]+(:[A-Za-z0-9_-]{1,64})?$',
+          maxLength: 128,
         },
       },
       required: ['kind', 'source', 'observedAt'],
@@ -1650,6 +1655,69 @@ export const ROOT_SCHEMA: SchemaObject = {
           $ref: '#/$defs/errorEvent',
         },
       ],
+    },
+    invocationResult: {
+      title: 'InvocationResult',
+      description:
+        'Native JSON invocation result envelope (FE011). This is the aggregated JSON form of an invocation; the streaming form emits the same StreamEvent payloads as SSE data frames with a terminal frame. `interrupted` is a committed-but-unfinished attempt whose delivered prefix must be preserved; it is never reported as a success. Provider usage is attached only when the provider reported it and is never fabricated.',
+      type: 'object',
+      properties: {
+        status: {
+          type: 'string',
+          enum: ['completed', 'interrupted'],
+        },
+        candidateId: {
+          $ref: '#/$defs/candidateId',
+        },
+        events: {
+          type: 'array',
+          maxItems: 1000000,
+          items: {
+            $ref: '#/$defs/streamEvent',
+          },
+        },
+        usage: {
+          $ref: '#/$defs/usageRecord',
+        },
+        attemptsUsed: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 100,
+        },
+      },
+      required: ['status', 'candidateId', 'events'],
+      additionalProperties: false,
+    },
+    errorEnvelope: {
+      title: 'ErrorEnvelope',
+      description:
+        'Uniform JSON error body for HTTP failures (FE011). `requestId` is always echoed so a caller can correlate a failure without exposing prompts, keys or provider internals.',
+      type: 'object',
+      properties: {
+        error: {
+          type: 'object',
+          properties: {
+            code: {
+              $ref: '#/$defs/errorCode',
+            },
+            message: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 2000,
+            },
+            retryable: {
+              type: 'boolean',
+            },
+            requestId: {
+              $ref: '#/$defs/requestId',
+            },
+          },
+          required: ['code', 'message', 'retryable', 'requestId'],
+          additionalProperties: false,
+        },
+      },
+      required: ['error'],
+      additionalProperties: false,
     },
   },
 };

@@ -6,12 +6,12 @@ Reviewed 2026-09-20. This is a documentation-based assessment, not a live API be
 
 Retrieved all 109 Markdown pages in the official [documentation index](https://docs.typesafe.ai/llms.txt), and compared their URLs against the official sitemap: both list the same 109 pages.
 
-| Area | Pages | Review scope |
-| --- | ---: | --- |
-| Core documentation | 26 | Introduction, quickstart, concepts, primitives, patterns, demos, SDK overview, models, HTTP API, agent skill, legal landing page, model limitations |
-| Python SDK | 12 | Setup, usage, changelog, sync/async clients, questions, responses, common types, retries, exceptions, constants |
-| JavaScript SDK | 53 | Setup, changelog, client, promises, errors, request/response interfaces, helpers, type aliases, constants |
-| Cookbooks | 18 | Every indexed cookbook, including model escalation, skill selection, evaluation, retrieval, and extraction |
+| Area               | Pages | Review scope                                                                                                                                        |
+| ------------------ | ----: | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Core documentation |    26 | Introduction, quickstart, concepts, primitives, patterns, demos, SDK overview, models, HTTP API, agent skill, legal landing page, model limitations |
+| Python SDK         |    12 | Setup, usage, changelog, sync/async clients, questions, responses, common types, retries, exceptions, constants                                     |
+| JavaScript SDK     |    53 | Setup, changelog, client, promises, errors, request/response interfaces, helpers, type aliases, constants                                           |
+| Cookbooks          |    18 | Every indexed cookbook, including model escalation, skill selection, evaluation, retrieval, and extraction                                          |
 
 Raw pages, index, sitemap, and retrieval manifest are preserved in `typesafe-source/`. The review focused on architectural behavior, limits, interfaces, and experimental claims. Example programs were not executed, and external linked repositories, datasets, legal agreements, and interactive playgrounds are not included in the 109-page coverage claim.
 
@@ -53,26 +53,26 @@ The Jev 1.13 limitations page documents failures involving arithmetic, dates, mu
 
 These are interpretations for Hemdall, not claims that the examples prove performance on Hemdall workloads.
 
-| Cookbook | Lesson for this product |
-| --- | --- |
-| [Self-consistency: nouls](https://docs.typesafe.ai/cookbooks/consistency_noul_cookbook) | Stable probabilities can cross action thresholds; abstention reduces unstable actions but does not prove correctness. |
-| [Self-consistency: choices](https://docs.typesafe.ai/cookbooks/consistency_choice_cookbook) | Report raw agreement, abstention, and accuracy separately; deterministic-looking behavior is insufficient. |
-| [Parallel questions](https://docs.typesafe.ai/cookbooks/parallel_questions) | Shared-state batching avoids resending context; its latency comparison uses sequential single-question calls. |
-| [Re-ranking](https://docs.typesafe.ai/cookbooks/rerank_typesafe) | A second-stage ranker cannot recover a candidate omitted from the shortlist. |
-| [Line-by-line search](https://docs.typesafe.ai/cookbooks/semantic_find) | A winning candidate and the existence of a suitable candidate are different judgments. |
-| [Structure recovery](https://docs.typesafe.ai/cookbooks/autoformat) | Stages remain sequential when the second stage's input objects do not exist before the first. |
-| [Function calling](https://docs.typesafe.ai/cookbooks/function_calling) | Closed-set function arguments fit; arbitrary strings and numbers need other extraction mechanisms. |
-| [Skill suggestion](https://docs.typesafe.ai/cookbooks/skill_suggestion) | Broad ranking then detailed verification can help catalog selection, but wrong suggestions can damage a previously correct agent decision. |
-| [Entity alignment](https://docs.typesafe.ai/cookbooks/entity_alignment) | An explicit review outcome makes uncertainty actionable; numerical cut points still encode policy. |
-| [Classifying RAG passages](https://docs.typesafe.ai/cookbooks/classifying_rag_passages) | Relevance, conflicting evidence, and malicious instructions need separate treatment. |
-| [Citation checking](https://docs.typesafe.ai/cookbooks/citation_check) | Combine exact checks with narrow semantic verification; matching a quote does not establish support for a claim. |
-| [LLM guardrails](https://docs.typesafe.ai/cookbooks/llm_guardrails) | Questions supply signals and application policy determines actions; detection is not a permission boundary. |
-| [SDE cascade](https://docs.typesafe.ai/cookbooks/sde_cascade) | Cheap execution, output verification, and escalation form a distinct strategy from initial model selection. |
-| [Date extraction](https://docs.typesafe.ai/cookbooks/date_extraction_cookbook) | Select bounded components, then validate combinations and calculate in code. |
-| [Pre-parsed extraction](https://docs.typesafe.ai/cookbooks/pre_parsed_value_extraction_cookbook) | Generate candidate spans first and select among them; missing candidates cannot be selected. |
-| [Hierarchical classification](https://docs.typesafe.ai/cookbooks/hierarchical_classification) | Keeping several branches can repair early ambiguity; it adds stages and uses a ranking heuristic, not a guaranteed success probability. |
-| [Autoresearch](https://docs.typesafe.ai/cookbooks/autoresearch_feature_discovery) | Semantic features can feed a learned selector, with a final test set kept outside feature discovery and tuning. |
-| [Confidence-based classification](https://docs.typesafe.ai/cookbooks/classification_using_confidence) | Lower-confidence decisions can produce a broader, less specific outcome instead of an unjustified precise one. |
+| Cookbook                                                                                              | Lesson for this product                                                                                                                    |
+| ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| [Self-consistency: nouls](https://docs.typesafe.ai/cookbooks/consistency_noul_cookbook)               | Stable probabilities can cross action thresholds; abstention reduces unstable actions but does not prove correctness.                      |
+| [Self-consistency: choices](https://docs.typesafe.ai/cookbooks/consistency_choice_cookbook)           | Report raw agreement, abstention, and accuracy separately; deterministic-looking behavior is insufficient.                                 |
+| [Parallel questions](https://docs.typesafe.ai/cookbooks/parallel_questions)                           | Shared-state batching avoids resending context; its latency comparison uses sequential single-question calls.                              |
+| [Re-ranking](https://docs.typesafe.ai/cookbooks/rerank_typesafe)                                      | A second-stage ranker cannot recover a candidate omitted from the shortlist.                                                               |
+| [Line-by-line search](https://docs.typesafe.ai/cookbooks/semantic_find)                               | A winning candidate and the existence of a suitable candidate are different judgments.                                                     |
+| [Structure recovery](https://docs.typesafe.ai/cookbooks/autoformat)                                   | Stages remain sequential when the second stage's input objects do not exist before the first.                                              |
+| [Function calling](https://docs.typesafe.ai/cookbooks/function_calling)                               | Closed-set function arguments fit; arbitrary strings and numbers need other extraction mechanisms.                                         |
+| [Skill suggestion](https://docs.typesafe.ai/cookbooks/skill_suggestion)                               | Broad ranking then detailed verification can help catalog selection, but wrong suggestions can damage a previously correct agent decision. |
+| [Entity alignment](https://docs.typesafe.ai/cookbooks/entity_alignment)                               | An explicit review outcome makes uncertainty actionable; numerical cut points still encode policy.                                         |
+| [Classifying RAG passages](https://docs.typesafe.ai/cookbooks/classifying_rag_passages)               | Relevance, conflicting evidence, and malicious instructions need separate treatment.                                                       |
+| [Citation checking](https://docs.typesafe.ai/cookbooks/citation_check)                                | Combine exact checks with narrow semantic verification; matching a quote does not establish support for a claim.                           |
+| [LLM guardrails](https://docs.typesafe.ai/cookbooks/llm_guardrails)                                   | Questions supply signals and application policy determines actions; detection is not a permission boundary.                                |
+| [SDE cascade](https://docs.typesafe.ai/cookbooks/sde_cascade)                                         | Cheap execution, output verification, and escalation form a distinct strategy from initial model selection.                                |
+| [Date extraction](https://docs.typesafe.ai/cookbooks/date_extraction_cookbook)                        | Select bounded components, then validate combinations and calculate in code.                                                               |
+| [Pre-parsed extraction](https://docs.typesafe.ai/cookbooks/pre_parsed_value_extraction_cookbook)      | Generate candidate spans first and select among them; missing candidates cannot be selected.                                               |
+| [Hierarchical classification](https://docs.typesafe.ai/cookbooks/hierarchical_classification)         | Keeping several branches can repair early ambiguity; it adds stages and uses a ranking heuristic, not a guaranteed success probability.    |
+| [Autoresearch](https://docs.typesafe.ai/cookbooks/autoresearch_feature_discovery)                     | Semantic features can feed a learned selector, with a final test set kept outside feature discovery and tuning.                            |
+| [Confidence-based classification](https://docs.typesafe.ai/cookbooks/classification_using_confidence) | Lower-confidence decisions can produce a broader, less specific outcome instead of an unjustified precise one.                             |
 
 Published cookbook prices sometimes use historical assumptions or older Jev versions. Some walkthrough outputs are cached, and the SDE example deliberately uses a fixed fabricated extraction to demonstrate its verifier. These examples establish possible designs, not production service guarantees. The introductory batching figures also differ from the current parallel-questions cookbook; do not turn either into a product promise.
 

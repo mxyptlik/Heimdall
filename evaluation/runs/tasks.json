@@ -1,0 +1,60 @@
+{
+  "tasks": [
+    {
+      "id": "smoke-rubric-missing",
+      "family": "explanation",
+      "source": { "dataset": "heimdall-smoke", "license": "heimdall-fixture" },
+      "prompt": "Explain in one sentence what a budget ledger tracks.",
+      "success": { "type": "rubric", "rubricRef": "../manifests/judge-rubric.draft.md" },
+      "split": "example",
+      "sandbox": { "needs": "none", "network": false }
+    },
+    {
+      "id": "smoke-rubric-pass",
+      "family": "explanation",
+      "source": { "dataset": "heimdall-smoke", "license": "heimdall-fixture" },
+      "prompt": "Explain in one sentence what model retention means.",
+      "success": { "type": "rubric", "rubricRef": "../manifests/judge-rubric.draft.md" },
+      "split": "example",
+      "sandbox": { "needs": "none", "network": false }
+    },
+    {
+      "id": "smoke-tests-fail",
+      "family": "test-writing",
+      "source": { "dataset": "heimdall-smoke", "license": "heimdall-fixture" },
+      "prompt": "Write a test that always fails.",
+      "success": {
+        "type": "executable",
+        "check": {
+          "command": "node",
+          "args": ["check.mjs"],
+          "kind": "tests",
+          "files": {
+            "check.mjs": "import { readFileSync } from 'node:fs';\nconst out = readFileSync('model-output.txt', 'utf8');\nprocess.exit(out.includes('fixed') ? 0 : 1);\n"
+          }
+        }
+      },
+      "split": "tune",
+      "sandbox": { "needs": "node", "network": false }
+    },
+    {
+      "id": "smoke-tests-pass",
+      "family": "test-writing",
+      "source": { "dataset": "heimdall-smoke", "license": "heimdall-fixture" },
+      "prompt": "Write a test that checks the fixed behavior.",
+      "success": {
+        "type": "executable",
+        "check": {
+          "command": "node",
+          "args": ["check.mjs"],
+          "kind": "tests",
+          "files": {
+            "check.mjs": "import { readFileSync } from 'node:fs';\nconst out = readFileSync('model-output.txt', 'utf8');\nprocess.exit(out.includes('fixed') ? 0 : 1);\n"
+          }
+        }
+      },
+      "split": "tune",
+      "sandbox": { "needs": "node", "network": false }
+    }
+  ]
+}

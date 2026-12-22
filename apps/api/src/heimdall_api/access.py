@@ -1,0 +1,511 @@
+"""Who may do what: API keys, people, workspaces, invitations and request limits.
+
+Secrets are random and stored only as hashes. Every lookup names the workspace, and
+anything outside it is reported as missing, so one workspace cannot probe another.
+"""
+
+import hashlib
+import secrets
+import uuid
+from dataclasses import dataclass
+from typing import Any, Literal
+
+import asyncpg
+
+from .errors import ApiError
+
+Role = Literal["owner", "admin", "developer", "viewer"]
+MANAGES_KEYS = ("owner", "admin", "developer")
+MANAGES_PEOPLE = ("owner", "admin")
+LOGIN_HOURS = 12
+INVITATION_DAYS = 7
+INVITATIONS_A_DAY = 50
+
+
+@dataclass(frozen=True)
+class Person:
+    account_id: uuid.UUID
+    email: str
+
+
+@dataclass(frozen=True)
+class Identity:
+    """Who the sign-in provider says this is, already verified."""
+
+    issuer: str
+    subject: str
+    email: str
+    owns_email: bool
+    """Whether the provider vouches that this person controls the address today."""
+
+
+@dataclass(frozen=True)
+class Limits:
+    cap_nanos: int
+    requests_per_minute: int
+    concurrent_requests: int
+
+
+def digest(secret: str) -> bytes:
+    return hashlib.sha256(secret.encode()).digest()
+
+
+def missing(what: str) -> ApiError:
+    return ApiError(404, "NOT_FOUND", f"There is no such {what}.")
+
+
+def _forbidden(message: str) -> ApiError:
+    return ApiError(403, "FORBIDDEN", message)
+
+
+def suspended() -> ApiError:
+    return ApiError(403, "WORKSPACE_SUSPENDED", "This workspace is suspended.")
+
+
+class Access:
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self._pool = pool
+
+    # --- Programs, by API key --------------------------------------------------------------
+
+    async def set_environment(self, workspace: str, limits: Limits, api_key: str) -> None:
+        """Make the workspace and key named in the settings match them. A suspension stays."""
+        async with self._pool.acquire(timeout=10) as conn, conn.transaction():
+            await conn.execute(
+                "INSERT INTO core.workspaces"
+                " (id, name, cap_nanos, requests_per_minute, concurrent_requests)"
+                " VALUES ($1, $1, $2, $3, $4) ON CONFLICT (id) DO UPDATE"
+                " SET cap_nanos = excluded.cap_nanos,"
+                " requests_per_minute = excluded.requests_per_minute,"
+                " concurrent_requests = excluded.concurrent_requests",
+                workspace,
+                limits.cap_nanos,
+                limits.requests_per_minute,
+                limits.concurrent_requests,
+            )
+            await conn.execute(
+                "UPDATE core.api_keys SET revoked_at = now()"
+                " WHERE environment AND revoked_at IS NULL AND workspace_id = $1 AND digest <> $2",
+                workspace,
+                digest(api_key),
+            )
+            ours = await conn.fetchval(
+                "INSERT INTO core.api_keys (workspace_id, name, digest, ending, environment)"
+                " VALUES ($1, 'Set by HEIMDALL_API_KEY', $2, $3, true) ON CONFLICT (digest)"
+                " DO UPDATE SET revoked_at = NULL WHERE core.api_keys.environment"
+                " AND core.api_keys.workspace_id = excluded.workspace_id RETURNING 1",
+                workspace,
+                digest(api_key),
+                api_key[-4:],
+            )
+            if ours is None:  # moving it would charge one workspace for another's calls
+                raise RuntimeError("HEIMDALL_API_KEY already belongs to another workspace")
+
+    async def workspace_for(self, api_key: str) -> str:
+        row = await self._pool.fetchrow(
+            "SELECT k.id, k.workspace_id, w.status,"
+            " coalesce(k.last_used_at < now() - interval '1 minute', true) AS stale"
+            " FROM core.api_keys k JOIN core.workspaces w ON w.id = k.workspace_id"
+            " WHERE k.digest = $1 AND k.revoked_at IS NULL"
+            " AND (k.expires_at IS NULL OR k.expires_at > now())",
+            digest(api_key),
+        )
+        if row is None:
+            raise ApiError(401, "UNAUTHENTICATED", "A valid API key is required.")
+        if row["status"] != "active":
+            raise suspended()
+        if row["stale"]:
+            await self._pool.execute(
+                "UPDATE core.api_keys SET last_used_at = now() WHERE id = $1", row["id"]
+            )
+        return str(row["workspace_id"])
+
+    async def admit(self, workspace: str) -> None:
+        """Count one model request against the workspace's limit for this clock minute."""
+        admitted = await self._pool.fetchval(
+            "UPDATE core.workspaces SET"
+            " minute_requests = CASE WHEN minute_start < date_trunc('minute', now())"
+            "   THEN 1 ELSE minute_requests + 1 END,"
+            " minute_start = greatest(minute_start, date_trunc('minute', now()))"
+            " WHERE id = $1 AND (minute_start < date_trunc('minute', now())"
+            "   OR minute_requests < requests_per_minute) RETURNING 1",
+            workspace,
+        )
+        if admitted is None:
+            wait = await self._pool.fetchval("SELECT 60 - floor(extract(second FROM now()))::int")
+            raise ApiError(
+                429, "TOO_MANY_REQUESTS", "Too many requests this minute.", retry_after=wait
+            )
+
+    # --- People ----------------------------------------------------------------------------
+
+    async def sign_in(self, who: Identity) -> str:
+        """Find or create the person, accept their invitations, and return a login secret.
+
+        An account is made only for someone invited, and only once the provider has shown
+        they control the invited address, so nobody can claim an address first.
+        """
+        async with self._pool.acquire(timeout=10) as conn, conn.transaction():
+            account = await conn.fetchval(
+                "UPDATE core.accounts SET email = $3 WHERE issuer = $1 AND subject = $2"
+                " RETURNING id",
+                who.issuer,
+                who.subject,
+                who.email,
+            )
+            invited = []
+            if who.owns_email:
+                invited = await conn.fetch(
+                    "DELETE FROM core.invitations WHERE email = $1 AND expires_at > now()"
+                    " RETURNING workspace_id, role",
+                    who.email,
+                )
+            if account is None:
+                if not invited:
+                    raise ApiError(
+                        403, "NOT_INVITED", "This address has no invitation. Ask a workspace owner."
+                    )
+                account = await conn.fetchval(
+                    "INSERT INTO core.accounts (issuer, subject, email) VALUES ($1, $2, $3)"
+                    " ON CONFLICT (issuer, subject) DO UPDATE SET email = excluded.email"
+                    " RETURNING id",
+                    who.issuer,
+                    who.subject,
+                    who.email,
+                )
+            for row in invited:  # an invitation never changes an existing member's role
+                await conn.execute(
+                    "INSERT INTO core.members (workspace_id, account_id, role)"
+                    " VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+                    row["workspace_id"],
+                    account,
+                    row["role"],
+                )
+            secret = secrets.token_urlsafe(32)
+            await conn.execute(
+                "INSERT INTO core.logins (digest, account_id, expires_at)"
+                " VALUES ($1, $2, now() + make_interval(hours => $3))",
+                digest(secret),
+                account,
+                LOGIN_HOURS,
+            )
+        return secret
+
+    async def person(self, login: str) -> Person:
+        row = await self._pool.fetchrow(
+            "SELECT a.id, a.email FROM core.logins l JOIN core.accounts a ON a.id = l.account_id"
+            " WHERE l.digest = $1 AND l.expires_at > now()",
+            digest(login),
+        )
+        if row is None:
+            raise ApiError(401, "UNAUTHENTICATED", "Please sign in.")
+        return Person(row["id"], row["email"])
+
+    async def sign_out(self, login: str, *, everywhere: bool) -> None:
+        await self._pool.execute(
+            "DELETE FROM core.logins WHERE digest = $1 OR ($2 AND account_id ="
+            " (SELECT account_id FROM core.logins WHERE digest = $1 AND expires_at > now()))",
+            digest(login),
+            everywhere,
+        )
+
+    async def workspaces(self, person: Person) -> list[dict[str, Any]]:
+        rows = await self._pool.fetch(
+            "SELECT w.id, w.name, w.status, m.role FROM core.members m"
+            " JOIN core.workspaces w ON w.id = m.workspace_id"
+            " WHERE m.account_id = $1 ORDER BY w.created_at, w.id",
+            person.account_id,
+        )
+        return [dict(r) for r in rows]
+
+    async def _role(
+        self,
+        conn: asyncpg.pool.PoolConnectionProxy,
+        person: Person,
+        workspace: str,
+        allowed: tuple[str, ...] | None = None,
+        *,
+        grants: bool = False,
+    ) -> str:
+        """The person's role. Locks the workspace, so checks and changes cannot interleave."""
+        status = await conn.fetchval(
+            "SELECT status FROM core.workspaces WHERE id = $1 FOR NO KEY UPDATE", workspace
+        )
+        role = await conn.fetchval(
+            "SELECT role FROM core.members WHERE workspace_id = $1 AND account_id = $2",
+            workspace,
+            person.account_id,
+        )
+        if role is None:
+            raise missing("workspace")
+        if allowed is not None and role not in allowed:
+            raise _forbidden("Your role in this workspace does not allow that.")
+        if grants and status != "active":
+            raise suspended()
+        return str(role)
+
+    async def workspace(self, person: Person, workspace: str) -> dict[str, Any]:
+        row = await self._pool.fetchrow(
+            "SELECT w.*, m.role FROM core.members m JOIN core.workspaces w"
+            " ON w.id = m.workspace_id WHERE w.id = $1 AND m.account_id = $2",
+            workspace,
+            person.account_id,
+        )
+        if row is None:
+            raise missing("workspace")
+        return dict(row)
+
+    # --- Keys ------------------------------------------------------------------------------
+
+    async def create_key(
+        self, person: Person, workspace: str, name: str, days: int | None
+    ) -> dict[str, Any]:
+        secret = f"hd_{secrets.token_urlsafe(32)}"
+        async with self._pool.acquire(timeout=10) as conn, conn.transaction():
+            await self._role(conn, person, workspace, MANAGES_KEYS, grants=True)
+            row = await conn.fetchrow(
+                "INSERT INTO core.api_keys"
+                " (workspace_id, name, digest, ending, created_by, expires_at)"
+                " VALUES ($1, $2, $3, $4, $5, now() + make_interval(days => $6))"
+                " RETURNING id, name, ending, created_at, expires_at",
+                workspace,
+                name,
+                digest(secret),
+                secret[-4:],
+                person.account_id,
+                days,
+            )
+        return {**dict(row or {}), "key": secret}
+
+    async def keys(self, person: Person, workspace: str) -> list[dict[str, Any]]:
+        async with self._pool.acquire(timeout=10) as conn, conn.transaction():
+            await self._role(conn, person, workspace, MANAGES_KEYS)
+            rows = await conn.fetch(
+                "SELECT id, name, ending, environment, created_by, created_at, expires_at,"
+                " last_used_at, revoked_at FROM core.api_keys"
+                " WHERE workspace_id = $1 ORDER BY created_at, id",
+                workspace,
+            )
+        return [dict(r) for r in rows]
+
+    async def revoke_key(self, person: Person, workspace: str, key: uuid.UUID) -> None:
+        async with self._pool.acquire(timeout=10) as conn, conn.transaction():
+            await self._role(conn, person, workspace, MANAGES_KEYS)
+            environment = await conn.fetchval(
+                "SELECT environment FROM core.api_keys WHERE id = $1 AND workspace_id = $2",
+                key,
+                workspace,
+            )
+            if environment is None:
+                raise missing("key")
+            if environment:  # it would come back at the next start
+                raise ApiError(409, "SET_BY_ENVIRONMENT", "Change HEIMDALL_API_KEY instead.")
+            await conn.execute(
+                "UPDATE core.api_keys SET revoked_at = coalesce(revoked_at, now()) WHERE id = $1",
+                key,
+            )
+
+    # --- Members and invitations -------------------------------------------------------------
+
+    async def members(self, person: Person, workspace: str) -> dict[str, Any]:
+        async with self._pool.acquire(timeout=10) as conn, conn.transaction():
+            role = await self._role(conn, person, workspace)
+            members = await conn.fetch(
+                "SELECT a.id, a.email, m.role FROM core.members m"
+                " JOIN core.accounts a ON a.id = m.account_id"
+                " WHERE m.workspace_id = $1 ORDER BY m.created_at, a.id",
+                workspace,
+            )
+            invited = []
+            if role in MANAGES_PEOPLE:
+                invited = await conn.fetch(
+                    "SELECT email, role, expires_at FROM core.invitations"
+                    " WHERE workspace_id = $1 AND expires_at > now() ORDER BY email",
+                    workspace,
+                )
+        return {"members": [dict(m) for m in members], "invited": [dict(i) for i in invited]}
+
+    async def invite(self, person: Person, workspace: str, email: str, role: Role) -> str:
+        """Record an invitation. Returns the workspace's name, for the email."""
+        async with self._pool.acquire(timeout=10) as conn, conn.transaction():
+            own = await self._role(conn, person, workspace, MANAGES_PEOPLE, grants=True)
+            earlier = await conn.fetchval(
+                "SELECT role FROM core.invitations WHERE workspace_id = $1 AND email = $2",
+                workspace,
+                email,
+            )
+            if own != "owner" and "owner" in (role, earlier):
+                raise _forbidden("Only an owner can invite an owner.")
+            name = await conn.fetchval(
+                "UPDATE core.workspaces SET invite_day = current_date, invites_sent ="
+                " CASE WHEN invite_day = current_date THEN invites_sent + 1 ELSE 1 END"
+                " WHERE id = $1 AND (invite_day <> current_date OR invites_sent < $2)"
+                " RETURNING name",
+                workspace,
+                INVITATIONS_A_DAY,
+            )
+            if name is None:
+                raise ApiError(
+                    429, "TOO_MANY_INVITATIONS", "This workspace has sent today's 50 invitations."
+                )
+            await self._invite(conn, workspace, email, role, person.account_id)
+        return str(name)
+
+    @staticmethod
+    async def _invite(
+        conn: asyncpg.pool.PoolConnectionProxy,
+        workspace: str,
+        email: str,
+        role: Role,
+        by: uuid.UUID | None,
+    ) -> None:
+        await conn.execute(
+            "INSERT INTO core.invitations (workspace_id, email, role, invited_by, expires_at)"
+            " VALUES ($1, $2, $3, $4, now() + make_interval(days => $5))"
+            " ON CONFLICT (workspace_id, email) DO UPDATE SET role = excluded.role,"
+            " invited_by = excluded.invited_by, expires_at = excluded.expires_at",
+            workspace,
+            email,
+            role,
+            by,
+            INVITATION_DAYS,
+        )
+
+    async def cancel_invitation(self, person: Person, workspace: str, email: str) -> None:
+        async with self._pool.acquire(timeout=10) as conn, conn.transaction():
+            own = await self._role(conn, person, workspace, MANAGES_PEOPLE)
+            role = await conn.fetchval(
+                "SELECT role FROM core.invitations WHERE workspace_id = $1 AND email = $2",
+                workspace,
+                email,
+            )
+            if role is None:
+                raise missing("invitation")
+            if role == "owner" and own != "owner":
+                raise _forbidden("Only an owner can cancel an owner's invitation.")
+            await conn.execute(
+                "DELETE FROM core.invitations WHERE workspace_id = $1 AND email = $2",
+                workspace,
+                email,
+            )
+
+    async def _change(
+        self,
+        conn: asyncpg.pool.PoolConnectionProxy,
+        person: Person,
+        workspace: str,
+        target: uuid.UUID,
+        role: Role | None,
+    ) -> None:
+        """Check that a person may give a member this role, or remove them."""
+        leaving = role is None and target == person.account_id
+        own = await self._role(conn, person, workspace, None if leaving else MANAGES_PEOPLE)
+        current = await conn.fetchval(
+            "SELECT role FROM core.members WHERE workspace_id = $1 AND account_id = $2",
+            workspace,
+            target,
+        )
+        if current is None:
+            raise missing("member")
+        if own != "owner" and "owner" in (current, role):
+            raise _forbidden("Only an owner can change or name an owner.")
+        if current == "owner" and role != "owner":
+            owners = await conn.fetchval(
+                "SELECT count(*) FROM core.members WHERE workspace_id = $1 AND role = 'owner'",
+                workspace,
+            )
+            if owners <= 1:
+                raise ApiError(409, "LAST_OWNER", "Name another owner first.")
+
+    async def set_role(self, person: Person, workspace: str, target: uuid.UUID, role: Role) -> None:
+        async with self._pool.acquire(timeout=10) as conn, conn.transaction():
+            await self._change(conn, person, workspace, target, role)
+            await conn.execute(
+                "UPDATE core.members SET role = $3 WHERE workspace_id = $1 AND account_id = $2",
+                workspace,
+                target,
+                role,
+            )
+            if role not in MANAGES_PEOPLE:
+                await self._withdraw(conn, workspace, target)
+
+    @staticmethod
+    async def _withdraw(
+        conn: asyncpg.pool.PoolConnectionProxy, workspace: str, target: uuid.UUID
+    ) -> None:
+        """Cancel invitations sent by or to someone, which could undo the change just made."""
+        await conn.execute(
+            "DELETE FROM core.invitations WHERE workspace_id = $1 AND (invited_by = $2"
+            " OR email = (SELECT email FROM core.accounts WHERE id = $2))",
+            workspace,
+            target,
+        )
+
+    async def remove(self, person: Person, workspace: str, target: uuid.UUID) -> list[str]:
+        """Remove a member with their open invitations and keys. Returns the revoked keys' names."""
+        async with self._pool.acquire(timeout=10) as conn, conn.transaction():
+            await self._change(conn, person, workspace, target, None)
+            await self._withdraw(conn, workspace, target)
+            await conn.execute(
+                "DELETE FROM core.members WHERE workspace_id = $1 AND account_id = $2",
+                workspace,
+                target,
+            )
+            rows = await conn.fetch(
+                "UPDATE core.api_keys SET revoked_at = now()"
+                " WHERE workspace_id = $1 AND created_by = $2 AND revoked_at IS NULL"
+                " RETURNING name",
+                workspace,
+                target,
+            )
+        return sorted(r["name"] for r in rows)
+
+    # --- The operator, who pays the provider ---------------------------------------------------
+
+    async def create_workspace(self, name: str, owner_email: str, limits: Limits) -> str:
+        workspace = f"ws_{secrets.token_hex(8)}"
+        async with self._pool.acquire(timeout=10) as conn, conn.transaction():
+            await conn.execute(
+                "INSERT INTO core.workspaces"
+                " (id, name, cap_nanos, requests_per_minute, concurrent_requests)"
+                " VALUES ($1, $2, $3, $4, $5)",
+                workspace,
+                name,
+                limits.cap_nanos,
+                limits.requests_per_minute,
+                limits.concurrent_requests,
+            )
+            await self._invite(conn, workspace, owner_email, "owner", None)
+        return workspace
+
+    async def all_workspaces(self) -> list[dict[str, Any]]:
+        return [
+            dict(r)
+            for r in await self._pool.fetch("SELECT * FROM core.workspaces ORDER BY created_at, id")
+        ]
+
+    async def change_workspace(
+        self,
+        workspace: str,
+        status: str | None,
+        cap_nanos: int | None,
+        requests_per_minute: int | None,
+        concurrent_requests: int | None,
+    ) -> None:
+        found = await self._pool.fetchval(
+            "UPDATE core.workspaces SET status = coalesce($2, status),"
+            " cap_nanos = coalesce($3, cap_nanos),"
+            " requests_per_minute = coalesce($4, requests_per_minute),"
+            " concurrent_requests = coalesce($5, concurrent_requests) WHERE id = $1 RETURNING 1",
+            workspace,
+            status,
+            cap_nanos,
+            requests_per_minute,
+            concurrent_requests,
+        )
+        if found is None:
+            raise missing("workspace")
+
+    async def tidy(self) -> None:
+        await self._pool.execute("DELETE FROM core.logins WHERE expires_at <= now()")
+        await self._pool.execute("DELETE FROM core.invitations WHERE expires_at <= now()")

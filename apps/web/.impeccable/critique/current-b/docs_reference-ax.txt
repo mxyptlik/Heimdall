@@ -1,0 +1,130 @@
+Browser tab: 1, Title: "API reference · Heimdall", URL: "http://127.0.0.1:3100/docs/reference".
+1 AXWebArea API reference · Heimdall, URL: 127.0.0.1:3100/docs/reference
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/docs/reference#main
+	3 container
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 container Primary
+			6 button (collapsed) Menu, Secondary Actions: Expand
+				7 text Menu
+		8 button Switch to light theme
+		9 link Description: Sign in, Value: 127.0.0.1:3100/signin
+		10 link Description: Start building, Value: 127.0.0.1:3100/signup
+	11 container main
+		12 container Documentation navigation
+			13 button (collapsed) Browse documentation, Secondary Actions: Expand
+				14 text Browse documentation
+		15 text Search the documentation
+		16 search text field (settable) Search the documentation, ID: docs-search
+		17 text Type at least two characters. Nothing is sent to a server.
+		18 container
+			19 heading API reference, Value: 1
+				20 text API reference
+			21 text Heimdall exposes a native API, and a compatibility endpoint that speaks the OpenAI chat-completions shape for clients with custom-provider support. Choose the native API when you need routing reasons, selected tool IDs and caller-carried routing state.
+		22 container Machine-readable specification
+			23 heading Machine-readable specification, Value: 2, ID: machine
+				24 text Machine-readable specification
+			25 container
+				26 text The gateway serves its own OpenAPI document at  /openapi.json  (also /v1/openapi.json ). It describes the supported inference operations using canonical schemas. Console contracts are maintained separately. Check the deployed gateway version when integrating; a specification is not proof that a provider or feature is enabled in your environment.
+			27 content list
+				28 container
+					29 AXListMarker • 
+					30 text Authentication.  A scoped API key as a bearer token on the native API; a browser session for the console. Operator routes are a separate permission domain.
+				31 container
+					32 AXListMarker • 
+					33 text Idempotency.  For invocations, retain the same Idempotency-Key and payload when recovering the same request. A changed payload with that key is a conflict.
+				34 container
+					35 AXListMarker • 
+					36 text Pagination.  Activity supports a cursor and returns a next cursor when more exists. Follow the specific list operation; not every endpoint uses pagination.
+				37 container
+					38 AXListMarker • 
+					39 text Errors.  One envelope shape with a stable code, a message, a retryable  flag and a  requestId .
+		40 container Native versus compatibility
+			41 heading Native versus compatibility, Value: 2, ID: native-vs-compat
+				42 text Native versus compatibility
+			43 table What each endpoint family returns
+				44 text What each endpoint family returns
+				45 row
+					46 cell
+						47 text Aspect
+					48 cell
+						49 text Native
+					50 cell
+						51 text Compatibility
+				52 row
+					53 cell
+						54 text Shape
+					55 cell
+						56 text Route decisions, or invocation status and native events
+					57 cell
+						58 text OpenAI chat-completions shape
+				59 row
+					60 cell
+						61 text Decision visibility
+					62 cell
+						63 text Route results include candidate, reasons and routing state
+					64 cell
+						65 text Not exposed
+				66 row
+					67 cell
+						68 text Tool selection
+					69 cell
+						70 text Selected IDs in route results; definitions from tool selection
+					71 cell
+						72 text Within the implemented compatibility subset
+				73 row
+					74 cell
+						75 text Policy and retention
+					76 cell
+						77 text Heimdall's, stated per request
+					78 cell
+						79 text Heimdall's; not the upstream provider's
+		80 container Concepts and reference
+			81 heading Concepts and reference, Value: 2, ID: concepts
+				82 text Concepts and reference
+			83 content list
+				84 container
+					85 AXListMarker • 
+					86 link Description: Routing, Value: 127.0.0.1:3100/docs/concepts/routing
+					87 text  —  Meet hard requirements, then rank eligible candidates by expected total cost.
+				88 container
+					89 AXListMarker • 
+					90 link Description: Policies, Value: 127.0.0.1:3100/docs/concepts/policies
+					91 text  —  Floors and ceilings, and the rule that a workspace policy can only narrow.
+				92 container
+					93 AXListMarker • 
+					94 link Description: Activity and cost, Value: 127.0.0.1:3100/docs/concepts/activity-and-cost
+					95 text  —  Task context versus request identity, and what cost certainty means.
+				96 container
+					97 AXListMarker • 
+					98 link Description: Idempotency and streaming, Value: 127.0.0.1:3100/docs/concepts/idempotency-and-streaming
+					99 text  —  Retry safety, prepared-route claims, SSE versus aggregated JSON.
+				100 container
+					101 AXListMarker • 
+					102 link Description: Mock billing isolation, Value: 127.0.0.1:3100/docs/concepts/mock-billing
+					103 text  —  Why the demonstration ledger cannot touch real spend.
+				104 container
+					105 AXListMarker • 
+					106 link Description: Errors, Value: 127.0.0.1:3100/docs/reference/errors
+					107 text  —  Every error code with its recovery step and request-id guidance.
+		108 container Working examples
+			109 heading Working examples, Value: 2, ID: setup
+				110 text Working examples
+			111 container
+				112 text Source-backed examples for Python, TypeScript and raw HTTP are in the
+				113 link Description: integration setup hub, Value: 127.0.0.1:3100/setup
+				114 text . Every snippet reads the key from an environment variable.
+	115 container
+		116 container Footer
+			117 content list
+				118 link Description: Documentation, Value: 127.0.0.1:3100/docs
+				119 link Description: Trust, Value: 127.0.0.1:3100/trust
+				120 link Description: Support, Value: 127.0.0.1:3100/support
+				121 link Description: Status, Value: 127.0.0.1:3100/status
+				122 link Description: Changelog, Value: 127.0.0.1:3100/changelog
+				123 link Description: Privacy, Value: 127.0.0.1:3100/legal/privacy
+				124 link Description: Terms, Value: 127.0.0.1:3100/legal/terms
+		125 text Heimdall routes coding-agent, chat and RAG requests under your policy. Tools are selected, never executed.
+		126 container version v0.0.0 pre-release
+			127 text v0.0.0 pre-release
+
+The focused UI element is 1 AXWebArea API reference · Heimdall, URL: 127.0.0.1:3100/docs/reference

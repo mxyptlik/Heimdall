@@ -21,3 +21,15 @@ DeepSeek Harness (`dsh`) is the first coding-agent host for Heimdall. DSH itself
 5. How can optional selected-tool definitions be applied before request assembly, including scoped tools and PTC mode, while leaving permission checks and execution in DSH?
 
 These questions should be answered with a thin keyless adapter/prototype before committing to the production connector.
+
+## Spike outcome (2026-09-22)
+
+Answered by `integrations/deepseek-harness/src/spike/` (10 keyless tests) and `docs/research/dsh-spike-findings-2026-09-22.md` against `ddefc45` without core edits:
+
+1. Preparation occurs across `system-prompt/assemble` (inject `provider/model` variables) and `agent/request` (replace `LlmCallConfig`) before `prepareCall`; pending input is visible at `assemble` before `user/message`/`system/message` commit.
+2. The first slice routes through a single `heimdall` decision that selects provider/model via `agent/request` and is bound by canonical digest; the adapter path is selected by that decision, not by DSH native route logging alone.
+3. Retention state is caller-carried compact `routingState` (decision/candidate/objective/parentRevision) stored locally by the connector, not a V1 task ID; it travels across turns without equating every turn with a new task.
+4. Heimdall fallback will use `agent/request-error` with caller-coordinated recovery, shared budget/attempt accounting with `dsh-llm-retry`; post-content failures become interruptions with prefix preserved (no splice).
+5. Selected-tool definitions are applied before log freeze via `assembly.tools` (the `wireSchemas` set). Only `view.visible` tools (after `restrict` and scope overlay) are selectable; PTC `run_code` collapse and scoped exemption are proven at the visibility level and gated as unsupported until a fixture workspace runs `run_code` end-to-end.
+
+The downstream prepared-token and connector APIs remain unfrozen until this finding is reviewed.

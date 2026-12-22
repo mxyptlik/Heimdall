@@ -1,0 +1,21 @@
+- link "Skip to content":
+  - /url: "#main"
+- complementary "Console navigation":
+  - link "Heimdall":
+    - /url: /
+    - generic: Heimdall
+  - generic "Support · Workspace menu"
+- banner:
+  - generic: Workspace
+  - strong: No workspace yet
+  - link "Create a workspace":
+    - /url: /console
+  - button "Switch to dark theme": Dark
+- main:
+  - heading "Support" [level=1]
+  - paragraph: Send a question or report a problem. Replies appear in your ticket when the support team responds. Never paste an API key, provider key or another secret into a ticket — attach the request id instead.
+  - region "Your tickets":
+    - heading "Your tickets" [level=2]
+    - status: No tickets yet.
+  - status: Create a workspace before raising a ticket.
+- alert

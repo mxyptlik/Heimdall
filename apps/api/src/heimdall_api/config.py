@@ -1,0 +1,133 @@
+"""Settings from the environment. Anything missing or malformed stops start-up."""
+
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from .mail import LOCAL, MailSettings
+from .money import usd_to_nanos
+from .pool import DEFAULT_POOL, Pool, PoolError, load_pool
+from .signin import GOOGLE, SignInSettings, is_loopback
+
+
+class ConfigError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Settings:
+    database_url: str = field(repr=False)
+    api_key: str = field(repr=False)
+    provider_key: str = field(repr=False)
+    operator_key: str = field(repr=False)
+    """Empty when nobody may use the operator routes."""
+    sign_in: SignInSettings | None
+    mail: MailSettings | None
+    workspace_id: str
+    cap_nanos: int
+    requests_per_minute: int
+    concurrent_requests: int
+    pool: Pool
+    allow_data_collection: bool
+    provider_url: str
+    provider_timeout_s: float
+    provider_idle_s: float
+    host: str
+    port: int
+
+
+def _sign_in(env: Mapping[str, str]) -> SignInSettings | None:
+    names = ("HEIMDALL_GOOGLE_CLIENT_ID", "HEIMDALL_GOOGLE_CLIENT_SECRET", "HEIMDALL_PUBLIC_URL")
+    client_id, secret, url = (env.get(name, "").strip() for name in names)
+    if not (client_id or secret or url):
+        return None
+    if not (client_id and secret and url):
+        raise ConfigError(f"sign-in needs all of {', '.join(names)}")
+    issuer = env.get("HEIMDALL_OIDC_ISSUER", GOOGLE).rstrip("/")
+    url = url.rstrip("/")
+    for name, value in (("HEIMDALL_PUBLIC_URL", url), ("HEIMDALL_OIDC_ISSUER", issuer)):
+        if not value.startswith("https://") and not is_loopback(value):
+            raise ConfigError(f"{name} must start with https:// unless it is this computer")
+    parts = urlsplit(url)
+    if url != f"{parts.scheme}://{parts.netloc}" or "@" in parts.netloc:
+        raise ConfigError("HEIMDALL_PUBLIC_URL must be an address with no path")
+    return SignInSettings(client_id, secret, url, issuer)
+
+
+def _mail(env: Mapping[str, str], sign_in: SignInSettings | None) -> MailSettings | None:
+    host = env.get("HEIMDALL_SMTP_HOST", "").strip()
+    sender = env.get("HEIMDALL_MAIL_FROM", "").strip()
+    username = env.get("HEIMDALL_SMTP_USERNAME", "").strip()
+    password = env.get("HEIMDALL_SMTP_PASSWORD", "")
+    if not (host or sender or username or password):
+        return None
+    if not host or "@" not in sender or any(c.isspace() for c in sender):
+        raise ConfigError("email needs HEIMDALL_SMTP_HOST and an address in HEIMDALL_MAIL_FROM")
+    if bool(username) != bool(password) or not (username or host in LOCAL):
+        raise ConfigError("email needs HEIMDALL_SMTP_USERNAME and HEIMDALL_SMTP_PASSWORD")
+    if sign_in is None:
+        raise ConfigError("invitation emails need Google sign-in to be set up")
+    try:
+        port = int(env.get("HEIMDALL_SMTP_PORT", "587"))
+    except ValueError as exc:
+        raise ConfigError("HEIMDALL_SMTP_PORT must be a number") from exc
+    return MailSettings(host, port, username, password, sender)
+
+
+def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
+    def need(name: str) -> str:
+        value = env.get(name, "").strip()
+        if not value:
+            raise ConfigError(f"{name} is required")
+        return value
+
+    api_key = need("HEIMDALL_API_KEY")
+    if len(api_key) < 24:
+        raise ConfigError("HEIMDALL_API_KEY must be at least 24 characters")
+    try:
+        cap = usd_to_nanos(need("HEIMDALL_CAP_USD"))
+        timeout = float(env.get("HEIMDALL_PROVIDER_TIMEOUT_S", "1800"))
+        idle = float(env.get("HEIMDALL_PROVIDER_IDLE_S", "300"))
+        port = int(env.get("HEIMDALL_PORT", "8080"))
+        per_minute = int(env.get("HEIMDALL_REQUESTS_PER_MINUTE", "600"))
+        at_once = int(env.get("HEIMDALL_CONCURRENT_REQUESTS", "50"))
+    except ValueError as exc:
+        raise ConfigError("cap, limits, timeouts and port must be valid numbers") from exc
+    if not 0 < timeout <= 7200 or not 0 < idle <= 7200:
+        raise ConfigError("provider timeouts must be between 0 and 7200 seconds")
+    if not 1 <= per_minute <= 100_000 or not 1 <= at_once <= 10_000:
+        raise ConfigError("request limits are out of range")
+    operator_key = env.get("HEIMDALL_OPERATOR_KEY", "").strip()
+    if operator_key and (len(operator_key) < 24 or operator_key == api_key):
+        raise ConfigError(
+            "HEIMDALL_OPERATOR_KEY must be at least 24 characters and not the API key"
+        )
+    sign_in = _sign_in(env)
+    collection = env.get("HEIMDALL_DATA_COLLECTION", "deny")
+    if collection not in ("allow", "deny"):
+        raise ConfigError("HEIMDALL_DATA_COLLECTION must be 'allow' or 'deny'")
+    try:
+        pool = load_pool(Path(env.get("HEIMDALL_POOL_FILE") or DEFAULT_POOL))
+    except PoolError as exc:
+        raise ConfigError(str(exc)) from exc
+    return Settings(
+        database_url=need("HEIMDALL_DATABASE_URL"),
+        api_key=api_key,
+        operator_key=operator_key,
+        sign_in=sign_in,
+        mail=_mail(env, sign_in),
+        requests_per_minute=per_minute,
+        concurrent_requests=at_once,
+        provider_key=need("OPENROUTER_API_KEY"),
+        workspace_id=need("HEIMDALL_WORKSPACE_ID"),
+        cap_nanos=cap,
+        pool=pool,
+        allow_data_collection=collection == "allow",
+        provider_url=env.get("HEIMDALL_PROVIDER_URL", "https://openrouter.ai/api/v1").rstrip("/"),
+        provider_timeout_s=timeout,
+        provider_idle_s=idle,
+        host=env.get("HEIMDALL_HOST", "127.0.0.1"),
+        port=port,
+    )

@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -30,7 +31,7 @@ debug(message, ...args): void;
 
 `void`
 
-***
+---
 
 <a id="sdk-error" />
 
@@ -54,7 +55,7 @@ error(message, ...args): void;
 
 `void`
 
-***
+---
 
 <a id="sdk-info" />
 
@@ -78,7 +79,7 @@ info(message, ...args): void;
 
 `void`
 
-***
+---
 
 <a id="sdk-warn" />
 
@@ -101,4 +102,3 @@ warn(message, ...args): void;
 #### Returns
 
 `void`
-

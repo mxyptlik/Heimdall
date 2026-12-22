@@ -1,0 +1,452 @@
+/*
+ * Tailwind CSS v4 theme bridge (W04).
+ *
+ * Two deliberate choices:
+ *
+ * 1. `@theme inline` maps Tailwind's semantic colour utilities onto the EXISTING
+ *    CSS custom properties (`--canvas`, `--ink`, …). Because those variables
+ *    already resolve correctly for light, explicit dark and system dark, a single
+ *    utility such as `bg-surface` adapts to the theme with no `dark:` duplication.
+ *    `inline` is required so the utility carries `var(--surface)` rather than a
+ *    copy of the value, which is what keeps the three theme states working.
+ *
+ * 2. The `dark:` variant is redefined to key off the existing `data-theme`
+ *    attribute rather than Tailwind's default `prefers-color-scheme`, so an
+ *    explicit user choice keeps overriding the system preference exactly as the
+ *    theme toggle already does. `dark:` is therefore only for the rare case where
+ *    a theme needs a different utility, not for ordinary colour.
+ *
+ * Spacing is intentionally NOT remapped. The repository scale is 4/8/12/16/24/32/
+ * 48/64/96 px, which Tailwind's default numeric scale already covers exactly at
+ * 1/2/3/4/6/8/12/16/24. Remapping would either collide with those numbers or
+ * invent a parallel vocabulary for identical values.
+ *
+ * Source of truth for every value: `apps/web/src/styles/tokens.css`, itself copied
+ * from `design/tokens/heimdall.css` with a recorded checksum.
+ *
+ * Preflight IS imported, and that is a measured decision. It replaces the **user agent
+ * default** for every property no rule sets, so enabling it required stating a value where
+ * the accepted design relied on a default: a weight on the headings that left bold to the
+ * user agent, and the anchor underline preflight removes (restated in `base` below, after the
+ * import). The verification was a settled two-build comparison across the same three routes—
+ * theme pinned, transitions finished, captures byte-identical twice before comparison. See
+ * `docs/frontend/webgl-w16-css-removal.md` §13 for the method and the two normalizations it
+ * classified rather than fixed.
+ */
+
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+/*
+ * Anchor underlines, restated for preflight.
+ *
+ * Preflight's `a { text-decoration: inherit }` removes the user agent's underline. The
+ * measured effect was six links on the landing page and five in a docs article silently
+ * losing theirs — a visible change, unlike the border-style normalization. This rule sits in
+ * the same `base` layer, after preflight (this file is imported below it), so it restores
+ * exactly the links that had no decoration of their own. Utilities and components still win:
+ * `no-underline` and `.heimdall-button` keep their own treatment.
+ */
+@layer base {
+  a {
+    text-decoration: underline;
+  }
+}
+
+/*
+ * The shared UI package lives outside this app, so Tailwind's automatic source
+ * detection does not reach it. It is declared explicitly here: without this the
+ * utilities used by `packages/ui` would be silently dropped from the build, which
+ * is the classic failure mode of migrating a monorepo component library.
+ */
+@source '../../../../packages/ui/src';
+
+@theme inline {
+  /* Surfaces */
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-surface-sunken: var(--surface-sunken);
+  --color-border: var(--border);
+
+  /* Text */
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-on-accent: var(--text-on-accent);
+
+  /* Brand */
+  --color-accent: var(--accent);
+  --color-brand-orange: var(--brand-orange);
+  --color-brand-violet: var(--brand-violet);
+  --color-focus-ring: var(--focus-ring);
+
+  /* Status roles, each paired with text or an icon in the UI */
+  --color-status-neutral-fg: var(--status-neutral-fg);
+  --color-status-neutral-bg: var(--status-neutral-bg);
+  --color-status-positive-fg: var(--status-positive-fg);
+  --color-status-positive-bg: var(--status-positive-bg);
+  --color-status-caution-fg: var(--status-caution-fg);
+  --color-status-caution-bg: var(--status-caution-bg);
+  --color-status-danger-fg: var(--status-danger-fg);
+  --color-status-danger-bg: var(--status-danger-bg);
+
+  /* Type — the self-hosted local faces plus the system mono stack */
+  --font-sans: var(--font-sans);
+  --font-display: var(--font-display);
+  --font-mono: var(--font-mono);
+
+  --text-xs: var(--font-size-xs);
+  --text-sm: var(--font-size-sm);
+  --text-base: var(--font-size-base);
+  --text-lg: var(--font-size-lg);
+  --text-xl: var(--font-size-xl);
+  --text-2xl: var(--font-size-2xl);
+  --text-3xl: var(--font-size-3xl);
+
+  /* Radii */
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-pill: var(--radius-pill);
+
+  /* Motion — durations and easing are exposed as theme values so variants can
+     reference them without hard-coding a millisecond figure. */
+  --ease-out: var(--ease-out);
+  --duration-fast: var(--motion-fast);
+  --duration-normal: var(--motion-normal);
+
+  /*
+   * A single restrained entrance used on the docs landing only. It is exposed as
+   * an `--animate-*` token so it can be applied with `motion-safe:`, which means
+   * a reader with reduced motion sees the content immediately with no travel —
+   * the reveal orients the eye, it never gates access.
+   */
+  --animate-rise: rise var(--motion-normal) var(--ease-out) both;
+
+  /*
+   * The approved shells break at 960px (header becomes a two-column grid) and
+   * 640px (navigation collapses to the no-JS disclosure and the actions wrap).
+   * These are not Tailwind's default stops, and approximating them with `md:` or
+   * `lg:` would shift the layout at the wrong width — a visual regression in a
+   * design that has already been through review. They are declared explicitly so
+   * `nav:` / `narrow:` and their `max-` forms reproduce the real behaviour.
+   */
+  --breakpoint-nav: 60rem;
+  --breakpoint-narrow: 40rem;
+}
+
+/*
+ * Landing plate coordinates (W14/W16).
+ *
+ * The approved landing composition is laid out on a 1505 x 1045 plate: every
+ * element sits at a percentage derived from that artwork. Those percentages are
+ * named here rather than inlined as magic numbers, so the mapping from the plate to
+ * the code stays readable in one place — which is the whole reason the previous
+ * stylesheet module used variables.
+ *
+ * Only the coordinates that actually reach a declaration are kept. The retired
+ * module also declared cap-heights, font sizes, per-element widths and several
+ * `--r-nav-*-y` values that were unconditionally overridden by later rules in the
+ * same file; those are dropped rather than carried as dead weight.
+ *
+ * Declared in a non-`inline` `@theme` block so the values are emitted as real custom
+ * properties on `:root`; the utilities reference them with `w-(--r-start-w)` style
+ * syntax, so one definition still drives every use.
+ */
+@theme {
+  --r-headline-x: 23.92%;
+  --r-headline-y: 11.48%;
+  --r-headline-w: 53.82%;
+
+  --r-intro-x: 18.94%;
+  --r-intro-y: 32.54%;
+  --r-intro-w: 62.52%;
+
+  --r-start-x: 34.68%;
+  --r-start-y: 37.89%;
+  --r-start-w: 15.15%;
+  --r-start-h: 5.65%;
+
+  --r-docs-x: 51.3%;
+  --r-docs-y: 37.89%;
+  --r-docs-w: 14.09%;
+  --r-docs-h: 5.65%;
+
+  --r-routing-plate-x: 5.18%;
+  --r-routing-plate-y: 38.76%;
+  --r-routing-plate-w: 90.37%;
+  --r-routing-plate-h: 40.86%;
+
+  --r-illustrative-label-x: 82.39%;
+  --r-illustrative-label-y: 38.95%;
+
+  --r-requirements-x: 23.26%;
+  --r-requirements-y: 80.1%;
+  --r-models-label-x: 48.77%;
+  --r-models-label-y: 80.1%;
+  --r-response-x: 83.85%;
+  --r-response-y: 80.1%;
+
+  --r-section-heading-x: 3.65%;
+  --r-section-heading-y: 87.08%;
+  --r-section-intro-x: 3.65%;
+  --r-section-intro-y: 94.55%;
+}
+
+/* The landing plate's depth drift. See `plate-depth` below. */
+@keyframes bench-depth {
+  from {
+    transform: translateY(0) scale(1);
+  }
+  to {
+    transform: translateY(-2cqw) scale(0.97);
+  }
+}
+
+/*
+ * The plate's scroll-linked depth drift.
+ *
+ * This is a keyframe-driven compositor animation, which is the one category of CSS
+ * the migration deliberately keeps: it cannot be expressed as a utility without
+ * losing the scroll timeline. It stays behind the same `@supports` guard as before,
+ * because `ScrollSculpture` uses that exact feature test to decide whether *it*
+ * should drive the transform in JavaScript. If the guard and the test disagreed, both
+ * would animate at once.
+ */
+@utility plate-depth {
+  @supports (animation-timeline: scroll()) {
+    @media (prefers-reduced-motion: no-preference) and (min-width: 901px) {
+      animation: bench-depth linear both;
+      animation-timeline: scroll(root);
+      animation-range: 0 75vh;
+    }
+  }
+}
+
+/*
+ * The routing story's SVG line-draw.
+ *
+ * One utility rather than `transition-opacity` plus a motion override, because both
+ * would set `transition` and the winner would depend on sheet order. The reduced-motion
+ * case is the same rule with the stroke transition added, exactly as the retired
+ * stylesheet had it.
+ */
+@utility route-draw {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  transition: opacity 320ms ease-out;
+  @media (prefers-reduced-motion: no-preference) {
+    transition:
+      stroke-dashoffset 600ms cubic-bezier(0.16, 1, 0.3, 1),
+      opacity 320ms ease-out;
+  }
+}
+
+/* The one entrance animation, referenced by `--animate-rise`. */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/*
+ * Component classes for the console and admin surfaces (W15).
+ *
+ * These names are shared by 22 pages and by the form components, so they are
+ * defined once here with `@apply` rather than expanded into utility strings on
+ * every element. That is the plan's own guidance — "define reusable component
+ * variants without generating giant conditional class strings" — and it is also the
+ * safe order of operations: the styling becomes Tailwind-owned in one verifiable
+ * change instead of 22 mechanical rewrites of a reviewed interface.
+ *
+ * They sit in `components`, which is ordered after `legacy`, so these definitions
+ * win over the legacy sheet while any legacy rule they do not restate still applies.
+ */
+@layer components {
+  .heimdall-card {
+    @apply min-w-0 border-t border-border py-7;
+  }
+  .heimdall-card > :last-child {
+    @apply mb-0;
+  }
+  /*
+   * The narrow-width override, carried over deliberately.
+   *
+   * The legacy sheet tightens a card to 24px below 640px. Because `components` is
+   * ordered after `legacy`, an unconditional `py-7` here would silently beat that
+   * media query — the card would keep its 28px block padding on small screens. A
+   * property restated in this layer has to bring the conditional states with it.
+   */
+  @media (max-width: 640px) {
+    .heimdall-card {
+      @apply p-6;
+    }
+  }
+  /*
+   * Matched to the legacy layer's EFFECTIVE values, not its first rule: the later
+   * `.heimdall-notice { border: 0; border-radius: var(--radius-sm) }` won, so the
+   * notice has no border and a 6px radius. Restating `border`/`rounded-md` here would
+   * have replaced that silently.
+   */
+  .heimdall-notice {
+    @apply max-w-[78ch] rounded-sm border-0 bg-surface-sunken px-5 py-4 text-sm leading-[1.7] text-muted;
+  }
+  .heimdall-lede {
+    @apply max-w-[68ch] text-lg leading-[1.75] text-muted;
+  }
+  .heimdall-field {
+    @apply grid min-w-0 gap-2;
+  }
+  .heimdall-field label {
+    @apply text-sm font-semibold;
+  }
+  .heimdall-inline-form {
+    @apply my-6 flex flex-wrap items-end gap-4;
+  }
+  .heimdall-inline-form > .heimdall-field {
+    @apply flex-[1_1_200px];
+  }
+  .heimdall-inline-list {
+    @apply m-0 flex list-none flex-wrap gap-4 p-0;
+  }
+  .heimdall-card-list {
+    @apply my-6 grid list-none gap-4 p-0;
+  }
+  .heimdall-console-role {
+    /* 0.8rem, which is the value the legacy layer's later rule actually settled on. */
+    @apply text-[0.8rem] text-muted;
+  }
+  /*
+   * Completed so the legacy `.heimdall-button` rules become genuinely dead.
+   *
+   * The first version restated only the geometry, which was visually correct because
+   * the undeclared properties still fell through to the legacy layer — but it left the
+   * class owned by two layers, so W16 could not delete the old rule without losing the
+   * font size, the leading, the transition and the hover/active states. The transition
+   * is written as plain CSS to keep its per-property easing exactly as it was.
+   */
+  .heimdall-button {
+    @apply inline-flex min-h-[46px] items-center justify-center gap-2 rounded-md border border-accent bg-accent px-5 py-3 text-[0.9375rem] leading-[1.35] font-semibold text-on-accent no-underline hover:no-underline hover:shadow-[inset_0_0_0_1px_currentColor];
+    transition:
+      background var(--motion-fast),
+      box-shadow var(--motion-fast),
+      transform var(--motion-fast) var(--ease-out);
+  }
+  /*
+   * The pressed state, as a plain `transform` rather than Tailwind's `active:translate-y-px`.
+   * v4 compiles that utility to the separate `translate` property, which would compose
+   * with the legacy layer's `transform: translateY(1px)` instead of replacing it — a 2px
+   * shift on press instead of 1px. Same property, same value, so it simply wins.
+   */
+  .heimdall-button:active {
+    transform: translateY(1px);
+  }
+  .heimdall-button--secondary {
+    @apply border-accent bg-transparent text-accent;
+  }
+}
+
+/*
+ * Console and admin content typography (W16).
+ *
+ * These were the last rules in the legacy sheet that were neither superseded nor dead:
+ * `heimdall-console-main` styles a page's `h1`/`h2`/`h3`, `p`, `dl`, `table`, `pre`,
+ * `button` and `[role='alert']` from one ancestor, so the pages themselves carry no
+ * typography classes. Moving it here makes the styling Tailwind-owned, which is the
+ * migration's end state, and removes the last block of it from the legacy sheet. The
+ * class stays on the wrapper — the same trade the ten shared component classes already
+ * made, and the same one recorded in the W15 audit.
+ *
+ * Two things were preserved deliberately rather than tidied:
+ *
+ * 1. `.heimdall-card` inside the console takes 28px of block padding and **zero** inline
+ *    padding. The inline zero came from a later rule in `globals.css` beating
+ *    `console.css`'s `padding: 28px` on source order, so the merged rule states the
+ *    effective result rather than either original.
+ * 2. `h2` keeps the weight the accepted rendering already had (700), but now states it: it
+ *    used to inherit the user agent's bold, which is exactly the default Tailwind's preflight
+ *    replaces with `inherit`. `font-bold` makes the rendering independent of the reset.
+ */
+@layer components {
+  .heimdall-console-main {
+    /* Block start resolves to 16px below 800px: a later rule overrides the 24px above it. */
+    @apply w-full min-w-0 max-w-[1500px] px-12 pt-7 pb-16 max-[1201px]:px-8 max-[801px]:px-5 max-[801px]:pt-4 max-[801px]:pb-12;
+  }
+  .heimdall-console-main h1 {
+    @apply font-sans text-[2rem] font-semibold tracking-[-0.03em] mb-3 max-[801px]:text-[1.75rem];
+  }
+  .heimdall-console-main h2 {
+    /*
+     * `font-bold` is explicit rather than inherited, and that is the preflight fix: the rule
+     * sets size and tracking and used to leave weight to the user agent's bold, which
+     * Tailwind's reset replaces with `inherit`. Stating it keeps the rendering identical
+     * with preflight enabled *and* without it.
+     */
+    @apply text-[1.25rem] font-bold tracking-[-0.015em] mb-4;
+  }
+  .heimdall-console-main h3 {
+    @apply text-[1.0625rem];
+  }
+  .heimdall-console-main .heimdall-lede {
+    @apply text-base mb-8;
+  }
+  .heimdall-console-main main > section {
+    @apply mt-8;
+  }
+  .heimdall-console-main .heimdall-card {
+    /* 28px block, 0 inline — the resolved result, not one of the two originals. */
+    @apply py-7 px-0 max-[801px]:py-5;
+  }
+  .heimdall-console-main p {
+    @apply max-w-[72ch];
+  }
+  .heimdall-console-main dl {
+    @apply grid gap-x-6 my-5 grid-cols-[minmax(120px,0.7fr)_minmax(0,1.3fr)] max-[801px]:grid-cols-[minmax(0,1fr)];
+  }
+  .heimdall-console-main dt,
+  .heimdall-console-main dd {
+    @apply m-0 py-3 border-b border-border text-sm;
+  }
+  .heimdall-console-main dt {
+    @apply text-muted font-medium max-[801px]:pb-1 max-[801px]:border-b-0;
+  }
+  .heimdall-console-main dd {
+    @apply text-ink [font-variant-numeric:tabular-nums] max-[801px]:pt-0;
+  }
+  .heimdall-console-main table {
+    @apply my-6;
+  }
+  .heimdall-console-main table:focus-visible {
+    @apply outline-offset-[3px];
+  }
+  .heimdall-console-main pre {
+    @apply text-[0.8125rem];
+  }
+  .heimdall-console-main .heimdall-card ol {
+    @apply my-5 pl-6;
+  }
+  .heimdall-console-main .heimdall-card ol li {
+    @apply py-3 pr-0 pl-2 border-b border-border;
+  }
+  .heimdall-console-main .heimdall-card ol li::marker {
+    @apply text-muted [font-variant-numeric:tabular-nums];
+  }
+  /*
+   * Every console button except the theme toggle. `:not()` and descendant selectors
+   * cannot be expressed with `@apply` alone, so this stays a nested rule whose
+   * declarations are utilities.
+   */
+  .heimdall-console-main button:not(.heimdall-theme-toggle) {
+    @apply min-h-11 border border-accent rounded-md bg-accent px-4 py-2.5 text-sm font-semibold text-on-accent;
+  }
+  .heimdall-console-main button:not(.heimdall-theme-toggle):hover:not(:disabled) {
+    @apply shadow-[inset_0_0_0_1px_currentColor];
+  }
+  .heimdall-console-main [role='alert'] {
+    @apply [overflow-wrap:anywhere];
+  }
+}

@@ -1,0 +1,164 @@
+[
+  {
+    "id": "R01",
+    "observed": {
+      "status": "interrupted",
+      "selected": "cand_review0001",
+      "calls": [
+        {
+          "id": "cand_review0001",
+          "maxOutputTokens": 4100
+        }
+      ],
+      "returnedText": [
+        {
+          "attempt": "att_review00001",
+          "seq": 0,
+          "kind": "text",
+          "delta": "already committed"
+        }
+      ]
+    }
+  },
+  {
+    "id": "R02-provider-signal",
+    "observed": {
+      "abortedAfter80ms": false
+    }
+  },
+  {
+    "id": "R02",
+    "observed": {
+      "elapsedMs": 93,
+      "deadlineMs": 10,
+      "status": "interrupted"
+    }
+  },
+  {
+    "id": "R03",
+    "observed": "returned result"
+  },
+  {
+    "id": "R04",
+    "observed": {
+      "callsDespitePreAbort": []
+    }
+  },
+  {
+    "id": "R05",
+    "observed": {
+      "verdicts": [
+        {
+          "candidateId": "cand_synthalpha01",
+          "eligible": true,
+          "rejections": []
+        }
+      ],
+      "ranking": "cand_synthalpha01"
+    }
+  },
+  {
+    "id": "R06",
+    "observed": {
+      "retainedCandidate": "cand_review0001",
+      "selected": "cand_review0001"
+    }
+  },
+  {
+    "id": "R07",
+    "observed": {
+      "maxP99Ms": 20000,
+      "maxTimeToFirstTokenMs": 100
+    }
+  },
+  {
+    "id": "R08",
+    "observed": {
+      "selectedIds": ["tool_a", "tool_b"],
+      "omitted": []
+    }
+  },
+  {
+    "id": "R08-partial",
+    "observed": {
+      "selectedIds": [],
+      "omitted": [
+        {
+          "id": "tool_b",
+          "reason": "below_threshold"
+        },
+        {
+          "id": "tool_a",
+          "reason": "token_budget"
+        },
+        {
+          "id": "tool_b",
+          "reason": "token_budget"
+        }
+      ]
+    }
+  },
+  {
+    "id": "R09",
+    "observed": {
+      "code": "ESSENTIAL_TOOLS_DO_NOT_FIT",
+      "message": "essential tools exceed the supported shortlist bound of 200",
+      "retryable": false
+    }
+  },
+  {
+    "id": "R10",
+    "observed": {
+      "hits": 0,
+      "misses": 0,
+      "evictions": 0,
+      "entries": 0,
+      "bytes": 0
+    }
+  },
+  {
+    "id": "R11-R12",
+    "observed": {
+      "judgeCallsWithEmptyEndpointMetadata": 0,
+      "continues": true,
+      "uncertain": true
+    }
+  },
+  {
+    "id": "R13",
+    "observed": {
+      "ok": false,
+      "error": {
+        "code": "POLICY_DENIED",
+        "message": "quarantined by conflicts: prices.input: USD 12.50 vs USD 999",
+        "retryable": false
+      }
+    }
+  },
+  {
+    "id": "R14",
+    "observed": {
+      "status": "failed"
+    }
+  },
+  {
+    "id": "R15",
+    "observed": {
+      "status": "completed",
+      "cheapFallbackCalls": ["cand_review0002"]
+    }
+  },
+  {
+    "id": "R16",
+    "observed": {
+      "selectedWithoutExchangeRate": "cand_review0001"
+    }
+  },
+  {
+    "id": "R17",
+    "observed": {
+      "callsAcrossDisabledThenEnabled": 2,
+      "enabledRequestFromCache": false
+    }
+  }
+]

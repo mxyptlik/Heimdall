@@ -1,12 +1,24 @@
+# TypeScript packages, Python SDK and the DeepSeek connector.
+# The Python gateway has its own workflow: api.yml. Guide: docs/ci-cd.md.
 name: ci
 
 on:
   push:
+    branches: [master]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:16
@@ -22,15 +34,83 @@ jobs:
     env:
       TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 11.19.0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.11.1
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
       - run: pnpm boundaries
+      - run: pnpm boundaries:self-test
       - run: pnpm typecheck
+      - run: pnpm --filter @heimdall/contracts gen:check
+      - run: pnpm --filter @heimdall/console-contracts gen:check
       - run: pnpm test
+      - run: pnpm docs:check
+      - run: pnpm test:web
+      - run: pnpm test:ui
+      - run: node packages/eval-runner/dist/cli.js run --config evaluation/runs/replay-smoke-config.json
+      - run: node packages/eval-runner/dist/cli.js calibrate --config evaluation/calibration/calibration-config.json
+      - run: node packages/eval-runner/dist/cli.js ablate --config evaluation/ablations/ablation-config.json
+      - run: node packages/eval-runner/dist/cli.js estimate --config evaluation/estimator/estimator-config.json
+      - run: node packages/eval-runner/dist/cli.js gates --config evaluation/gates/gates-config.json
+      - run: node packages/eval-runner/dist/cli.js gates --config evaluation/gates/gates-config-underpowered.json
+      - run: node packages/eval-runner/dist/cli.js gates --config evaluation/gates/gates-config-failing.json
+      - run: pnpm --filter @heimdall/gateway exec vitest run test/load-benchmarks.test.ts
+
+  sdk-python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install ./sdk/python
+      - run: python -m unittest discover -s sdk/python/tests -v
+
+  e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The connector was built against this commit; the checkout is not in our repository.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: deepseek-ai/deepseek-harness
+          ref: ddefc45fbc7f8e46dd73185e68295696d1297887
+          path: deepseek-harness
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.11.1
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir deepseek-harness install --frozen-lockfile
+      # The harness loads its own built files. The first step does nothing on Windows.
+      - run: pnpm --dir deepseek-harness run build:native-system
+      - run: pnpm --dir deepseek-harness run build:lib:host
+      - run: pnpm typecheck
+      - run: pnpm e2e
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: e2e-recordings-${{ matrix.os }}
+          path: integrations/deepseek-harness/e2e/recordings

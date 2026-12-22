@@ -1,0 +1,49 @@
+{
+  "title": "Approve Heimdall's page composition",
+  "question": "Your corrected direction is Precision optical bench. All three keep the same identity. Choose the layout to build, or use the revision field to say what to combine, revise or reject and what feels false. Approval covers the layout; product behavior stays unchanged.",
+  "options": [
+    {
+      "id": "optical-original",
+      "label": "Original · open editorial",
+      "kicker": "OPTION ONE",
+      "thesis": "Large left-aligned type leads into one spatial routing mechanism.",
+      "viewport": "Two-line headline and actions at left; sculpture crosses the lower right; a quiet section follows.",
+      "risk": "The large sculpture requires a carefully adapted mobile composition.",
+      "comp": ".impeccable/mocks/comps/optical-original.png",
+      "lineage": "Precision optical bench · one selected visual world",
+      "palette": ["#f4f0e9", "#252122", "#6e44ca", "#c5481b"],
+      "materials": ["warm stone", "violet ceramic apertures", "orange request trajectory"]
+    },
+    {
+      "id": "optical-split",
+      "label": "Split · text and mechanism",
+      "kicker": "OPTION TWO",
+      "thesis": "A taller headline and diagonal mechanism share a balanced first viewport.",
+      "viewport": "Three-line headline, explanation and actions left; the optical bench rises across the right.",
+      "risk": "The stronger diagonal needs disciplined spacing to keep text and image separate.",
+      "comp": ".impeccable/mocks/comps/optical-split.png",
+      "lineage": "Precision optical bench · one selected visual world",
+      "palette": ["#f4f0e9", "#252122", "#6e44ca", "#c5481b"],
+      "materials": ["warm stone", "violet ceramic apertures", "orange request trajectory"]
+    },
+    {
+      "id": "optical-panorama",
+      "label": "Centered · panoramic bench",
+      "kicker": "OPTION THREE",
+      "thesis": "A centered message introduces a wide, uninterrupted routing scene.",
+      "viewport": "Centered headline and actions above a panoramic sculpture, with a quiet section beneath.",
+      "risk": "The wider scene needs a responsive crop that preserves the filtering sequence.",
+      "comp": ".impeccable/mocks/comps/optical-panorama.png",
+      "lineage": "Precision optical bench · one selected visual world",
+      "palette": ["#f4f0e9", "#252122", "#6e44ca", "#c5481b"],
+      "materials": ["warm stone", "violet ceramic apertures", "orange request trajectory"]
+    }
+  ],
+  "steer": true,
+  "canon": false,
+  "reroll": false,
+  "buildPath": {
+    "value": "comp",
+    "toggle": false
+  }
+}

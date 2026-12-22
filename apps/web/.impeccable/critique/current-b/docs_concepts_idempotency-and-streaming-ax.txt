@@ -1,0 +1,124 @@
+Browser tab: 1, Title: "Idempotency, prepared routes and streaming · Heimdall", URL: "http://127.0.0.1:3100/docs/concepts/idempotency-and-streaming".
+1 AXWebArea Idempotency, prepared routes and streaming · Heimdall, URL: 127.0.0.1:3100/docs/concepts/idempotency-and-streaming
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/docs/concepts/idempotency-and-streaming#main
+	3 container
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 container Primary
+			6 button (collapsed) Menu, Secondary Actions: Expand
+				7 text Menu
+		8 button Switch to light theme
+		9 link Description: Sign in, Value: 127.0.0.1:3100/signin
+		10 link Description: Start building, Value: 127.0.0.1:3100/signup
+	11 container main
+		12 container Documentation navigation
+			13 button (collapsed) Browse documentation, Secondary Actions: Expand
+				14 text Browse documentation
+		15 text Search the documentation
+		16 search text field (settable) Search the documentation, ID: docs-search
+		17 text Type at least two characters. Nothing is sent to a server.
+		18 container
+			19 heading Idempotency, prepared routes and streaming, Value: 1, ID: idempotency-prepared-routes-and-streaming
+				20 text Idempotency, prepared routes and streaming
+			21 text How a retried request stays one attempt, how a prepared route is claimed, and how streaming differs from aggregated JSON.
+			22 container
+				23 text Updated  2026-09-26  ·  v1  · concepts, api, streaming
+			24 container On this page
+				25 heading On this page, Value: 2
+					26 text On this page
+				27 content list
+					28 link Description: Idempotency, Value: 127.0.0.1:3100/docs/concepts/idempotency-and-streaming#idempotency
+					29 link Description: Prepared routes, Value: 127.0.0.1:3100/docs/concepts/idempotency-and-streaming#prepared-routes
+					30 link Description: Streaming versus aggregated JSON, Value: 127.0.0.1:3100/docs/concepts/idempotency-and-streaming#streaming-versus-aggregated-json
+					31 link Description: Errors and the request id, Value: 127.0.0.1:3100/docs/concepts/idempotency-and-streaming#errors-and-the-request-id
+			32 heading Idempotency, Value: 2, ID: idempotency
+				33 link Description: Idempotency, Value: 127.0.0.1:3100/docs/concepts/idempotency-and-streaming#idempotency
+			34 text Send an 
+			35 text Idempotency-Key
+			36 text  header on an invocation. A retry carrying the same key and payload resolves to the same attempt instead of a second one, so a dropped connection does not start a new invocation. The key is scoped to the tenant and endpoint. Inspect a committed or uncertain outcome before deciding whether to start new work; replay is not a guarantee that an interrupted stream can resume from the last displayed character. Without the header the gateway cannot tell a retry from a new request, and the call is treated as new. The Python SDK uses 
+			37 text idempotency_key
+			38 text ; TypeScript uses 
+			39 text idempotencyKey
+			40 text . This is why the SDKs accept an idempotency argument and the snippets in the setup hub always send one. An idempotent replay returns the recorded outcome, including a refusal. It never silently re-executes.
+			41 heading Prepared routes, Value: 2, ID: prepared-routes
+				42 link Description: Prepared routes, Value: 127.0.0.1:3100/docs/concepts/idempotency-and-streaming#prepared-routes
+			43 text A route preparation returns a decision: the selected candidate, the tools to expose, the fallbacks and the reasons. It does not invoke a provider. You can either:
+			44 content list
+				45 container
+					46 AXListMarker • 
+					47 text send one combined request, which routes and invokes together, or
+				48 container
+					49 AXListMarker • 
+					50 text prepare a route, then invoke it with the prepared token.
+			51 text A prepared token is cryptographically bound to the stored decision and expires. Presenting a token for a decision the tenant does not own, or presenting an expired token, is refused rather than silently re-routed. The preview screen in the console uses the dry-run form, which is why it never produces output.
+			52 heading Streaming versus aggregated JSON, Value: 2, ID: streaming-versus-aggregated-json
+				53 link Description: Streaming versus aggregated JSON, Value: 127.0.0.1:3100/docs/concepts/idempotency-and-streaming#streaming-versus-aggregated-json
+			54 text The same endpoint answers two ways, chosen by the 
+			55 text Accept
+			56 text  header:
+			57 content list
+				58 container
+					59 AXListMarker • 
+					60 text application/json
+					61 text  returns one aggregated envelope with 
+					62 text status
+					63 text , the actual candidate and the full event list. 
+					64 text status
+					65 text  is 
+					66 text completed
+					67 text  or 
+					68 text interrupted
+					69 text .
+				70 container
+					71 AXListMarker • 
+					72 text text/event-stream
+					73 text  returns 
+					74 text data:
+					75 text  frames as they are produced, ending with a terminal frame.
+			76 text Two rules matter when you consume the stream:
+			77 content list
+				78 container
+					79 AXListMarker 1. 
+					80 text An interrupted result is not a success.
+					81 text  It preserves the delivered prefix, and the prefix must not be presented as a completed answer. The gateway never splices a second model onto a committed prefix.
+				82 container
+					83 AXListMarker 2. 
+					84 text A stream that ends without a terminal frame is incomplete.
+					85 text  A proxy can cut a connection cleanly; the client must treat that as unfinished rather than as a clean finish. A finish reason of 
+					86 text truncated
+					87 text , 
+					88 text filtered
+					89 text , 
+					90 text cancelled
+					91 text  or 
+					92 text error
+					93 text  also means the answer is incomplete, even if the provider transport ended normally.
+			94 text Cancellation propagates: aborting the request stops the attempt, and the gateway records what actually happened. The console playground's stop control uses a real abort, not a cosmetic one.
+			95 heading Errors and the request id, Value: 2, ID: errors-and-the-request-id
+				96 link Description: Errors and the request id, Value: 127.0.0.1:3100/docs/concepts/idempotency-and-streaming#errors-and-the-request-id
+			97 text A failure uses one envelope shape with a stable code, a human message, a 
+			98 text retryable
+			99 text  flag and a 
+			100 text requestId
+			101 text . The 
+			102 text requestId
+			103 text  is what support needs; the provider key and prompt are not. See the 
+			104 link Description: error reference, Value: 127.0.0.1:3100/docs/reference/errors
+			105 text  for each code and its recovery step.
+		106 container Documentation sequence
+			107 link Description: Previous Activity and cost, Value: 127.0.0.1:3100/docs/concepts/activity-and-cost
+			108 link Description: Next Model profiles and evidence, Value: 127.0.0.1:3100/docs/concepts/model-profiles
+	109 container
+		110 container Footer
+			111 content list
+				112 link Description: Documentation, Value: 127.0.0.1:3100/docs
+				113 link Description: Trust, Value: 127.0.0.1:3100/trust
+				114 link Description: Support, Value: 127.0.0.1:3100/support
+				115 link Description: Status, Value: 127.0.0.1:3100/status
+				116 link Description: Changelog, Value: 127.0.0.1:3100/changelog
+				117 link Description: Privacy, Value: 127.0.0.1:3100/legal/privacy
+				118 link Description: Terms, Value: 127.0.0.1:3100/legal/terms
+		119 text Heimdall routes coding-agent, chat and RAG requests under your policy. Tools are selected, never executed.
+		120 container version v0.0.0 pre-release
+			121 text v0.0.0 pre-release
+
+The focused UI element is 1 AXWebArea Idempotency, prepared routes and streaming · Heimdall, URL: 127.0.0.1:3100/docs/concepts/idempotency-and-streaming

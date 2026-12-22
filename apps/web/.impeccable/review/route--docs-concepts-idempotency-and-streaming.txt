@@ -1,0 +1,188 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - link "Heimdall":
+    - /url: /
+    - generic: Heimdall
+  - navigation "Primary":
+    - list:
+      - link "Product":
+        - /url: /product
+      - link "Models":
+        - /url: /models
+      - link "Docs":
+        - /url: /docs
+      - link "Set up":
+        - /url: /setup
+      - link "Self-host":
+        - /url: /self-host
+  - button "Switch to dark theme": Dark
+  - link "Sign in":
+    - /url: /signin
+  - link "Start building":
+    - /url: /signup
+- main:
+  - complementary "Documentation navigation":
+    - navigation "Documentation":
+      - link "Documentation":
+        - /url: /docs
+      - heading "overview" [level=2]
+      - list:
+        - link "Getting started":
+          - /url: /docs/getting-started
+      - heading "concepts" [level=2]
+      - list:
+        - link "How a request is routed":
+          - /url: /docs/concepts/routing
+        - link "Policies":
+          - /url: /docs/concepts/policies
+        - link "Activity and cost":
+          - /url: /docs/concepts/activity-and-cost
+        - link "Idempotency, prepared routes and streaming":
+          - /url: /docs/concepts/idempotency-and-streaming
+        - link "Model profiles and evidence":
+          - /url: /docs/concepts/model-profiles
+        - link "Mock billing isolation":
+          - /url: /docs/concepts/mock-billing
+      - heading "guides" [level=2]
+      - list:
+        - link "Python quickstart":
+          - /url: /docs/guides/quickstart-python
+        - link "TypeScript quickstart":
+          - /url: /docs/guides/quickstart-typescript
+        - link "Recipes":
+          - /url: /docs/guides/recipes
+        - link "Troubleshooting":
+          - /url: /docs/guides/troubleshooting
+      - heading "reference" [level=2]
+      - list:
+        - link "Error reference":
+          - /url: /docs/reference/errors
+      - link "API reference":
+        - /url: /docs/reference
+  - generic: Search the documentation
+  - searchbox "Search the documentation"
+  - paragraph: Type at least two characters. Nothing is sent to a server.
+  - article:
+    - heading "Idempotency, prepared routes and streaming" [level=1]
+    - paragraph: How a retried request stays one attempt, how a prepared route is claimed, and how streaming differs from aggregated JSON.
+    - paragraph: Updated 2026-09-26 · v1 · concepts, api, streaming
+    - navigation "On this page":
+      - heading "On this page" [level=2]
+      - list:
+        - link "Idempotency":
+          - /url: "#idempotency"
+        - link "Prepared routes":
+          - /url: "#prepared-routes"
+        - link "Streaming versus aggregated JSON":
+          - /url: "#streaming-versus-aggregated-json"
+        - link "Errors and the request id":
+          - /url: "#errors-and-the-request-id"
+    - heading "Idempotency" [level=2]:
+      - link "Idempotency":
+        - /url: "#idempotency"
+    - paragraph:
+      - text: Send an
+      - code: Idempotency-Key
+      - text: header on an invocation. A retry carrying the same key and payload resolves to the same attempt instead of a second one, so a dropped connection does not start a new invocation. The key is scoped to the tenant and endpoint. Inspect a committed or uncertain outcome before deciding whether to start new work; replay is not a guarantee that an interrupted stream can resume from the last displayed character.
+    - paragraph:
+      - text: Without the header the gateway cannot tell a retry from a new request, and the call is treated as new. The Python SDK uses
+      - code: idempotency_key
+      - text: ; TypeScript uses
+      - code: idempotencyKey
+      - text: . This is why the SDKs accept an idempotency argument and the snippets in the setup hub always send one.
+    - paragraph: An idempotent replay returns the recorded outcome, including a refusal. It never silently re-executes.
+    - heading "Prepared routes" [level=2]:
+      - link "Prepared routes":
+        - /url: "#prepared-routes"
+    - paragraph: "A route preparation returns a decision: the selected candidate, the tools to expose, the fallbacks and the reasons. It does not invoke a provider."
+    - paragraph: "You can either:"
+    - list:
+      - paragraph: send one combined request, which routes and invokes together, or
+      - paragraph: prepare a route, then invoke it with the prepared token.
+    - paragraph: A prepared token is cryptographically bound to the stored decision and expires. Presenting a token for a decision the tenant does not own, or presenting an expired token, is refused rather than silently re-routed. The preview screen in the console uses the dry-run form, which is why it never produces output.
+    - heading "Streaming versus aggregated JSON" [level=2]:
+      - link "Streaming versus aggregated JSON":
+        - /url: "#streaming-versus-aggregated-json"
+    - paragraph:
+      - text: The same endpoint answers two ways, chosen by the
+      - code: Accept
+      - text: "header:"
+    - list:
+      - paragraph:
+        - code: application/json
+        - text: returns one aggregated envelope with
+        - code: status
+        - text: ", the actual candidate and the full event list."
+        - code: status
+        - text: is
+        - code: completed
+        - text: or
+        - code: interrupted
+        - text: .
+      - paragraph:
+        - code: text/event-stream
+        - text: returns
+        - code: "data:"
+        - text: frames as they are produced, ending with a terminal frame.
+    - paragraph: "Two rules matter when you consume the stream:"
+    - list:
+      - paragraph:
+        - strong: An interrupted result is not a success.
+        - text: It preserves the delivered prefix, and the prefix must not be presented as a completed answer. The gateway never splices a second model onto a committed prefix.
+      - paragraph:
+        - strong: A stream that ends without a terminal frame is incomplete.
+        - text: A proxy can cut a connection cleanly; the client must treat that as unfinished rather than as a clean finish. A finish reason of
+        - code: truncated
+        - text: ","
+        - code: filtered
+        - text: ","
+        - code: cancelled
+        - text: or
+        - code: error
+        - text: also means the answer is incomplete, even if the provider transport ended normally.
+    - paragraph: "Cancellation propagates: aborting the request stops the attempt, and the gateway records what actually happened. The console playground's stop control uses a real abort, not a cosmetic one."
+    - heading "Errors and the request id" [level=2]:
+      - link "Errors and the request id":
+        - /url: "#errors-and-the-request-id"
+    - paragraph:
+      - text: A failure uses one envelope shape with a stable code, a human message, a
+      - code: retryable
+      - text: flag and a
+      - code: requestId
+      - text: . The
+      - code: requestId
+      - text: is what support needs; the provider key and prompt are not. See the
+      - link "error reference":
+        - /url: /docs/reference/errors
+      - text: for each code and its recovery step.
+  - navigation "Documentation sequence":
+    - link "Previous Activity and cost":
+      - /url: /docs/concepts/activity-and-cost
+      - generic: Previous
+      - text: Activity and cost
+    - link "Next Model profiles and evidence":
+      - /url: /docs/concepts/model-profiles
+      - generic: Next
+      - text: Model profiles and evidence
+- contentinfo:
+  - navigation "Footer":
+    - list:
+      - link "Documentation":
+        - /url: /docs
+      - link "Trust":
+        - /url: /trust
+      - link "Support":
+        - /url: /support
+      - link "Status":
+        - /url: /status
+      - link "Changelog":
+        - /url: /changelog
+      - link "Privacy":
+        - /url: /legal/privacy
+      - link "Terms":
+        - /url: /legal/terms
+  - paragraph:
+    - text: Heimdall routes coding-agent, chat and RAG requests under your policy. Tools are selected, never executed.
+    - generic "version v0.0.0 pre-release": v0.0.0 pre-release
+- alert

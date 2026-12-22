@@ -1,0 +1,95 @@
+{
+  "parityVersion": "error-mapping.v1",
+  "description": "Language-neutral error-mapping parity cases. Both the TypeScript SDK (sdk/typescript/test/parity.test.ts) and the Python SDK (sdk/python/tests/test_client.py) load this file and assert identical mappings, so agreement is verified from both sides rather than assumed.",
+  "defaults": {
+    "certainty": "not_started",
+    "fallbackCode": "INVALID_REQUEST",
+    "fallbackMessageTemplate": "HTTP {status}",
+    "retryableRule": "status >= 500"
+  },
+  "cases": [
+    {
+      "name": "invalid-request",
+      "status": 400,
+      "body": {
+        "error": { "code": "INVALID_REQUEST", "message": "bad request", "retryable": false }
+      },
+      "expected": {
+        "code": "INVALID_REQUEST",
+        "message": "bad request",
+        "retryable": false,
+        "status": 400
+      }
+    },
+    {
+      "name": "unauthenticated",
+      "status": 401,
+      "body": { "error": { "code": "UNAUTHENTICATED", "message": "missing key" } },
+      "expected": {
+        "code": "UNAUTHENTICATED",
+        "message": "missing key",
+        "retryable": false,
+        "status": 401
+      }
+    },
+    {
+      "name": "policy-denied",
+      "status": 403,
+      "body": { "error": { "code": "POLICY_DENIED", "message": "policy denies this" } },
+      "expected": {
+        "code": "POLICY_DENIED",
+        "message": "policy denies this",
+        "retryable": false,
+        "status": 403
+      }
+    },
+    {
+      "name": "no-eligible-model",
+      "status": 422,
+      "body": { "error": { "code": "NO_ELIGIBLE_MODEL", "message": "no eligible model" } },
+      "expected": {
+        "code": "NO_ELIGIBLE_MODEL",
+        "message": "no eligible model",
+        "retryable": false,
+        "status": 422
+      }
+    },
+    {
+      "name": "server-error",
+      "status": 503,
+      "body": {
+        "error": { "code": "PROVIDER_UNAVAILABLE", "message": "down", "retryable": true }
+      },
+      "expected": {
+        "code": "PROVIDER_UNAVAILABLE",
+        "message": "down",
+        "retryable": true,
+        "status": 503
+      }
+    },
+    {
+      "name": "retryable-override-ignored-on-4xx",
+      "status": 400,
+      "body": {
+        "error": { "code": "INVALID_REQUEST", "message": "bad request", "retryable": true }
+      },
+      "expected": {
+        "code": "INVALID_REQUEST",
+        "message": "bad request",
+        "retryable": false,
+        "status": 400
+      }
+    },
+    {
+      "name": "unparseable-error-body",
+      "status": 500,
+      "body": { "nonsense": true },
+      "expected": {
+        "code": "INVALID_REQUEST",
+        "message": "HTTP 500",
+        "retryable": true,
+        "status": 500
+      }
+    }
+  ]
+}

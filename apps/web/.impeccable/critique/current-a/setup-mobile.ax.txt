@@ -1,0 +1,106 @@
+Browser tab: 1, Title: "Integration setup · Heimdall", URL: "http://127.0.0.1:3100/setup".
+1 AXWebArea Integration setup · Heimdall, URL: 127.0.0.1:3100/setup
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/setup#main
+	3 container
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 container Primary
+			6 button (collapsed) Menu, Secondary Actions: Expand
+				7 text Menu
+		8 button Switch to dark theme
+		9 link Description: Sign in, Value: 127.0.0.1:3100/signin
+		10 link Description: Start building, Value: 127.0.0.1:3100/signup
+	11 container main
+		12 container
+			13 heading One gateway. Your application., Value: 1
+				14 text One gateway. Your application.
+			15 text Connect from Python, TypeScript or an OpenAI-compatible client. Keep your agent loop, retrieval and tools where they are.
+			16 link Description: Open your workspace, Value: 127.0.0.1:3100/console
+			17 link Description: Read the full setup guide, Value: 127.0.0.1:3100/docs/getting-started
+		18 container Before your first call
+			19 heading Before your first call, Value: 2, ID: prereq
+				20 text Before your first call
+			21 content list
+				22 container
+					23 AXListMarker 1. 
+					24 text Create a workspace and an application for your workload.
+				25 container
+					26 AXListMarker 2. 
+					27 text Publish a policy and copy its actual reference.
+				28 container
+					29 AXListMarker 3. 
+					30 text Issue a scoped API key and save its one-time secret on your server.
+				31 container
+					32 AXListMarker 4. 
+					33 text Add your provider connection. Confirm the catalog and classifier are ready for your policy.
+			34 container
+				35 text Set  HEIMDALL_BASE_URL ,  HEIMDALL_API_KEY  and HEIMDALL_POLICY_REF  in your application environment. Use a new idempotency key for new work; reuse that key only when retrying the same request.
+			36 text The SDKs are not yet published to registries. Python can be installed from the repository. TypeScript currently requires the pnpm workspace or a rehearsed package build that also supplies its contracts dependency. Registry links will be added after release approval.
+		37 container Make your first request
+			38 heading Make your first request, Value: 2, ID: sdk-examples
+				39 text Make your first request
+			40 text Python installs from the repository root. TypeScript examples run in a server package in this pnpm workspace; the quickstart explains the contracts dependency. The awaited Python facade is instantiated directly, rather than used as an async context manager.
+			41 text bash
+			42 button Copy bash example
+			43 container bash example
+				44 text python -m pip install ./sdk/python
+			45 tab group Sections
+				46 tab (selected, settable, boolean) Python, Value: 1
+				47 tab (selectable, settable, boolean) Python async, Value: 0
+				48 tab (selectable, settable, boolean) TypeScript, Value: 0
+			49 container Python
+				50 text python
+				51 button Copy python example
+				52 container python example
+					53 text import os
+import uuid
+
+from heimdall_sdk import HeimdallClient
+
+client = HeimdallClient(
+    base_url=os.environ["HEIMDALL_BASE_URL"],
+    api_key=os.environ["HEIMDALL_API_KEY"],
+)
+response = client.invoke(
+    {
+        "applicationProfile": "coding-agent",
+        "policyRef": os.environ["HEIMDALL_POLICY_REF"],
+        "messages": [
+            {"role": "user", "content": [{"type": "text", "text": "Explain this stack trace."}]}
+        ],
+    },
+    idempotency_key=str(uuid.uuid4()),
+)
+if not response.ok:
+    raise RuntimeError(f"{response.code}: {response.message}")
+
+result = response.value
+print(result["status"], result["candidateId"])
+for event in result["events"]:
+    if event["kind"] == "text":
+        print(event.get("delta", ""), end="")
+if result["status"] != "completed":
+    print("\nThe response was interrupted. Check request activity before retrying.")
+elif not any(event.get("kind") == "finish" and event.get("reason") == "completed" for event in result["events"]):
+    print("\nThe output is incomplete or truncated. Inspect the finish reason before continuing.")
+			54 link Description: Python installation and streaming, Value: 127.0.0.1:3100/docs/guides/quickstart-python
+			55 link Description: TypeScript workspace setup and streaming, Value: 127.0.0.1:3100/docs/guides/quickstart-typescript
+		56 container
+			57 heading Existing OpenAI clients, Value: 2
+				58 text Existing OpenAI clients
+			59 text Point your server-side client at Heimdall's compatibility base URL and use a Heimdall API key. The application must have a valid policy and provider connection. Compatibility does not expose the native routing decision; use the native API when you need selected tools, reasons or prepared routes.
+			60 link Description: Integration recipes, including DeepSeek Harness, Value: 127.0.0.1:3100/docs/guides/recipes
+	61 container
+		62 container Footer
+			63 content list
+				64 link Description: Documentation, Value: 127.0.0.1:3100/docs
+				65 link Description: Trust, Value: 127.0.0.1:3100/trust
+				66 link Description: Support, Value: 127.0.0.1:3100/support
+				67 link Description: Status, Value: 127.0.0.1:3100/status
+				68 link Description: Changelog, Value: 127.0.0.1:3100/changelog
+				69 link Description: Privacy, Value: 127.0.0.1:3100/legal/privacy
+				70 link Description: Terms, Value: 127.0.0.1:3100/legal/terms
+		71 text Heimdall routes coding-agent, chat and RAG requests under your policy. Tools are selected, never executed.
+		72 container version v0.0.0 pre-release
+			73 text v0.0.0 pre-release
+
+The focused UI element is 1 AXWebArea Integration setup · Heimdall, URL: 127.0.0.1:3100/setup

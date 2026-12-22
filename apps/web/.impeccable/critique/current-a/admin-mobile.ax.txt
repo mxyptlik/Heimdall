@@ -1,0 +1,49 @@
+Browser tab: 1, Title: "Platform overview · Heimdall", URL: "http://127.0.0.1:3100/admin".
+1 AXWebArea Platform overview · Heimdall, URL: 127.0.0.1:3100/admin
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/admin#main
+	3 container Platform navigation
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 button (collapsed) Platform menu, Secondary Actions: Expand
+			6 text Platform menu
+	7 container
+		8 text Platform operations
+		9 button Switch to dark theme
+	10 container main
+		11 heading Platform overview, Value: 1
+			12 text Platform overview
+		13 container
+			14 text Checked  2026-09-27 09:00:00
+		15 container Paid-test budget
+			16 heading Paid-test budget, Value: 2, ID: budget-heading
+				17 text Paid-test budget
+			18 definition list
+				19 container Aggregate cap
+					20 text Aggregate cap
+				21 container
+					22 text 200 USD  minor units
+				23 container Confirmed spend
+					24 text Confirmed spend
+				25 container
+					26 text 0 USD  minor units
+				27 container Outstanding reservations
+					28 text Outstanding reservations
+				29 container
+					30 text 0 USD  minor units
+				31 container Remaining
+					32 text Remaining
+				33 container
+					34 text 200 USD  minor units
+			35 text Amounts use the API's minor units. For USD, 200 minor units equal USD 2.
+			36 text Confirmed spend and outstanding reservations both count against the cap. Spend is never reset silently and never fabricated.
+		37 container Registration
+			38 heading Registration, Value: 2, ID: admission-heading
+				39 text Registration
+			40 container
+				41 text Mode:  invite-only  · allowlisted addresses: 0
+			42 text Default is invite-only. An email match never grants authority, and OAuth cannot bypass the gate.
+		43 container Users, tenants and requests
+			44 heading Users, tenants and requests, Value: 2, ID: figures-heading
+				45 text Users, tenants and requests
+			46 text Not yet projected. These figures are intentionally absent rather than filled with placeholder values — no fabricated production activity appears in this dashboard.
+
+The focused UI element is 1 AXWebArea Platform overview · Heimdall, URL: 127.0.0.1:3100/admin

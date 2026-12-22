@@ -1,0 +1,34 @@
+Browser tab: 1, Title: "Privacy · Heimdall", URL: "http://127.0.0.1:3100/legal/privacy".
+1 AXWebArea Privacy · Heimdall, URL: 127.0.0.1:3100/legal/privacy
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/legal/privacy#main
+	3 container
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 container Primary
+			6 button (collapsed) Menu, Secondary Actions: Expand
+				7 text Menu
+		8 button Switch to light theme
+		9 link Description: Sign in, Value: 127.0.0.1:3100/signin
+		10 link Description: Start building, Value: 127.0.0.1:3100/signup
+	11 container
+		12 heading Privacy, Value: 1
+			13 text Privacy
+		14 text The reviewed privacy notice has not been published. Before using a deployed service with personal or sensitive information, obtain its approved privacy notice from the deployment owner. Awaiting review and approval. This page is not an approved legal notice.
+		15 link Description: Read the technical data boundaries, Value: 127.0.0.1:3100/trust
+		16 text  or
+		17 link Description: contact the deployment owner, Value: 127.0.0.1:3100/support
+		18 text  for approved legal information.
+	19 container
+		20 container Footer
+			21 content list
+				22 link Description: Documentation, Value: 127.0.0.1:3100/docs
+				23 link Description: Trust, Value: 127.0.0.1:3100/trust
+				24 link Description: Support, Value: 127.0.0.1:3100/support
+				25 link Description: Status, Value: 127.0.0.1:3100/status
+				26 link Description: Changelog, Value: 127.0.0.1:3100/changelog
+				27 link Description: Privacy, Value: 127.0.0.1:3100/legal/privacy
+				28 link Description: Terms, Value: 127.0.0.1:3100/legal/terms
+		29 text Heimdall routes coding-agent, chat and RAG requests under your policy. Tools are selected, never executed.
+		30 container version v0.0.0 pre-release
+			31 text v0.0.0 pre-release
+
+The focused UI element is 1 AXWebArea Privacy · Heimdall, URL: 127.0.0.1:3100/legal/privacy

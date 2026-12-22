@@ -1,0 +1,153 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - link "Heimdall":
+    - /url: /
+    - generic: Heimdall
+  - navigation "Primary":
+    - list:
+      - link "Product":
+        - /url: /product
+      - link "Models":
+        - /url: /models
+      - link "Docs":
+        - /url: /docs
+      - link "Set up":
+        - /url: /setup
+      - link "Self-host":
+        - /url: /self-host
+  - button "Switch to dark theme": Dark
+  - link "Sign in":
+    - /url: /signin
+  - link "Start building":
+    - /url: /signup
+- main:
+  - complementary "Documentation navigation":
+    - navigation "Documentation":
+      - link "Documentation":
+        - /url: /docs
+      - heading "overview" [level=2]
+      - list:
+        - link "Getting started":
+          - /url: /docs/getting-started
+      - heading "concepts" [level=2]
+      - list:
+        - link "How a request is routed":
+          - /url: /docs/concepts/routing
+        - link "Policies":
+          - /url: /docs/concepts/policies
+        - link "Activity and cost":
+          - /url: /docs/concepts/activity-and-cost
+        - link "Idempotency, prepared routes and streaming":
+          - /url: /docs/concepts/idempotency-and-streaming
+        - link "Model profiles and evidence":
+          - /url: /docs/concepts/model-profiles
+        - link "Mock billing isolation":
+          - /url: /docs/concepts/mock-billing
+      - heading "guides" [level=2]
+      - list:
+        - link "Python quickstart":
+          - /url: /docs/guides/quickstart-python
+        - link "TypeScript quickstart":
+          - /url: /docs/guides/quickstart-typescript
+        - link "Recipes":
+          - /url: /docs/guides/recipes
+        - link "Troubleshooting":
+          - /url: /docs/guides/troubleshooting
+      - heading "reference" [level=2]
+      - list:
+        - link "Error reference":
+          - /url: /docs/reference/errors
+      - link "API reference":
+        - /url: /docs/reference
+  - generic: Search the documentation
+  - searchbox "Search the documentation"
+  - paragraph: Type at least two characters. Nothing is sent to a server.
+  - article:
+    - heading "Getting started" [level=1]
+    - paragraph: What Heimdall is, how a request is routed, and how to make a first verified request.
+    - paragraph: Updated 2026-09-25 · v1 · guide, setup
+    - navigation "On this page":
+      - heading "On this page" [level=2]
+      - list:
+        - link "How routing works":
+          - /url: "#how-routing-works"
+        - link "Make a first request":
+          - /url: "#make-a-first-request"
+        - link "What is not available yet":
+          - /url: "#what-is-not-available-yet"
+    - paragraph: Heimdall is a routing gateway between your application and one or more model providers. For each request it selects a model and the tools to expose, under a policy you control, and returns the decision with reasons.
+    - paragraph:
+      - text: Heimdall
+      - strong: selects
+      - text: tools; it does not execute them. Your application stays the executor and the owner of conversation history.
+    - heading "How routing works" [level=2]:
+      - link "How routing works":
+        - /url: "#how-routing-works"
+    - paragraph:
+      - text: See
+      - link "how a request is routed":
+        - /url: /docs/concepts/routing
+      - text: for the eligibility and ranking steps, and
+      - link "policies":
+        - /url: /docs/concepts/policies
+      - text: for the quality, latency, egress and budget rules that shape a decision.
+    - heading "Make a first request" [level=2]:
+      - link "Make a first request":
+        - /url: "#make-a-first-request"
+    - list:
+      - paragraph: Configure a provider connection with your own key (BYOK). Platform-funded inference is a separate, default-off mode.
+      - paragraph: Publish a policy version for your workspace.
+      - paragraph: Issue an application key (shown once), then call the gateway from your server.
+      - paragraph:
+        - text: Watch the request in
+        - link "activity and cost":
+          - /url: /docs/concepts/activity-and-cost
+        - text: .
+    - paragraph: "Language quickstarts:"
+    - list:
+      - paragraph:
+        - link "Python quickstart":
+          - /url: /docs/guides/quickstart-python
+      - paragraph:
+        - link "TypeScript quickstart":
+          - /url: /docs/guides/quickstart-typescript
+    - paragraph:
+      - text: When a request fails, start from the
+      - link "error reference":
+        - /url: /docs/reference/errors
+      - text: .
+    - heading "What is not available yet" [level=2]:
+      - link "What is not available yet":
+        - /url: "#what-is-not-available-yet"
+    - paragraph: "This pre-release includes the public site, documentation and account console. Live inference needs a configured provider, active catalog and evidence that satisfies your policy. Billing and payment experiences are demonstrations only: no payment gateway is used and no card details are collected."
+  - navigation "Documentation sequence":
+    - link "Overview All documentation":
+      - /url: /docs
+      - generic: Overview
+      - text: All documentation
+    - link "Next How a request is routed":
+      - /url: /docs/concepts/routing
+      - generic: Next
+      - text: How a request is routed
+- contentinfo:
+  - navigation "Footer":
+    - list:
+      - link "Documentation":
+        - /url: /docs
+      - link "Trust":
+        - /url: /trust
+      - link "Support":
+        - /url: /support
+      - link "Status":
+        - /url: /status
+      - link "Changelog":
+        - /url: /changelog
+      - link "Privacy":
+        - /url: /legal/privacy
+      - link "Terms":
+        - /url: /legal/terms
+  - paragraph:
+    - text: Heimdall routes coding-agent, chat and RAG requests under your policy. Tools are selected, never executed.
+    - generic "version v0.0.0 pre-release": v0.0.0 pre-release
+- alert

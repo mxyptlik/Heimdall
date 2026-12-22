@@ -1,0 +1,199 @@
+Browser tab: 1, Title: "Python quickstart · Heimdall", URL: "http://127.0.0.1:3100/docs/guides/quickstart-python".
+1 AXWebArea Python quickstart · Heimdall, URL: 127.0.0.1:3100/docs/guides/quickstart-python
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/docs/guides/quickstart-python#main
+	3 container
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 container Primary
+			6 content list
+				7 link Description: Product, Value: 127.0.0.1:3100/product
+				8 link Description: Models, Value: 127.0.0.1:3100/models
+				9 link Description: Docs, Value: 127.0.0.1:3100/docs
+				10 link Description: Set up, Value: 127.0.0.1:3100/setup
+				11 link Description: Self-host, Value: 127.0.0.1:3100/self-host
+		12 button Switch to dark theme
+		13 link Description: Sign in, Value: 127.0.0.1:3100/signin
+		14 link Description: Start building, Value: 127.0.0.1:3100/signup
+	15 container main
+		16 container Documentation navigation
+			17 container Documentation
+				18 link Description: Documentation, Value: 127.0.0.1:3100/docs
+				19 container
+					20 heading Overview, Value: 2
+						21 text Overview
+					22 content list
+						23 link Description: Getting started, Value: 127.0.0.1:3100/docs/getting-started
+				24 container
+					25 heading Concepts, Value: 2
+						26 text Concepts
+					27 content list
+						28 link Description: How a request is routed, Value: 127.0.0.1:3100/docs/concepts/routing
+						29 link Description: Policies, Value: 127.0.0.1:3100/docs/concepts/policies
+						30 link Description: Activity and cost, Value: 127.0.0.1:3100/docs/concepts/activity-and-cost
+						31 link Description: Idempotency, prepared routes and streaming, Value: 127.0.0.1:3100/docs/concepts/idempotency-and-streaming
+						32 link Description: Model profiles and evidence, Value: 127.0.0.1:3100/docs/concepts/model-profiles
+						33 link Description: Mock billing isolation, Value: 127.0.0.1:3100/docs/concepts/mock-billing
+				34 container
+					35 heading Guides, Value: 2
+						36 text Guides
+					37 content list
+						38 link Description: Python quickstart, Value: 127.0.0.1:3100/docs/guides/quickstart-python
+						39 link Description: TypeScript quickstart, Value: 127.0.0.1:3100/docs/guides/quickstart-typescript
+						40 link Description: Recipes, Value: 127.0.0.1:3100/docs/guides/recipes
+						41 link Description: Troubleshooting, Value: 127.0.0.1:3100/docs/guides/troubleshooting
+				42 container
+					43 heading Reference, Value: 2
+						44 text Reference
+					45 content list
+						46 link Description: Error reference, Value: 127.0.0.1:3100/docs/reference/errors
+				47 link Description: API reference, Value: 127.0.0.1:3100/docs/reference
+		48 text Search the documentation
+		49 search text field (settable) Search the documentation, ID: docs-search
+		50 text Type at least two characters. Nothing is sent to a server.
+		51 container
+			52 heading Python quickstart, Value: 1, ID: python-quickstart
+				53 text Python quickstart
+			54 text Make a first authorized request with the Heimdall Python SDK, and read the result, interruption and cost correctly.
+			55 container
+				56 text Updated  2026-09-27  ·  v1  · guide, python
+			57 container On this page
+				58 heading On this page, Value: 2
+					59 text On this page
+				60 content list
+					61 link Description: Install from source, Value: 127.0.0.1:3100/docs/guides/quickstart-python#install-from-source
+					62 link Description: Make a request, Value: 127.0.0.1:3100/docs/guides/quickstart-python#make-a-request
+					63 link Description: Async, Value: 127.0.0.1:3100/docs/guides/quickstart-python#async
+					64 link Description: Stream and cancel, Value: 127.0.0.1:3100/docs/guides/quickstart-python#stream-and-cancel
+					65 link Description: Next steps, Value: 127.0.0.1:3100/docs/guides/quickstart-python#next-steps
+			66 text Call Heimdall from your server and handle both a complete answer and an interrupted response. You need an application-scoped Heimdall key, a published policy and a live-ready provider connection.
+			67 heading Install from source, Value: 2, ID: install-from-source
+				68 link Description: Install from source, Value: 127.0.0.1:3100/docs/guides/quickstart-python#install-from-source
+			69 text The SDK is not yet published to PyPI. From the repository root: bash
+			70 button Copy bash example
+			71 container bash example
+				72 text python -m pip install ./sdk/python
+			73 text Set HEIMDALL_BASE_URL, HEIMDALL_API_KEY and HEIMDALL_POLICY_REF in your server environment. Use the actual policy reference from your workspace. Never commit credentials or put them in a browser bundle.
+			74 heading Make a request, Value: 2, ID: make-a-request
+				75 link Description: Make a request, Value: 127.0.0.1:3100/docs/guides/quickstart-python#make-a-request
+			76 text The Python result has an ok flag. Success exposes value; failure exposes code, message, retryable, certainty and status directly. It has no nested error member. Generate one idempotency key for new work and keep that same key when recovering the same request. python
+			77 button Copy python example
+			78 container python example
+				79 text import os
+import uuid
+
+from heimdall_sdk import HeimdallClient
+
+client = HeimdallClient(
+    base_url=os.environ["HEIMDALL_BASE_URL"],
+    api_key=os.environ["HEIMDALL_API_KEY"],
+)
+response = client.invoke(
+    {
+        "applicationProfile": "coding-agent",
+        "policyRef": os.environ["HEIMDALL_POLICY_REF"],
+        "messages": [
+            {"role": "user", "content": [{"type": "text", "text": "Explain this stack trace."}]}
+        ],
+    },
+    idempotency_key=str(uuid.uuid4()),
+)
+if not response.ok:
+    raise RuntimeError(f"{response.code}: {response.message}")
+
+result = response.value
+print(result["status"], result["candidateId"])
+for event in result["events"]:
+    if event["kind"] == "text":
+        print(event.get("delta", ""), end="")
+if result["status"] != "completed":
+    print("\nThe response was interrupted. Check request activity before retrying.")
+elif not any(event.get("kind") == "finish" and event.get("reason") == "completed" for event in result["events"]):
+    print("\nThe output is incomplete or truncated. Inspect the finish reason before continuing.")
+			80 text The selected model and its delivered events belong to the invocation result. An interrupted response is not a completed answer. Check the activity record before deciding to make another paid call.
+			81 heading Async, Value: 2, ID: async
+				82 link Description: Async, Value: 127.0.0.1:3100/docs/guides/quickstart-python#async
+			83 text The async client is a thread-backed facade over the synchronous client. Instantiate it directly; it does not implement an async context manager. python
+			84 button Copy python example
+			85 container python example
+				86 text import asyncio
+import os
+import uuid
+
+from heimdall_sdk import AsyncHeimdallClient
+
+
+async def main() -> None:
+    client = AsyncHeimdallClient(
+        base_url=os.environ["HEIMDALL_BASE_URL"],
+        api_key=os.environ["HEIMDALL_API_KEY"],
+    )
+    response = await client.invoke(
+        {
+            "applicationProfile": "chat",
+            "policyRef": os.environ["HEIMDALL_POLICY_REF"],
+            "messages": [
+                {"role": "user", "content": [{"type": "text", "text": "Summarise this ticket."}]}
+            ],
+        },
+        idempotency_key=str(uuid.uuid4()),
+    )
+    if not response.ok:
+        raise RuntimeError(f"{response.code}: {response.message}")
+    result = response.value
+    print(result["status"], result["candidateId"])
+    for event in result["events"]:
+        if event["kind"] == "text":
+            print(event.get("delta", ""), end="")
+    if result["status"] != "completed":
+        print("\nThe response was interrupted. Check request activity before retrying.")
+    elif not any(event.get("kind") == "finish" and event.get("reason") == "completed" for event in result["events"]):
+        print("\nThe output is incomplete or truncated. Inspect the finish reason before continuing.")
+
+
+asyncio.run(main())
+			87 heading Stream and cancel, Value: 2, ID: stream-and-cancel
+				88 link Description: Stream and cancel, Value: 127.0.0.1:3100/docs/guides/quickstart-python#stream-and-cancel
+			89 text Use stream=True to receive events incrementally. This complete example intentionally stops after the first text fragment; your application can instead stop when its own user cancels. python
+			90 button Copy python example
+			91 container python example
+				92 text import os
+from heimdall_sdk import HeimdallClient
+
+client = HeimdallClient(base_url=os.environ["HEIMDALL_BASE_URL"], api_key=os.environ["HEIMDALL_API_KEY"])
+stream = client.invoke({
+    "applicationProfile": "chat",
+    "policyRef": os.environ["HEIMDALL_POLICY_REF"],
+    "messages": [{"role": "user", "content": [{"type": "text", "text": "Explain caching."}]}],
+}, stream=True)
+for chunk in stream:
+    if chunk.event.get("kind") == "text":
+        print(chunk.event.get("delta", ""), end="")
+        stream.cancel()
+        break
+			93 text Cancellation keeps the delivered prefix. A stream without a successful finish remains incomplete. See 
+			94 link Description: streaming and retry safety, Value: 127.0.0.1:3100/docs/concepts/idempotency-and-streaming
+			95 text .
+			96 heading Next steps, Value: 2, ID: next-steps
+				97 link Description: Next steps, Value: 127.0.0.1:3100/docs/guides/quickstart-python#next-steps
+			98 text Use 
+			99 link Description: recipes, Value: 127.0.0.1:3100/docs/guides/recipes
+			100 text  for coding agents, chat and RAG. If a call fails, read its code and certainty before retrying; the 
+			101 link Description: error reference, Value: 127.0.0.1:3100/docs/reference/errors
+			102 text  explains recovery.
+		103 container Documentation sequence
+			104 link Description: Previous Mock billing isolation, Value: 127.0.0.1:3100/docs/concepts/mock-billing
+			105 link Description: Next TypeScript quickstart, Value: 127.0.0.1:3100/docs/guides/quickstart-typescript
+	106 container
+		107 container Footer
+			108 content list
+				109 link Description: Documentation, Value: 127.0.0.1:3100/docs
+				110 link Description: Trust, Value: 127.0.0.1:3100/trust
+				111 link Description: Support, Value: 127.0.0.1:3100/support
+				112 link Description: Status, Value: 127.0.0.1:3100/status
+				113 link Description: Changelog, Value: 127.0.0.1:3100/changelog
+				114 link Description: Privacy, Value: 127.0.0.1:3100/legal/privacy
+				115 link Description: Terms, Value: 127.0.0.1:3100/legal/terms
+		116 text Heimdall routes coding-agent, chat and RAG requests under your policy. Tools are selected, never executed.
+		117 container version v0.0.0 pre-release
+			118 text v0.0.0 pre-release
+
+The focused UI element is 1 AXWebArea Python quickstart · Heimdall, URL: 127.0.0.1:3100/docs/guides/quickstart-python

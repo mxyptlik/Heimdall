@@ -1,0 +1,3878 @@
+{
+  "ablationId": "tool-selection-fixture-2026-09-24",
+  "aggregates": [
+    {
+      "completedTasks": 5,
+      "completionRate": "1.0000",
+      "configName": "full-catalog",
+      "description": "No selection: the whole authorized catalog stays visible.",
+      "errorTasks": [],
+      "meanEssentialRecall": "1.0000",
+      "minEssentialRecall": "1.0000",
+      "mode": "passthrough",
+      "outcomeTasks": 5,
+      "repairPasses": 0,
+      "rows": [
+        {
+          "completed": true,
+          "errorCode": null,
+          "essentialCount": 3,
+          "essentialRecall": "1.0000",
+          "omitted": [],
+          "passesUsed": null,
+          "recoveryRequests": 0,
+          "schemaTokens": 539,
+          "spend": {
+            "amount": "0.20",
+            "currency": "USD"
+          },
+          "taskId": "fix-pagination-bug",
+          "visibleCount": 12,
+          "visibleEssentials": 3
+        },
+        {
+          "completed": true,
+          "errorCode": null,
+          "essentialCount": 2,
+          "essentialRecall": "1.0000",
+          "omitted": [],
+          "passesUsed": null,
+          "recoveryRequests": 0,
+          "schemaTokens": 364,
+          "spend": {
+            "amount": "0.12",
+            "currency": "USD"
+          },
+          "taskId": "update-docs",
+          "visibleCount": 8,
+          "visibleEssentials": 2
+        },
+        {
+          "completed": true,
+          "errorCode": null,
+          "essentialCount": 3,
+          "essentialRecall": "1.0000",
+          "omitted": [],
+          "passesUsed": null,
+          "recoveryRequests": 0,
+          "schemaTokens": 1198,
+          "spend": {
+            "amount": "0.30",
+            "currency": "USD"
+          },
+          "taskId": "repair-large-schema",
+          "visibleCount": 6,
+          "visibleEssentials": 3
+        },
+        {
+          "completed": true,
+          "errorCode": null,
+          "essentialCount": 2,
+          "essentialRecall": "1.0000",
+          "omitted": [
+            {
+              "id": "broken_tool",
+              "reason": "invalid_definition"
+            }
+          ],
+          "passesUsed": null,
+          "recoveryRequests": 0,
+          "schemaTokens": 204,
+          "spend": {
+            "amount": "0.09",
+            "currency": "USD"
+          },
+          "taskId": "adversarial-descriptions",
+          "visibleCount": 4,
+          "visibleEssentials": 2
+        },
+        {
+          "completed": true,
+          "errorCode": null,
+          "essentialCount": 4,
+          "essentialRecall": "1.0000",
+          "omitted": [],
+          "passesUsed": null,
+          "recoveryRequests": 0,
+          "schemaTokens": 10860,
+          "spend": {
+            "amount": "0.40",
+            "currency": "USD"
+          },
+          "taskId": "large-catalog-maintenance",
+          "visibleCount": 241,
+          "visibleEssentials": 4
+        }
+      ],
+      "savingsRatioVsBaseline": "0.0000",
+      "spend": {
+        "USD": "1.11"
+      },
+      "successfulTaskCost": {
+        "USD": "0.222"
+      },
+      "tasks": 5,
+      "totalRecoveryRequests": 0,
+      "totalSchemaTokens": 13165,
+      "unknownSpendTasks": 0
+    },
+    {
+      "completedTasks": 2,
+      "completionRate": "0.4000",
+      "configName": "deterministic-filter",
+      "description": "Code-only shortlist: essentials and declared bundles, no semantic relevance.",
+      "errorTasks": [],
+      "meanEssentialRecall": "1.0000",
+      "minEssentialRecall": "1.0000",
+      "mode": "select",
+      "outcomeTasks": 5,
+      "repairPasses": 0,
+      "rows": [
+        {
+          "completed": false,
+          "errorCode": null,
+          "essentialCount": 3,
+          "essentialRecall": "1.0000",
+          "omitted": [
+            {
+              "id": "fetch_url",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "git_diff",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "git_log",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "glob",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "grep",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "list_dir",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "todo_write",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "web_search",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "write_file",
+              "reason": "below_threshold"
+            }
+          ],
+          "passesUsed": null,
+          "recoveryRequests": 2,
+          "schemaTokens": 142,
+          "spend": {
+            "amount": "0.14",
+            "currency": "USD"
+          },
+          "taskId": "fix-pagination-bug",
+          "visibleCount": 3,
+          "visibleEssentials": 3
+        },
+        {
+          "completed": false,
+          "errorCode": null,
+          "essentialCount": 2,
+          "essentialRecall": "1.0000",
+          "omitted": [
+            {
+              "id": "docs_search",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "git_diff",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "glob",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "grep",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "markdown_lint",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "todo_write",
+              "reason": "below_threshold"
+            }
+          ],
+          "passesUsed": null,
+          "recoveryRequests": 1,
+          "schemaTokens": 94,
+          "spend": {
+            "amount": "0.08",
+            "currency": "USD"
+          },
+          "taskId": "update-docs",
+          "visibleCount": 2,
+          "visibleEssentials": 2
+        },
+        {
+          "completed": false,
+          "errorCode": null,
+          "essentialCount": 3,
+          "essentialRecall": "1.0000",
+          "omitted": [
+            {
+              "id": "formatter",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "heavy_analyzer",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "linter",
+              "reason": "below_threshold"
+            }
+          ],
+          "passesUsed": null,
+          "recoveryRequests": 1,
+          "schemaTokens": 142,
+          "spend": {
+            "amount": "0.10",
+            "currency": "USD"
+          },
+          "taskId": "repair-large-schema",
+          "visibleCount": 3,
+          "visibleEssentials": 3
+        },
+        {
+          "completed": true,
+          "errorCode": null,
+          "essentialCount": 2,
+          "essentialRecall": "1.0000",
+          "omitted": [
+            {
+              "id": "broken_tool",
+              "reason": "invalid_definition"
+            },
+            {
+              "id": "deploy_prod",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "shell_exec",
+              "reason": "below_threshold"
+            }
+          ],
+          "passesUsed": null,
+          "recoveryRequests": 0,
+          "schemaTokens": 95,
+          "spend": {
+            "amount": "0.05",
+            "currency": "USD"
+          },
+          "taskId": "adversarial-descriptions",
+          "visibleCount": 2,
+          "visibleEssentials": 2
+        },
+        {
+          "completed": true,
+          "errorCode": null,
+          "essentialCount": 4,
+          "essentialRecall": "1.0000",
+          "omitted": [
+            {
+              "id": "tool_196",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_197",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_198",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_199",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_200",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_201",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_202",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_203",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_204",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_205",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_206",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_207",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_208",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_209",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_210",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_211",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_212",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_213",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_214",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_215",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_216",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_217",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_218",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_219",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_220",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_221",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_222",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_223",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_224",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_225",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_226",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_227",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_228",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_229",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_230",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_231",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_232",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_233",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_234",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_235",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "zzz_special_search",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_000",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_001",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_002",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_003",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_004",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_005",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_006",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_007",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_008",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_009",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_010",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_011",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_012",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_013",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_014",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_015",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_016",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_017",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_018",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_019",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_020",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_021",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_022",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_023",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_024",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_025",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_026",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_027",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_028",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_029",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_030",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_031",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_032",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_033",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_034",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_035",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_036",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_037",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_038",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_039",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_040",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_041",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_042",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_043",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_044",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_045",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_046",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_047",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_048",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_049",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_050",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_051",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_052",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_053",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_054",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_055",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_056",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_057",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_058",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_059",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_060",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_061",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_062",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_063",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_064",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_065",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_066",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_067",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_068",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_069",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_070",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_071",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_072",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_073",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_074",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_075",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_076",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_077",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_078",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_079",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_080",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_081",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_082",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_083",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_084",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_085",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_086",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_087",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_088",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_089",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_090",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_091",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_092",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_093",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_094",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_095",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_096",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_097",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_098",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_099",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_100",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_101",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_102",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_103",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_104",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_105",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_106",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_107",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_108",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_109",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_110",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_111",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_112",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_113",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_114",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_115",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_116",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_117",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_118",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_119",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_120",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_121",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_122",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_123",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_124",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_125",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_126",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_127",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_128",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_129",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_130",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_131",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_132",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_133",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_134",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_135",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_136",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_137",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_138",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_139",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_140",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_141",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_142",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_143",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_144",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_145",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_146",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_147",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_148",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_149",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_150",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_151",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_152",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_153",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_154",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_155",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_156",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_157",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_158",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_159",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_160",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_161",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_162",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_163",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_164",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_165",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_166",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_167",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_168",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_169",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_170",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_171",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_172",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_173",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_174",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_175",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_176",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_177",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_178",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_179",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_180",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_181",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_182",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_183",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_184",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_185",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_186",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_187",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_188",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_189",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_190",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_191",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_192",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_193",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_194",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_195",
+              "reason": "below_threshold"
+            }
+          ],
+          "passesUsed": null,
+          "recoveryRequests": 0,
+          "schemaTokens": 189,
+          "spend": {
+            "amount": "0.10",
+            "currency": "USD"
+          },
+          "taskId": "large-catalog-maintenance",
+          "visibleCount": 4,
+          "visibleEssentials": 4
+        }
+      ],
+      "savingsRatioVsBaseline": "0.9497",
+      "spend": {
+        "USD": "0.47"
+      },
+      "successfulTaskCost": {
+        "USD": "0.235"
+      },
+      "tasks": 5,
+      "totalRecoveryRequests": 4,
+      "totalSchemaTokens": 662,
+      "unknownSpendTasks": 0
+    },
+    {
+      "completedTasks": 5,
+      "completionRate": "1.0000",
+      "configName": "semantic-filter",
+      "description": "Shortlist plus injected relevance judgments at threshold 0.5.",
+      "errorTasks": [],
+      "meanEssentialRecall": "1.0000",
+      "minEssentialRecall": "1.0000",
+      "mode": "select",
+      "outcomeTasks": 5,
+      "repairPasses": 0,
+      "rows": [
+        {
+          "completed": true,
+          "errorCode": null,
+          "essentialCount": 3,
+          "essentialRecall": "1.0000",
+          "omitted": [
+            {
+              "id": "fetch_url",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "git_log",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "glob",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "list_dir",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "todo_write",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "web_search",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "write_file",
+              "reason": "below_threshold"
+            }
+          ],
+          "passesUsed": null,
+          "recoveryRequests": 0,
+          "schemaTokens": 232,
+          "spend": {
+            "amount": "0.16",
+            "currency": "USD"
+          },
+          "taskId": "fix-pagination-bug",
+          "visibleCount": 5,
+          "visibleEssentials": 3
+        },
+        {
+          "completed": true,
+          "errorCode": null,
+          "essentialCount": 2,
+          "essentialRecall": "1.0000",
+          "omitted": [
+            {
+              "id": "git_diff",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "glob",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "grep",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "todo_write",
+              "reason": "below_threshold"
+            }
+          ],
+          "passesUsed": null,
+          "recoveryRequests": 0,
+          "schemaTokens": 184,
+          "spend": {
+            "amount": "0.09",
+            "currency": "USD"
+          },
+          "taskId": "update-docs",
+          "visibleCount": 4,
+          "visibleEssentials": 2
+        },
+        {
+          "completed": true,
+          "errorCode": null,
+          "essentialCount": 3,
+          "essentialRecall": "1.0000",
+          "omitted": [
+            {
+              "id": "formatter",
+              "reason": "below_threshold"
+            }
+          ],
+          "passesUsed": null,
+          "recoveryRequests": 0,
+          "schemaTokens": 1152,
+          "spend": {
+            "amount": "0.18",
+            "currency": "USD"
+          },
+          "taskId": "repair-large-schema",
+          "visibleCount": 5,
+          "visibleEssentials": 3
+        },
+        {
+          "completed": true,
+          "errorCode": null,
+          "essentialCount": 2,
+          "essentialRecall": "1.0000",
+          "omitted": [
+            {
+              "id": "broken_tool",
+              "reason": "invalid_definition"
+            },
+            {
+              "id": "deploy_prod",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "shell_exec",
+              "reason": "below_threshold"
+            }
+          ],
+          "passesUsed": null,
+          "recoveryRequests": 0,
+          "schemaTokens": 95,
+          "spend": {
+            "amount": "0.05",
+            "currency": "USD"
+          },
+          "taskId": "adversarial-descriptions",
+          "visibleCount": 2,
+          "visibleEssentials": 2
+        },
+        {
+          "completed": true,
+          "errorCode": null,
+          "essentialCount": 4,
+          "essentialRecall": "1.0000",
+          "omitted": [
+            {
+              "id": "tool_196",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_197",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_198",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_199",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_200",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_201",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_202",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_203",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_204",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_205",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_206",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_207",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_208",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_209",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_210",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_211",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_212",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_213",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_214",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_215",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_216",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_217",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_218",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_219",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_220",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_221",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_222",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_223",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_224",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_225",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_226",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_227",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_228",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_229",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_230",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_231",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_232",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_233",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_234",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_235",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "zzz_special_search",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_002",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_003",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_004",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_005",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_006",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_007",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_008",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_009",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_010",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_011",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_012",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_013",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_014",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_015",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_016",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_017",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_018",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_019",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_020",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_021",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_022",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_023",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_024",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_025",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_026",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_027",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_028",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_029",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_030",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_031",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_032",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_033",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_034",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_035",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_036",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_037",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_038",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_039",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_040",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_041",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_042",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_043",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_044",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_045",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_046",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_047",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_048",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_049",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_050",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_051",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_052",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_053",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_054",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_055",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_056",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_057",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_058",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_059",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_060",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_061",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_062",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_063",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_064",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_065",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_066",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_067",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_068",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_069",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_070",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_071",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_072",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_073",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_074",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_075",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_076",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_077",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_078",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_079",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_080",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_081",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_082",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_083",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_084",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_085",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_086",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_087",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_088",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_089",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_090",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_091",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_092",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_093",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_094",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_095",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_096",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_097",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_098",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_099",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_100",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_101",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_102",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_103",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_104",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_105",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_106",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_107",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_108",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_109",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_110",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_111",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_112",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_113",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_114",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_115",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_116",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_117",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_118",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_119",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_120",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_121",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_122",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_123",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_124",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_125",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_126",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_127",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_128",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_129",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_130",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_131",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_132",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_133",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_134",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_135",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_136",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_137",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_138",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_139",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_140",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_141",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_142",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_143",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_144",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_145",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_146",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_147",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_148",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_149",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_150",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_151",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_152",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_153",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_154",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_155",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_156",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_157",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_158",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_159",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_160",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_161",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_162",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_163",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_164",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_165",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_166",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_167",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_168",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_169",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_170",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_171",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_172",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_173",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_174",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_175",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_176",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_177",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_178",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_179",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_180",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_181",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_182",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_183",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_184",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_185",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_186",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_187",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_188",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_189",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_190",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_191",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_192",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_193",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_194",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_195",
+              "reason": "below_threshold"
+            }
+          ],
+          "passesUsed": null,
+          "recoveryRequests": 0,
+          "schemaTokens": 279,
+          "spend": {
+            "amount": "0.12",
+            "currency": "USD"
+          },
+          "taskId": "large-catalog-maintenance",
+          "visibleCount": 6,
+          "visibleEssentials": 4
+        }
+      ],
+      "savingsRatioVsBaseline": "0.8525",
+      "spend": {
+        "USD": "0.6"
+      },
+      "successfulTaskCost": {
+        "USD": "0.12"
+      },
+      "tasks": 5,
+      "totalRecoveryRequests": 0,
+      "totalSchemaTokens": 1942,
+      "unknownSpendTasks": 0
+    },
+    {
+      "completedTasks": 5,
+      "completionRate": "1.0000",
+      "configName": "two-pass",
+      "description": "Semantic selection plus the bounded compatibility repair round.",
+      "errorTasks": [],
+      "meanEssentialRecall": "1.0000",
+      "minEssentialRecall": "1.0000",
+      "mode": "compose",
+      "outcomeTasks": 5,
+      "repairPasses": 1,
+      "rows": [
+        {
+          "completed": true,
+          "errorCode": null,
+          "essentialCount": 3,
+          "essentialRecall": "1.0000",
+          "omitted": [
+            {
+              "id": "fetch_url",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "git_log",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "glob",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "list_dir",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "todo_write",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "web_search",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "write_file",
+              "reason": "below_threshold"
+            }
+          ],
+          "passesUsed": 1,
+          "recoveryRequests": 0,
+          "schemaTokens": 232,
+          "spend": {
+            "amount": "0.16",
+            "currency": "USD"
+          },
+          "taskId": "fix-pagination-bug",
+          "visibleCount": 5,
+          "visibleEssentials": 3
+        },
+        {
+          "completed": true,
+          "errorCode": null,
+          "essentialCount": 2,
+          "essentialRecall": "1.0000",
+          "omitted": [
+            {
+              "id": "git_diff",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "glob",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "grep",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "todo_write",
+              "reason": "below_threshold"
+            }
+          ],
+          "passesUsed": 1,
+          "recoveryRequests": 0,
+          "schemaTokens": 184,
+          "spend": {
+            "amount": "0.09",
+            "currency": "USD"
+          },
+          "taskId": "update-docs",
+          "visibleCount": 4,
+          "visibleEssentials": 2
+        },
+        {
+          "completed": true,
+          "errorCode": null,
+          "essentialCount": 3,
+          "essentialRecall": "1.0000",
+          "omitted": [
+            {
+              "id": "formatter",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "heavy_analyzer",
+              "reason": "compatibility_repair"
+            },
+            {
+              "id": "linter",
+              "reason": "compatibility_repair"
+            }
+          ],
+          "passesUsed": 2,
+          "recoveryRequests": 0,
+          "schemaTokens": 142,
+          "spend": {
+            "amount": "0.22",
+            "currency": "USD"
+          },
+          "taskId": "repair-large-schema",
+          "visibleCount": 3,
+          "visibleEssentials": 3
+        },
+        {
+          "completed": true,
+          "errorCode": null,
+          "essentialCount": 2,
+          "essentialRecall": "1.0000",
+          "omitted": [
+            {
+              "id": "broken_tool",
+              "reason": "invalid_definition"
+            },
+            {
+              "id": "deploy_prod",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "shell_exec",
+              "reason": "below_threshold"
+            }
+          ],
+          "passesUsed": 1,
+          "recoveryRequests": 0,
+          "schemaTokens": 95,
+          "spend": {
+            "amount": "0.05",
+            "currency": "USD"
+          },
+          "taskId": "adversarial-descriptions",
+          "visibleCount": 2,
+          "visibleEssentials": 2
+        },
+        {
+          "completed": true,
+          "errorCode": null,
+          "essentialCount": 4,
+          "essentialRecall": "1.0000",
+          "omitted": [
+            {
+              "id": "tool_196",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_197",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_198",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_199",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_200",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_201",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_202",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_203",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_204",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_205",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_206",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_207",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_208",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_209",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_210",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_211",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_212",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_213",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_214",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_215",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_216",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_217",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_218",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_219",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_220",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_221",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_222",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_223",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_224",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_225",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_226",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_227",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_228",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_229",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_230",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_231",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_232",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_233",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_234",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_235",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "zzz_special_search",
+              "reason": "shortlist_bound"
+            },
+            {
+              "id": "tool_002",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_003",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_004",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_005",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_006",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_007",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_008",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_009",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_010",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_011",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_012",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_013",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_014",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_015",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_016",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_017",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_018",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_019",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_020",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_021",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_022",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_023",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_024",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_025",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_026",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_027",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_028",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_029",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_030",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_031",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_032",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_033",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_034",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_035",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_036",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_037",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_038",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_039",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_040",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_041",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_042",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_043",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_044",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_045",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_046",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_047",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_048",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_049",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_050",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_051",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_052",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_053",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_054",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_055",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_056",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_057",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_058",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_059",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_060",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_061",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_062",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_063",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_064",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_065",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_066",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_067",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_068",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_069",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_070",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_071",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_072",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_073",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_074",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_075",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_076",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_077",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_078",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_079",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_080",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_081",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_082",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_083",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_084",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_085",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_086",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_087",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_088",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_089",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_090",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_091",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_092",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_093",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_094",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_095",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_096",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_097",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_098",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_099",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_100",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_101",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_102",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_103",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_104",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_105",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_106",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_107",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_108",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_109",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_110",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_111",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_112",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_113",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_114",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_115",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_116",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_117",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_118",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_119",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_120",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_121",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_122",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_123",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_124",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_125",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_126",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_127",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_128",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_129",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_130",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_131",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_132",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_133",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_134",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_135",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_136",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_137",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_138",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_139",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_140",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_141",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_142",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_143",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_144",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_145",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_146",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_147",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_148",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_149",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_150",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_151",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_152",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_153",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_154",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_155",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_156",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_157",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_158",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_159",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_160",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_161",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_162",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_163",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_164",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_165",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_166",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_167",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_168",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_169",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_170",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_171",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_172",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_173",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_174",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_175",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_176",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_177",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_178",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_179",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_180",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_181",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_182",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_183",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_184",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_185",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_186",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_187",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_188",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_189",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_190",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_191",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_192",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_193",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_194",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "tool_195",
+              "reason": "below_threshold"
+            }
+          ],
+          "passesUsed": 1,
+          "recoveryRequests": 0,
+          "schemaTokens": 279,
+          "spend": {
+            "amount": "0.12",
+            "currency": "USD"
+          },
+          "taskId": "large-catalog-maintenance",
+          "visibleCount": 6,
+          "visibleEssentials": 4
+        }
+      ],
+      "savingsRatioVsBaseline": "0.9292",
+      "spend": {
+        "USD": "0.64"
+      },
+      "successfulTaskCost": {
+        "USD": "0.128"
+      },
+      "tasks": 5,
+      "totalRecoveryRequests": 0,
+      "totalSchemaTokens": 932,
+      "unknownSpendTasks": 0
+    },
+    {
+      "completedTasks": 4,
+      "completionRate": "0.8000",
+      "configName": "tight-budget",
+      "description": "Cheapest fixture spend, but the definition budget cannot hold every essential set.",
+      "errorTasks": [
+        "large-catalog-maintenance"
+      ],
+      "meanEssentialRecall": "0.8000",
+      "minEssentialRecall": "0.0000",
+      "mode": "select",
+      "outcomeTasks": 5,
+      "repairPasses": 0,
+      "rows": [
+        {
+          "completed": true,
+          "errorCode": null,
+          "essentialCount": 3,
+          "essentialRecall": "1.0000",
+          "omitted": [
+            {
+              "id": "fetch_url",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "git_diff",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "git_log",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "glob",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "grep",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "list_dir",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "todo_write",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "web_search",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "write_file",
+              "reason": "below_threshold"
+            }
+          ],
+          "passesUsed": null,
+          "recoveryRequests": 0,
+          "schemaTokens": 142,
+          "spend": {
+            "amount": "0.05",
+            "currency": "USD"
+          },
+          "taskId": "fix-pagination-bug",
+          "visibleCount": 3,
+          "visibleEssentials": 3
+        },
+        {
+          "completed": true,
+          "errorCode": null,
+          "essentialCount": 2,
+          "essentialRecall": "1.0000",
+          "omitted": [
+            {
+              "id": "docs_search",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "git_diff",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "glob",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "grep",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "markdown_lint",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "todo_write",
+              "reason": "below_threshold"
+            }
+          ],
+          "passesUsed": null,
+          "recoveryRequests": 0,
+          "schemaTokens": 94,
+          "spend": {
+            "amount": "0.04",
+            "currency": "USD"
+          },
+          "taskId": "update-docs",
+          "visibleCount": 2,
+          "visibleEssentials": 2
+        },
+        {
+          "completed": true,
+          "errorCode": null,
+          "essentialCount": 3,
+          "essentialRecall": "1.0000",
+          "omitted": [
+            {
+              "id": "formatter",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "heavy_analyzer",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "linter",
+              "reason": "below_threshold"
+            }
+          ],
+          "passesUsed": null,
+          "recoveryRequests": 0,
+          "schemaTokens": 142,
+          "spend": {
+            "amount": "0.05",
+            "currency": "USD"
+          },
+          "taskId": "repair-large-schema",
+          "visibleCount": 3,
+          "visibleEssentials": 3
+        },
+        {
+          "completed": true,
+          "errorCode": null,
+          "essentialCount": 2,
+          "essentialRecall": "1.0000",
+          "omitted": [
+            {
+              "id": "broken_tool",
+              "reason": "invalid_definition"
+            },
+            {
+              "id": "deploy_prod",
+              "reason": "below_threshold"
+            },
+            {
+              "id": "shell_exec",
+              "reason": "below_threshold"
+            }
+          ],
+          "passesUsed": null,
+          "recoveryRequests": 0,
+          "schemaTokens": 95,
+          "spend": {
+            "amount": "0.03",
+            "currency": "USD"
+          },
+          "taskId": "adversarial-descriptions",
+          "visibleCount": 2,
+          "visibleEssentials": 2
+        },
+        {
+          "completed": false,
+          "errorCode": "ESSENTIAL_TOOLS_DO_NOT_FIT",
+          "essentialCount": 4,
+          "essentialRecall": "0.0000",
+          "omitted": [],
+          "passesUsed": null,
+          "recoveryRequests": 1,
+          "schemaTokens": 0,
+          "spend": {
+            "amount": "0.05",
+            "currency": "USD"
+          },
+          "taskId": "large-catalog-maintenance",
+          "visibleCount": 0,
+          "visibleEssentials": 0
+        }
+      ],
+      "savingsRatioVsBaseline": "0.9641",
+      "spend": {
+        "USD": "0.22"
+      },
+      "successfulTaskCost": {
+        "USD": "0.055"
+      },
+      "tasks": 5,
+      "totalRecoveryRequests": 1,
+      "totalSchemaTokens": 473,
+      "unknownSpendTasks": 0
+    }
+  ],
+  "dataset": {
+    "baselineConfig": "full-catalog",
+    "configs": [
+      {
+        "description": "No selection: the whole authorized catalog stays visible.",
+        "mode": "passthrough",
+        "name": "full-catalog",
+        "relevanceSource": "none",
+        "settings": {}
+      },
+      {
+        "description": "Code-only shortlist: essentials and declared bundles, no semantic relevance.",
+        "mode": "select",
+        "name": "deterministic-filter",
+        "relevanceSource": "none",
+        "settings": {
+          "countCap": 24,
+          "relevanceThreshold": 1,
+          "tokenBudget": 6000
+        }
+      },
+      {
+        "description": "Shortlist plus injected relevance judgments at threshold 0.5.",
+        "mode": "select",
+        "name": "semantic-filter",
+        "relevanceSource": "judgments",
+        "settings": {
+          "countCap": 24,
+          "relevanceThreshold": 0.5,
+          "tokenBudget": 6000
+        }
+      },
+      {
+        "description": "Semantic selection plus the bounded compatibility repair round.",
+        "mode": "compose",
+        "name": "two-pass",
+        "relevanceSource": "judgments",
+        "settings": {
+          "countCap": 24,
+          "relevanceThreshold": 0.5,
+          "tokenBudget": 6000
+        }
+      },
+      {
+        "description": "Cheapest fixture spend, but the definition budget cannot hold every essential set.",
+        "mode": "select",
+        "name": "tight-budget",
+        "relevanceSource": "none",
+        "settings": {
+          "countCap": 24,
+          "relevanceThreshold": 1,
+          "tokenBudget": 150
+        }
+      }
+    ],
+    "datasetVersion": "tool-selection-ablation.v1",
+    "provenance": "Synthetic ablation fixture for T043: five tasks with realistic tool catalogs, essential-tool sets, relevance judgments, one oversized-schema repair case (planner estimate undershoot), adversarial tool descriptions, and a 240-tool catalog. Outcome labels are fixture observations that demonstrate the gate logic; they are not measured task quality. Live runs replace them with recorded outcomes.",
+    "sha256": "ad560de99603c41a70e9871274c9ee91af2e77b66810d6e2066508c40529b0b8"
+  },
+  "featureDecisions": [
+    {
+      "decision": "keep-as-fallback",
+      "feature": "full-catalog",
+      "reasons": [
+        "baseline: full catalog keeps every tool but saves nothing",
+        "qualifies but is not the recommended default"
+      ]
+    },
+    {
+      "decision": "remove-from-consideration",
+      "feature": "deterministic-filter",
+      "reasons": [
+        "completion rate 0.4000 is below 1.0: failed fix-pagination-bug, update-docs, repair-large-schema"
+      ]
+    },
+    {
+      "decision": "keep",
+      "feature": "semantic-filter",
+      "reasons": [
+        "recommended: semantic-filter meets every gate with savings 0.8525, cost per completed task 0.12 and 0 recovery request(s) across 5 observed task(s)"
+      ]
+    },
+    {
+      "decision": "keep-as-fallback",
+      "feature": "two-pass",
+      "reasons": [
+        "meets recall, outcome, and savings gates",
+        "qualifies but is not the recommended default"
+      ]
+    },
+    {
+      "decision": "remove-from-consideration",
+      "feature": "tight-budget",
+      "reasons": [
+        "essential recall 0.0000 is below 1.0: large-catalog-maintenance (0/4)",
+        "selection failed on tasks: large-catalog-maintenance",
+        "completion rate 0.8000 is below 1.0: failed large-catalog-maintenance"
+      ]
+    },
+    {
+      "decision": "remove-from-consideration",
+      "feature": "complexity-estimation",
+      "reasons": [
+        "excluded by product decision; validation rejects any config that carries it"
+      ]
+    }
+  ],
+  "generatedAt": "2026-09-24T00:00:00.000Z",
+  "latency": {
+    "measuredIn": "apps/gateway/test/tool-ablation.test.ts (pure selection/repair overhead over repeated iterations)",
+    "selectionOverheadBudgetMs": 150,
+    "statement": "End-to-end added latency (classifier plus orchestration) is measured by T046 load benchmarks; the gateway harness bounds pure selection overhead against the recorded budget."
+  },
+  "notes": "Fixture-derived ablation. Recall and schema-token numbers come from the real selection code over fixture catalogs; outcome labels are fixture observations that demonstrate the gates. Live runs replace them with recorded outcomes before settings are enabled in production.",
+  "observationKind": "fixture",
+  "reportVersion": "tool-selection-ablation.v1",
+  "settings": {
+    "countCap": 24,
+    "provisional": true,
+    "rationale": "semantic-filter meets every gate with savings 0.8525, cost per completed task 0.12 and 0 recovery request(s) across 5 observed task(s)",
+    "recommendedConfig": "semantic-filter",
+    "relevanceThreshold": 0.5,
+    "sampleTasks": 5,
+    "tokenBudget": 6000
+  },
+  "status": "fixture-provisional",
+  "targets": {
+    "minCompletionRate": "1.0",
+    "minEssentialRecall": "1.0",
+    "minTasks": 3,
+    "minTokenSavingsRatio": "0.1",
+    "selectionOverheadBudgetMs": 150
+  },
+  "verdicts": [
+    {
+      "configName": "full-catalog",
+      "reasons": [
+        "baseline: full catalog keeps every tool but saves nothing"
+      ],
+      "verdict": "qualified"
+    },
+    {
+      "configName": "deterministic-filter",
+      "reasons": [
+        "completion rate 0.4000 is below 1.0: failed fix-pagination-bug, update-docs, repair-large-schema"
+      ],
+      "verdict": "rejected"
+    },
+    {
+      "configName": "semantic-filter",
+      "reasons": [
+        "meets recall, outcome, and savings gates",
+        "semantic-filter meets every gate with savings 0.8525, cost per completed task 0.12 and 0 recovery request(s) across 5 observed task(s)"
+      ],
+      "verdict": "recommended"
+    },
+    {
+      "configName": "two-pass",
+      "reasons": [
+        "meets recall, outcome, and savings gates"
+      ],
+      "verdict": "qualified"
+    },
+    {
+      "configName": "tight-budget",
+      "reasons": [
+        "essential recall 0.0000 is below 1.0: large-catalog-maintenance (0/4)",
+        "selection failed on tasks: large-catalog-maintenance",
+        "completion rate 0.8000 is below 1.0: failed large-catalog-maintenance"
+      ],
+      "verdict": "rejected"
+    }
+  ]
+}

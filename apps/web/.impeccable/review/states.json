@@ -1,0 +1,150 @@
+[
+  {
+    "mode": "empty",
+    "path": "/console",
+    "createWorkspace": true,
+    "headings": [
+      "Overview",
+      "Create your first workspace"
+    ]
+  },
+  {
+    "mode": "empty",
+    "path": "/console/applications",
+    "createWorkspace": true,
+    "headings": [
+      "Applications",
+      "Start with a workspace"
+    ]
+  },
+  {
+    "mode": "empty",
+    "path": "/console/keys",
+    "createWorkspace": true,
+    "headings": [
+      "API keys",
+      "Create an application first"
+    ]
+  },
+  {
+    "mode": "empty",
+    "path": "/console/connections",
+    "createWorkspace": true,
+    "headings": [
+      "Connections and readiness"
+    ]
+  },
+  {
+    "mode": "empty",
+    "path": "/console/models",
+    "createWorkspace": true,
+    "headings": [
+      "Models",
+      "No candidates visible"
+    ]
+  },
+  {
+    "mode": "empty",
+    "path": "/console/policies",
+    "createWorkspace": true,
+    "headings": [
+      "Policies",
+      "No policy version published"
+    ]
+  },
+  {
+    "mode": "empty",
+    "path": "/console/tools",
+    "createWorkspace": true,
+    "headings": [
+      "Tools",
+      "Start with a workspace"
+    ]
+  },
+  {
+    "mode": "empty",
+    "path": "/console/routes",
+    "createWorkspace": true,
+    "headings": [
+      "Route preview",
+      "Create a workspace first"
+    ]
+  },
+  {
+    "mode": "empty",
+    "path": "/console/playground",
+    "createWorkspace": true,
+    "headings": [
+      "Playground",
+      "Create a workspace first"
+    ]
+  },
+  {
+    "mode": "empty",
+    "path": "/console/usage",
+    "createWorkspace": true,
+    "headings": [
+      "Usage",
+      "No usage recorded"
+    ]
+  },
+  {
+    "mode": "empty",
+    "path": "/console/billing",
+    "createWorkspace": true,
+    "headings": [
+      "Billing",
+      "Create a workspace first"
+    ]
+  },
+  {
+    "mode": "empty",
+    "path": "/console/team",
+    "createWorkspace": true,
+    "headings": [
+      "Team"
+    ]
+  },
+  {
+    "mode": "empty",
+    "path": "/console/settings",
+    "createWorkspace": true,
+    "headings": [
+      "Settings",
+      "Diagnostics",
+      "Profile",
+      "Sessions"
+    ]
+  },
+  {
+    "mode": "empty",
+    "path": "/console/support",
+    "createWorkspace": true,
+    "headings": [
+      "Support",
+      "Your tickets"
+    ]
+  },
+  {
+    "mode": "viewer",
+    "path": "/console/team",
+    "managementAbsent": true
+  },
+  {
+    "mode": "error",
+    "path": "/console/models",
+    "alerts": [
+      "Synthetic unavailable-service state for visual review. (HTTP 503)",
+      ""
+    ]
+  },
+  {
+    "mode": "denied",
+    "requested": "/admin",
+    "actual": "http://127.0.0.1:3100/signin?returnTo=/admin",
+    "headings": [
+      "One place to route the work.",
+      "Sign in"
+    ]
+  }
+]

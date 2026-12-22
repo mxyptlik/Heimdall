@@ -1,0 +1,360 @@
+{
+  "version": 1,
+  "date": "2026-09-27",
+  "assets": [
+    {
+      "path": "apps/web/assets/plates/routing-plate.png",
+      "sha256": "341a20fa4819ebec66eb02e1c909d33c1a0fb50d23d4634be1a58394850c7b95",
+      "origin": "native-imagegen-optical-bench-approved-composition",
+      "thirdPartyArtwork": false,
+      "distribution": "Generated for this project; distribution subject to project license decision",
+      "width": 2193,
+      "height": 717,
+      "promptPath": "apps/web/assets/plates/routing-plate.prompt.txt",
+      "approvedComposition": "apps/web/.impeccable/mocks/optical-panorama.png",
+      "provenanceDirectory": "apps/web/.impeccable/build"
+    },
+    {
+      "path": "apps/web/public/illustrations/redesign/routing-plate.png",
+      "sha256": "341a20fa4819ebec66eb02e1c909d33c1a0fb50d23d4634be1a58394850c7b95",
+      "origin": "native-imagegen-optical-bench-approved-composition",
+      "thirdPartyArtwork": false,
+      "distribution": "Generated for this project; distribution subject to project license decision",
+      "width": 2193,
+      "height": 717,
+      "promptPath": "apps/web/assets/plates/routing-plate.prompt.txt",
+      "approvedComposition": "apps/web/.impeccable/mocks/optical-panorama.png",
+      "provenanceDirectory": "apps/web/.impeccable/build"
+    },
+    {
+      "path": "apps/web/src/fonts/Biryani-OFL.txt",
+      "sha256": "505bb8f3c30f2006b4e02d250fda31ed94b651a35f1124a201ca1c405ce989af",
+      "origin": "licensed-google-fonts-snapshot",
+      "thirdPartyArtwork": false,
+      "distribution": "SIL Open Font License 1.1",
+      "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/biryani/OFL.txt",
+      "licensePath": "apps/web/src/fonts/Biryani-OFL.txt"
+    },
+    {
+      "path": "apps/web/src/fonts/Biryani-Regular.ttf",
+      "sha256": "0b846b4f8600e7943a3a86a2f7ce04c20daa7d2cdad74c951edcc8e07c367116",
+      "origin": "licensed-google-fonts-snapshot",
+      "thirdPartyArtwork": false,
+      "distribution": "SIL Open Font License 1.1",
+      "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/biryani/Biryani-Regular.ttf",
+      "licensePath": "apps/web/src/fonts/Biryani-OFL.txt"
+    },
+    {
+      "path": "apps/web/src/fonts/Biryani-SemiBold.ttf",
+      "sha256": "8bb5d78fb28fa27909394f3c3548ce544376e23448ff15fbb7cb22ee650b0e5d",
+      "origin": "licensed-google-fonts-snapshot",
+      "thirdPartyArtwork": false,
+      "distribution": "SIL Open Font License 1.1",
+      "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/biryani/Biryani-SemiBold.ttf",
+      "licensePath": "apps/web/src/fonts/Biryani-OFL.txt"
+    },
+    {
+      "path": "apps/web/src/fonts/PlayfairDisplay-OFL.txt",
+      "sha256": "566be814f8e96e93dfa16101331557eb6b5467e9e03f627c0910fe93ca12300e",
+      "origin": "licensed-google-fonts-snapshot",
+      "thirdPartyArtwork": false,
+      "distribution": "SIL Open Font License 1.1",
+      "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/playfairdisplay/OFL.txt",
+      "licensePath": "apps/web/src/fonts/PlayfairDisplay-OFL.txt"
+    },
+    {
+      "path": "apps/web/src/fonts/PlayfairDisplay.ttf",
+      "sha256": "c40f2293766a503bc70cce9e512ef844a4ccb7cbcde792fe2ea31d191917d8d6",
+      "origin": "licensed-google-fonts-snapshot",
+      "thirdPartyArtwork": false,
+      "distribution": "SIL Open Font License 1.1",
+      "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/playfairdisplay/PlayfairDisplay%5Bwght%5D.ttf",
+      "licensePath": "apps/web/src/fonts/PlayfairDisplay-OFL.txt"
+    },
+    {
+      "path": "design/brand/exports/app-icon-180.png",
+      "sha256": "98f0725a5e799c63ec27bcc733dd9dd379e9d00502f3da47137313ccb0634da3",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts.",
+      "width": 180,
+      "height": 180
+    },
+    {
+      "path": "design/brand/exports/app-icon-192.png",
+      "sha256": "375f74f13b521fb0602197570454c8bf75c8e5453b69222c4560161e05cb68b6",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts.",
+      "width": 192,
+      "height": 192
+    },
+    {
+      "path": "design/brand/exports/app-icon-512.png",
+      "sha256": "67ebdc5771bf61d5b31a0631a7d887b3dd92c46786cb60ddc9d29cfba924ee95",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts.",
+      "width": 512,
+      "height": 512
+    },
+    {
+      "path": "design/brand/exports/app-icon.svg",
+      "sha256": "9a72df42a568c01abd14150d1b781265819fff6830f14d29db729192aa8f636e",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts."
+    },
+    {
+      "path": "design/brand/exports/favicon-16.png",
+      "sha256": "710c0f3b7d04a6c836d6c78c01b628ba98c5e54b6b7fd1c1c171a2b21b7214df",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts.",
+      "width": 16,
+      "height": 16
+    },
+    {
+      "path": "design/brand/exports/favicon-32.png",
+      "sha256": "181059b7312f3b0849c54de8af5b623281676653ef2d52963d2effff8cf1c942",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts.",
+      "width": 32,
+      "height": 32
+    },
+    {
+      "path": "design/brand/exports/favicon.ico",
+      "sha256": "3a35279d54c8ba833eaa4bdf6a4b8a065fcfe775b5b73aee150e613890998c9c",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts."
+    },
+    {
+      "path": "design/brand/exports/favicon.svg",
+      "sha256": "db04517ed4901dd8f0f6363fb5c46a3b880969604fb00701e9629971bce78b0a",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts."
+    },
+    {
+      "path": "design/brand/exports/mark-dark.png",
+      "sha256": "041827c5372b8659ddb0188154141ccecf9c63006360f127258dbc04d2e8e56e",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts.",
+      "width": 256,
+      "height": 256
+    },
+    {
+      "path": "design/brand/exports/mark-dark.svg",
+      "sha256": "bc331007e2a7bb497809cb651db1425ae57d7550984f9502026a979e4f60fe2a",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts."
+    },
+    {
+      "path": "design/brand/exports/mark-light.png",
+      "sha256": "7ad2267da5c77c66d40e1bed29a768b29997e4e1a643667457c4e020a7b789ab",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts.",
+      "width": 256,
+      "height": 256
+    },
+    {
+      "path": "design/brand/exports/mark-light.svg",
+      "sha256": "e69a18a25b1c12d109385ed9a8ee8d25ed27d7d09f0fa62c8e8aaf458fda22de",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts."
+    },
+    {
+      "path": "design/brand/exports/mark-mono.png",
+      "sha256": "d3de307443a4f16c46a3d94d956ca2c2b149226fb04948c2dd2300ec8469551d",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts.",
+      "width": 256,
+      "height": 256
+    },
+    {
+      "path": "design/brand/exports/mark-mono.svg",
+      "sha256": "4b61f2fd2fb1178a2abd0abad37fb1084d3f0efe2ab27878cd7638aea60e491c",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts."
+    },
+    {
+      "path": "design/brand/exports/mark-white.png",
+      "sha256": "32d17341f142304ebc2627e0a0a2c5816131f8d6ba5390019593bc4228e13b15",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts.",
+      "width": 256,
+      "height": 256
+    },
+    {
+      "path": "design/brand/exports/mark-white.svg",
+      "sha256": "a5b095d0934948ca331e284cc31be5f6ca5116dc676772e36ea7b6ece4cd010c",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts."
+    },
+    {
+      "path": "design/brand/exports/wordmark-dark.png",
+      "sha256": "75a68c09b5177b1b9dd3e468e6c01df487b994bb082add00cff025df1023eef3",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts.",
+      "width": 912,
+      "height": 256
+    },
+    {
+      "path": "design/brand/exports/wordmark-dark.svg",
+      "sha256": "4b585a319f2bf6ebc64d43a81476b67a909b72953ef9cdd811a7ece31ddc5db2",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts."
+    },
+    {
+      "path": "design/brand/exports/wordmark-light.png",
+      "sha256": "15792ce0a33a2b3643a730fb186863db8052ae872e9b336517386006e1b7b40b",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts.",
+      "width": 912,
+      "height": 256
+    },
+    {
+      "path": "design/brand/exports/wordmark-light.svg",
+      "sha256": "c28d17ea53753e4a0147044d1340def94df18e3022a74a3fd959c9795a93e904",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts."
+    },
+    {
+      "path": "design/brand/exports/wordmark-mono.png",
+      "sha256": "29dd90f28bd601979d09c882de1ef9ad5b07a2d7e2cef1b9adde4b210e38e94f",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts.",
+      "width": 912,
+      "height": 256
+    },
+    {
+      "path": "design/brand/exports/wordmark-mono.svg",
+      "sha256": "c261a241f38510bb44b2038f4fc00f58a4063aed9caefdb089977cf677c23e93",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts."
+    },
+    {
+      "path": "design/brand/exports/wordmark-white.png",
+      "sha256": "b6a6b8569880a24a5563f28624cf554072fb210c3ae2c379cc14dff614c9de0c",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts.",
+      "width": 912,
+      "height": 256
+    },
+    {
+      "path": "design/brand/exports/wordmark-white.svg",
+      "sha256": "544a1a23024cbf01f5752a8cb498b673dbe91cdaeea07dd96bacf8ccb4e37f00",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts."
+    },
+    {
+      "path": "design/brand/source/heimdall-mark.svg",
+      "sha256": "e69a18a25b1c12d109385ed9a8ee8d25ed27d7d09f0fa62c8e8aaf458fda22de",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts."
+    },
+    {
+      "path": "design/brand/source/heimdall-wordmark.svg",
+      "sha256": "c28d17ea53753e4a0147044d1340def94df18e3022a74a3fd959c9795a93e904",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts."
+    },
+    {
+      "path": "design/illustrations/empty-activity.svg",
+      "sha256": "9f41c8d7e312e5d493664747ec70e5b5916e975ecd14b4b9eed7fd8dc73b07b9",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts."
+    },
+    {
+      "path": "design/illustrations/empty-models.svg",
+      "sha256": "c04ce0a2a92d48e2a50266fda7eee31c2c1422633e2910a62ecb59cbe974069e",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts."
+    },
+    {
+      "path": "design/illustrations/empty-support.svg",
+      "sha256": "650c3d57e1d43a2c69013698c67180cd18a5a3bb046bc12aca4e15c014be8d61",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts."
+    },
+    {
+      "path": "design/illustrations/empty-tools.svg",
+      "sha256": "b7757cd920f9563929422039b714e8dd45c2a2083180e74a60013495f2ef8ed6",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts."
+    },
+    {
+      "path": "design/illustrations/heimdall-hero-light.png",
+      "sha256": "4d324368d60e3bbf6ae778d9c84f9e3f36757382d26bb3cf0f19223a573f597d",
+      "origin": "ai-generated",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts.",
+      "width": 1888,
+      "height": 833
+    },
+    {
+      "path": "design/illustrations/routing-overview.svg",
+      "sha256": "5bba0c3d48a1a851596c3318be949a971cdeb4c5b0f9c6d5a754d86c250e008f",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts."
+    },
+    {
+      "path": "design/social/docs-og.png",
+      "sha256": "b1353b6d7efd1654ae618c72bfa5a789c590b71e50634604b565d710190a1d86",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts.",
+      "width": 1200,
+      "height": 630
+    },
+    {
+      "path": "design/social/docs-og.svg",
+      "sha256": "b3309ad89f396a1fb3836d595ae03ef4704c8a05766a3e985df2ce10c07ce1d4",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts."
+    },
+    {
+      "path": "design/social/site-og.png",
+      "sha256": "8e32cb0ecbdc134e3fab841d8b8a78a2b0a2de226f437445ab5a8d28aeefdaac",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts.",
+      "width": 1200,
+      "height": 630
+    },
+    {
+      "path": "design/social/site-og.svg",
+      "sha256": "356c9bb45c25b54ec08c68487aaecedb7fbb191cd8b1345ad7b7ae2c949c91f6",
+      "origin": "original-geometric-vector-or-export",
+      "thirdPartyArtwork": false,
+      "distribution": "Project artwork license pending; outlined Playfair/Biryani lettering uses SIL OFL 1.1 fonts with notices in apps/web/src/fonts."
+    }
+  ],
+  "identity": "Precision optical bench; centered panoramic composition"
+}

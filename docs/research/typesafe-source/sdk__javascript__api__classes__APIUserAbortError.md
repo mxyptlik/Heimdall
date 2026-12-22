@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -8,7 +9,7 @@ The caller cancelled the request through an `AbortSignal`.
 
 ## Extends
 
-* [`TypeSafeError`](/sdk/javascript/api/classes/TypeSafeError)
+- [`TypeSafeError`](/sdk/javascript/api/classes/TypeSafeError)
 
 ## Constructors
 
@@ -37,4 +38,3 @@ new APIUserAbortError(message?, options?): APIUserAbortError;
 #### Overrides
 
 [`TypeSafeError`](/sdk/javascript/api/classes/TypeSafeError).[`constructor`](/sdk/javascript/api/classes/TypeSafeError#sdk-constructor)
-

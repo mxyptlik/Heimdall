@@ -1,5 +1,7 @@
 # Heimdall coding-agent prompt
 
+User update, 2026-09-22: complete this TypeScript build first, including required repairs; migrate the backend to Python/FastAPI afterward. Do not start migration now. Read root `AGENTS.md` for the standing requirement to ask before selecting a different backend language/framework.
+
 Copy the text below into a coding agent with access to this repository. The prompt is portable: the repository root is the directory containing this file, `CONTEXT.md`, `brain.md`, and `docs/`.
 
 ---

@@ -170,9 +170,12 @@ export function reconcileReservation(
       return fail('INVALID_REQUEST', 'certain outcomes need a confirmed amount in cap currency');
     }
     const confirmed = nanosOf(outcome.confirmed);
-    if (confirmed === undefined || confirmed > held) {
-      return fail('INVALID_REQUEST', 'confirmed amount exceeds the held reservation');
+    if (confirmed === undefined) {
+      return fail('INVALID_REQUEST', 'unparseable confirmed amount');
     }
+    // Admission and settlement are separate concerns: the observed billed
+    // amount is recorded in full even when it exceeds the held reservation,
+    // and overrun diagnosis (not silent dropping) reports the difference.
     const reservedActive = sub(ledger.reservedActive, heldAmount);
     const confirmedTotal = add(ledger.confirmedTotal, outcome.confirmed);
     if (!reservedActive || !confirmedTotal)
@@ -188,10 +191,9 @@ export function reconcileReservation(
 export type OverrunCause = 'provider_uncertainty' | 'accounting_anomaly' | 'none';
 
 /**
- * Diagnose cap overrun. Honest provider-side overrun (uncertain spend pushed
- * the observed total past the cap despite correct admission arithmetic)
- * reports provider_uncertainty. Anything else inconsistent is an
- * accounting_anomaly: an arithmetic bug, never a billing fact.
+ * Diagnose cap overrun. Admission arithmetic is verified at admit time, so a
+ * settled total past the cap is provider-side overrun, never an arithmetic
+ * excuse. Malformed or negative books are the only accounting anomaly.
  */
 export function diagnoseOverrun(ledger: BudgetLedger): OverrunCause {
   const cap = nanosOf(ledger.hardCap);
@@ -211,7 +213,7 @@ export function diagnoseOverrun(ledger: BudgetLedger): OverrunCause {
   if (reserved < 0n || confirmed < 0n || uncertain < 0n) return 'accounting_anomaly';
   const spentNanos = reserved + confirmed + uncertain;
   if (spentNanos <= cap) return 'none';
-  return uncertain > 0n ? 'provider_uncertainty' : 'accounting_anomaly';
+  return 'provider_uncertainty';
 }
 
 /**

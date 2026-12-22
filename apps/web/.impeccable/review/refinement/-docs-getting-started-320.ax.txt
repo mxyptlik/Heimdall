@@ -1,0 +1,115 @@
+Browser tab: 7, Title: "Getting started · Heimdall", URL: "http://127.0.0.1:3100/docs/getting-started".
+1 AXWebArea Getting started · Heimdall, URL: 127.0.0.1:3100/docs/getting-started
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/docs/getting-started#main
+	3 container
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 container Primary
+			6 button (collapsed) Menu, Secondary Actions: Expand
+				7 text Menu
+		8 button Switch to dark theme
+		9 link Description: Sign in, Value: 127.0.0.1:3100/signin
+		10 link Description: Start building, Value: 127.0.0.1:3100/signup
+	11 container main
+		12 container Documentation navigation
+			13 button (collapsed) Browse documentation, Secondary Actions: Expand
+				14 text Browse documentation
+		15 text Search the documentation
+		16 search text field (settable) Search the documentation, ID: docs-search
+		17 text Type at least two characters. Nothing is sent to a server.
+		18 container
+			19 heading Getting started, Value: 1, ID: getting-started
+				20 text Getting started
+			21 text What Heimdall is, how a request is routed, and how to make a first verified request.
+			22 container
+				23 text Updated  2026-09-27  ·  v1  · guide, setup
+			24 container On this page
+				25 button (collapsed) On this page, Secondary Actions: Expand
+					26 text On this page
+			27 text Heimdall is a routing gateway between your application and one or more model providers. For each request it selects a model and the tools to expose, under a policy you control, and returns the decision with reasons. Heimdall 
+			28 text selects
+			29 text  tools; it does not execute them. Your application stays the executor and the owner of conversation history.
+			30 heading How routing works, Value: 2, ID: how-routing-works
+				31 link Description: How routing works, Value: 127.0.0.1:3100/docs/getting-started#how-routing-works
+			32 text See 
+			33 link Description: how a request is routed, Value: 127.0.0.1:3100/docs/concepts/routing
+			34 text  for the eligibility and ranking steps, and 
+			35 link Description: policies, Value: 127.0.0.1:3100/docs/concepts/policies
+			36 text  for the quality, latency, egress and budget rules that shape a decision.
+			37 heading Make a first request, Value: 2, ID: make-a-first-request
+				38 link Description: Make a first request, Value: 127.0.0.1:3100/docs/getting-started#make-a-first-request
+			39 content list
+				40 container
+					41 AXListMarker 1. 
+					42 text Create a workspace, then an application under 
+					43 text Applications
+					44 text . Choose its workload profile: coding agent, chat or RAG. Application keys are scoped to this application.
+				45 container
+					46 AXListMarker 2. 
+					47 text Add a provider connection under 
+					48 text Connections
+					49 text , using your own provider key (BYOK). Platform-funded inference is a separate, default-off mode.
+				50 container
+					51 AXListMarker 3. 
+					52 text Open 
+					53 text Policies
+					54 text , review the stored rule and publish an immutable version. The version string is the policy reference used in native requests. Candidate restrictions use exact catalog IDs; the gateway checks inherited platform restrictions. Publishing does not automatically rebind an existing application.
+				55 container
+					56 AXListMarker 4. 
+					57 text Under 
+					58 text API keys
+					59 text , select the application and issue a key. Save the one-time secret in your server environment; the console cannot reveal it again.
+				60 container
+					61 AXListMarker 5. 
+					62 text Open 
+					63 text Route preview
+					64 text  or 
+					65 text Playground
+					66 text  in the same workspace. Choose the application's configuration to copy its profile and policy. Use a key issued for that application. Review the readiness report: a deployment administrator may need to activate catalog evidence or configure the classifier. A configuration report is not a successful live provider test.
+				67 container
+					68 AXListMarker 6. 
+					69 text Prepare a route first if useful. This does not invoke a completion model, but semantic classification can still incur a charge. In the playground, choose complete or streaming output and explicitly submit one live invocation when ready. No automatic retry is started.
+				70 container
+					71 AXListMarker 7. 
+					72 text Inspect the request under 
+					73 text Activity
+					74 text . Estimated, confirmed and uncertain costs remain distinct; ledger amounts labeled 
+					75 text minor units
+					76 text  are not dollar amounts. For example, 100 USD minor units means USD 1.00. Fractional minor-unit values retain their exact precision.
+			77 text The playground can export the entered non-secret request as Python, TypeScript or curl. It does not include your key. Install the source SDK from the setup guide, set 
+			78 text HEIMDALL_BASE_URL
+			79 text , 
+			80 text HEIMDALL_API_KEY
+			81 text  and 
+			82 text HEIMDALL_POLICY_REF
+			83 text , then run the example from your server. Switching output mode preserves the request fields; the entered playground key is cleared after an attempt. Language quickstarts:
+			84 content list
+				85 container
+					86 AXListMarker • 
+					87 link Description: Python quickstart, Value: 127.0.0.1:3100/docs/guides/quickstart-python
+				88 container
+					89 AXListMarker • 
+					90 link Description: TypeScript quickstart, Value: 127.0.0.1:3100/docs/guides/quickstart-typescript
+			91 text When a request fails, start from the 
+			92 link Description: error reference, Value: 127.0.0.1:3100/docs/reference/errors
+			93 text .
+			94 heading What is not available yet, Value: 2, ID: what-is-not-available-yet
+				95 link Description: What is not available yet, Value: 127.0.0.1:3100/docs/getting-started#what-is-not-available-yet
+			96 text This pre-release includes the public site, documentation and account console. Live inference needs a configured provider, active catalog and evidence that satisfies your policy. Billing and payment experiences are demonstrations only: no payment gateway is used and no card details are collected.
+		97 container Documentation sequence
+			98 link Description: Overview All documentation, Value: 127.0.0.1:3100/docs
+			99 link Description: Next How a request is routed, Value: 127.0.0.1:3100/docs/concepts/routing
+	100 container
+		101 container Footer
+			102 content list
+				103 link Description: Documentation, Value: 127.0.0.1:3100/docs
+				104 link Description: Trust, Value: 127.0.0.1:3100/trust
+				105 link Description: Support, Value: 127.0.0.1:3100/support
+				106 link Description: Status, Value: 127.0.0.1:3100/status
+				107 link Description: Changelog, Value: 127.0.0.1:3100/changelog
+				108 link Description: Privacy, Value: 127.0.0.1:3100/legal/privacy
+				109 link Description: Terms, Value: 127.0.0.1:3100/legal/terms
+		110 text Heimdall routes coding-agent, chat and RAG requests under your policy. Tools are selected, never executed.
+		111 container version v0.0.0 pre-release
+			112 text v0.0.0 pre-release
+
+The focused UI element is 1 AXWebArea Getting started · Heimdall, URL: 127.0.0.1:3100/docs/getting-started

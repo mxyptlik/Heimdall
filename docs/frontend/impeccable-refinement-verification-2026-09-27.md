@@ -1,0 +1,43 @@
+# Current-screen repair verification
+
+Date: 2026-09-27. Scope: IR003–IR006 repairs to the approved optical-bench frontend; current working tree, with unrelated changes preserved. The preview is the production `.next-refinement-finish` build on loopback 3100 and nonpersistent visual fixture on 4181. This is not live-provider or database-backed acceptance.
+
+## Automated checks
+
+- Web: 23 files / 123 tests passed; shared UI: 1 file / 9 tests passed. New cases cover workspace recovery, 401/403/unavailable distinctions, shared JSON/stream inputs, readiness blocking, temporary-key clearing, native required semantics, policy JSON preservation and exact minor-unit labels.
+- Web TypeScript check passed. Next 16.3.6 production build passed with 52 generated pages/routes; no new runtime dependency.
+- Documentation generator: 13 records current (12 public articles and one private/internal record); console contracts generator current. Private content remains excluded from public navigation/search.
+- Production bundle: 831.3 KiB total JS (900 budget), 228.9 KiB largest chunk (400), 49.5 KiB CSS (120). After the reviewer-requested CSS correction, a new production build/type validation and all 12 responsive cases passed; the preceding complete web/UI results remain the relevant functional regression record.
+- The responsive static check initially mistook `min-width: 901px` for a fixed `width` declaration. Its property matcher was corrected; the complete suite then passed. An initial UI command used the root config, which excludes UI tests, and an initial docs command named a nonexistent script. Correct package commands above were subsequently run; those earlier commands are not passes.
+
+## Browser scope and original captures
+
+`apps/web/.impeccable/review/refinement/route-observations.json` records 63 observations: all 51 current page destinations at measured 320 CSS px and twelve representative desktop destinations. Each has one H1 and no document-wide horizontal overflow. The form-count field from the read-only DOM scope was unreliable and removed; the native Playwright locator confirmed one playground form.
+
+Authoritative current images end in `-final.png`, with paired `.ax.txt`; their bytes are JPEG from the native IAB backend despite that requested filename extension. `capture-dimensions.json` decodes the format/dimensions, hashes the untouched bytes and records measured CSS widths. No image was cropped, repainted, converted or resampled. Earlier files without `-final` are superseded. The too-small operator-denial 390 image is superseded by the 1024 image.
+
+The browser viewport override takes physical dimensions on this device: 400×1055 corresponds to CSS 320×844 at DPR 1.25; 1600×1125 corresponds to CSS 1280×900. The measured client/visual width excludes a 12px scrollbar: 308px at 320 and 1268px at 1280. Native images show the exposed webview and exclude host chrome; their height is not `innerHeight`. The earlier 246px home and 256px docs captures were stale resize frames, rejected by the reviewer. Stable replacement home/docs/keys/signup captures are 308px wide with explicit 320px DOM measurements. Actual encoded sizes, not filename dimensions, are recorded.
+
+The five original mobile records retain complete per-capture DOM metadata in `final-captures.json`. Subsequent records use the width reported with each browser action, explicit height override and paired AX; their scroll offsets were not durably retained and are not invented. Narrative stage values 1 and 3 were directly observed after native scrolling; the native frames show the constraint and optional-tool phases respectively.
+
+Required current packet: home at 320/1024/1280/1440; docs at 320/390/768/1280; signup at 320 and optional disclosure at 390; keys at 320, dark/viewer at 390; playground at 320/768/1280 plus filled streaming composer at 320; policies at 320/1280 and guided editor at 320; billing/admin flags at 1280; dark docs/admin at 390 and home at 1280; error, empty and denial states; archive confirmation at 1440; native scroll and manual product-stage frames. Inspect `capture-dimensions.json` for the full 34-image list. This list is the review input, not a claim that every state on every route has been executed.
+
+## Observed interactions
+
+- The application chooser copied the coding profile and published policy without changing key scope. The deterministic sample prompt remained after switching to stream mode. The fixture's known not-ready state disabled dispatch. No credential was entered and no request submitted.
+- The optional signup profile disclosure retained company, role, intended use and bio. Mobile auth puts the form first. The documentation outline opened its real article anchors.
+- Error recovery kept the account/workspace and contextual overview/support links. A denied operator reached an explicit access page, without protected data or a sign-in loop. Viewer key controls were hidden. Empty support named the missing workspace/tickets.
+- Opening Archive displayed consequences and a separate confirm control; it was not submitted. The fixture's listed key was already revoked, so native key-revocation confirmation was not exercised.
+- Product controls changed Request/Response state; native desktop scrolling changed the landing narrative stage. The desktop narrative has no continuous timer/canvas loop; mobile/reduced/no-JS defaults are readable in source. Theme controls/persistence were checked and restored to light.
+
+## Direction and review limits
+
+Approved direction contract: the named section in `redesign-finish-review-input.md`, approval 3a0d9927, seed 243776e6; comp `apps/web/.impeccable/mocks/optical-panorama.png`. QUALITY BAR is the challenger-instrument card in `.impeccable/direction-options.json` and its local decision comp; the original remote creator-hardware board is not a preserved local artifact. Existing comp spec/build-state and hero/fix-round-1 diff reports are historical baseline evidence. This refinement does not claim a new full comp-diff measurement.
+
+The independent finish reviewer initially requested recapture, not ship. Its source finding on balance/top-up labels was corrected to explicit minor units. The full re-review then returned fix for short mobile shell stretching and a transient/incorrect light docs capture. The single correction batch aligned the shell breakpoint with the 800px menu breakpoint, sized chrome intrinsically and retained flexible main height. Error sidebar height decreased from 291.8px to 127.5px (H1 top 393.9px to 229.6px); empty sidebar from 214px to 127.5px (H1 top 312.1px to 225.6px). Before/after JSON and same-path recaptures are retained. The settled docs control is computed #ad3d18 on white; untouched JPEG sample is (170,62,23), approximately 6.157:1 against white. Archive confirmation framing now contains consequence and button together. The same reviewer scored both material fixes and requested framing resolved, disposition ship in `impeccable-refinement-fix-verdict-2026-09-27.md`; ship covers those scored fixes, not the whole surface or product. No second detector ran; B's usable 45-advisory scan is retained. Public brand raster origin scan passed: 9 rasters, zero missing.
+
+The inherited critique snapshot is `2026-09-27T19-38-50Z__src.md`. `critique-storage latest` returned 2 after source changes and automatically set `closed: true`, preserving its historical 25/40 trend. No returned `snapshot_file` was available for an explicit close, and no new score is inferred from the repair.
+
+The required fresh documenter merged the actual five-stage motion, 800px intrinsic shell, disclosures/composer/recovery and semantic hover descriptions into DESIGN.md/schema2 sidecar while preserving normative primitives. Parent source-token/reference/YAML/JSON/section/snippet validation passed: 8 canonical sections, 44 colors, 11 type roles, 10 samples; formatting passed after formatting two documentation files. The documentation record preserves historical versus current verdict scope and external checks. IR001–IR008 are DONE at this local scope; existing FE/T release gates remain unchanged.
+
+Actual 200% zoom, system reduced-motion emulation, assistive technology, physical touch, low-powered device performance and runtime no-JS remain manual/device checks. Source fallbacks do not establish those executed checks. Real Google/password/email lifecycle, database mutations, provider/classifier/catalog activation, paid budget enforcement, DSH live continuation, Linux CI/license/legal and founder release approval remain existing gates. No payment, provider call, publication, deployment, commit/push or backend migration occurred.

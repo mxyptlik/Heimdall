@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -15,4 +16,3 @@ Labels mapped to descriptions, or `null` for undescribed labels.
 ```ts theme={null}
 [label: string]: EntryType
 ```
-

@@ -1,0 +1,152 @@
+{
+  "baselineOnlyRows": [
+    "ref-a-h1"
+  ],
+  "datasetSha256": "88190b110fcb883187ab6fdc4ce1b466fafdfb14657f54d3ef65ae1edd4a7092",
+  "estimatorId": "task-cost-fixture-2026-09-24",
+  "evaluationVersion": "task-cost-estimator-evaluation.v1",
+  "generatedAt": "2026-09-24T00:00:00.000Z",
+  "groups": [
+    {
+      "admissionUpperBound": {
+        "USD": "0.2"
+      },
+      "candidateId": "cand_eval00000001",
+      "costSamples": 2,
+      "family": "bug-fix",
+      "holdoutSamples": 2,
+      "maeConservative": {
+        "USD": "0.05"
+      },
+      "maeFitted": {
+        "USD": "0.03"
+      },
+      "maeImprovementRatio": "0.4000",
+      "predictedExpectedCost": {
+        "USD": "0.14"
+      },
+      "reasons": [
+        "MAE improvement 0.4000, under-prediction rate 0.0000"
+      ],
+      "source": "fitted",
+      "successBrier": "0.0400",
+      "underPredictionRate": "0.0000",
+      "underPredictions": 0,
+      "verdict": "beats-baseline"
+    },
+    {
+      "admissionUpperBound": {
+        "USD": "0.05"
+      },
+      "candidateId": "cand_eval00000002",
+      "costSamples": 1,
+      "family": "bug-fix",
+      "holdoutSamples": 1,
+      "maeConservative": {
+        "USD": "0.005"
+      },
+      "maeFitted": {
+        "USD": "0.003"
+      },
+      "maeImprovementRatio": "0.4000",
+      "predictedExpectedCost": {
+        "USD": "0.042"
+      },
+      "reasons": [
+        "MAE improvement 0.4000, under-prediction rate 0.0000"
+      ],
+      "source": "fitted",
+      "successBrier": "0.0400",
+      "underPredictionRate": "0.0000",
+      "underPredictions": 0,
+      "verdict": "beats-baseline"
+    },
+    {
+      "admissionUpperBound": {
+        "USD": "0.062"
+      },
+      "candidateId": "cand_eval00000001",
+      "costSamples": 1,
+      "family": "documentation",
+      "holdoutSamples": 1,
+      "maeConservative": {
+        "USD": "0.007"
+      },
+      "maeFitted": {
+        "USD": "0.007"
+      },
+      "maeImprovementRatio": "0.0000",
+      "predictedExpectedCost": {
+        "USD": "0.062"
+      },
+      "reasons": [
+        "MAE improvement 0.0000 is below 0.1"
+      ],
+      "source": "family-pooled",
+      "successBrier": "0.0000",
+      "underPredictionRate": "0.0000",
+      "underPredictions": 0,
+      "verdict": "does-not-beat"
+    },
+    {
+      "admissionUpperBound": {
+        "USD": "0.12"
+      },
+      "candidateId": "cand_eval00000001",
+      "costSamples": 1,
+      "family": "test-writing",
+      "holdoutSamples": 1,
+      "maeConservative": {
+        "USD": "0.035"
+      },
+      "maeFitted": {
+        "USD": "0.005"
+      },
+      "maeImprovementRatio": "0.8571",
+      "predictedExpectedCost": {
+        "USD": "0.09"
+      },
+      "reasons": [
+        "MAE improvement 0.8571, under-prediction rate 0.0000"
+      ],
+      "source": "fitted",
+      "successBrier": "0.0625",
+      "underPredictionRate": "0.0000",
+      "underPredictions": 0,
+      "verdict": "beats-baseline"
+    },
+    {
+      "admissionUpperBound": {
+        "USD": "0.04"
+      },
+      "candidateId": "cand_eval00000002",
+      "costSamples": 1,
+      "family": "test-writing",
+      "holdoutSamples": 1,
+      "maeConservative": {
+        "USD": "0.11"
+      },
+      "maeFitted": {
+        "USD": "0.1175"
+      },
+      "maeImprovementRatio": "-0.0682",
+      "predictedExpectedCost": {
+        "USD": "0.0325"
+      },
+      "reasons": [
+        "under-prediction rate 1.0000 exceeds 0.25"
+      ],
+      "source": "fitted",
+      "successBrier": "0.0000",
+      "underPredictionRate": "1.0000",
+      "underPredictions": 1,
+      "verdict": "does-not-beat"
+    }
+  ],
+  "overall": {
+    "beats": 3,
+    "doesNotBeat": 2,
+    "insufficient": 0,
+    "statement": "3 fitted group(s) beat the conservative estimator; 2 must stay baseline-only and 0 lack holdout cost evidence."
+  }
+}

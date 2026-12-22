@@ -1,0 +1,138 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - link "Heimdall":
+    - /url: /
+    - generic: Heimdall
+  - navigation "Primary":
+    - list:
+      - link "Product":
+        - /url: /product
+      - link "Models":
+        - /url: /models
+      - link "Docs":
+        - /url: /docs
+      - link "Set up":
+        - /url: /setup
+      - link "Self-host":
+        - /url: /self-host
+  - button "Switch to dark theme": Dark
+  - link "Sign in":
+    - /url: /signin
+  - link "Start building":
+    - /url: /signup
+- main:
+  - complementary "Documentation navigation":
+    - navigation "Documentation":
+      - link "Documentation":
+        - /url: /docs
+      - heading "overview" [level=2]
+      - list:
+        - link "Getting started":
+          - /url: /docs/getting-started
+      - heading "concepts" [level=2]
+      - list:
+        - link "How a request is routed":
+          - /url: /docs/concepts/routing
+        - link "Policies":
+          - /url: /docs/concepts/policies
+        - link "Activity and cost":
+          - /url: /docs/concepts/activity-and-cost
+        - link "Idempotency, prepared routes and streaming":
+          - /url: /docs/concepts/idempotency-and-streaming
+        - link "Model profiles and evidence":
+          - /url: /docs/concepts/model-profiles
+        - link "Mock billing isolation":
+          - /url: /docs/concepts/mock-billing
+      - heading "guides" [level=2]
+      - list:
+        - link "Python quickstart":
+          - /url: /docs/guides/quickstart-python
+        - link "TypeScript quickstart":
+          - /url: /docs/guides/quickstart-typescript
+        - link "Recipes":
+          - /url: /docs/guides/recipes
+        - link "Troubleshooting":
+          - /url: /docs/guides/troubleshooting
+      - heading "reference" [level=2]
+      - list:
+        - link "Error reference":
+          - /url: /docs/reference/errors
+      - link "API reference":
+        - /url: /docs/reference
+  - generic: Search the documentation
+  - searchbox "Search the documentation"
+  - paragraph: Type at least two characters. Nothing is sent to a server.
+  - article:
+    - heading "Activity and cost" [level=1]
+    - paragraph: Requests, decisions, attempts, and why estimated, reserved, confirmed and uncertain amounts are separate.
+    - paragraph: Updated 2026-09-25 · v1 · concepts, usage
+    - navigation "On this page":
+      - heading "On this page" [level=2]
+      - list:
+        - link "Four kinds of money":
+          - /url: "#four-kinds-of-money"
+        - link "Budgets and limits":
+          - /url: "#budgets-and-limits"
+    - paragraph:
+      - text: The console shows
+      - strong: requests
+      - text: ", not managed tasks. Each request links to its decision and its attempts. An attempt commits when the first content arrives, so a failure after commit is shown as an interruption with the delivered prefix preserved, never as a success and never retried onto another model invisibly."
+    - heading "Four kinds of money" [level=2]:
+      - link "Four kinds of money":
+        - /url: "#four-kinds-of-money"
+    - paragraph: "Keeping these separate is a product guarantee, not a formatting choice:"
+    - list:
+      - paragraph:
+        - strong: estimated
+        - text: — what routing predicted before dispatch.
+      - paragraph:
+        - strong: reserved
+        - text: — what was held against your cap for an in-flight attempt.
+      - paragraph:
+        - strong: confirmed
+        - text: — what the provider reported.
+      - paragraph:
+        - strong: uncertain
+        - text: — an attempt that possibly started but whose outcome is unknown (for example a crash or a disconnect). It stays uncertain rather than becoming zero.
+    - paragraph: Classifier and retry cost is attributed too. If a price is unknown, the amount stays unknown; it is never coerced to zero.
+    - heading "Budgets and limits" [level=2]:
+      - link "Budgets and limits":
+        - /url: "#budgets-and-limits"
+    - paragraph:
+      - text: "Enforced caps are hard: admission is refused when a request would exceed them. Mock billing is a demo ledger and"
+      - strong: never
+      - text: changes real caps or entitlement. Continue with
+      - link "policies":
+        - /url: /docs/concepts/policies
+      - text: .
+  - navigation "Documentation sequence":
+    - link "Previous Policies":
+      - /url: /docs/concepts/policies
+      - generic: Previous
+      - text: Policies
+    - link "Next Idempotency, prepared routes and streaming":
+      - /url: /docs/concepts/idempotency-and-streaming
+      - generic: Next
+      - text: Idempotency, prepared routes and streaming
+- contentinfo:
+  - navigation "Footer":
+    - list:
+      - link "Documentation":
+        - /url: /docs
+      - link "Trust":
+        - /url: /trust
+      - link "Support":
+        - /url: /support
+      - link "Status":
+        - /url: /status
+      - link "Changelog":
+        - /url: /changelog
+      - link "Privacy":
+        - /url: /legal/privacy
+      - link "Terms":
+        - /url: /legal/terms
+  - paragraph:
+    - text: Heimdall routes coding-agent, chat and RAG requests under your policy. Tools are selected, never executed.
+    - generic "version v0.0.0 pre-release": v0.0.0 pre-release
+- alert

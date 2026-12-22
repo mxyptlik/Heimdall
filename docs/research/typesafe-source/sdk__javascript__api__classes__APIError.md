@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -8,17 +9,17 @@ An unsuccessful HTTP response from the API.
 
 ## Extends
 
-* [`TypeSafeError`](/sdk/javascript/api/classes/TypeSafeError)
+- [`TypeSafeError`](/sdk/javascript/api/classes/TypeSafeError)
 
 ## Extended by
 
-* [`AuthenticationError`](/sdk/javascript/api/classes/AuthenticationError)
-* [`BadRequestError`](/sdk/javascript/api/classes/BadRequestError)
-* [`InternalServerError`](/sdk/javascript/api/classes/InternalServerError)
-* [`NotFoundError`](/sdk/javascript/api/classes/NotFoundError)
-* [`PermissionDeniedError`](/sdk/javascript/api/classes/PermissionDeniedError)
-* [`RateLimitError`](/sdk/javascript/api/classes/RateLimitError)
-* [`UnprocessableEntityError`](/sdk/javascript/api/classes/UnprocessableEntityError)
+- [`AuthenticationError`](/sdk/javascript/api/classes/AuthenticationError)
+- [`BadRequestError`](/sdk/javascript/api/classes/BadRequestError)
+- [`InternalServerError`](/sdk/javascript/api/classes/InternalServerError)
+- [`NotFoundError`](/sdk/javascript/api/classes/NotFoundError)
+- [`PermissionDeniedError`](/sdk/javascript/api/classes/PermissionDeniedError)
+- [`RateLimitError`](/sdk/javascript/api/classes/RateLimitError)
+- [`UnprocessableEntityError`](/sdk/javascript/api/classes/UnprocessableEntityError)
 
 ## Constructors
 
@@ -28,9 +29,9 @@ An unsuccessful HTTP response from the API.
 
 ```ts theme={null}
 new APIError(
-   status, 
-   body, 
-   headers, 
+   status,
+   body,
+   headers,
    message?
 ): APIError;
 ```
@@ -73,7 +74,7 @@ readonly body: unknown;
 
 Parsed JSON, response text, or `undefined` for an empty body.
 
-***
+---
 
 <a id="sdk-headers" />
 
@@ -85,7 +86,7 @@ readonly headers: Headers;
 
 HTTP response headers.
 
-***
+---
 
 <a id="sdk-requestid" />
 
@@ -97,7 +98,7 @@ readonly requestId: string | undefined;
 
 Request ID from `x-typesafe-request-id`, or `undefined` when absent.
 
-***
+---
 
 <a id="sdk-status" />
 
@@ -117,8 +118,8 @@ HTTP response status code.
 
 ```ts theme={null}
 static fromResponse(
-   status, 
-   body, 
+   status,
+   body,
    headers
 ): APIError;
 ```
@@ -142,4 +143,3 @@ Create the error subclass for an HTTP status code.
 #### Returns
 
 `APIError`
-

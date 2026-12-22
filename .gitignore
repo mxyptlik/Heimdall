@@ -1,9 +1,13 @@
 # Heimdall dependency stores, upstream reference, build output, secrets
-deepseek-harness/
+/deepseek-harness/
 .pnpm-store/
 node_modules/
 dist/
 build/
+.next/
+.next-review/
+.next-*/
+out/
 coverage/
 .turbo/
 
@@ -17,8 +21,30 @@ coverage/
 .DS_Store
 Thumbs.db
 
+# Packed distribution artifacts (rehearsal only; never committed)
+/heimdall-*.tgz
+
+# Regenerable evaluation output (re-run `heimdall-eval` to reproduce)
+evaluation/runs/out/
+
+# E2E evidence (regenerable via `pnpm e2e`; CI uploads it as artifacts)
+integrations/deepseek-harness/e2e/recordings/
+
+# Other agents' git worktrees (never commit a nested checkout)
+.kilo/
+
 # Editor and tool caches
 .vscode/*
 !.vscode/extensions.json
 .idea/
 *.tsbuildinfo
+
+# Python build and cache artifacts (the SDK is stdlib-only; nothing to commit)
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+venv/
+
+# Local review scratch and PDF render intermediates (final deliverables live in output/)
+/tmp/

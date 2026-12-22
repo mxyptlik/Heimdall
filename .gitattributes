@@ -1,0 +1,10 @@
+*.pdf binary
+
+# Shell scripts must keep Linux line endings, also in a Windows checkout.
+*.sh text eol=lf
+
+# design/assets-manifest.json and apps/web tokens.css record SHA-256 checksums of these files.
+# They were taken on Windows, so every checkout must produce the same bytes.
+design/brand/**/*.svg text eol=crlf
+design/social/*.svg text eol=crlf
+design/tokens/heimdall.css -text

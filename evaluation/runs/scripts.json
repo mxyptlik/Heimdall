@@ -1,0 +1,326 @@
+{
+  "catalog": [
+    {
+      "candidateId": "cand_eval00000001",
+      "revision": "rev_eval000001",
+      "providerFamily": "stub-family-a",
+      "model": "stub-strong",
+      "modelRevision": "stub-strong-rev1",
+      "prices": {
+        "effectiveAt": "2026-09-24T00:00:00Z",
+        "input": { "currency": "USD", "perMillionUnits": "1.00" },
+        "output": { "currency": "USD", "perMillionUnits": "2.00" }
+      }
+    },
+    {
+      "candidateId": "cand_eval00000002",
+      "providerFamily": "stub-family-b",
+      "model": "stub-cheap",
+      "prices": {
+        "effectiveAt": "2026-09-24T00:00:00Z",
+        "input": { "currency": "USD", "perMillionUnits": "0.50" },
+        "output": { "currency": "USD", "perMillionUnits": "1.00" }
+      }
+    },
+    {
+      "candidateId": "cand_eval00000003",
+      "revision": "rev_eval000003",
+      "providerFamily": "stub-family-c",
+      "model": "stub-baseline",
+      "modelRevision": "stub-baseline-rev1",
+      "prices": {
+        "effectiveAt": "2026-09-24T00:00:00Z",
+        "input": { "currency": "USD", "perMillionUnits": "2.00" },
+        "output": { "currency": "USD", "perMillionUnits": "4.00" }
+      }
+    }
+  ],
+  "attempts": {
+    "smoke-tests-pass::strongest::attempt1": {
+      "route": {
+        "decisionId": "dec_evalt0004c01",
+        "candidateId": "cand_eval00000001",
+        "candidateRevision": "rev_eval000001",
+        "fallbacks": ["cand_eval00000002"],
+        "reasonCodes": ["model_pinned"]
+      },
+      "events": [
+        {
+          "attempt": "att_t0004c01a1",
+          "seq": 0,
+          "kind": "text",
+          "delta": "The behavior is fixed. Test: assert(add(1,1)===2)."
+        },
+        {
+          "attempt": "att_t0004c01a1",
+          "seq": 1,
+          "kind": "usage",
+          "usage": { "inputTokens": 1000, "outputTokens": 500 }
+        },
+        { "attempt": "att_t0004c01a1", "seq": 2, "kind": "finish", "reason": "completed" }
+      ],
+      "latencyMs": 120
+    },
+    "smoke-tests-pass::cheapest::attempt1": {
+      "route": {
+        "decisionId": "dec_evalt0004c02",
+        "candidateId": "cand_eval00000002",
+        "reasonCodes": ["model_pinned"]
+      },
+      "events": [
+        {
+          "attempt": "att_t0004c02a1",
+          "seq": 0,
+          "kind": "error",
+          "error": {
+            "code": "PROVIDER_UNAVAILABLE",
+            "message": "stub transient",
+            "retryable": true
+          }
+        }
+      ],
+      "latencyMs": 60
+    },
+    "smoke-tests-pass::cheapest::attempt2": {
+      "route": {
+        "decisionId": "dec_evalt0004c02",
+        "candidateId": "cand_eval00000002",
+        "reasonCodes": ["model_pinned"]
+      },
+      "events": [
+        {
+          "attempt": "att_t0004c02a2",
+          "seq": 0,
+          "kind": "text",
+          "delta": "Retried and fixed. Test: assert(add(1,1)===2)."
+        },
+        {
+          "attempt": "att_t0004c02a2",
+          "seq": 1,
+          "kind": "usage",
+          "usage": { "inputTokens": 2000, "outputTokens": 250 }
+        },
+        { "attempt": "att_t0004c02a2", "seq": 2, "kind": "finish", "reason": "completed" }
+      ],
+      "latencyMs": 200
+    },
+    "smoke-tests-pass::baseline::attempt1": {
+      "route": {
+        "decisionId": "dec_evalt0004c03",
+        "candidateId": "cand_eval00000003",
+        "candidateRevision": "rev_eval000003",
+        "reasonCodes": ["model_pinned"]
+      },
+      "events": [
+        {
+          "attempt": "att_t0004c03a1",
+          "seq": 0,
+          "kind": "text",
+          "delta": "Baseline fixed output."
+        },
+        {
+          "attempt": "att_t0004c03a1",
+          "seq": 1,
+          "kind": "usage",
+          "usage": { "inputTokens": 500, "outputTokens": 500 }
+        },
+        { "attempt": "att_t0004c03a1", "seq": 2, "kind": "finish", "reason": "completed" }
+      ],
+      "latencyMs": 90
+    },
+    "smoke-tests-fail::strongest::attempt1": {
+      "route": {
+        "decisionId": "dec_evalt0003c01",
+        "candidateId": "cand_eval00000001",
+        "candidateRevision": "rev_eval000001",
+        "fallbacks": ["cand_eval00000002"],
+        "reasonCodes": ["model_pinned"]
+      },
+      "events": [
+        {
+          "attempt": "att_t0003c01a1",
+          "seq": 0,
+          "kind": "text",
+          "delta": "Here is a test that is still broken."
+        },
+        {
+          "attempt": "att_t0003c01a1",
+          "seq": 1,
+          "kind": "usage",
+          "usage": { "inputTokens": 1000, "outputTokens": 500 }
+        },
+        { "attempt": "att_t0003c01a1", "seq": 2, "kind": "finish", "reason": "completed" }
+      ],
+      "latencyMs": 110
+    },
+    "smoke-tests-fail::cheapest::attempt1": {
+      "route": {
+        "decisionId": "dec_evalt0003c02",
+        "candidateId": "cand_eval00000002",
+        "reasonCodes": ["model_pinned"]
+      },
+      "events": [
+        {
+          "attempt": "att_t0003c02a1",
+          "seq": 0,
+          "kind": "error",
+          "error": { "code": "INVALID_REQUEST", "message": "stub refuses", "retryable": false }
+        }
+      ],
+      "latencyMs": 60
+    },
+    "smoke-tests-fail::baseline::attempt1": {
+      "route": {
+        "decisionId": "dec_evalt0003c03",
+        "candidateId": "cand_eval00000003",
+        "candidateRevision": "rev_eval000003",
+        "reasonCodes": ["model_pinned"]
+      },
+      "events": [
+        {
+          "attempt": "att_t0003c03a1",
+          "seq": 0,
+          "kind": "text",
+          "delta": "Baseline output, still broken."
+        },
+        {
+          "attempt": "att_t0003c03a1",
+          "seq": 1,
+          "kind": "usage",
+          "usage": { "inputTokens": 800, "outputTokens": 200 }
+        },
+        { "attempt": "att_t0003c03a1", "seq": 2, "kind": "finish", "reason": "completed" }
+      ],
+      "latencyMs": 100
+    },
+    "smoke-rubric-pass::strongest::attempt1": {
+      "route": {
+        "decisionId": "dec_evalt0002c01",
+        "candidateId": "cand_eval00000001",
+        "candidateRevision": "rev_eval000001",
+        "fallbacks": ["cand_eval00000002"],
+        "reasonCodes": ["model_pinned"]
+      },
+      "events": [
+        {
+          "attempt": "att_t0002c01a1",
+          "seq": 0,
+          "kind": "text",
+          "delta": "Retention keeps the eligible model across turns."
+        },
+        {
+          "attempt": "att_t0002c01a1",
+          "seq": 1,
+          "kind": "usage",
+          "usage": { "inputTokens": 100, "outputTokens": 50 }
+        },
+        { "attempt": "att_t0002c01a1", "seq": 2, "kind": "finish", "reason": "completed" }
+      ],
+      "latencyMs": 70
+    },
+    "smoke-rubric-pass::cheapest::attempt1": {
+      "route": {
+        "decisionId": "dec_evalt0002c02",
+        "candidateId": "cand_eval00000002",
+        "reasonCodes": ["model_pinned"]
+      },
+      "events": [
+        { "attempt": "att_t0002c02a1", "seq": 0, "kind": "text", "delta": "Cheap retention note." },
+        {
+          "attempt": "att_t0002c02a1",
+          "seq": 1,
+          "kind": "usage",
+          "usage": { "inputTokens": 100, "outputTokens": 50 }
+        },
+        { "attempt": "att_t0002c02a1", "seq": 2, "kind": "finish", "reason": "completed" }
+      ],
+      "latencyMs": 70
+    },
+    "smoke-rubric-pass::baseline::attempt1": {
+      "route": {
+        "decisionId": "dec_evalt0002c03",
+        "candidateId": "cand_eval00000003",
+        "candidateRevision": "rev_eval000003",
+        "reasonCodes": ["model_pinned"]
+      },
+      "events": [
+        {
+          "attempt": "att_t0002c03a1",
+          "seq": 0,
+          "kind": "text",
+          "delta": "Baseline retention note."
+        },
+        {
+          "attempt": "att_t0002c03a1",
+          "seq": 1,
+          "kind": "usage",
+          "usage": { "inputTokens": 100, "outputTokens": 50 }
+        },
+        { "attempt": "att_t0002c03a1", "seq": 2, "kind": "finish", "reason": "completed" }
+      ],
+      "latencyMs": 70
+    },
+    "smoke-rubric-missing::strongest::attempt1": {
+      "route": {
+        "decisionId": "dec_evalt0001c01",
+        "candidateId": "cand_eval00000001",
+        "candidateRevision": "rev_eval000001",
+        "fallbacks": ["cand_eval00000002"],
+        "reasonCodes": ["model_pinned"]
+      },
+      "events": [
+        {
+          "attempt": "att_t0001c01a1",
+          "seq": 0,
+          "kind": "text",
+          "delta": "A ledger tracks reserved and confirmed spend."
+        },
+        {
+          "attempt": "att_t0001c01a1",
+          "seq": 1,
+          "kind": "usage",
+          "usage": { "inputTokens": 100, "outputTokens": 50 }
+        },
+        { "attempt": "att_t0001c01a1", "seq": 2, "kind": "finish", "reason": "completed" }
+      ],
+      "latencyMs": 70
+    },
+    "smoke-rubric-missing::cheapest::attempt1": {
+      "route": {
+        "decisionId": "dec_evalt0001c02",
+        "candidateId": "cand_eval00000002",
+        "reasonCodes": ["model_pinned"]
+      },
+      "events": [
+        { "attempt": "att_t0001c02a1", "seq": 0, "kind": "text", "delta": "Cheap ledger note." },
+        {
+          "attempt": "att_t0001c02a1",
+          "seq": 1,
+          "kind": "usage",
+          "usage": { "inputTokens": 100, "outputTokens": 50 }
+        },
+        { "attempt": "att_t0001c02a1", "seq": 2, "kind": "finish", "reason": "completed" }
+      ],
+      "latencyMs": 70
+    },
+    "smoke-rubric-missing::baseline::attempt1": {
+      "route": {
+        "decisionId": "dec_evalt0001c03",
+        "candidateId": "cand_eval00000003",
+        "candidateRevision": "rev_eval000003",
+        "reasonCodes": ["model_pinned"]
+      },
+      "events": [
+        { "attempt": "att_t0001c03a1", "seq": 0, "kind": "text", "delta": "Baseline ledger note." },
+        {
+          "attempt": "att_t0001c03a1",
+          "seq": 1,
+          "kind": "usage",
+          "usage": { "inputTokens": 100, "outputTokens": 50 }
+        },
+        { "attempt": "att_t0001c03a1", "seq": 2, "kind": "finish", "reason": "completed" }
+      ],
+      "latencyMs": 70
+    }
+  }
+}

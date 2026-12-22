@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -7,30 +8,31 @@
 > Read answers, confidence scores, token usage, and available models returned by the TypeSafe API.
 
 export function SdkSignature({children}) {
-  async function copy(event) {
-    const button = event.currentTarget;
-    const code = button.parentElement.querySelector("pre code");
-    try {
-      await navigator.clipboard.writeText(code.textContent);
-      button.setAttribute("aria-label", "Signature copied");
-      button.dataset.copied = "true";
-    } catch {
-      button.setAttribute("aria-label", "Copy failed; select the signature to copy");
-    }
-    setTimeout(() => {
-      button.setAttribute("aria-label", "Copy signature");
-      delete button.dataset.copied;
-    }, 2000);
-  }
-  return <div className="sdk-signature not-prose">
-      <button type="button" className="sdk-signature-copy" aria-label="Copy signature" onClick={copy}>
-        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-          <rect x="8" y="8" width="12" height="12" rx="2" />
-          <path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" />
-        </svg>
-      </button>
-      <pre tabIndex={0} aria-label="SDK signature"><code>{children}</code></pre>
-    </div>;
+async function copy(event) {
+const button = event.currentTarget;
+const code = button.parentElement.querySelector("pre code");
+try {
+await navigator.clipboard.writeText(code.textContent);
+button.setAttribute("aria-label", "Signature copied");
+button.dataset.copied = "true";
+} catch {
+button.setAttribute("aria-label", "Copy failed; select the signature to copy");
+}
+setTimeout(() => {
+button.setAttribute("aria-label", "Copy signature");
+delete button.dataset.copied;
+}, 2000);
+}
+return <div className="sdk-signature not-prose">
+<button type="button" className="sdk-signature-copy" aria-label="Copy signature" onClick={copy}>
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+<rect x="8" y="8" width="12" height="12" rx="2" />
+<path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" />
+</svg>
+</button>
+
+<pre tabIndex={0} aria-label="SDK signature"><code>{children}</code></pre>
+</div>;
 }
 
 <a id="answers-and-responses" />
@@ -272,15 +274,15 @@ See [System One](https://docs.typesafe.ai/concepts/system-one) for details.
 
 Config:
 
-* `extra`: `ignore`
-* `frozen`: `True`
-* `strict`: `True`
+- `extra`: `ignore`
+- `frozen`: `True`
+- `strict`: `True`
 
 Fields:
 
-* <code><a href="/sdk/python/api/types/responses#typesafe_sdk.SystemOneResponse.model">model</a></code> (<code><a href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></code>)
-* <code><a href="/sdk/python/api/types/responses#typesafe_sdk.SystemOneResponse.usage">usage</a></code> (<code><a href="/sdk/python/api/types/responses#typesafe_sdk.Usage">Usage</a></code>)
-* <code><a href="/sdk/python/api/types/responses#typesafe_sdk.SystemOneResponse.answers">answers</a></code> (<code><a href="https://docs.python.org/3/builtins/stdtypes.html#dict">dict</a>\[<a href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a>, <a href="/sdk/python/api/types/responses#typesafe_sdk.Answer">Answer</a>]</code>)
+- <code><a href="/sdk/python/api/types/responses#typesafe_sdk.SystemOneResponse.model">model</a></code> (<code><a href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></code>)
+- <code><a href="/sdk/python/api/types/responses#typesafe_sdk.SystemOneResponse.usage">usage</a></code> (<code><a href="/sdk/python/api/types/responses#typesafe_sdk.Usage">Usage</a></code>)
+- <code><a href="/sdk/python/api/types/responses#typesafe_sdk.SystemOneResponse.answers">answers</a></code> (<code><a href="https://docs.python.org/3/builtins/stdtypes.html#dict">dict</a>\[<a href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a>, <a href="/sdk/python/api/types/responses#typesafe_sdk.Answer">Answer</a>]</code>)
 
 <h3 id="typesafe_sdk.SystemOneResponse.request_id">
   request\_id
@@ -297,7 +299,7 @@ Fields:
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/stdtypes.html#str">
@@ -305,7 +307,7 @@ Fields:
     </a>
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 The `x-typesafe-request-id` response header.
@@ -349,7 +351,7 @@ model_config = ConfigDict(
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/stdtypes.html#str">
@@ -357,7 +359,7 @@ model_config = ConfigDict(
     </a>
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 The model used to answer the request.
@@ -377,7 +379,7 @@ The model used to answer the request.
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="/sdk/python/api/types/responses#typesafe_sdk.Usage">
@@ -385,7 +387,7 @@ The model used to answer the request.
     </a>
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Token usage for the request.
@@ -405,7 +407,7 @@ Token usage for the request.
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/stdtypes.html#dict">
@@ -427,7 +429,7 @@ Token usage for the request.
     {","}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="/sdk/python/api/types/responses#typesafe_sdk.Answer">
@@ -439,7 +441,7 @@ Token usage for the request.
     {"]"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 All answer objects keyed by question name.
@@ -459,7 +461,7 @@ All answer objects keyed by question name.
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/stdtypes.html#dict">
@@ -481,7 +483,7 @@ All answer objects keyed by question name.
     {","}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="/sdk/python/api/types/responses#typesafe_sdk.NoulAnswer">
@@ -493,7 +495,7 @@ All answer objects keyed by question name.
     {"]"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Yes/no answers keyed by question name.
@@ -513,7 +515,7 @@ Yes/no answers keyed by question name.
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/stdtypes.html#dict">
@@ -535,7 +537,7 @@ Yes/no answers keyed by question name.
     {","}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="/sdk/python/api/types/responses#typesafe_sdk.ChoiceAnswer">
@@ -547,7 +549,7 @@ Yes/no answers keyed by question name.
     {"]"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Choice answers keyed by question name.
@@ -567,7 +569,7 @@ Choice answers keyed by question name.
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/stdtypes.html#dict">
@@ -589,7 +591,7 @@ Choice answers keyed by question name.
     {","}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="/sdk/python/api/types/responses#typesafe_sdk.ScoreAnswer">
@@ -601,7 +603,7 @@ Choice answers keyed by question name.
     {"]"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Score answers keyed by question name.
@@ -658,14 +660,14 @@ Token counts for a request, when reported by the API.
 
 Config:
 
-* `extra`: `ignore`
-* `frozen`: `True`
-* `strict`: `True`
+- `extra`: `ignore`
+- `frozen`: `True`
+- `strict`: `True`
 
 Fields:
 
-* <code><a href="/sdk/python/api/types/responses#typesafe_sdk.Usage.input_tokens">input\_tokens</a></code> (<code><a href="https://docs.python.org/3/builtins/functions.html#int">int</a> | None</code>)
-* <code><a href="/sdk/python/api/types/responses#typesafe_sdk.Usage.output_tokens">output\_tokens</a></code> (<code><a href="https://docs.python.org/3/builtins/functions.html#int">int</a> | None</code>)
+- <code><a href="/sdk/python/api/types/responses#typesafe_sdk.Usage.input_tokens">input_tokens</a></code> (<code><a href="https://docs.python.org/3/builtins/functions.html#int">int</a> | None</code>)
+- <code><a href="/sdk/python/api/types/responses#typesafe_sdk.Usage.output_tokens">output_tokens</a></code> (<code><a href="https://docs.python.org/3/builtins/functions.html#int">int</a> | None</code>)
 
 <h3 id="typesafe_sdk.Usage.model_config">
   model\_config
@@ -694,7 +696,7 @@ model_config = ConfigDict(
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/functions.html#int">
@@ -702,31 +704,31 @@ model_config = ConfigDict(
     </a>
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"|"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="kc">
     {"None"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"="}
   </span>
 
-  {" "}
+{" "}
 
   <span className="kc">
     {"None"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Number of input tokens used, or `None` when the API did not report it.
@@ -746,7 +748,7 @@ Number of input tokens used, or `None` when the API did not report it.
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/functions.html#int">
@@ -754,31 +756,31 @@ Number of input tokens used, or `None` when the API did not report it.
     </a>
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"|"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="kc">
     {"None"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"="}
   </span>
 
-  {" "}
+{" "}
 
   <span className="kc">
     {"None"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Number of output tokens used, or `None` when the API did not report it.
@@ -834,14 +836,14 @@ See the [noul primitive](https://docs.typesafe.ai/primitives/noul) for details.
 
 Config:
 
-* `extra`: `ignore`
-* `frozen`: `True`
-* `strict`: `True`
+- `extra`: `ignore`
+- `frozen`: `True`
+- `strict`: `True`
 
 Fields:
 
-* <code><a href="/sdk/python/api/types/responses#typesafe_sdk.NoulAnswer.noul">noul</a></code> (<code><a href="https://docs.python.org/3/builtins/functions.html#float">float</a></code>)
-* `type` (<code><a href="https://docs.python.org/3/library/typing.html#typing.Literal">Literal</a>\['noul']</code>)
+- <code><a href="/sdk/python/api/types/responses#typesafe_sdk.NoulAnswer.noul">noul</a></code> (<code><a href="https://docs.python.org/3/builtins/functions.html#float">float</a></code>)
+- `type` (<code><a href="https://docs.python.org/3/library/typing.html#typing.Literal">Literal</a>\['noul']</code>)
 
 <h3 id="typesafe_sdk.NoulAnswer.noul">
   noul
@@ -858,7 +860,7 @@ Fields:
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/functions.html#float">
@@ -866,7 +868,7 @@ Fields:
     </a>
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Probability of a yes answer or a true statement, from 0 to 1. Values near 1 favor yes or true, values near 0 favor no or false, and values near 0.5 indicate uncertainty.
@@ -955,16 +957,16 @@ See the [choice primitive](https://docs.typesafe.ai/primitives/choice) for detai
 
 Config:
 
-* `extra`: `ignore`
-* `frozen`: `True`
-* `strict`: `True`
+- `extra`: `ignore`
+- `frozen`: `True`
+- `strict`: `True`
 
 Fields:
 
-* <code><a href="/sdk/python/api/types/responses#typesafe_sdk.ChoiceAnswer.choice">choice</a></code> (<code><a href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></code>)
-* <code><a href="/sdk/python/api/types/responses#typesafe_sdk.ChoiceAnswer.confidence">confidence</a></code> (<code><a href="https://docs.python.org/3/builtins/functions.html#float">float</a></code>)
-* <code><a href="/sdk/python/api/types/responses#typesafe_sdk.ChoiceAnswer.probabilities">probabilities</a></code> (<code><a href="https://docs.python.org/3/builtins/stdtypes.html#dict">dict</a>\[<a href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a>, <a href="https://docs.python.org/3/builtins/functions.html#float">float</a>]</code>)
-* `type` (<code><a href="https://docs.python.org/3/library/typing.html#typing.Literal">Literal</a>\['choice']</code>)
+- <code><a href="/sdk/python/api/types/responses#typesafe_sdk.ChoiceAnswer.choice">choice</a></code> (<code><a href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></code>)
+- <code><a href="/sdk/python/api/types/responses#typesafe_sdk.ChoiceAnswer.confidence">confidence</a></code> (<code><a href="https://docs.python.org/3/builtins/functions.html#float">float</a></code>)
+- <code><a href="/sdk/python/api/types/responses#typesafe_sdk.ChoiceAnswer.probabilities">probabilities</a></code> (<code><a href="https://docs.python.org/3/builtins/stdtypes.html#dict">dict</a>\[<a href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a>, <a href="https://docs.python.org/3/builtins/functions.html#float">float</a>]</code>)
+- `type` (<code><a href="https://docs.python.org/3/library/typing.html#typing.Literal">Literal</a>\['choice']</code>)
 
 <h3 id="typesafe_sdk.ChoiceAnswer.choice">
   choice
@@ -981,7 +983,7 @@ Fields:
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/stdtypes.html#str">
@@ -989,7 +991,7 @@ Fields:
     </a>
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 The name of the choice with the highest probability among the question's criteria.
@@ -1009,7 +1011,7 @@ The name of the choice with the highest probability among the question's criteri
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/functions.html#float">
@@ -1017,7 +1019,7 @@ The name of the choice with the highest probability among the question's criteri
     </a>
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Confidence in the selected choice, from 0 to 1. Higher values indicate greater certainty; use lower values to flag uncertain selections for review.
@@ -1037,7 +1039,7 @@ Confidence in the selected choice, from 0 to 1. Higher values indicate greater c
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/stdtypes.html#dict">
@@ -1059,7 +1061,7 @@ Confidence in the selected choice, from 0 to 1. Higher values indicate greater c
     {","}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/functions.html#float">
@@ -1071,7 +1073,7 @@ Confidence in the selected choice, from 0 to 1. Higher values indicate greater c
     {"]"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Probability of each choice in criteria, keyed by choice name, from 0 to 1. Shows how likely the alternatives are; values sum to approximately 1.
@@ -1172,17 +1174,17 @@ See the [score primitive](https://docs.typesafe.ai/primitives/score) for details
 
 Config:
 
-* `extra`: `ignore`
-* `frozen`: `True`
-* `strict`: `True`
+- `extra`: `ignore`
+- `frozen`: `True`
+- `strict`: `True`
 
 Fields:
 
-* <code><a href="/sdk/python/api/types/responses#typesafe_sdk.ScoreAnswer.score">score</a></code> (<code><a href="https://docs.python.org/3/builtins/functions.html#float">float</a></code>)
-* <code><a href="/sdk/python/api/types/responses#typesafe_sdk.ScoreAnswer.confidence">confidence</a></code> (<code><a href="https://docs.python.org/3/builtins/functions.html#float">float</a></code>)
-* `type` (<code><a href="https://docs.python.org/3/library/typing.html#typing.Literal">Literal</a>\['score']</code>)
-* <code><a href="/sdk/python/api/types/responses#typesafe_sdk.ScoreAnswer.legend">legend</a></code> (<code><a href="https://docs.python.org/3/builtins/stdtypes.html#dict">dict</a>\[<a href="https://docs.python.org/3/builtins/functions.html#int">int</a>, <a href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a> | <a href="https://docs.python.org/3/builtins/stdtypes.html#dict">dict</a>\[<a href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a>, <a href="https://docs.python.org/3/library/typing.html#typing.Any">Any</a>] | <a href="https://docs.python.org/3/builtins/stdtypes.html#list">list</a>\[<a href="https://docs.python.org/3/library/typing.html#typing.Any">Any</a>]]</code>)
-* <code><a href="/sdk/python/api/types/responses#typesafe_sdk.ScoreAnswer.probabilities">probabilities</a></code> (<code><a href="https://docs.python.org/3/builtins/stdtypes.html#dict">dict</a>\[<a href="https://docs.python.org/3/builtins/functions.html#int">int</a>, <a href="https://docs.python.org/3/builtins/functions.html#float">float</a>]</code>)
+- <code><a href="/sdk/python/api/types/responses#typesafe_sdk.ScoreAnswer.score">score</a></code> (<code><a href="https://docs.python.org/3/builtins/functions.html#float">float</a></code>)
+- <code><a href="/sdk/python/api/types/responses#typesafe_sdk.ScoreAnswer.confidence">confidence</a></code> (<code><a href="https://docs.python.org/3/builtins/functions.html#float">float</a></code>)
+- `type` (<code><a href="https://docs.python.org/3/library/typing.html#typing.Literal">Literal</a>\['score']</code>)
+- <code><a href="/sdk/python/api/types/responses#typesafe_sdk.ScoreAnswer.legend">legend</a></code> (<code><a href="https://docs.python.org/3/builtins/stdtypes.html#dict">dict</a>\[<a href="https://docs.python.org/3/builtins/functions.html#int">int</a>, <a href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a> | <a href="https://docs.python.org/3/builtins/stdtypes.html#dict">dict</a>\[<a href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a>, <a href="https://docs.python.org/3/library/typing.html#typing.Any">Any</a>] | <a href="https://docs.python.org/3/builtins/stdtypes.html#list">list</a>\[<a href="https://docs.python.org/3/library/typing.html#typing.Any">Any</a>]]</code>)
+- <code><a href="/sdk/python/api/types/responses#typesafe_sdk.ScoreAnswer.probabilities">probabilities</a></code> (<code><a href="https://docs.python.org/3/builtins/stdtypes.html#dict">dict</a>\[<a href="https://docs.python.org/3/builtins/functions.html#int">int</a>, <a href="https://docs.python.org/3/builtins/functions.html#float">float</a>]</code>)
 
 <h3 id="typesafe_sdk.ScoreAnswer.score">
   score
@@ -1199,7 +1201,7 @@ Fields:
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/functions.html#float">
@@ -1207,7 +1209,7 @@ Fields:
     </a>
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Expected score: the probability-weighted average of the rubric levels. May fall between integer levels.
@@ -1227,7 +1229,7 @@ Expected score: the probability-weighted average of the rubric levels. May fall 
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/functions.html#float">
@@ -1235,7 +1237,7 @@ Expected score: the probability-weighted average of the rubric levels. May fall 
     </a>
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Confidence in the score, from 0 to 1. Higher values indicate greater certainty; use lower values to flag uncertain ratings for review.
@@ -1279,7 +1281,7 @@ Rubric descriptions keyed by integer score.
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/stdtypes.html#dict">
@@ -1301,7 +1303,7 @@ Rubric descriptions keyed by integer score.
     {","}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/functions.html#float">
@@ -1313,7 +1315,7 @@ Rubric descriptions keyed by integer score.
     {"]"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Probabilities keyed by integer score.
@@ -1398,7 +1400,7 @@ The models available to the account.
 
 Fields:
 
-* <code><a href="/sdk/python/api/types/responses#typesafe_sdk.ListModelsResponse.models">models</a></code> (<code><a href="https://docs.python.org/3/builtins/stdtypes.html#tuple">tuple</a>\[<a href="/sdk/python/api/types/responses#typesafe_sdk.ModelMetadata">ModelMetadata</a>, ...]</code>)
+- <code><a href="/sdk/python/api/types/responses#typesafe_sdk.ListModelsResponse.models">models</a></code> (<code><a href="https://docs.python.org/3/builtins/stdtypes.html#tuple">tuple</a>\[<a href="/sdk/python/api/types/responses#typesafe_sdk.ModelMetadata">ModelMetadata</a>, ...]</code>)
 
 <h3 id="typesafe_sdk.ListModelsResponse.request_id">
   request\_id
@@ -1415,7 +1417,7 @@ Fields:
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/stdtypes.html#str">
@@ -1423,7 +1425,7 @@ Fields:
     </a>
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 The `x-typesafe-request-id` response header.
@@ -1467,7 +1469,7 @@ model_config = ConfigDict(
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/stdtypes.html#tuple">
@@ -1489,7 +1491,7 @@ model_config = ConfigDict(
     {","}
   </span>
 
-  {" "}
+{" "}
 
   <span className="o">
     {"..."}
@@ -1499,7 +1501,7 @@ model_config = ConfigDict(
     {"]"}
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 The available models.
@@ -1549,9 +1551,9 @@ Metadata describing a single available model.
 
 Fields:
 
-* <code><a href="/sdk/python/api/types/responses#typesafe_sdk.ModelMetadata.name">name</a></code> (<code><a href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></code>)
-* <code><a href="/sdk/python/api/types/responses#typesafe_sdk.ModelMetadata.description">description</a></code> (<code><a href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></code>)
-* <code><a href="/sdk/python/api/types/responses#typesafe_sdk.ModelMetadata.release_date">release\_date</a></code> (<code><a href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></code>)
+- <code><a href="/sdk/python/api/types/responses#typesafe_sdk.ModelMetadata.name">name</a></code> (<code><a href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></code>)
+- <code><a href="/sdk/python/api/types/responses#typesafe_sdk.ModelMetadata.description">description</a></code> (<code><a href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></code>)
+- <code><a href="/sdk/python/api/types/responses#typesafe_sdk.ModelMetadata.release_date">release_date</a></code> (<code><a href="https://docs.python.org/3/builtins/stdtypes.html#str">str</a></code>)
 
 <h3 id="typesafe_sdk.ModelMetadata.name">
   name
@@ -1568,7 +1570,7 @@ Fields:
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/stdtypes.html#str">
@@ -1576,7 +1578,7 @@ Fields:
     </a>
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Model name or alias accepted by a request's model field.
@@ -1596,7 +1598,7 @@ Model name or alias accepted by a request's model field.
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/stdtypes.html#str">
@@ -1604,7 +1606,7 @@ Model name or alias accepted by a request's model field.
     </a>
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Human-readable description of the model and its capabilities.
@@ -1624,7 +1626,7 @@ Human-readable description of the model and its capabilities.
     {":"}
   </span>
 
-  {" "}
+{" "}
 
   <span className="n">
     <a href="https://docs.python.org/3/builtins/stdtypes.html#str">
@@ -1632,8 +1634,7 @@ Human-readable description of the model and its capabilities.
     </a>
   </span>
 
-  {"\n"}
+{"\n"}
 </SdkSignature>
 
 Model release date, formatted as YYYY-MM-DD.
-

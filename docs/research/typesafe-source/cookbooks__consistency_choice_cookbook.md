@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -20,10 +21,10 @@ label that came back.
 
 The conditions:
 
-* Non-reasoning LLMs `claude-haiku-4-5` and `gpt-5.4-mini`, at temperature `0` and the
+- Non-reasoning LLMs `claude-haiku-4-5` and `gpt-5.4-mini`, at temperature `0` and the
   API default.
-* Reasoning LLMs `gpt-5.5` and `claude-opus-4-8`, which have no temperature dial.
-* TypeSafe: one `system_one` call over the 8 `Choice` questions, with a fresh `uid`
+- Reasoning LLMs `gpt-5.5` and `claude-opus-4-8`, which have no temperature dial.
+- TypeSafe: one `system_one` call over the 8 `Choice` questions, with a fresh `uid`
   field (a
   throwaway unique value) on each call, matching the noul cookbook setup.
 
@@ -477,18 +478,18 @@ def ask_llm_rubric(
 
 | Model group          | Model                            | Distribution (t=0) | Distribution (default) | Single-pick (t=0) |
 | -------------------- | -------------------------------- | :----------------: | :--------------------: | :---------------: |
-| Non-reasoning Models | `claude-haiku-4-5`               |          ✓         |            ✓           |         ✓         |
-| Non-reasoning Models | `gpt-5.4-mini`                   |          ✓         |            ✓           |         ✓         |
-| Reasoning Models     | `gpt-5.5`                        |          —         |            ✓           |         —         |
-| Reasoning Models     | `claude-opus-4-8`                |          —         |            ✓           |         —         |
-| TypeSafe             | `jev-latest` (`typesafe_choice`) |          —         |            ✓           |         —         |
+| Non-reasoning Models | `claude-haiku-4-5`               |         ✓          |           ✓            |         ✓         |
+| Non-reasoning Models | `gpt-5.4-mini`                   |         ✓          |           ✓            |         ✓         |
+| Reasoning Models     | `gpt-5.5`                        |         —          |           ✓            |         —         |
+| Reasoning Models     | `claude-opus-4-8`                |         —          |           ✓            |         —         |
+| TypeSafe             | `jev-latest` (`typesafe_choice`) |         —          |           ✓            |         —         |
 
-* A `✓` marks a condition tested with 15 repeats; a `—` marks a combination that is not
+- A `✓` marks a condition tested with 15 repeats; a `—` marks a combination that is not
   tested.
-* The default column sends no temperature argument: non-reasoning models use the API
+- The default column sends no temperature argument: non-reasoning models use the API
   default, and reasoning models and TypeSafe run without a temperature setting.
-* Single-pick conditions return one label per question.
-* Temperature `0` is commonly suggested for repeatability, so it is compared with the API
+- Single-pick conditions return one label per question.
+- Temperature `0` is commonly suggested for repeatability, so it is compared with the API
   default.
 
 We draw `NUM_SAMPLES` = 15 repeats per condition. Each repeat has its own cache key and
@@ -633,15 +634,15 @@ range from 826ms to 13.0 seconds per call under the concurrency settings above.
 
 How to read it:
 
-* Outer row group: the question.
-* Inner row: the condition.
-* Column: one full rubric call.
-* Cell text: the application decision plus the probability on the top label.
-* Cell color: the label's position within that question, so the same color all the way
+- Outer row group: the question.
+- Inner row: the condition.
+- Column: one full rubric call.
+- Cell text: the application decision plus the probability on the top label.
+- Cell color: the label's position within that question, so the same color all the way
   across a row means the same decision every time.
-* Gray `uncertain`: the top probability is below `0.60`, so the case goes to human review.
-* Hatched `n/a`: the reply did not parse into usable labels (a parse failure).
-* Blank rows are just spacers.
+- Gray `uncertain`: the top probability is below `0.60`, so the case goes to human review.
+- Hatched `n/a`: the reply did not parse into usable labels (a parse failure).
+- Blank rows are just spacers.
 
 Single-pick conditions keep their returned labels: they provide no uncertainty estimate.
 
@@ -1074,4 +1075,3 @@ display(
 ```
 
 <a href="https://console.typesafe.ai/playground#share/N4IgJg9gxgrgtgUwHYBcAqCAeKQC4AEIwAOiAA4QDOKpBJ5VKA+gJZi36kAKAtABx8ATAEYAzKQA0nEAEMYKABYQATh3oxKCZa3Z5pMAPQAWIwHZhk6TKhQIMVExkBzBEzAyAnpQ6i+U0mTKLCpM1EEA1gjeesL+IABmEAA2SRAA7lrRBCIADAC+cbaoWDR69JQwyvHWCBwBMABGSSxQ+MoIZEkelqQsSEztnR5MKBB1skgQilr4GjNgCPHIYH1O+DL4TjKI+GQyKFAKPSC2cHD2LCjdeqTKBluICw37UaQF0kUoyKV0pF-Y4wAgu18B47PhNEE7JQuvhFCxKPgFkhNAB+fCApBgpAIfBpJRIxbLRGKfa7faHfAI9b4U6dBBfWmpNJIdZIMAQpQwJIchq4hBwZ7KZQySiaDmjfAIABuyF2jHwCi0CAAdPguAgIPT8M1IqDwTIQfj9gByRHKGB9VZwhTU07nJCXDxsjlKHHUWFgmD4HEICUQfB8wkyJIoPGXBRqgDCEB2lE8VLDkrgzuqUAQUj60suCDNbRYTgUYaV7TVAGkEB1E7MyC78ABJE0pKXs-WVPFKJK4w4yJA4pIq44KUVMZpIcIcFAWjPSMfhNyxmR9cYrSi2ZRgFVOJzHJK9pwwZy1G4gZBvOKDFQoLL4dSQgYdK83owXx-KZjtUUQFEcADapGHEUxUQVBjkoPY4GORRP1KABdPIEJAKRyGUWMyGvDBsD0IhSCgF4nBUa5fhAK4yGPAhcKUFpj0KIIviCGQ1FIAA5b9yOkVj5WaKBnWzZJ9mCVkIHiNlnXCPpN2OAAJQ1RRvUh6xRblr3wFRCUQXtEQ2MjlEob8pDSCMfQDaCEDJYTFUNOA60mXZUK+KAvjAHgoD3MV1hQFBrHCQckOkGSviBTzvK03ZMm-VTlE2VCYFrCBZSi7T7IQRy-VpQDrHohEUBafAAAoRXTKR2maJxBKkFx2S0KQVVqgBKXy4gANWCLskHTcYAFkZEiUKoHaFYmlxUzzJEwDrLUvooBzRE+La9N1i2PpqAhWNNRxRrpAAZQg8YAFUUWSFocw5QJYymQTIp1PpwghCCDKM2ydL0pAQw8ryoB844tqwQ8knGH7MD+q6ZDAZTaW-L5UF895ehRKcYEcwT5JAAB1Ycw2paYIVWLt8DgBUZDIToWhkIaIeKVAeAobjnTwr4COUVM1PhREKGoVFz2kQIWDgQ1hiCSgJzKP4PDI8ZDggajjn6nMGKYkAZKAygQJ+aQNV0783v2D7bpZw0XCc9YGjmKkSSVfGl1ZQWvr80gWuSZAOpPQEbRg1Sxqsq6+hyuA2AEiKsYtvm+nzIXNtIAAZG7ARNzRxgAUWwLRXqSHg5yu4T4mpvcUESZRrNsFQVlenKIpts2bVxEPrYRW24kBGw7FQKTssI8YuChRKm-sYs26Zq7BjMsM+WHPioqD6urbD+vpEj9IACU6-GTiNMdJAnHibl8YgBYRTL2uhcrwIom+GG4mWhGke-FH0bJSe7N5-md73gPD9u0kw0oLkeSRIJZThAxFw+B842mpOzFAnMQCwxIgbBkCtSLsUolLZ2tE5YsEYiLEArEcQrymEiFg7RUocjJL2bEuJQ57HfC0bkhoI4gA1i9cYAARQhKUjbmRxHdFKLB4i5QkiwbMYMQz0IAOIxTICwthxCPI0jOg5I2TgJFXVcnJehXBc750gieVhRCOFJgtvaC4VwrqdH2FoxMmgkjxCkJMMM2lwpIHPtIS+Fpr4-hPOjAMaljSY3Nt2SG3xH58yCLCFYei0r7CgTAzKgkEFiyQScKiqCPh0S0BghWgIUjpHGJHMyADsYQJrOGRQxl1juPoajQ0SBcn5OGhbIpsVAzyHetYBQNI0jVOtHuPkA5jgLwFPFRJAyCYFIaYwKQJswyQGMmGMiqcWAAC96m4msLYXu9CtpThYJEcYIyhlV3lCtXsJCwAkIhNsvUkpsZrObigehCc1whheOMNAPVcS2TkKMPmHD3EAG5FTJA5KAjYCh4C9kJNNSgglnFwzCIjA+t8MYtnzumVW5SD6cjsL-IMXlIhCVZKzI5kCuakAAI4wAQJS+J4sTyS2lnbE4aT5ZYMBPIMYLt2U8HaHpJIsoAW2TBXzVkFKqUfMrAsSSjLRHIC0CGcYMqcQiiSC-OVmLRWUvoWgBQMFXk6uHvgAw+A5pO1xDyigKJcQatVN9XaJ4drbDrGYvOKg4A8DJqba1Wqtp5NBq8i01B3Xsh4PGJYJiuyg0NRCZAwQopetJSAVxCLkbjHRi0dp0KN54wJq-dVlLKVYu5BydIhLbRs0YNEuIc4mDDnZGOHcWDEES2STRVJ6DMHESycyWpMgxm4gzpQvc6Z6ELzgNHccANtlxSiquMmeNsYZymfgSIVZCmMHoQAISCFsBY-qDULpuusRERcNx9BeLybdoNrQnIxZdS4R7jZzAeU83OiSfqtgPeOOEAYNjgR4SGbK36j2aHcnyfOqykYb1hYm+GbjEXjCkukQtv8yFSmTsoVO10v1qSzjncxrqqRIGzIyUOa6VpBlrWALsYBK3SHaNmBAaQmB7EUDSxJ9KUm4WZRk1l7KgTsp+ZE-5ZShUQvoywRj9CpLgpqS7EBqFUBjlxKJ1kOa1VqT5r1Q5eEUibJjSoIE0bHQ4ain+6aAGVricYzMak7QKVsKlXEPJWx-ongXnYRkkouwuaunuNIPBkCooFEEqIOm37QaTe4pFAZv7Yo5JplZICz0qp0yqiKRKIG0dIJoBKTo2PNpQa2rj7aFY4MSZxOa4XjjzzSHsmACwrqrj9mKQRM4l1RE0KgDBKRnTjS7GKehnU-QsHgB3Rxb0MrASCYZUptlXJmWULCfqw3yYjXudJAsRwTxKzkui0YhsSwlPaRsNbNoyTrJxWasyJDj0DRYENCLsHk031Tcih+QzlUqpy+kkxFkMsVreHkPysgyAsCapkQS2FpTCGB1Y9hfpOq7wQEkSgehfwgAAFYynTi8agIB4JAA" target="_blank" rel="noreferrer" className="text-primary">Open this post + rubric in the TypeSafe playground →</a>
-

@@ -1,0 +1,126 @@
+Browser tab: 1, Title: "Tools · Heimdall", URL: "http://127.0.0.1:3100/console/tools".
+1 AXWebArea Tools · Heimdall, URL: 127.0.0.1:3100/console/tools
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/console/tools#main
+	3 container Console navigation
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 container Console
+			6 content list
+				7 link Description: Overview, Value: 127.0.0.1:3100/console?workspace=ws-visual
+				8 link Description: Applications, Value: 127.0.0.1:3100/console/applications?workspace=ws-visual
+				9 link Description: API keys, Value: 127.0.0.1:3100/console/keys?workspace=ws-visual
+				10 link Description: Connections, Value: 127.0.0.1:3100/console/connections?workspace=ws-visual
+				11 link Description: Models, Value: 127.0.0.1:3100/console/models?workspace=ws-visual
+				12 link Description: Policies, Value: 127.0.0.1:3100/console/policies?workspace=ws-visual
+				13 link Description: Tools, Value: 127.0.0.1:3100/console/tools?workspace=ws-visual
+				14 link Description: Route preview, Value: 127.0.0.1:3100/console/routes?workspace=ws-visual
+				15 link Description: Playground, Value: 127.0.0.1:3100/console/playground?workspace=ws-visual
+				16 link Description: Activity, Value: 127.0.0.1:3100/console/requests?workspace=ws-visual
+				17 link Description: Usage, Value: 127.0.0.1:3100/console/usage?workspace=ws-visual
+				18 link Description: Billing, Value: 127.0.0.1:3100/console/billing?workspace=ws-visual
+				19 link Description: Team, Value: 127.0.0.1:3100/console/team?workspace=ws-visual
+				20 link Description: Support, Value: 127.0.0.1:3100/console/support?workspace=ws-visual
+				21 link Description: Settings, Value: 127.0.0.1:3100/console/settings?workspace=ws-visual
+		22 text LOCAL FIXTURE — visual review only
+		23 button Sign out
+	24 container
+		25 text Workspace
+		26 content list Workspaces
+			27 container
+				28 link Description: Visual review workspace, Value: 127.0.0.1:3100/console?workspace=ws-visual
+				29 text owner
+		30 button Switch to dark theme
+	31 container main
+		32 heading Tools, Value: 1
+			33 text Tools
+		34 text Heimdall selects which tools a request may see. Your application executes them — the gateway never runs a tool, and saving a definition grants no execution permission.
+		35 table Saved tool definitions
+			36 text Saved tool definitions
+			37 row
+				38 cell
+					39 text Tool
+				40 cell
+					41 text Version
+				42 cell
+					43 text Side effect
+				44 cell
+					45 text Essential
+				46 cell
+					47 text Bundle
+				48 cell
+					49 text Description
+			50 row
+				51 cell
+					52 text repository.read
+				53 cell
+					54 text fixture-v1
+				55 cell
+					56 text read
+				57 cell
+					58 text yes
+				59 cell
+					60 text repository
+				61 cell
+					62 text Synthetic repository reader. No tool is executed.
+		63 container Import and export
+			64 heading Import and export, Value: 2, ID: tool-transfer
+				65 text Import and export
+			66 text Export produces a versioned JSON document of exactly the definitions shown above. Import preserves its schema, bundle and application scope. Referenced applications must exist in the destination workspace. Entries are saved independently: a partial import keeps successful entries and reports failures. Existing tool versions can conflict; this is not an atomic replace or rollback operation.
+			67 text Export (copy or save)
+			68 text entry area Export (copy or save), ID: tool-export, Value: {
+  "version": 1,
+  "exportedAt": "2026-09-27",
+  "tools": [
+    {
+      "toolId": "repository.read",
+      "version": "fixture-v1",
+      "description": "Synthetic repository reader. No tool is executed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "sideEffect": "read",
+      "essential": true,
+      "bundle": "repository",
+      "applicationId": "app-visual"
+    }
+  ]
+}
+			69 container
+				70 text Paste an exported document
+				71 text entry area (settable) Paste an exported document, ID: tool-import
+				72 button Import definitions
+			73 text Oversized or too-deeply-nested schemas are rejected by the server, not silently truncated.
+		74 container Add a definition
+			75 heading Add a definition, Value: 2, ID: create-tool
+				76 text Add a definition
+			77 container
+				78 text Tool id
+				79 text field (settable) Tool id, ID: tool-id
+				80 text Version
+				81 text field (settable) Version, Value: v1, ID: tool-version
+				82 text Side effect
+				83 pop up button (collapsed, settable) Side effect, Value: read, ID: tool-side, Secondary Actions: Expand
+					84 menu
+						85 (selected) read
+						86 write
+						87 external
+				88 text Description
+				89 text entry area (settable) Description, ID: tool-description
+				90 text Input schema (JSON)
+				91 text entry area (settable) Input schema (JSON), Value: {}, ID: tool-schema
+				92 text Bundle (optional)
+				93 text field (settable) Bundle (optional), ID: tool-bundle
+				94 text Application ID (optional)
+				95 text field (settable) Application ID (optional), ID: tool-app
+				96 checkbox (settable, integer) Description: Essential, Value: 0, ID: tool-essential
+				97 button Save definition
+			98 text Definitions are metadata only. Saving one does not authorize execution — your application executes tools, and Heimdall only decides which it may see.
+
+The focused UI element is 1 AXWebArea Tools · Heimdall, URL: 127.0.0.1:3100/console/tools

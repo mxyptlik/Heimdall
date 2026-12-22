@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -23,48 +24,48 @@ are compared fairly.
 
 Decomposing the problem into a hierarchy like this has benefits of its own:
 
-* Observability
-  * identify which nodes your misclassifications occur most in
-  * measure the number of times each node and edge is traversed
-* Testability
-  * unit test and measure the impact of hierarchy updates on classification performance
-* <img src="https://mintcdn.com/ts-docs/2NirYCl-v96cw05F/cookbooks/hierarchical_classification/this_is_the_way.jpg?fit=max&auto=format&n=2NirYCl-v96cw05F&q=85&s=15d390074a4f6a97e45f19e2cf039622" alt="this is the way" width="100" height="56" data-path="cookbooks/hierarchical_classification/this_is_the_way.jpg" />
+- Observability
+  - identify which nodes your misclassifications occur most in
+  - measure the number of times each node and edge is traversed
+- Testability
+  - unit test and measure the impact of hierarchy updates on classification performance
+- <img src="https://mintcdn.com/ts-docs/2NirYCl-v96cw05F/cookbooks/hierarchical_classification/this_is_the_way.jpg?fit=max&auto=format&n=2NirYCl-v96cw05F&q=85&s=15d390074a4f6a97e45f19e2cf039622" alt="this is the way" width="100" height="56" data-path="cookbooks/hierarchical_classification/this_is_the_way.jpg" />
 
 ### Hierarchies used in this cookbook
 
-* **[CPC 2026.05](https://www.cooperativepatentclassification.org/sites/default/files/cpc/bulk/CPCSchemeXML202605.zip):** patent subject matter, from broad technology sections to narrow inventions.
-* **[Shopify 2026-02](https://github.com/Shopify/product-taxonomy/blob/v2026-02/dist/en/categories.txt):** retail product categories, from store departments to specific product types.
-* **[MeSH
+- **[CPC 2026.05](https://www.cooperativepatentclassification.org/sites/default/files/cpc/bulk/CPCSchemeXML202605.zip):** patent subject matter, from broad technology sections to narrow inventions.
+- **[Shopify 2026-02](https://github.com/Shopify/product-taxonomy/blob/v2026-02/dist/en/categories.txt):** retail product categories, from store departments to specific product types.
+- **[MeSH
   2026](https://nlmpubs.nlm.nih.gov/projects/mesh/MESH_FILES/xmlmesh/desc2026.zip):**
   biomedical subjects from broad domains to specific conditions. MeSH is a DAG, so one
   descriptor can appear under multiple parents; this demo expands its official tree-number
   paths.
-* **CookSafe files:** TypeSafe's cookbook repository hierarchy, searched from folders to
+- **CookSafe files:** TypeSafe's cookbook repository hierarchy, searched from folders to
   source files.
 
 ### Methods
 
-* **Greedy search:** choose the highest-probability child and discard every alternative.
+- **Greedy search:** choose the highest-probability child and discard every alternative.
   One early mistake cannot be recovered.
-* **Beam search:** retain `K` plausible paths and classify every frontier in parallel.
-  Deeper evidence can repair an ambiguous early decision.  The leaf of the path with the
+- **Beam search:** retain `K` plausible paths and classify every frontier in parallel.
+  Deeper evidence can repair an ambiguous early decision. The leaf of the path with the
   highest geometric-mean probability is the final classification.
-* **TypeSafe Choice:** every node is a `Choice` question whose full probability
+- **TypeSafe Choice:** every node is a `Choice` question whose full probability
   distribution is its
   edges. Each path of the beam runs as parallel questions, so extra exploration adds little
   wall-clock latency.
-* **Formula:**
-  * `path_score = product(edge_probabilities) ** (1 / decisions)`
-    * used for pruning and comparing paths
-  * `separation = top_path_score / second_path_score`
-    * useful metric, but not used for pruning
-    * the ratio compares the top path's geometric mean against its nearest rival.
-      * Near `1×` is ambiguous
-      * A large ratio means clear separation.
-* **Notes on metrics:**
-  * a different metric such as `min(top_prob/second_top_prob)` which would optimize for
+- **Formula:**
+  - `path_score = product(edge_probabilities) ** (1 / decisions)`
+    - used for pruning and comparing paths
+  - `separation = top_path_score / second_path_score`
+    - useful metric, but not used for pruning
+    - the ratio compares the top path's geometric mean against its nearest rival.
+      - Near `1×` is ambiguous
+      - A large ratio means clear separation.
+- **Notes on metrics:**
+  - a different metric such as `min(top_prob/second_top_prob)` which would optimize for
     paths that have very clear decisions at every node.
-  * use `exp(mean(log(probs)))` instead of `product(edge_probabilities) ** (1 / decisions)`
+  - use `exp(mean(log(probs)))` instead of `product(edge_probabilities) ** (1 / decisions)`
     to avoid precision errors for hierarchies that are very deep (eg >10 layers)
 
 ## Load and visualize the example hierarchies
@@ -874,4 +875,3 @@ The diagrams show why the methods differ. Orange marks the greedy route, green m
 ### CookSafe files
 
 <img src="https://mintcdn.com/ts-docs/2NirYCl-v96cw05F/cookbooks/hierarchical_classification/codebase_tree.svg?fit=max&auto=format&n=2NirYCl-v96cw05F&q=85&s=052f2001a9e5f53a2647eb179ebdafd9" alt="" width="2156" height="1072" data-path="cookbooks/hierarchical_classification/codebase_tree.svg" />
-

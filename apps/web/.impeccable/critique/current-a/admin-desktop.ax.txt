@@ -1,0 +1,57 @@
+Browser tab: 1, Title: "Platform overview · Heimdall", URL: "http://127.0.0.1:3100/admin".
+1 AXWebArea Platform overview · Heimdall, URL: 127.0.0.1:3100/admin
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/admin#main
+	3 container Platform navigation
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 text Platform operations
+		6 container Platform
+			7 content list
+				8 link Description: Overview, Value: 127.0.0.1:3100/admin
+				9 link Description: Registration, Value: 127.0.0.1:3100/admin/registration
+				10 link Description: Feature flags, Value: 127.0.0.1:3100/admin/flags
+				11 link Description: Test budget, Value: 127.0.0.1:3100/admin/budget
+				12 link Description: Support inbox, Value: 127.0.0.1:3100/admin/support
+		13 text local-fixture@example.test platform administrator
+		14 button Sign out
+	15 container
+		16 text Platform operations
+		17 button Switch to dark theme
+	18 container main
+		19 heading Platform overview, Value: 1
+			20 text Platform overview
+		21 container
+			22 text Checked  2026-09-27 09:00:00
+		23 container Paid-test budget
+			24 heading Paid-test budget, Value: 2, ID: budget-heading
+				25 text Paid-test budget
+			26 definition list
+				27 container Aggregate cap
+					28 text Aggregate cap
+				29 container
+					30 text 200 USD  minor units
+				31 container Confirmed spend
+					32 text Confirmed spend
+				33 container
+					34 text 0 USD  minor units
+				35 container Outstanding reservations
+					36 text Outstanding reservations
+				37 container
+					38 text 0 USD  minor units
+				39 container Remaining
+					40 text Remaining
+				41 container
+					42 text 200 USD  minor units
+			43 text Amounts use the API's minor units. For USD, 200 minor units equal USD 2.
+			44 text Confirmed spend and outstanding reservations both count against the cap. Spend is never reset silently and never fabricated.
+		45 container Registration
+			46 heading Registration, Value: 2, ID: admission-heading
+				47 text Registration
+			48 container
+				49 text Mode:  invite-only  · allowlisted addresses: 0
+			50 text Default is invite-only. An email match never grants authority, and OAuth cannot bypass the gate.
+		51 container Users, tenants and requests
+			52 heading Users, tenants and requests, Value: 2, ID: figures-heading
+				53 text Users, tenants and requests
+			54 text Not yet projected. These figures are intentionally absent rather than filled with placeholder values — no fabricated production activity appears in this dashboard.
+
+The focused UI element is 1 AXWebArea Platform overview · Heimdall, URL: 127.0.0.1:3100/admin

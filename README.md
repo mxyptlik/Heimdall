@@ -1,6 +1,6 @@
 # Heimdall
 
-Hosted and self-hostable model gateway (V1 scaffold, T001). See `CONTEXT.md`,
+Hosted and self-hostable model gateway, currently a pre-release TypeScript build. See `CONTEXT.md`,
 `docs/system-design.md`, `docs/implementation-plan.md`, and `brain.md`.
 
 `deepseek-harness/` is an upstream reference checkout, not a Heimdall workspace.
@@ -30,6 +30,14 @@ pnpm.cmd test
 ```
 
 Copy `.env.example` to `.env` for local secrets. Never commit `.env` or values.
+
+For Docker/PostgreSQL, frontend, authentication, SDK testing and package distribution
+from Windows Git Bash, follow [the startup guide](docs/local-development-git-bash.md).
+Configuration meanings, defaults and implementation limitations are in the
+[environment-variable reference](docs/environment-variables.md).
+
+The completed local frontend redesign, preview limitations, verification and remaining
+activation gates are documented in the [redesign handoff](docs/frontend/redesign-handoff-2026-09-27.md).
 
 ## Layout and boundaries
 

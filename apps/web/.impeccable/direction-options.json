@@ -1,0 +1,154 @@
+{
+  "title": "Choose Heimdall's visual direction",
+  "question": "All directions retain your warm neutrals, orange/violet, distinctive typography and immersive public-site brief. Inspect the mockups, then choose what should carry forward or describe a revision. This is a design decision; it does not publish or activate the product.",
+  "options": [
+    {
+      "id": "assigned",
+      "label": "Chromatic routing studio",
+      "kicker": "THE ROLL",
+      "lineage": "A precision color-grading studio translated into a policy-aware gateway",
+      "thesis": "A request becomes one deliberate route through a spatial violet/orange filtering mechanism.",
+      "palette": ["#f4f0e9", "#252122", "#6e44ca", "#c5481b"],
+      "materials": [
+        "warm stone",
+        "precise violet optical geometry",
+        "controlled orange trajectory"
+      ],
+      "viewport": "Large clear type and primary action share an open canvas with a sculptural routing scene; the next section explains the policy-to-response sequence.",
+      "risk": "The sculpture must stay a precise routing explanation rather than become generic AI artwork.",
+      "raised": [
+        {
+          "from": "cityscape",
+          "raise": "One synchronized visual journey governs the scroll, rather than scattered entrances."
+        },
+        {
+          "from": "industrial-labels",
+          "raise": "Controls name real actions; visual metaphors never replace understandable labels."
+        },
+        {
+          "from": "reference-setting",
+          "raise": "Supporting evidence and technical detail have a deliberate quiet reading hierarchy."
+        },
+        {
+          "from": "fluid-ink",
+          "raise": "The eventual interactive mechanism must obey one coherent material/motion model."
+        },
+        {
+          "from": "split-flap",
+          "raise": "Candidate/state changes remain legible and reduced motion shows immediate state updates."
+        }
+      ],
+      "comp": ".impeccable/mocks/decision/assigned.png"
+    },
+    {
+      "id": "model-pick",
+      "label": "Precision optical bench",
+      "kicker": "IMPECCABLE’S PICK",
+      "lineage": "Optical alignment and physical eligibility apertures",
+      "thesis": "The product's constraints become a tangible, original spatial filtering demonstration.",
+      "palette": ["#f4f0e9", "#252122", "#c5481b", "#6e44ca"],
+      "materials": ["pale ceramic", "violet apertures", "one orange signal"],
+      "viewport": "Confident left typography and actions; a horizontal sculpture crosses the lower opening and carries into the next explanation.",
+      "risk": "A polished lens metaphor is familiar in technical marketing; precision and product-specific behavior must earn it.",
+      "comp": ".impeccable/mocks/decision/pick.png"
+    },
+    {
+      "id": "challenger-instrument",
+      "label": "Developer instrument",
+      "verdict": "competitive",
+      "lineage": "Creator-hardware bench, translated into software without claiming a hardware product",
+      "thesis": "A few tactile control families make routing requirements and commitment visibly distinct.",
+      "palette": ["#f4f0e9", "#252122", "#c5481b", "#6e44ca"],
+      "materials": ["bone/putty", "graphite", "orange commit action", "violet selected channel"],
+      "viewport": "A strong product promise and useful actions pair with a sculptural routing deck; coding, chat and RAG paths begin below.",
+      "case": "Holds audience identification through precise tools; the abstraction risks obscuring the gateway mechanism.",
+      "risk": "Keep it unmistakably software and avoid making the site resemble a hardware storefront.",
+      "comp": ".impeccable/mocks/decision/instrument.png",
+      "hero": "https://impeccable.style/worlds/cards/design-canon-creator-hardware-bench-hero.webp",
+      "board": "https://impeccable.style/worlds/cards/design-canon-creator-hardware-bench.webp"
+    },
+    {
+      "id": "challenger-cityscape",
+      "label": "Urban signal journey",
+      "verdict": "declined",
+      "lineage": "Rain-night cityscape",
+      "thesis": "A collective signal travels through synchronized bands.",
+      "palette": ["#f4f0e9", "#252122", "#c5481b", "#6e44ca"],
+      "materials": ["light journey", "layered viewpoints"],
+      "viewport": "A route follows a spatial scene across synchronized sections.",
+      "case": "Loses audience identification and gateway clarity; civic/night imagery misstates the product's scene.",
+      "kept": "Synchronized motion with one readable journey.",
+      "risk": "Spectacle could displace product comprehension.",
+      "hero": "https://impeccable.style/worlds/cards/light-shadow-caustics-rain-night-cityscape-hero.webp"
+    },
+    {
+      "id": "challenger-industrial",
+      "label": "Literal industrial labels",
+      "verdict": "declined",
+      "lineage": "Industrial quote grammar",
+      "thesis": "State and action are named with uncompromising clarity.",
+      "palette": ["#f4f0e9", "#252122", "#c5481b"],
+      "materials": ["precise labels", "visible committed states"],
+      "viewport": "Big labels and orange action tags establish a literal interface.",
+      "case": "Loses both axes: fashion quotation/stripe conventions do not help explain model routing.",
+      "kept": "Clear action names and unmistakable commitment.",
+      "risk": "A costume rather than a premium developer product.",
+      "hero": "https://impeccable.style/worlds/cards/textiles-weave-drape-fashion-industrial-quote-grammar-hero.webp"
+    },
+    {
+      "id": "challenger-reference",
+      "label": "Annotated reference setting",
+      "verdict": "declined",
+      "lineage": "Centre-rail reference setting",
+      "thesis": "Dense factual detail earns a deliberate annotation and reading system.",
+      "palette": ["#f4f0e9", "#252122", "#c5481b"],
+      "materials": ["quiet measures", "precise evidence hierarchy"],
+      "viewport": "A textual reference block with an annotated rail.",
+      "case": "Loses the landing-page audience and product clarity; the founder expressly rejects a documentation-looking public site.",
+      "kept": "Evidence hierarchy and readable technical measures in the documentation.",
+      "risk": "The marketing surface would feel like the rejected Markdown presentation.",
+      "hero": "https://impeccable.style/worlds/cards/rw-centre-rail-reference-setting-hero.webp"
+    },
+    {
+      "id": "challenger-fluid",
+      "label": "Fluid ink basin",
+      "verdict": "declined",
+      "lineage": "Medium-native fluid simulation",
+      "thesis": "An interactive material follows coherent physical rules.",
+      "palette": ["#f4f0e9", "#252122", "#6e44ca"],
+      "materials": ["bounded simulation", "coherent movement"],
+      "viewport": "A material interaction becomes the visual driver.",
+      "case": "Loses both axes: arbitrary stirring is not model eligibility or a developer task.",
+      "kept": "Material fidelity and bounded GPU work.",
+      "risk": "A beautiful simulation with no product meaning.",
+      "hero": "https://impeccable.style/worlds/cards/medium-native-fluid-ink-basin-hero.webp"
+    },
+    {
+      "id": "challenger-flap",
+      "label": "Departure-board clarity",
+      "verdict": "declined",
+      "lineage": "Split-flap concourse",
+      "thesis": "Stable columns and legible state updates govern a changing candidate list.",
+      "palette": ["#f4f0e9", "#252122", "#c5481b"],
+      "materials": ["fixed columns", "precise state updates"],
+      "viewport": "A high-density candidate/status board leads the page.",
+      "case": "Loses the full landing-page audience and mechanism clarity: it risks implying live comparative model data that does not exist.",
+      "kept": "Candidate/state legibility, without a fabricated live board.",
+      "risk": "A familiar information display could masquerade as real benchmarks.",
+      "hero": "https://impeccable.style/worlds/cards/signals-instruments-split-flap-concourse-hero.webp"
+    }
+  ],
+  "reroll": { "registers": ["safer", "bolder"] },
+  "buildPath": { "value": "comp", "toggle": true },
+  "canon": true,
+  "canonCard": {
+    "label": "The familiar product-site structure",
+    "thesis": "A conventional developer product site at the approved palette and craft level.",
+    "palette": ["#f4f0e9", "#252122", "#c5481b", "#6e44ca"],
+    "materials": ["clean typography", "quiet product imagery"],
+    "viewport": "Familiar headline, actions, product preview and sequential explanations.",
+    "risk": "Useful and recognizable, with less distinctive structural identity.",
+    "comp": ".impeccable/mocks/decision/canon.png"
+  },
+  "steer": true
+}

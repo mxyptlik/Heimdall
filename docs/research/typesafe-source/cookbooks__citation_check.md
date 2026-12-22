@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -218,8 +219,8 @@ to a claim.
 The option with the highest probability is the verdict, and `AUTO_ACCEPT` (0.8 in the
 code above) decides what happens to it:
 
-* confidence at or above 0.8: the verdict stands on its own;
-* below 0.8: a human confirms the verdict before anything acts on it.
+- confidence at or above 0.8: the verdict stands on its own;
+- below 0.8: a human confirms the verdict before anything acts on it.
 
 Start high, and lower the threshold as you see how the model does on your own documents.
 
@@ -312,13 +313,13 @@ duplicate_names   found         supports        0.99  verified        auto
 Four citations came back `verified`, one `fabricated`, one `contradicted`, and two
 `unsupported`.
 
-* `epoch_seconds`, `aud_reject`, `clock_skew`, and `duplicate_names` are the accurate four.
+- `epoch_seconds`, `aud_reject`, `clock_skew`, and `duplicate_names` are the accurate four.
   All of them came back `verified` at confidence 0.93 or higher, well above `AUTO_ACCEPT`.
-* `sig_reporting` never reached the model. Its quote is not in the RFC, so the string
+- `sig_reporting` never reached the model. Its quote is not in the RFC, so the string
   match alone marks it `fabricated`.
-* `exp_required` quotes section 4.1.4 word for word, and the same section says "Use of
+- `exp_required` quotes section 4.1.4 word for word, and the same section says "Use of
   this claim is OPTIONAL", so it is `contradicted`, at confidence 0.99.
-* `pii_encryption` and `iat_future` came back `unsupported` at 0.27 and 0.56, both under
+- `pii_encryption` and `iat_future` came back `unsupported` at 0.27 and 0.56, both under
   the threshold, so both went to a human. `pii_encryption` shows why the string match is
   not enough on its own: its quote is in the source word for word, and the section it
   came from says nothing about the claim.
@@ -346,4 +347,3 @@ display(Markdown(f"🔗 [Open one citation's claim + section in the TypeSafe pla
 ```
 
 <a href="https://console.typesafe.ai/playground#share/N4IgJg9gxgrgtgUwHYBcAqCAeKQC4AEIwAOiFADYCGAlnKQaQKIBuCATgJ74BSA6mvjgwAzinzUkFGGAT5KSfFgAO1NpRTUICjYgDcc-CggBrZPgDu1FAAsIMMcUchlj0uOH4kEMc0rlqYAB0pAA0+KTCCFAaWvThIAAsgQCMgUn44U4uTvgAFIyYKmoxCmi0CACU+ADCVLSOSA0Z+GjWsq7OhR15yqrqmtrlVRQ0cOIyqNQAZtQIHjayvcUDhuX4scQKGRBsclMo7BbW1FDWhm08-PgAsgCqAMoCAHIA8gIARrKUUFAISgdgfBTHb4JRsaBzYQSADmgQyrQQTQyYIhwihSGh6ym53aWS6ORGtHwbAQAEcYKo5ud1Dj8LA2CTUPgwOoEAB6HSIzbNO6PfCffkIYEk2lLfpaZmsjlrfyiBCAiS0jrZNyEuDBTZI-AASTgSnICEQqHYHmuAEEAJqg8HMAKyYX4YQQRCOuB+cj4A0IcyUDhhEQwd1cLyCHayGzyLWUIHewQSexzMJGOQ-OxMh0UaDGR2mcxwnUoDy+cgwWS8j5fTzwT5sLVQLQoGhIGEGJ7wdgnAAirPwxdL+dukSx52oHjV7nwLwACmhtS8nmaADLBEAAXxAYRAKL1hYw2DwhBIIBJVBKcSPKA4SkRB9IpwgJxvYTvbCsHco54iMCUSh2hbipAIo6UQlI6jYHPMFzjiCYCUtE5BcLQ+qzJBNJWBOKBsKWoTxPWqBqLB0TCABIBAZE0QrKIrKQbIEA-hAUIHMOCx0nUYwgkh-hUuho5An4kQ4REvrCAA+l4NgwiRZEgSskBUuJchgGAJJokcNIseOlBouwhZhAgVhtLsPocKQq7PiAEiiFhFFaMRt4gAAEhA5jMhAVIseRoEnj2yYaWxAD8pnrpulAqAAaiaAwHiAzDJBuhCRAa0TytcEAyOQwgHgA2iAABWCDMAAtKkyQAEwgAAuquQA" target="_blank" rel="noreferrer" className="text-primary">Open one citation's claim + section in the TypeSafe playground →</a>
-

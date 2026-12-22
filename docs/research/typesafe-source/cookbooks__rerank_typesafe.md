@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -23,9 +24,9 @@ from 5% with fast search alone.
 
 **Along the way, you're going to learn:**
 
-* What fast search does, and why it isn't the whole answer
-* What re-ranking is, and how it fits after a fast search step
-* How TypeSafe scores one candidate against a query, and how much that improves the result
+- What fast search does, and why it isn't the whole answer
+- What re-ranking is, and how it fits after a fast search step
+- How TypeSafe scores one candidate against a query, and how much that improves the result
 
 ## Try it yourself
 
@@ -186,9 +187,9 @@ This example uses 3,565 court opinion passages and 40 queries.
 
 The first step installs the packages this walkthrough depends on.
 
-* `bm25s` and `datasets` build the fast search shortlist.
-* `typesafe-sdk` and `cooksafe` handle re-ranking and API caching.
-* `matplotlib` draws the result charts.
+- `bm25s` and `datasets` build the fast search shortlist.
+- `typesafe-sdk` and `cooksafe` handle re-ranking and API caching.
+- `matplotlib` draws the result charts.
 
 ```bash theme={null}
 pip install bm25s datasets matplotlib "typesafe-sdk>=0.5.7" cooksafe --extra-index-url https://pypi.typesafe.ai/
@@ -235,10 +236,10 @@ json_cache = JsonCache(Path("json_cache.json"))
 The dataset used here is a corpus of US court opinions, 170 rows pooled together. Each
 row breaks down like this:
 
-* **Query**: an opinion excerpt with a citation removed.
-* **Gold**: the passage the removed citation pointed to, the one correct answer to the
+- **Query**: an opinion excerpt with a citation removed.
+- **Gold**: the passage the removed citation pointed to, the one correct answer to the
   query.
-* **Candidates**: every other passage in the corpus, each one something the query could be
+- **Candidates**: every other passage in the corpus, each one something the query could be
   matched against by mistake.
 
 Of the 170 rows, 40 are picked to evaluate as queries. The other 130 only ever appear as
@@ -537,9 +538,9 @@ print(
 The chart compares fast search against fast search plus re-ranking, at three thresholds.
 Re-ranking moves the correct passage closer to the top at every one of them:
 
-* **Top 1** — 5% → 18%
-* **Top 5** — 15% → 35%
-* **Top 10** — 38% → 62%
+- **Top 1** — 5% → 18%
+- **Top 5** — 15% → 35%
+- **Top 10** — 38% → 62%
 
 The reported token count and cost cover all 1,200 TypeSafe calls used to re-rank the 40
 shortlists.
@@ -555,16 +556,15 @@ ask several questions about the same pair in one call. See the [parallel questio
 cookbook](/cookbooks/parallel_questions) and the
 [Speculative Fan-Out pattern](/patterns/fan-out) for how.
 
-***
+---
 
 ## What's next
 
 The same building blocks show up elsewhere in TypeSafe's docs:
 
-* [Noul](/primitives/noul), for how TypeSafe turns a yes/no
+- [Noul](/primitives/noul), for how TypeSafe turns a yes/no
   question into a score.
-* [Speculative Fan-Out](/patterns/fan-out), for asking
+- [Speculative Fan-Out](/patterns/fan-out), for asking
   several questions about one document in a single call.
-* [Line-by-line Search](/cookbooks/semantic_find),
+- [Line-by-line Search](/cookbooks/semantic_find),
   for another way to search a corpus by meaning rather than keywords.
-

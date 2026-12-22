@@ -1,0 +1,216 @@
+{
+  "schema": "heimdall.docs.search.v1",
+  "revision": "docs.v1",
+  "entries": [
+    {
+      "slug": "getting-started",
+      "title": "Getting started",
+      "description": "What Heimdall is, how a request is routed, and how to make a first verified request.",
+      "tags": [
+        "guide",
+        "setup"
+      ],
+      "headings": [
+        "getting-started",
+        "how-routing-works",
+        "make-a-first-request",
+        "availability"
+      ],
+      "excerpt": "Getting started Heimdall is a routing gateway between your application and one or more model providers. For each request it selects a model and the tools to expose, under a policy you control, and returns the decision with reasons. Heimdall"
+    },
+    {
+      "slug": "concepts/routing",
+      "title": "How a request is routed",
+      "description": "Eligibility, hard policy gates, ranking and retention — and how expected cost is ranked after hard requirements.",
+      "tags": [
+        "concepts",
+        "routing"
+      ],
+      "headings": [
+        "how-a-request-is-routed",
+        "retention",
+        "what-the-decision-does-not-do"
+      ],
+      "excerpt": "How a request is routed Authenticate and snapshot. The gateway resolves your tenant from the key and reads one immutable policy snapshot and one catalog snapshot. Nothing is re-read mid-decision. Understand the request. A bounded classifier"
+    },
+    {
+      "slug": "concepts/policies",
+      "title": "Policies",
+      "description": "Immutable, restrictive-only policy versions — quality floors, latency, egress and budget.",
+      "tags": [
+        "concepts",
+        "policy"
+      ],
+      "headings": [
+        "policies",
+        "what-a-policy-controls",
+        "publishing"
+      ],
+      "excerpt": "Policies A policy version is immutable and restrictive-only: a workspace may narrow the platform baseline, never widen it. Publishing a new version never mutates an old one, and every decision records the version it used. What a policy cont"
+    },
+    {
+      "slug": "concepts/activity-and-cost",
+      "title": "Activity and cost",
+      "description": "Requests, decisions, attempts, and why estimated, reserved, confirmed and uncertain amounts are separate.",
+      "tags": [
+        "concepts",
+        "usage"
+      ],
+      "headings": [
+        "activity-and-cost",
+        "four-kinds-of-money",
+        "budgets-and-limits"
+      ],
+      "excerpt": "Activity and cost The console shows requests, not managed tasks. Each request links to its decision and its attempts. An attempt commits when the first content arrives, so a failure after commit is shown as an interruption with the delivere"
+    },
+    {
+      "slug": "concepts/idempotency-and-streaming",
+      "title": "Idempotency, prepared routes and streaming",
+      "description": "How a retried request stays one attempt, how a prepared route is claimed, and how streaming differs from aggregated JSON.",
+      "tags": [
+        "concepts",
+        "api",
+        "streaming"
+      ],
+      "headings": [
+        "idempotency-prepared-routes-and-streaming",
+        "idempotency",
+        "prepared-routes",
+        "streaming-versus-aggregated-json",
+        "errors-and-the-request-id"
+      ],
+      "excerpt": "Idempotency, prepared routes and streaming Idempotency Send an Idempotency-Key header on an invocation. A retry carrying the same key and payload resolves to the same attempt instead of a second one, so a dropped connection does not start a"
+    },
+    {
+      "slug": "concepts/model-profiles",
+      "title": "Model profiles and evidence",
+      "description": "Understand what the catalog knows, where its data comes from, and why metadata alone cannot qualify a model.",
+      "tags": [
+        "concepts",
+        "models",
+        "evidence"
+      ],
+      "headings": [
+        "model-profiles-and-evidence",
+        "read-a-model-profile",
+        "where-the-data-comes-from",
+        "how-the-classifier-and-catalog-work-together",
+        "fixture-versus-live-catalog",
+        "before-enabling-live-inference"
+      ],
+      "excerpt": "Model profiles and evidence A model profile describes a configured candidate: a model, its provider endpoint and the evidence used to decide whether it fits a request. It is more than a model name or a public benchmark score. The catalog su"
+    },
+    {
+      "slug": "concepts/mock-billing",
+      "title": "Mock billing isolation",
+      "description": "Why the demonstration billing domain can never touch real spend, and how to tell it apart from a real payment path.",
+      "tags": [
+        "concepts",
+        "billing",
+        "safety"
+      ],
+      "headings": [
+        "mock-billing-isolation",
+        "two-separate-ledgers",
+        "what-the-numbers-mean",
+        "why-this-matters-for-a-shared-budget",
+        "rules-the-interface-follows"
+      ],
+      "excerpt": "Mock billing isolation Billing in this build is a demonstration. There is no payment gateway, no card or bank detail is collected, and no commercial price is published. The point of this page is to be precise about the boundary, because a b"
+    },
+    {
+      "slug": "guides/quickstart-python",
+      "title": "Python quickstart",
+      "description": "Make a first authorized request with the Heimdall Python SDK, and read the result, interruption and cost correctly.",
+      "tags": [
+        "guide",
+        "python"
+      ],
+      "headings": [
+        "python-quickstart",
+        "install",
+        "make-a-request",
+        "async",
+        "stream-and-cancel",
+        "next-steps"
+      ],
+      "excerpt": "Python quickstart Call Heimdall from your server and handle both a complete answer and an interrupted response. You need an application-scoped Heimdall key, a published policy and a live-ready provider connection. Install Set HEIMDALL_BASE_"
+    },
+    {
+      "slug": "guides/quickstart-typescript",
+      "title": "TypeScript quickstart",
+      "description": "Install the Heimdall TypeScript SDK, invoke a route, and consume a stream safely.",
+      "tags": [
+        "guide",
+        "typescript"
+      ],
+      "headings": [
+        "typescript-quickstart",
+        "install",
+        "make-a-request",
+        "stream-a-response",
+        "continue-building"
+      ],
+      "excerpt": "TypeScript quickstart Use the SDK in your server-side application. Your browser should call your own server, rather than receive a provider key or an application-scoped gateway secret. Install Then set HEIMDALL_BASE_URL, HEIMDALL_API_KEY an"
+    },
+    {
+      "slug": "guides/recipes",
+      "title": "Recipes",
+      "description": "Coding-agent, chat and RAG patterns, plus retries, cancellation and outcome submission.",
+      "tags": [
+        "guide",
+        "python",
+        "patterns"
+      ],
+      "headings": [
+        "integration-recipes",
+        "coding-agents-and-selected-tools",
+        "deepseek-harness",
+        "chat-and-rag",
+        "existing-openai-compatible-applications",
+        "retry-safely",
+        "submit-an-outcome"
+      ],
+      "excerpt": "Integration recipes Heimdall owns model routing and optional tool selection. Your application owns its messages, retrieval, agent loop and tool execution. Start from the Python or TypeScript quickstart before adapting these patterns. Coding"
+    },
+    {
+      "slug": "guides/troubleshooting",
+      "title": "Troubleshooting",
+      "description": "What each failure means, what to check first, and what information support needs.",
+      "tags": [
+        "guide",
+        "errors",
+        "support"
+      ],
+      "headings": [
+        "troubleshooting",
+        "the-request-never-reached-a-model",
+        "401-unauthenticated",
+        "a-policy-or-eligibility-refusal",
+        "409-conflict",
+        "428-precondition-required",
+        "the-result-says-interrupted",
+        "the-result-says-uncertain",
+        "the-cost-looks-wrong",
+        "the-stream-stops-without-finishing",
+        "still-stuck"
+      ],
+      "excerpt": "Troubleshooting Start with the request id. Every error envelope carries one, and it is the only correlation identifier support can use. Add a brief description and the affected operation; never send provider keys, API keys or sensitive prom"
+    },
+    {
+      "slug": "reference/errors",
+      "title": "Error reference",
+      "description": "The typed error vocabulary and what each failure means for your application.",
+      "tags": [
+        "reference",
+        "errors"
+      ],
+      "headings": [
+        "error-reference",
+        "interruptions-are-not-retries",
+        "duplicate-requests"
+      ],
+      "excerpt": "Error reference Every failure returns a uniform envelope with a code, a message, a requestId and a retryable flag. The requestId is the fastest way to correlate a failure with your activity view. Code HTTP Meaning Safe to retry? INVALID_REQ"
+    }
+  ]
+}

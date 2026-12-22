@@ -1,0 +1,161 @@
+Browser tab: 1, Title: "Usage · Heimdall", URL: "http://127.0.0.1:3100/console/usage".
+1 AXWebArea Usage · Heimdall, URL: 127.0.0.1:3100/console/usage
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/console/usage#main
+	3 container Console navigation
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 container Console
+			6 content list
+				7 link Description: Overview, Value: 127.0.0.1:3100/console?workspace=ws-visual
+				8 link Description: Applications, Value: 127.0.0.1:3100/console/applications?workspace=ws-visual
+				9 link Description: API keys, Value: 127.0.0.1:3100/console/keys?workspace=ws-visual
+				10 link Description: Connections, Value: 127.0.0.1:3100/console/connections?workspace=ws-visual
+				11 link Description: Models, Value: 127.0.0.1:3100/console/models?workspace=ws-visual
+				12 link Description: Policies, Value: 127.0.0.1:3100/console/policies?workspace=ws-visual
+				13 link Description: Tools, Value: 127.0.0.1:3100/console/tools?workspace=ws-visual
+				14 link Description: Route preview, Value: 127.0.0.1:3100/console/routes?workspace=ws-visual
+				15 link Description: Playground, Value: 127.0.0.1:3100/console/playground?workspace=ws-visual
+				16 link Description: Activity, Value: 127.0.0.1:3100/console/requests?workspace=ws-visual
+				17 link Description: Usage, Value: 127.0.0.1:3100/console/usage?workspace=ws-visual
+				18 link Description: Billing, Value: 127.0.0.1:3100/console/billing?workspace=ws-visual
+				19 link Description: Team, Value: 127.0.0.1:3100/console/team?workspace=ws-visual
+				20 link Description: Support, Value: 127.0.0.1:3100/console/support?workspace=ws-visual
+				21 link Description: Settings, Value: 127.0.0.1:3100/console/settings?workspace=ws-visual
+		22 text LOCAL FIXTURE — visual review only
+		23 button Sign out
+	24 container
+		25 text Workspace
+		26 content list Workspaces
+			27 container
+				28 link Description: Visual review workspace, Value: 127.0.0.1:3100/console?workspace=ws-visual
+				29 text owner
+		30 button Switch to dark theme
+	31 container main
+		32 heading Usage, Value: 1
+			33 text Usage
+		34 text Understand request volume and reported costs. Estimates, reservations, confirmed costs and uncertain amounts remain separate.
+		35 container Filter usage
+			36 text From (UTC)
+			37 date field (settable) From (UTC), ID: usage-from
+				38 container
+					39 stepper
+					40 stepper
+					41 stepper
+				42 pop up button Show date picker Show date picker
+			43 text To (UTC)
+			44 date field (settable) To (UTC), ID: usage-to
+				45 container
+					46 stepper
+					47 stepper
+					48 stepper
+				49 pop up button Show date picker Show date picker
+			50 text Group by
+			51 pop up button (collapsed, settable) Group by, Value: Model, ID: usage-dimension, Secondary Actions: Expand
+				52 menu
+					53 (selected) Model
+					54 Application
+					55 API key
+					56 Day
+			57 text Application ID (optional)
+			58 text field (settable) Application ID (optional), ID: usage-app
+			59 button Apply filters
+		60 text Amounts retain the API's exact decimal strings and reported currency. No exchange rate or rounding to whole cents is applied.
+		61 container
+			62 text 2026-09-01  to  2026-09-28  ( UTC ), USD .  1  request(s) had no cost evidence and are counted as unknown, not zero.
+		63 table Usage by model (minor units)
+			64 container
+				65 text Usage by  model  (minor units)
+			66 row
+				67 cell
+					68 text Key
+				69 cell
+					70 text Requests
+				71 cell
+					72 text Input tokens
+				73 cell
+					74 text Output tokens
+				75 cell
+					76 text Estimated
+				77 cell
+					78 text Reserved
+				79 cell
+					80 text Confirmed
+				81 cell
+					82 text Uncertain
+			83 row
+				84 cell
+					85 text fixture/model-a
+				86 cell
+					87 text 1
+				88 cell
+					89 text —
+				90 cell
+					91 text —
+				92 cell
+					93 text 0.035
+				94 cell
+					95 text 0.04
+				96 cell
+					97 text —
+				98 cell
+					99 text 0.04
+		100 container By funding source
+			101 heading By funding source, Value: 2, ID: funding-heading
+				102 text By funding source
+			103 definition list
+				104 container Customer key (BYOK)
+					105 text Customer key (BYOK)
+				106 text —
+				107 container Platform-funded
+					108 text Platform-funded
+				109 text —
+				110 container Classifier
+					111 text Classifier
+				112 text —
+		113 container Demo billing
+			114 heading Demo billing, Value: 2, ID: demo-heading
+				115 text Demo billing
+			116 text Synthetic visual fixture. No inference or payment occurred.
+			117 container
+				118 text Demo balance:  0
+			119 text This sandbox balance is illustrative only and does not affect real budgets, entitlements or enforced limits.
+		120 text Estimated, reserved, confirmed and uncertain amounts answer different questions and are kept separate. Missing cost stays unknown and is never shown as zero.
+		121 container Enforced limits
+			122 heading Enforced limits, Value: 2, ID: limits-heading
+				123 text Enforced limits
+			124 text These are the caps the server checks before dispatch. A change here is not a display preference: it changes what the gateway will allow.
+			125 table Current limits and their enforcement state
+				126 text Current limits and their enforcement state
+				127 row
+					128 cell
+						129 text Kind
+					130 cell
+						131 text Scope
+					132 cell
+						133 text Amount (minor)
+					134 cell
+						135 text Currency
+					136 cell
+						137 text Enforced
+					138 cell
+						139 text Change
+				140 row
+					141 cell
+						142 text hard-cap
+					143 cell
+						144 text workspace
+					145 cell
+						146 text 200
+					147 cell
+						148 text USD
+					149 cell
+						150 text yes
+					151 cell
+						152 container
+							153 text New amount (minor units)
+							154 text field (settable) New amount (minor units), Value: 200, ID: amount-limit-visual
+							155 checkbox (settable, integer) Description: Enforced, Value: 1, ID: enforced-limit-visual
+							156 button Save
+			157 text A wider value than the platform allows is refused by the server with a reason; the form does not pre-judge it.
+		158 text A chart is a view of these tables, not a separate source of truth. Where a chart and the table disagree, the table is correct; the figures above are the same figures the server enforces against.
+
+The focused UI element is 1 AXWebArea Usage · Heimdall, URL: 127.0.0.1:3100/console/usage

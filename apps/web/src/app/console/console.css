@@ -1,0 +1,80 @@
+.heimdall-inline-form > .heimdall-field {
+  flex: 1 1 200px;
+  max-width: 100%;
+}
+.heimdall-inline-form > p,
+.heimdall-inline-form > .heimdall-one-time-secret {
+  flex-basis: 100%;
+}
+.heimdall-field label {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.heimdall-field input:not([type='checkbox']):not([type='radio']),
+.heimdall-field select,
+.heimdall-field textarea,
+.heimdall-ui-control {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--muted);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 1rem;
+}
+.heimdall-field textarea {
+  min-height: 120px;
+  resize: vertical;
+}
+.heimdall-field :is(input, select, textarea):focus-visible {
+  outline-offset: 2px;
+}
+.heimdall-card-list > li + li {
+  margin-top: 0;
+}
+.heimdall-one-time-secret {
+  margin-top: 16px;
+  padding: 20px;
+  border: 1px solid var(--status-caution-fg);
+  border-radius: var(--radius-md);
+  color: var(--status-caution-fg);
+  background: var(--status-caution-bg);
+}
+.heimdall-one-time-secret output {
+  display: block;
+  margin-top: 12px;
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.heimdall-form-error {
+  color: var(--status-danger-fg);
+}
+@media (max-width: 1100px) {
+}
+@media (max-width: 800px) {
+  .heimdall-inline-form > .heimdall-field {
+    flex-basis: 100%;
+  }
+}
+@media (max-width: 800px) {
+}
+
+.heimdall-inline-form > :is(input, select, textarea) {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+@media (max-width: 800px) {
+  .heimdall-inline-form > select {
+    width: 100%;
+  }
+}
+@media (max-width: 800px) {
+}

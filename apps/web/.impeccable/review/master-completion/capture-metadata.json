@@ -1,0 +1,78 @@
+{
+  "native": true,
+  "resampled": false,
+  "captures": [
+    {
+      "file": "home-desktop.jpg",
+      "pixels": [
+        1140,
+        789
+      ],
+      "format": "JPEG",
+      "sha256": "f81301b5c23441191dc4e7f9a3dedec46ff312cb099e28be69865560c7a2dd42"
+    },
+    {
+      "file": "home-mobile-dark.jpg",
+      "pixels": [
+        300,
+        649
+      ],
+      "format": "JPEG",
+      "sha256": "52703755f705fe98cfe9a682bea2a748fb340be5056cb0d205b9287defb9a1bc"
+    },
+    {
+      "file": "home-mobile.jpg",
+      "pixels": [
+        300,
+        649
+      ],
+      "format": "JPEG",
+      "sha256": "7623fdb47d15e0ff99f55aa56047a34299c6395027ab718672333ed105153b7d"
+    },
+    {
+      "file": "home-scroll.jpg",
+      "pixels": [
+        1140,
+        789
+      ],
+      "format": "JPEG",
+      "sha256": "2d5405032ce58e88c5b061669fec99c8e260632875ecb161ad37b3cbb5976587"
+    },
+    {
+      "file": "route-dark.jpg",
+      "pixels": [
+        1140,
+        789
+      ],
+      "format": "JPEG",
+      "sha256": "5f10d65826e9fbd237004dedca109a30162a1071308222daee39a99a9e30bc47"
+    },
+    {
+      "file": "route-mobile.jpg",
+      "pixels": [
+        300,
+        649
+      ],
+      "format": "JPEG",
+      "sha256": "f6679c8865c6822e107ded99be3c235a5f7e8518718b4e13cd24d23246d4485c"
+    },
+    {
+      "file": "route-request.jpg",
+      "pixels": [
+        1140,
+        789
+      ],
+      "format": "JPEG",
+      "sha256": "9241aa89d0d23fb9eed9939e4eca18f585abc685b264fb59a4ad6f102f2703ce"
+    },
+    {
+      "file": "route-selection.jpg",
+      "pixels": [
+        1140,
+        789
+      ],
+      "format": "JPEG",
+      "sha256": "211d4bdb47951654650d3b9ab6cfd04b05521b092203d4fee09744133d723836"
+    }
+  ]
+}

@@ -1,0 +1,73 @@
+Browser tab: 7, Title: "Route preview · Heimdall", URL: "http://127.0.0.1:3100/console/routes?workspace=ws-visual".
+1 AXWebArea Route preview · Heimdall, URL: 127.0.0.1:3100/console/routes?workspace=ws-visual
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/console/routes?workspace=ws-visual#main
+	3 container Console navigation
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 button (collapsed) Route preview · Workspace menu, Secondary Actions: Expand
+			6 text Route preview
+			7 text  · 
+			8 text Workspace menu
+	9 container
+		10 text Workspace
+		11 content list Workspaces
+			12 container
+				13 link Description: Visual review workspace, Value: 127.0.0.1:3100/console?workspace=ws-visual
+				14 text owner
+		15 button Switch to dark theme
+	16 container main
+		17 heading Route preview, Value: 1
+			18 text Route preview
+		19 text Prepare a route without invoking a model: see the selected candidate, the exact tools it would expose, the ranked fallbacks, the reasons and the retention decision. This is a dry run — no completion provider is called, and no output is generated.
+		20 container Before you run
+			21 heading Before you run, Value: 2, ID: request-readiness
+				22 text Before you run
+			23 text Live inference is not ready for this workspace. Resolve the reported prerequisites before invoking.
+			24 container
+				25 text Configuration checked at  2026-09-27T09:00:00.000Z . This is not a verified provider call.
+			26 content list
+				27 container
+					28 AXListMarker • 
+					29 text provider :  not ready —  This isolated fixture has no inference credentials
+				30 container
+					31 AXListMarker • 
+					32 text catalog :  not ready —  Synthetic profiles cannot establish live eligibility  The deployment administrator must resolve this.
+			33 container Request prerequisites
+				34 link Description: Applications, Value: 127.0.0.1:3100/console/applications?workspace=ws-visual
+				35 link Description: Published policies, Value: 127.0.0.1:3100/console/policies?workspace=ws-visual
+				36 link Description: Issue a key, Value: 127.0.0.1:3100/console/keys?workspace=ws-visual
+				37 link Description: Provider connections, Value: 127.0.0.1:3100/console/connections?workspace=ws-visual
+				38 link Description: Model evidence, Value: 127.0.0.1:3100/console/models?workspace=ws-visual
+		39 container Prepare a route
+			40 heading Prepare a route, Value: 2, ID: preview-heading
+				41 text Prepare a route
+			42 container
+				43 text Gateway API key (this request only)
+				44 text field (settable) Gateway API key (this request only)
+				45 text Use an application’s configuration
+				46 pop up button (collapsed, settable) Use an application’s configuration, Value: Choose configuration, ID: preview-application, Secondary Actions: Expand
+					47 menu
+						48 (selected) Choose configuration
+						49 Synthetic coding agent · coding-agent
+				50 text Copies profile and bound policy only. Use a key issued for this application; choosing here does not change the key’s scope. Application profile
+				51 pop up button (collapsed, settable) Application profile, Value: Coding agent, ID: preview-profile, Secondary Actions: Expand
+					52 menu
+						53 (selected) Coding agent
+						54 Chat
+						55 RAG
+				56 text Policy reference
+				57 combo box (settable) Policy reference, ID: preview-policy
+				58 text Use a published version from this workspace. The gateway checks it against the application key and platform restrictions.
+				59 text Prompt
+				60 text entry area (settable) Prompt, ID: preview-prompt
+				61 button Use a sample prompt
+				62 button Prepare route (dry run)
+			63 button (collapsed) Use this request in your application, Secondary Actions: Expand
+				64 text Use this request in your application
+		65 text Route preparation can still perform metered semantic classification; it is not always free or offline. A refusal (no eligible model, insufficient evidence) is shown as it is returned, never as a fabricated selection.
+		66 container
+			67 link Description: Adjust the policy, Value: 127.0.0.1:3100/console/policies?workspace=ws-visual
+			68 text or
+			69 link Description: check the catalog, Value: 127.0.0.1:3100/console/models?workspace=ws-visual
+			70 text if a route is refused.
+
+The focused UI element is 1 AXWebArea Route preview · Heimdall, URL: 127.0.0.1:3100/console/routes?workspace=ws-visual

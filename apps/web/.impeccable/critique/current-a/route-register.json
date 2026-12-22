@@ -1,0 +1,1184 @@
+[
+  {
+    "route": "/product",
+    "mode": "desktop",
+    "fields": [],
+    "heading": "More capable routing. Less guesswork.",
+    "heads": [
+      "Who does what",
+      "Set the standard. Control the spend.",
+      "Find the lowest expected cost that meets the requirements",
+      "Evidence, not invented scores",
+      "Limits of this build",
+      "Next"
+    ],
+    "pageOverflow": false,
+    "width": 1280
+  },
+  {
+    "route": "/models",
+    "mode": "desktop",
+    "fields": [],
+    "heading": "Know what your models can do.",
+    "heads": [
+      "A report card, with sources.",
+      "Explore the catalog your application actually uses."
+    ],
+    "pageOverflow": false,
+    "width": 1280
+  },
+  {
+    "route": "/self-host",
+    "mode": "desktop",
+    "fields": [],
+    "heading": "Your gateway. Your environment.",
+    "heads": [
+      "What it needs",
+      "What it does not need",
+      "Configuration",
+      "Points of presence",
+      "Next"
+    ],
+    "pageOverflow": false,
+    "width": 1280
+  },
+  {
+    "route": "/setup",
+    "mode": "desktop",
+    "fields": [],
+    "heading": "One gateway. Your application.",
+    "heads": [
+      "Before your first call",
+      "Make your first request",
+      "Existing OpenAI clients"
+    ],
+    "pageOverflow": false,
+    "width": 1280
+  },
+  {
+    "route": "/trust",
+    "mode": "desktop",
+    "fields": [],
+    "heading": "Trust and data boundaries",
+    "heads": [
+      "What Heimdall stores",
+      "What Heimdall does not store",
+      "Deployment boundaries to know",
+      "Diagnostics",
+      "Legal resources"
+    ],
+    "pageOverflow": false,
+    "width": 1280
+  },
+  {
+    "route": "/support",
+    "mode": "desktop",
+    "fields": [],
+    "heading": "Let’s get you unstuck.",
+    "heads": [
+      "Find an answer first.",
+      "If you cannot sign in",
+      "What to include"
+    ],
+    "pageOverflow": false,
+    "width": 1280
+  },
+  {
+    "route": "/status",
+    "mode": "desktop",
+    "fields": [],
+    "heading": "Status",
+    "heads": [],
+    "pageOverflow": false,
+    "width": 1280
+  },
+  {
+    "route": "/changelog",
+    "mode": "desktop",
+    "fields": [],
+    "heading": "Changelog",
+    "heads": [],
+    "pageOverflow": false,
+    "width": 1280
+  },
+  {
+    "route": "/legal/privacy",
+    "mode": "desktop",
+    "fields": [],
+    "heading": "Privacy",
+    "heads": [],
+    "pageOverflow": false,
+    "width": 1280
+  },
+  {
+    "route": "/legal/terms",
+    "mode": "desktop",
+    "fields": [],
+    "heading": "Terms",
+    "heads": [],
+    "pageOverflow": false,
+    "width": 1280
+  },
+  {
+    "route": "/signin",
+    "mode": "desktop",
+    "fields": [
+      {
+        "name": "email",
+        "tag": "INPUT",
+        "type": "email"
+      },
+      {
+        "name": "password",
+        "tag": "INPUT",
+        "type": "password"
+      }
+    ],
+    "heading": "Sign in",
+    "heads": [
+      "One place to route the work."
+    ],
+    "pageOverflow": false,
+    "width": 1280
+  },
+  {
+    "route": "/signup",
+    "mode": "desktop",
+    "fields": [
+      {
+        "name": "fullName",
+        "tag": "INPUT",
+        "type": "text"
+      },
+      {
+        "name": "email",
+        "tag": "INPUT",
+        "type": "email"
+      },
+      {
+        "name": "password",
+        "tag": "INPUT",
+        "type": "password"
+      },
+      {
+        "name": "company",
+        "tag": "INPUT",
+        "type": "text"
+      },
+      {
+        "name": "role",
+        "tag": "INPUT",
+        "type": "text"
+      },
+      {
+        "name": "intendedUse",
+        "tag": "INPUT",
+        "type": "text"
+      },
+      {
+        "name": "bio",
+        "tag": "TEXTAREA",
+        "type": "textarea"
+      }
+    ],
+    "heading": "Create your account",
+    "heads": [
+      "One place to route the work."
+    ],
+    "pageOverflow": false,
+    "width": 1280
+  },
+  {
+    "route": "/docs",
+    "mode": "desktop",
+    "fields": [
+      {
+        "name": "",
+        "tag": "INPUT",
+        "type": "search"
+      }
+    ],
+    "heading": "Documentation",
+    "heads": [
+      "overview",
+      "concepts",
+      "guides",
+      "reference",
+      "overview",
+      "concepts",
+      "guides",
+      "reference",
+      "Your first request",
+      "overview",
+      "concepts",
+      "guides",
+      "reference",
+      "API reference"
+    ],
+    "pageOverflow": false,
+    "width": 1280
+  },
+  {
+    "route": "/docs/reference",
+    "mode": "desktop",
+    "fields": [
+      {
+        "name": "",
+        "tag": "INPUT",
+        "type": "search"
+      }
+    ],
+    "heading": "API reference",
+    "heads": [
+      "overview",
+      "concepts",
+      "guides",
+      "reference",
+      "overview",
+      "concepts",
+      "guides",
+      "reference",
+      "Machine-readable specification",
+      "Native versus compatibility",
+      "Concepts and reference",
+      "Working examples"
+    ],
+    "pageOverflow": false,
+    "width": 1280
+  },
+  {
+    "route": "/docs/getting-started",
+    "mode": "desktop",
+    "brokenAnchors": [],
+    "h1": 1,
+    "heading": "Getting started",
+    "pageOverflow": false,
+    "sections": [
+      "On this page",
+      "How routing works",
+      "Make a first request",
+      "What is not available yet"
+    ]
+  },
+  {
+    "route": "/docs/concepts/routing",
+    "mode": "desktop",
+    "brokenAnchors": [],
+    "h1": 1,
+    "heading": "How a request is routed",
+    "pageOverflow": false,
+    "sections": [
+      "On this page",
+      "Retention",
+      "What the decision does not do"
+    ]
+  },
+  {
+    "route": "/docs/concepts/policies",
+    "mode": "desktop",
+    "brokenAnchors": [],
+    "h1": 1,
+    "heading": "Policies",
+    "pageOverflow": false,
+    "sections": [
+      "On this page",
+      "What a policy controls",
+      "Publishing"
+    ]
+  },
+  {
+    "route": "/docs/concepts/activity-and-cost",
+    "mode": "desktop",
+    "brokenAnchors": [],
+    "h1": 1,
+    "heading": "Activity and cost",
+    "pageOverflow": false,
+    "sections": [
+      "On this page",
+      "Four kinds of money",
+      "Budgets and limits"
+    ]
+  },
+  {
+    "route": "/docs/concepts/idempotency-and-streaming",
+    "mode": "desktop",
+    "brokenAnchors": [],
+    "h1": 1,
+    "heading": "Idempotency, prepared routes and streaming",
+    "pageOverflow": false,
+    "sections": [
+      "On this page",
+      "Idempotency",
+      "Prepared routes",
+      "Streaming versus aggregated JSON",
+      "Errors and the request id"
+    ]
+  },
+  {
+    "route": "/docs/concepts/mock-billing",
+    "mode": "desktop",
+    "brokenAnchors": [],
+    "h1": 1,
+    "heading": "Mock billing isolation",
+    "pageOverflow": false,
+    "sections": [
+      "On this page",
+      "Two separate ledgers",
+      "What the numbers mean",
+      "Why this matters for a shared budget",
+      "Rules the interface follows"
+    ]
+  },
+  {
+    "route": "/docs/guides/quickstart-python",
+    "mode": "desktop",
+    "brokenAnchors": [],
+    "h1": 1,
+    "heading": "Python quickstart",
+    "pageOverflow": false,
+    "sections": [
+      "On this page",
+      "Install from source",
+      "Make a request",
+      "Async",
+      "Stream and cancel",
+      "Next steps"
+    ]
+  },
+  {
+    "route": "/docs/guides/quickstart-typescript",
+    "mode": "desktop",
+    "brokenAnchors": [],
+    "h1": 1,
+    "heading": "TypeScript quickstart",
+    "pageOverflow": false,
+    "sections": [
+      "On this page",
+      "Use the workspace package",
+      "Make a request",
+      "Stream a response",
+      "Continue building"
+    ]
+  },
+  {
+    "route": "/docs/guides/recipes",
+    "mode": "desktop",
+    "brokenAnchors": [],
+    "h1": 1,
+    "heading": "Recipes",
+    "pageOverflow": false,
+    "sections": [
+      "On this page",
+      "Integration recipes",
+      "Coding agents and selected tools",
+      "DeepSeek Harness",
+      "Chat and RAG",
+      "Existing OpenAI-compatible applications",
+      "Retry safely",
+      "Submit an outcome"
+    ]
+  },
+  {
+    "route": "/docs/guides/troubleshooting",
+    "mode": "desktop",
+    "brokenAnchors": [],
+    "h1": 1,
+    "heading": "Troubleshooting",
+    "pageOverflow": false,
+    "sections": [
+      "On this page",
+      "The request never reached a model",
+      "401 Unauthenticated",
+      "A policy or eligibility refusal",
+      "409 Conflict",
+      "428 Precondition Required",
+      "The result says interrupted",
+      "The result says uncertain",
+      "The cost looks wrong",
+      "The stream stops without finishing",
+      "Still stuck"
+    ]
+  },
+  {
+    "route": "/docs/reference/errors",
+    "mode": "desktop",
+    "brokenAnchors": [],
+    "h1": 1,
+    "heading": "Error reference",
+    "pageOverflow": false,
+    "sections": [
+      "On this page",
+      "Interruptions are not retries",
+      "Duplicate requests"
+    ]
+  },
+  {
+    "route": "/console/applications",
+    "mode": "desktop",
+    "fields": [
+      "name",
+      "profile",
+      "environment"
+    ],
+    "forms": 2,
+    "heading": "Applications",
+    "pageOverflow": false,
+    "sections": [
+      "Create an application",
+      "Synthetic coding agent "
+    ]
+  },
+  {
+    "route": "/console/keys",
+    "mode": "desktop",
+    "fields": [
+      "application",
+      "name",
+      "expiresAt"
+    ],
+    "forms": 2,
+    "heading": "API keys",
+    "pageOverflow": false,
+    "sections": [
+      "Create a key"
+    ]
+  },
+  {
+    "route": "/console/connections",
+    "mode": "desktop",
+    "fields": [
+      "secret",
+      "provider",
+      "label",
+      "models",
+      "secret",
+      "baseUrl",
+      "allowPrivateNetwork"
+    ],
+    "forms": 3,
+    "heading": "Connections and readiness",
+    "pageOverflow": false,
+    "sections": [
+      "Your connections",
+      "Add a connection"
+    ]
+  },
+  {
+    "route": "/console/models",
+    "mode": "desktop",
+    "fields": [
+      "compare",
+      "compare"
+    ],
+    "forms": 1,
+    "heading": "Models",
+    "pageOverflow": false,
+    "sections": [
+      "Compare"
+    ]
+  },
+  {
+    "route": "/console/policies",
+    "mode": "desktop",
+    "fields": [
+      "compare",
+      "version",
+      "rule"
+    ],
+    "forms": 2,
+    "heading": "Policies",
+    "pageOverflow": false,
+    "sections": [
+      "Version history",
+      "Rule: fixture-v1",
+      "Compare policy versions",
+      "Publish a version"
+    ]
+  },
+  {
+    "route": "/console/tools",
+    "mode": "desktop",
+    "fields": [
+      "",
+      "document",
+      "toolId",
+      "version",
+      "sideEffect",
+      "description",
+      "inputSchema",
+      "bundle",
+      "applicationId",
+      "essential"
+    ],
+    "forms": 2,
+    "heading": "Tools",
+    "pageOverflow": false,
+    "sections": [
+      "Import and export",
+      "Add a definition"
+    ]
+  },
+  {
+    "route": "/console/routes",
+    "mode": "desktop",
+    "fields": [
+      "apiKey",
+      "applicationProfile",
+      "policyRef",
+      "prompt"
+    ],
+    "forms": 1,
+    "heading": "Route preview",
+    "pageOverflow": false,
+    "sections": [
+      "Prepare a route"
+    ]
+  },
+  {
+    "route": "/console/playground",
+    "mode": "desktop",
+    "fields": [
+      "apiKey",
+      "applicationProfile",
+      "policyRef",
+      "prompt",
+      "",
+      "",
+      "",
+      ""
+    ],
+    "forms": 2,
+    "heading": "Playground",
+    "pageOverflow": false,
+    "sections": [
+      "Invoke",
+      "Stream a response"
+    ]
+  },
+  {
+    "route": "/console/requests",
+    "mode": "desktop",
+    "fields": [
+      "status",
+      "applicationId"
+    ],
+    "forms": 1,
+    "heading": "Activity",
+    "pageOverflow": false,
+    "sections": []
+  },
+  {
+    "route": "/console/requests/request-visual",
+    "mode": "desktop",
+    "fields": [],
+    "forms": 0,
+    "heading": "Request request-visual",
+    "pageOverflow": false,
+    "sections": [
+      "Decision",
+      "Attempts"
+    ]
+  },
+  {
+    "route": "/console/usage",
+    "mode": "desktop",
+    "fields": [
+      "from",
+      "to",
+      "dimension",
+      "applicationId",
+      "amountMinor",
+      "enforced"
+    ],
+    "forms": 2,
+    "heading": "Usage",
+    "pageOverflow": false,
+    "sections": [
+      "By funding source",
+      "Demo billing",
+      "Enforced limits"
+    ]
+  },
+  {
+    "route": "/console/billing",
+    "mode": "desktop",
+    "fields": [
+      "scenario",
+      "topUpMinor",
+      "idempotencyKey"
+    ],
+    "forms": 1,
+    "heading": "Billing",
+    "pageOverflow": false,
+    "sections": [
+      "Demo balance",
+      "Demo payment history",
+      "Simulate a checkout"
+    ]
+  },
+  {
+    "route": "/console/team",
+    "mode": "desktop",
+    "fields": [
+      "email",
+      "role",
+      "membershipId",
+      "role"
+    ],
+    "forms": 3,
+    "heading": "Team",
+    "pageOverflow": false,
+    "sections": [
+      "Invite a member",
+      "Change a member's role"
+    ]
+  },
+  {
+    "route": "/console/settings",
+    "mode": "desktop",
+    "fields": [
+      "fullName",
+      "company",
+      "role",
+      "intendedUse",
+      "bio",
+      "activityDays",
+      "auditDays",
+      "reason",
+      "confirm"
+    ],
+    "forms": 4,
+    "heading": "Settings",
+    "pageOverflow": false,
+    "sections": [
+      "Diagnostics",
+      "Profile",
+      "Sessions",
+      "Retention",
+      "Export and deletion",
+      "Delete this workspace",
+      "Audit"
+    ]
+  },
+  {
+    "route": "/console/support",
+    "mode": "desktop",
+    "fields": [
+      "subject",
+      "category",
+      "description",
+      "applicationId",
+      "requestId"
+    ],
+    "forms": 1,
+    "heading": "Support",
+    "pageOverflow": false,
+    "sections": [
+      "Your tickets",
+      "Raise a ticket"
+    ]
+  },
+  {
+    "route": "/console/support/ticket-visual",
+    "mode": "desktop",
+    "fields": [
+      "body"
+    ],
+    "forms": 1,
+    "heading": "Visual fixture: interrupted request",
+    "pageOverflow": false,
+    "sections": [
+      "Conversation",
+      "History"
+    ]
+  },
+  {
+    "route": "/admin",
+    "mode": "desktop",
+    "fields": [],
+    "forms": 0,
+    "heading": "Platform overview",
+    "pageOverflow": false,
+    "sections": [
+      "Paid-test budget",
+      "Registration",
+      "Users, tenants and requests"
+    ]
+  },
+  {
+    "route": "/admin/registration",
+    "mode": "desktop",
+    "fields": [
+      "email",
+      "note"
+    ],
+    "forms": 2,
+    "heading": "Registration",
+    "pageOverflow": false,
+    "sections": [
+      "Admission mode",
+      "Email allowlist",
+      "Admission audit"
+    ]
+  },
+  {
+    "route": "/admin/flags",
+    "mode": "desktop",
+    "fields": [
+      "flagId",
+      "scope",
+      "scopeId",
+      "enabled",
+      "reason"
+    ],
+    "forms": 1,
+    "heading": "Feature flags",
+    "pageOverflow": false,
+    "sections": [
+      "Set a rule",
+      "Current rules"
+    ]
+  },
+  {
+    "route": "/admin/budget",
+    "mode": "desktop",
+    "fields": [
+      "capMinor",
+      "reason"
+    ],
+    "forms": 1,
+    "heading": "Test budget",
+    "pageOverflow": false,
+    "sections": [
+      "Aggregate paid-test budget",
+      "Change the cap"
+    ]
+  },
+  {
+    "route": "/admin/support",
+    "mode": "desktop",
+    "fields": [],
+    "forms": 0,
+    "heading": "Support inbox",
+    "pageOverflow": false,
+    "sections": []
+  },
+  {
+    "route": "/admin/support/ticket-visual",
+    "mode": "desktop",
+    "fields": [
+      "body",
+      "visibility",
+      "assigneeAccountId",
+      "status"
+    ],
+    "forms": 3,
+    "heading": "Visual fixture: interrupted request",
+    "pageOverflow": false,
+    "sections": [
+      "Conversation",
+      "Triage",
+      "History"
+    ]
+  },
+  {
+    "route": "/",
+    "mode": "mobile",
+    "heading": "The right modelfor the work.",
+    "localScrollers": 1,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/product",
+    "mode": "mobile",
+    "heading": "More capable routing. Less guesswork.",
+    "localScrollers": 1,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/models",
+    "mode": "mobile",
+    "heading": "Know what your models can do.",
+    "localScrollers": 0,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/self-host",
+    "mode": "mobile",
+    "heading": "Your gateway. Your environment.",
+    "localScrollers": 0,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/setup",
+    "mode": "mobile",
+    "heading": "One gateway. Your application.",
+    "localScrollers": 1,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/trust",
+    "mode": "mobile",
+    "heading": "Trust and data boundaries",
+    "localScrollers": 0,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/support",
+    "mode": "mobile",
+    "heading": "Let’s get you unstuck.",
+    "localScrollers": 0,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/status",
+    "mode": "mobile",
+    "heading": "Status",
+    "localScrollers": 0,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/changelog",
+    "mode": "mobile",
+    "heading": "Changelog",
+    "localScrollers": 0,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/legal/privacy",
+    "mode": "mobile",
+    "heading": "Privacy",
+    "localScrollers": 0,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/legal/terms",
+    "mode": "mobile",
+    "heading": "Terms",
+    "localScrollers": 0,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/signin",
+    "mode": "mobile",
+    "heading": "Sign in",
+    "localScrollers": 0,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/signup",
+    "mode": "mobile",
+    "heading": "Create your account",
+    "localScrollers": 0,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/docs",
+    "mode": "mobile",
+    "heading": "Documentation",
+    "localScrollers": 0,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/docs/reference",
+    "mode": "mobile",
+    "heading": "API reference",
+    "localScrollers": 1,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/docs/getting-started",
+    "mode": "mobile",
+    "heading": "Getting started",
+    "localScrollers": 0,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/docs/concepts/routing",
+    "mode": "mobile",
+    "heading": "How a request is routed",
+    "localScrollers": 0,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/docs/concepts/policies",
+    "mode": "mobile",
+    "heading": "Policies",
+    "localScrollers": 0,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/docs/concepts/activity-and-cost",
+    "mode": "mobile",
+    "heading": "Activity and cost",
+    "localScrollers": 0,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/docs/concepts/idempotency-and-streaming",
+    "mode": "mobile",
+    "heading": "Idempotency, prepared routes and streaming",
+    "localScrollers": 0,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/docs/concepts/mock-billing",
+    "mode": "mobile",
+    "heading": "Mock billing isolation",
+    "localScrollers": 1,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/docs/guides/quickstart-python",
+    "mode": "mobile",
+    "heading": "Python quickstart",
+    "localScrollers": 3,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/docs/guides/quickstart-typescript",
+    "mode": "mobile",
+    "heading": "TypeScript quickstart",
+    "localScrollers": 2,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/docs/guides/recipes",
+    "mode": "mobile",
+    "heading": "Recipes",
+    "localScrollers": 2,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/docs/guides/troubleshooting",
+    "mode": "mobile",
+    "heading": "Troubleshooting",
+    "localScrollers": 0,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/docs/reference/errors",
+    "mode": "mobile",
+    "heading": "Error reference",
+    "localScrollers": 1,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/docs/concepts/model-profiles",
+    "mode": "mobile",
+    "heading": "Model profiles and evidence",
+    "localScrollers": 1,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/console",
+    "mode": "mobile",
+    "heading": "Overview",
+    "localScrollers": 0,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/console/applications",
+    "mode": "mobile",
+    "heading": "Applications",
+    "localScrollers": 0,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/console/keys",
+    "mode": "mobile",
+    "heading": "API keys",
+    "localScrollers": 1,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/console/connections",
+    "mode": "mobile",
+    "heading": "Connections and readiness",
+    "localScrollers": 2,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/console/models",
+    "mode": "mobile",
+    "heading": "Models",
+    "localScrollers": 1,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/console/policies",
+    "mode": "mobile",
+    "heading": "Policies",
+    "localScrollers": 1,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/console/tools",
+    "mode": "mobile",
+    "heading": "Tools",
+    "localScrollers": 1,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/console/routes",
+    "mode": "mobile",
+    "heading": "Route preview",
+    "localScrollers": 1,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/console/playground",
+    "mode": "mobile",
+    "heading": "Playground",
+    "localScrollers": 2,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/console/requests",
+    "mode": "mobile",
+    "heading": "Activity",
+    "localScrollers": 1,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/console/requests/request-visual",
+    "mode": "mobile",
+    "heading": "Request request-visual",
+    "localScrollers": 0,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/console/usage",
+    "mode": "mobile",
+    "heading": "Usage",
+    "localScrollers": 2,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/console/billing",
+    "mode": "mobile",
+    "heading": "Billing",
+    "localScrollers": 1,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/console/team",
+    "mode": "mobile",
+    "heading": "Team",
+    "localScrollers": 1,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/console/settings",
+    "mode": "mobile",
+    "heading": "Settings",
+    "localScrollers": 2,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/console/support",
+    "mode": "mobile",
+    "heading": "Support",
+    "localScrollers": 1,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/console/support/ticket-visual",
+    "mode": "mobile",
+    "heading": "Visual fixture: interrupted request",
+    "localScrollers": 0,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/admin",
+    "mode": "mobile",
+    "heading": "Platform overview",
+    "localScrollers": 0,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/admin/registration",
+    "mode": "mobile",
+    "heading": "Registration",
+    "localScrollers": 0,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/admin/flags",
+    "mode": "mobile",
+    "heading": "Feature flags",
+    "localScrollers": 2,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/admin/budget",
+    "mode": "mobile",
+    "heading": "Test budget",
+    "localScrollers": 0,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/admin/support",
+    "mode": "mobile",
+    "heading": "Support inbox",
+    "localScrollers": 1,
+    "pageOverflow": false,
+    "width": 390
+  },
+  {
+    "route": "/admin/support/ticket-visual",
+    "mode": "mobile",
+    "heading": "Visual fixture: interrupted request",
+    "localScrollers": 0,
+    "pageOverflow": false,
+    "width": 390
+  }
+]

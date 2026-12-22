@@ -1,0 +1,310 @@
+{
+  "$comment": "Console operations (FE010). Each operation declares its auth, the request/response schema names it uses, and its typed error responses. Paths are /console/v1/*. The generator rewrites #/$defs refs to OpenAPI component refs.",
+  "paths": {
+    "/console/v1/auth/methods": {
+      "get": {
+        "operationId": "getAuthMethods",
+        "auth": "public",
+        "response": "authMethods",
+        "errors": ["INTERNAL"]
+      }
+    },
+    "/console/v1/session": {
+      "get": {
+        "operationId": "getSession",
+        "auth": "session",
+        "response": "sessionContext",
+        "errors": ["UNAUTHENTICATED", "SESSION_EXPIRED"]
+      }
+    },
+    "/console/v1/profile": {
+      "get": {
+        "operationId": "getProfile",
+        "auth": "session",
+        "response": "profile",
+        "errors": ["UNAUTHENTICATED"]
+      },
+      "patch": {
+        "operationId": "updateProfile",
+        "auth": "session",
+        "request": "profileUpdate",
+        "response": "profile",
+        "errors": ["UNAUTHENTICATED", "INVALID_REQUEST"]
+      }
+    },
+    "/console/v1/workspaces": {
+      "get": {
+        "operationId": "listWorkspaces",
+        "auth": "session",
+        "response": "workspaceList",
+        "errors": ["UNAUTHENTICATED"]
+      }
+    },
+    "/console/v1/workspaces/{workspaceId}": {
+      "get": {
+        "operationId": "getWorkspace",
+        "auth": "session+member",
+        "response": "workspace",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND"]
+      }
+    },
+    "/console/v1/workspaces/{workspaceId}/members": {
+      "get": {
+        "operationId": "listMembers",
+        "auth": "session+member",
+        "response": "memberList",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN"]
+      }
+    },
+    "/console/v1/workspaces/{workspaceId}/invitations": {
+      "post": {
+        "operationId": "createInvitation",
+        "auth": "session+ownerOrAdmin",
+        "request": "invitationCreate",
+        "response": "invitation",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN", "INVALID_REQUEST", "CONFLICT"]
+      }
+    },
+    "/console/v1/invitations/{token}/accept": {
+      "post": {
+        "operationId": "acceptInvitation",
+        "auth": "session",
+        "response": "membership",
+        "errors": ["UNAUTHENTICATED", "INVALID_REQUEST", "GONE"]
+      }
+    },
+    "/console/v1/workspaces/{workspaceId}/applications": {
+      "get": {
+        "operationId": "listApplications",
+        "auth": "session+member",
+        "response": "applicationList",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN"]
+      },
+      "post": {
+        "operationId": "createApplication",
+        "auth": "session+developer",
+        "request": "applicationCreate",
+        "response": "application",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN", "INVALID_REQUEST", "CONFLICT"]
+      }
+    },
+    "/console/v1/workspaces/{workspaceId}/applications/{applicationId}": {
+      "get": {
+        "operationId": "getApplication",
+        "auth": "session+member",
+        "response": "application",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND"]
+      },
+      "patch": {
+        "operationId": "updateApplication",
+        "auth": "session+developer",
+        "request": "applicationUpdate",
+        "response": "application",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN", "INVALID_REQUEST", "CONFLICT"]
+      }
+    },
+    "/console/v1/workspaces/{workspaceId}/applications/{applicationId}/keys": {
+      "get": {
+        "operationId": "listKeys",
+        "auth": "session+developer",
+        "response": "apiKeyList",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN"]
+      },
+      "post": {
+        "operationId": "createKey",
+        "auth": "session+developer",
+        "request": "apiKeyCreate",
+        "response": "apiKeyIssued",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN", "INVALID_REQUEST"]
+      }
+    },
+    "/console/v1/workspaces/{workspaceId}/applications/{applicationId}/keys/{keyId}/revoke": {
+      "post": {
+        "operationId": "revokeKey",
+        "auth": "session+developer",
+        "response": "apiKey",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND", "CONFLICT"]
+      }
+    },
+    "/console/v1/workspaces/{workspaceId}/policies": {
+      "get": {
+        "operationId": "listPolicies",
+        "auth": "session+member",
+        "response": "policyVersionList",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN"]
+      }
+    },
+    "/console/v1/workspaces/{workspaceId}/policies/{version}": {
+      "get": {
+        "operationId": "getPolicy",
+        "auth": "session+member",
+        "response": "policyVersion",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND"]
+      }
+    },
+    "/console/v1/workspaces/{workspaceId}/policies/publish": {
+      "post": {
+        "operationId": "publishPolicy",
+        "auth": "session+developer",
+        "request": "policyPublish",
+        "response": "policyVersion",
+        "errors": [
+          "UNAUTHENTICATED",
+          "FORBIDDEN",
+          "INVALID_REQUEST",
+          "CONFLICT",
+          "POLICY_WIDENING_DENIED"
+        ]
+      }
+    },
+    "/console/v1/workspaces/{workspaceId}/models": {
+      "get": {
+        "operationId": "listModels",
+        "auth": "session+member",
+        "response": "modelViewList",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN", "CATALOG_UNAVAILABLE"]
+      }
+    },
+    "/console/v1/workspaces/{workspaceId}/tools": {
+      "get": {
+        "operationId": "listTools",
+        "auth": "session+member",
+        "response": "toolLibraryList",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN"]
+      },
+      "post": {
+        "operationId": "createTool",
+        "auth": "session+developer",
+        "request": "toolDefinitionWrite",
+        "response": "toolDefinition",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN", "INVALID_REQUEST", "CONFLICT"]
+      }
+    },
+    "/console/v1/workspaces/{workspaceId}/activity": {
+      "get": {
+        "operationId": "listActivity",
+        "auth": "session+member",
+        "response": "activityList",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN"]
+      }
+    },
+    "/console/v1/workspaces/{workspaceId}/activity/{requestId}": {
+      "get": {
+        "operationId": "getActivityDetail",
+        "auth": "session+member",
+        "response": "activityDetail",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND"]
+      }
+    },
+    "/console/v1/workspaces/{workspaceId}/usage": {
+      "get": {
+        "operationId": "getUsage",
+        "auth": "session+member",
+        "response": "usageSummary",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN"]
+      }
+    },
+    "/console/v1/workspaces/{workspaceId}/limits": {
+      "get": {
+        "operationId": "getLimits",
+        "auth": "session+member",
+        "response": "limitList",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN"]
+      },
+      "patch": {
+        "operationId": "updateLimits",
+        "auth": "session+ownerOrAdmin",
+        "request": "limitUpdate",
+        "response": "limitList",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN", "INVALID_REQUEST"]
+      }
+    },
+    "/console/v1/workspaces/{workspaceId}/connections": {
+      "get": {
+        "operationId": "listConnections",
+        "auth": "session+developer",
+        "response": "connectionList",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN"]
+      },
+      "post": {
+        "operationId": "createConnection",
+        "auth": "session+developer",
+        "request": "connectionCreate",
+        "response": "connection",
+        "errors": [
+          "UNAUTHENTICATED",
+          "FORBIDDEN",
+          "INVALID_REQUEST",
+          "ENDPOINT_REJECTED",
+          "CONFLICT"
+        ]
+      }
+    },
+    "/console/v1/workspaces/{workspaceId}/connections/{connectionId}/test": {
+      "post": {
+        "operationId": "testConnection",
+        "auth": "session+developer",
+        "response": "connectionTest",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND", "PROVIDER_UNAVAILABLE"]
+      }
+    },
+    "/console/v1/workspaces/{workspaceId}/connections/{connectionId}/rotate": {
+      "post": {
+        "operationId": "rotateConnection",
+        "auth": "session+ownerOrAdmin",
+        "request": "connectionRotate",
+        "response": "connection",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND", "INVALID_REQUEST"]
+      }
+    },
+    "/console/v1/workspaces/{workspaceId}/connections/{connectionId}/revoke": {
+      "post": {
+        "operationId": "revokeConnection",
+        "auth": "session+ownerOrAdmin",
+        "response": "connection",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND"]
+      }
+    },
+    "/console/v1/workspaces/{workspaceId}/billing/plans": {
+      "get": {
+        "operationId": "listDemoPlans",
+        "auth": "session+member",
+        "response": "demoPlanList",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN"]
+      }
+    },
+    "/console/v1/workspaces/{workspaceId}/billing/checkout": {
+      "post": {
+        "operationId": "demoCheckout",
+        "auth": "session+ownerOrAdmin",
+        "request": "demoCheckoutRequest",
+        "response": "demoCheckoutResult",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN", "INVALID_REQUEST", "CONFLICT"]
+      }
+    },
+    "/console/v1/workspaces/{workspaceId}/billing/history": {
+      "get": {
+        "operationId": "listDemoPayments",
+        "auth": "session+member",
+        "response": "demoPaymentList",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN"]
+      }
+    },
+    "/console/v1/workspaces/{workspaceId}/audit": {
+      "get": {
+        "operationId": "listAudit",
+        "auth": "session+ownerOrAdmin",
+        "response": "auditList",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN"]
+      }
+    },
+    "/console/v1/workspaces/{workspaceId}/feature-flags": {
+      "get": {
+        "operationId": "listFeatureFlags",
+        "auth": "session+member",
+        "response": "featureFlagProjection",
+        "errors": ["UNAUTHENTICATED", "FORBIDDEN"]
+      }
+    }
+  }
+}

@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -6,16 +7,16 @@
 
 > Picks at most one skill for an agent turn out of the 182 in Nous Research's Hermes catalog: one TypeSafe request ranks every skill and asks whether the turn needs one at all, a second reads the top three properly and can reject all of them. The winner's name goes into a single line of the agent's system prompt, and both the wrong skills it loads and the ones it loads when nothing fits drop by more than half.
 
-*Agents choose skills by truncating and loading them all into the system message, which
+_Agents choose skills by truncating and loading them all into the system message, which
 increases costs, degrades skill selection performance, and induces context rot for the rest
 of the session. We address this by using two TypeSafe requests per turn, one to rank skills
-and one to verify the choice, and reduce incorrect skill loads by more than half.*
+and one to verify the choice, and reduce incorrect skill loads by more than half._
 
 An agent with a large skill roster makes its choice on almost no information. The roster
 reaches it as an index: one line per skill, with the description truncated so the full text
 doesn't crowd out the conversation. Hermes, the agent harness used here, cuts it to 60
-characters by default. For example, at that width the skill that *edits* `.pptx` files
-reads nearly the same as the one that *authors* them. Ask for a pitch deck and the agent
+characters by default. For example, at that width the skill that _edits_ `.pptx` files
+reads nearly the same as the one that _authors_ them. Ask for a pitch deck and the agent
 may load the wrong one. On a turn where no skill fits at all, it may still load
 one anyway, because a list of names invites a guess.
 
@@ -79,8 +80,8 @@ flowchart LR
 
 ## Setup
 
-* Install the TypeSafe client, the Anthropic client, and the shared cookbook helpers.
-* Set a [TypeSafe API key](https://console.typesafe.ai/keys), and an Anthropic key for the
+- Install the TypeSafe client, the Anthropic client, and the shared cookbook helpers.
+- Set a [TypeSafe API key](https://console.typesafe.ai/keys), and an Anthropic key for the
   agent being measured.
 
 ```bash theme={null}
@@ -254,16 +255,16 @@ The covered requests were written by Claude Sonnet 5 from each skill's own `SKIL
 the labels are trustworthy and the requests are easier than the ones users send.
 
 The 173 uncovered ones were all written to punish guessing: 85 everyday requests, 42
-technical questions no skill serves (*explain what a monad is*), and 46 that ask for
-something specific the roster has no skill for, like *post this to Mastodon* on a roster
+technical questions no skill serves (_explain what a monad is_), and 46 that ask for
+something specific the roster has no skill for, like _post this to Mastodon_ on a roster
 that covers X and nothing else.
 
 Scoring reads the agent's first response only. Both numbers are error rates, so lower is
 better on each:
 
-* **wrong load**: of the covered requests, the share where the first `skill_view` call was
+- **wrong load**: of the covered requests, the share where the first `skill_view` call was
   not the covering skill. A turn that loaded nothing at all counts as a miss.
-* **needless load**: of the uncovered requests, the share where the agent called
+- **needless load**: of the uncovered requests, the share where the agent called
   `skill_view` at all.
 
 ```python theme={null}
@@ -436,10 +437,10 @@ looking in roughly the right place.
 
 One request carries two kinds of question:
 
-* **`which`** is a [`Choice`](/primitives/choice) question
+- **`which`** is a [`Choice`](/primitives/choice) question
   over all 182 skill names, with the index description as each option's criteria (the same
   text the agent itself gets). Its probabilities are the ranking.
-* **three [`Noul`](/primitives/noul) questions about the
+- **three [`Noul`](/primitives/noul) questions about the
   request**, printed below, each asking a different way whether it wants an action taken
   rather than an explanation given. `prose_suffices`
   counts the other way round. Their mean decides whether to suggest anything at all, and
@@ -448,7 +449,7 @@ One request carries two kinds of question:
 Both go out in one request, so the ranking and the check cost one round trip.
 
 Write these three to ask whether an action is wanted. A question about subject matter will
-not separate *explain what a monad is* from a request that needs a skill, since both are
+not separate _explain what a monad is_ from a request that needs a skill, since both are
 software.
 
 One `Choice` question holds a roster this size comfortably. A few times larger and you
@@ -569,9 +570,9 @@ authoring a deck.
 Three options leave room for the full description plus the opening of each skill's own
 `SKILL.md`, so the second request puts the same question to better evidence:
 
-* **`which`** is a `Choice` question over the shortlist, with that longer text as each
+- **`which`** is a `Choice` question over the shortlist, with that longer text as each
   option's criteria.
-* **`fits::{name}`** is one `Noul` question per candidate: does this skill do the
+- **`fits::{name}`** is one `Noul` question per candidate: does this skill do the
   specific
   thing the request asks for? Each is answered on its own, so they can all come back low,
   and a shortlist whose highest one lands under 0.30 gets dropped entirely.
@@ -669,7 +670,7 @@ to the authoring skill.
 
 The `fits` nouls and the Choice disagree there: the nouls score the editing skill higher
 while the Choice picks the authoring one. They are deciding different things. The Choice
-settles *which* skill, and the nouls settle *whether* to say anything at all.
+settles _which_ skill, and the nouls settle _whether_ to say anything at all.
 
 The Mastodon request survives both checks: its best `fits` noul lands above 0.30, so the
 recipe suggests the X skill for a request about Mastodon. Most requests like it are caught.
@@ -884,9 +885,9 @@ plt.close(fig)
 
 ## What the results show
 
-* Wrong loads fell from 16.8% to 7.3% and needless ones from 9.8% to 4.0%, which is most of
+- Wrong loads fell from 16.8% to 7.3% and needless ones from 9.8% to 4.0%, which is most of
   the gap between guessing from a truncated index and being handed the answer.
-* Some requests the agent had right on its own come back wrong once a suggestion is
+- Some requests the agent had right on its own come back wrong once a suggestion is
   attached. Counts are above.
 
 Copy this shape when an agent of yours carries a large roster: a cheap ranking over
@@ -921,4 +922,3 @@ handler rather than a skill, [Confidence](/confidence) for
 picking the two thresholds, and
 [Speculative Fan-Out](/patterns/fan-out) for putting every
 question in one request.
-

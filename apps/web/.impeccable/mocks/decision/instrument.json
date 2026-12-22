@@ -1,0 +1,36 @@
+{
+  "approved": false,
+  "role": "direction-comp",
+  "tool": "builtin-imagegen",
+  "direction": "Developer instrument",
+  "path": "C:/Users/User/Desktop/Heimdall/apps/web/.impeccable/mocks/decision/instrument.png",
+  "prompt_file": "C:/Users/User/Desktop/Heimdall/apps/web/.impeccable/mocks/decision/instrument.txt",
+  "source_path": "C:/Users/User/.codex/generated_images/01a0e045-63e7-76a0-99a2-f10709798282/exec-02d20f29-b177-4c1c-bfdd-e4488e0ed426.png",
+  "initial_source_path": "C:/Users/User/.codex/generated_images/01a0e045-63e7-76a0-99a2-f10709798282/exec-c772b9c0-5485-4c94-bb16-c523697268dd.png",
+  "width": 1505,
+  "height": 1045,
+  "pixel_format": "Format24bppRgb",
+  "inspection": "Opened final workspace PNG. Required copy, nav, labels, warm-neutral/orange/violet palette and first-viewport composition present. Background opacity defect corrected with one targeted built-in edit. No material mismatch found.",
+  "alpha_samples": [
+    {
+      "x": 10,
+      "y": 10,
+      "a": 255
+    },
+    {
+      "x": 500,
+      "y": 200,
+      "a": 255
+    },
+    {
+      "x": 100,
+      "y": 900,
+      "a": 255
+    },
+    {
+      "x": 750,
+      "y": 500,
+      "a": 255
+    }
+  ]
+}

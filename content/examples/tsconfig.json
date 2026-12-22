@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "paths": {
+      "@heimdall/sdk": ["../../sdk/typescript/src/index.ts"],
+      "@heimdall/contracts": ["../../packages/contracts/src/index.ts"]
+    }
+  },
+  "include": ["typescript-first-request.ts"]
+}

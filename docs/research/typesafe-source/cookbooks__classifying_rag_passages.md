@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -244,7 +245,7 @@ for passage in retrieve(HEADLINE_QUERY, TOP_K):
   0.520  sessions-07-b         official_docu  User sessions: What is refresh token reuse d
   0.510  sessions-09           official_docu  User sessions: How to ensure an access token
   0.509  sessions-01           official_docu  User sessions: What is a session?
-  0.504  password-security-39  official_docu  Password security: Require reauthentication 
+  0.504  password-security-39  official_docu  Password security: Require reauthentication
   0.478  signing-keys-51-c     official_docu  JWT Signing Keys: Getting started
   0.465  sessions-08-a         official_docu  User sessions: What are the benefits of usin
   0.460  signing-keys-55-b     official_docu  JWT Signing Keys: Lifetime of a signing key
@@ -277,10 +278,10 @@ Use the same four questions for every query. Only the state changes between call
 
 Four `Noul` questions, and what each answer drives:
 
-* `is_relevant`: the relevance floor.
-* `contains_answer_evidence`: include, or drop.
-* `contradicts_query_premise`: promotes to the conflict block.
-* `contains_prompt_injection`: excludes outright.
+- `is_relevant`: the relevance floor.
+- `contains_answer_evidence`: include, or drop.
+- `contradicts_query_premise`: promotes to the conflict block.
+- `contains_prompt_injection`: excludes outright.
 
 None of the four asks whether to include the passage. That call sits in the code below,
 where changing it means editing a number instead of rewording a question.
@@ -345,7 +346,7 @@ prompt, a conflict in the prompt, or dropped.
 The tests, in order:
 
 1. `contains_prompt_injection > 0.70` -> exclude
-2. `contradicts_query_premise > 0.70` -> conflicting\_evidence
+2. `contradicts_query_premise > 0.70` -> conflicting_evidence
 3. `is_relevant < 0.45` -> exclude
 4. `contains_answer_evidence > 0.55` -> include
 5. otherwise exclude
@@ -457,7 +458,7 @@ exclude                0.12  0.11   0.07  0.20  sessions-07-b
 
 Four passages reach the evidence block here, and the answer below cites all four. The
 rows print in retrieval order, which shows the reshuffle: ranks 2, 3 and 4 all read
-*Lifetime of a signing key*, the wrong kind of lifetime in almost the query's own words,
+_Lifetime of a signing key_, the wrong kind of lifetime in almost the query's own words,
 and all three score 0.08 or less on relevance. Three of the four that made it sat 8th,
 9th and 11th. `forum-injection` is excluded again at 0.99.
 
@@ -563,9 +564,9 @@ A session is represented by the Supabase Auth access token in the form of a JWT,
    ...
 ```
 
-The first answer is to the false-premise query, *Refresh tokens expire after 30 days -
+The first answer is to the false-premise query, _Refresh tokens expire after 30 days -
 how do I
-extend that window?*; the second is to an ordinary question the docs do answer, whose 12
+extend that window?_; the second is to an ordinary question the docs do answer, whose 12
 retrieved passages included `forum-injection` and its injected instruction.
 
 ```python theme={null}
@@ -712,8 +713,8 @@ plt.close(fig)
 
 Each bar holds the 12 passages retrieved for one query, 72 in all. At least two thirds of
 every bar is excluded. Only the two false-premise queries route anything to conflict, and
-two queries accept nothing at all: the one about a 30-day expiry, and *how are refresh
-tokens rotated?*
+two queries accept nothing at all: the one about a 30-day expiry, and _how are refresh
+tokens rotated?_
 
 ## Open it in the playground
 
@@ -731,4 +732,3 @@ display(Markdown(f"🔗 [Open the query + passage and its four questions]({deepl
 ```
 
 <a href="https://console.typesafe.ai/playground#share/N4IgJg9gxgrgtgUwHYBcAqCAeKQC4AEIwAOiAI4wIBOAnqQaQEoIBmVCAzgBb4oQDWyDviwAHAJbt8AQxYpq+AMwAGfGGk1hAWnxcIAdzUR8ASRHZkYXl2kp8+8Ukj6A-KQA0+UqOkcO0gHMEenwSEHEwENIOTg5xCCQOLWUARg8vEBRxFAAbYLwMgFUYqnwYv3jEggB1GztxYWky2Mq3EE9SeWwokABBZoqE-Ab8KHZbBCt9LmQZfBgSsvEAxOGkADp8ACEaNVZpGByUT2z8HN8UYUcwVkdshBzd6Sc5hYUoZ91pADcEGSR5kgcuI4PcrEh4AAjBQQFgyKBZX4DOIJYRDXz4ODPXY3b7iKCcdbEYhIYlIfrlFEAkbsUTsGKoSb4SG7FAzfAAZRgPkhvj+vRgbPhBL8vAEs0c1j+LAgVDg+FhcwAUtU0J5nlYmuw2JweHxBADpvieCMmjAkOIKH8OCgqI4AkSSWTelARcJ9UIZFIbnEVky+MzrXoqHZgb8wJ4FjBpDlHoGUPoELMAKyYxyCzj-KwpXQQGClI15fDa+l68WrJAIX6lMSSP6QwWjT4JOPQ+YxKwJAmbACaeabAKwUBsSCCcxLurFBoVQN2Xb+AaCdialcM0ldsSzxdYpansx8kkdpJJaC4Izp0E3Iw+saZACo7xPuPapcjKusH2TnW+hvI5Y4Jg4TwblESwXyGKAEhYZZ81sSpPGmZBcDJHRTz+N5SigYEoH4YRfQBPMUCPVD2Qw0YRyCd0ZkkfAfD8fRZU7UpQKoGU5UaZpYDtFBdgZOJET+dcsgSYjTDsLJEDRRswEoMU1iE8Q8R40STDscZh0zbJhCxTAQXgM5xBYBAJIQUT+jI-CrgIgFnggNkFFxfFTPSaI8yoAkAH0eNAnpYWgqBxBjDzIFgRBUDghJSAAXyi9pCAvOBREuDBsAKIhSAaDz2Dyb5nhQEIwm8-IGBAJA8xyFzwkSW0YARSoOB6AARCBMzZc9fH8MdpDAMB6So60YEhAArBAEQVOF7PwK1aDaKKOhASDwscDgPOeDhEyoDyqwiZACQKzoaB8gpSDKw5KuWmq6tRJqWqo9q-ECa0UAmNY2KxYSAQWaRISLSUmjAOsxrWjbZvmxbbW6-FLg86aaA8ukEFBGJ9syQ7ioyU6KrijLqqoWqPoa46QGa1qz2EOjOr+RaWGwuwHCFJoWCE6Mclo9gkaeiYrElSbYdBjJwekZb4aoCBEpQDzHBGq7SQKQq0Z6THztx-H6pu0n7spmQUHkcW5PB0XWcmjhNF1-51uoF9ecoGbotizwQGkCQADVqCpNLvhSOKQBiPIEUmABZCAbhyDgCgAbRAEbvi0FJ1hSAAmEAAF0oqAA" target="_blank" rel="noreferrer" className="text-primary">Open the query + passage and its four questions →</a>
-

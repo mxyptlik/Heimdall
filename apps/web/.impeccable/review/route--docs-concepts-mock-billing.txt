@@ -1,0 +1,173 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - link "Heimdall":
+    - /url: /
+    - generic: Heimdall
+  - navigation "Primary":
+    - list:
+      - link "Product":
+        - /url: /product
+      - link "Models":
+        - /url: /models
+      - link "Docs":
+        - /url: /docs
+      - link "Set up":
+        - /url: /setup
+      - link "Self-host":
+        - /url: /self-host
+  - button "Switch to dark theme": Dark
+  - link "Sign in":
+    - /url: /signin
+  - link "Start building":
+    - /url: /signup
+- main:
+  - complementary "Documentation navigation":
+    - navigation "Documentation":
+      - link "Documentation":
+        - /url: /docs
+      - heading "overview" [level=2]
+      - list:
+        - link "Getting started":
+          - /url: /docs/getting-started
+      - heading "concepts" [level=2]
+      - list:
+        - link "How a request is routed":
+          - /url: /docs/concepts/routing
+        - link "Policies":
+          - /url: /docs/concepts/policies
+        - link "Activity and cost":
+          - /url: /docs/concepts/activity-and-cost
+        - link "Idempotency, prepared routes and streaming":
+          - /url: /docs/concepts/idempotency-and-streaming
+        - link "Model profiles and evidence":
+          - /url: /docs/concepts/model-profiles
+        - link "Mock billing isolation":
+          - /url: /docs/concepts/mock-billing
+      - heading "guides" [level=2]
+      - list:
+        - link "Python quickstart":
+          - /url: /docs/guides/quickstart-python
+        - link "TypeScript quickstart":
+          - /url: /docs/guides/quickstart-typescript
+        - link "Recipes":
+          - /url: /docs/guides/recipes
+        - link "Troubleshooting":
+          - /url: /docs/guides/troubleshooting
+      - heading "reference" [level=2]
+      - list:
+        - link "Error reference":
+          - /url: /docs/reference/errors
+      - link "API reference":
+        - /url: /docs/reference
+  - generic: Search the documentation
+  - searchbox "Search the documentation"
+  - paragraph: Type at least two characters. Nothing is sent to a server.
+  - article:
+    - heading "Mock billing isolation" [level=1]
+    - paragraph: Why the demonstration billing domain can never touch real spend, and how to tell it apart from a real payment path.
+    - paragraph: Updated 2026-09-26 · v1 · concepts, billing, safety
+    - navigation "On this page":
+      - heading "On this page" [level=2]
+      - list:
+        - link "Two separate ledgers":
+          - /url: "#two-separate-ledgers"
+        - link "What the numbers mean":
+          - /url: "#what-the-numbers-mean"
+        - link "Why this matters for a shared budget":
+          - /url: "#why-this-matters-for-a-shared-budget"
+        - link "Rules the interface follows":
+          - /url: "#rules-the-interface-follows"
+    - paragraph:
+      - text: Billing in this build is a
+      - strong: demonstration
+      - text: . There is no payment gateway, no card or bank detail is collected, and no commercial price is published. The point of this page is to be precise about the boundary, because a billing screen is exactly where a false impression is most costly.
+    - heading "Two separate ledgers" [level=2]:
+      - link "Two separate ledgers":
+        - /url: "#two-separate-ledgers"
+    - region "Reference table":
+      - table "Reference table":
+        - rowgroup:
+          - row "Ledger What it holds Can it spend real money?":
+            - columnheader "Ledger"
+            - columnheader "What it holds"
+            - columnheader "Can it spend real money?"
+        - rowgroup:
+          - row "Demonstration billing Plans, subscriptions, demo balances, demo payments No":
+            - cell "Demonstration billing"
+            - cell "Plans, subscriptions, demo balances, demo payments"
+            - cell "No"
+          - row "Budget and usage ledger Real reservations, attempts and confirmed cost It is the real accounting":
+            - cell "Budget and usage ledger"
+            - cell "Real reservations, attempts and confirmed cost"
+            - cell "It is the real accounting"
+    - paragraph: The demonstration domain is isolated. A demo checkout cannot call the gateway, and it cannot change the real budget authority. Accepting a demo payment does not increase any real balance, and a demo balance is not spendable against a provider.
+    - heading "What the numbers mean" [level=2]:
+      - link "What the numbers mean":
+        - /url: "#what-the-numbers-mean"
+    - list:
+      - paragraph:
+        - text: A
+        - strong: demo balance
+        - text: is a fixture for the interface. It is not a credit.
+      - paragraph:
+        - text: A
+        - strong: demo payment
+        - text: is recorded so the interface can show a state change. It is never counted as revenue.
+      - paragraph:
+        - text: A
+        - strong: reservation
+        - text: on the real ledger is a promise to spend against a hard cap. A
+        - strong: confirmed cost
+        - text: is what was actually charged.
+    - paragraph:
+      - text: Anything described as estimated is an estimate. Cost certainty is labelled
+      - code: estimated
+      - text: ","
+      - code: reserved
+      - text: ","
+      - code: confirmed
+      - text: or
+      - code: uncertain
+      - text: ", and an uncertain outcome offers no automatic retry — the attempt may already have been charged."
+    - heading "Why this matters for a shared budget" [level=2]:
+      - link "Why this matters for a shared budget":
+        - /url: "#why-this-matters-for-a-shared-budget"
+    - paragraph: The platform-funded mode runs against a bounded test budget. A demonstration payment must never be able to refill it, and the analytics that count funnel events must never fold a demo checkout into a revenue figure. Both rules are enforced in code, not by convention.
+    - heading "Rules the interface follows" [level=2]:
+      - link "Rules the interface follows":
+        - /url: "#rules-the-interface-follows"
+    - list:
+      - paragraph: Every billing screen states that it is a demonstration.
+      - paragraph: No price, plan or discount is presented as an offer.
+      - paragraph: A mock success is labelled a mock success, never a receipt.
+  - navigation "Documentation sequence":
+    - link "Previous Model profiles and evidence":
+      - /url: /docs/concepts/model-profiles
+      - generic: Previous
+      - text: Model profiles and evidence
+    - link "Next Python quickstart":
+      - /url: /docs/guides/quickstart-python
+      - generic: Next
+      - text: Python quickstart
+- contentinfo:
+  - navigation "Footer":
+    - list:
+      - link "Documentation":
+        - /url: /docs
+      - link "Trust":
+        - /url: /trust
+      - link "Support":
+        - /url: /support
+      - link "Status":
+        - /url: /status
+      - link "Changelog":
+        - /url: /changelog
+      - link "Privacy":
+        - /url: /legal/privacy
+      - link "Terms":
+        - /url: /legal/terms
+  - paragraph:
+    - text: Heimdall routes coding-agent, chat and RAG requests under your policy. Tools are selected, never executed.
+    - generic "version v0.0.0 pre-release": v0.0.0 pre-release
+- alert

@@ -110,11 +110,29 @@ describe('candidate ranking', () => {
     const untied = rankCandidates({ ...tied, retentionHolds: false });
     expect(untied.ok).toBe(true);
     if (!untied.ok) return;
-    expect(untied.primary).toBe(BETA);
+    // Authorized reselection with an eligible prior: a tie carries no
+    // meaningful savings, so the prior stays.
+    expect(untied.primary).toBe(ALPHA);
   });
 
-  it('switches mid-task only on proven meaningful savings', () => {
-    const setup = (betaCost: string | undefined) =>
+  it('keeps continuing work on the retained model without economics', () => {
+    const sticky = base({
+      costs: costs({
+        [ALPHA]: { cost: '0.10', quality: '0.9' },
+        [BETA]: { cost: '0.01', quality: '0.9' },
+      }),
+      retentionHolds: true,
+      retainedCandidate: ALPHA,
+    });
+    const result = rankCandidates(sticky);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.primary).toBe(ALPHA);
+    expect(result.trace.retained).toBe(true);
+  });
+
+  it('applies the savings bar only on authorized reselection', () => {
+    const setup = (betaCost: string | undefined, holds: boolean) =>
       base({
         costs: costs({
           [ALPHA]: { cost: '0.10', quality: '0.9' },
@@ -122,24 +140,80 @@ describe('candidate ranking', () => {
             ? { [BETA]: { quality: '0.9' } }
             : { [BETA]: { cost: betaCost, quality: '0.9' } }),
         }),
-        retentionHolds: true,
+        retentionHolds: holds,
         retainedCandidate: ALPHA,
       });
-    const kept = rankCandidates(setup('0.09'));
+    const kept = rankCandidates(setup('0.09', false));
     expect(kept.ok).toBe(true);
     if (!kept.ok) return;
     expect(kept.primary).toBe(ALPHA);
 
-    const switched = rankCandidates(setup('0.04'));
+    const switched = rankCandidates(setup('0.04', false));
     expect(switched.ok).toBe(true);
     if (!switched.ok) return;
     expect(switched.primary).toBe(BETA);
     expect(switched.trace.retained).toBe(false);
 
-    const unpriced = rankCandidates(setup(undefined));
+    const unpriced = rankCandidates(setup(undefined, false));
     expect(unpriced.ok).toBe(true);
     if (!unpriced.ok) return;
     expect(unpriced.primary).toBe(ALPHA);
+  });
+
+  it('enforces baseline-relative quality floors when baseline evidence exists', () => {
+    const below = rankCandidates(
+      base({
+        costs: costs({
+          [ALPHA]: { cost: '0.05', quality: '0.80' },
+          [BETA]: { cost: '0.10', quality: '0.95' },
+        }),
+        baselineQuality: '0.95',
+        maxRegression: '0.05',
+      }),
+    );
+    expect(below.ok).toBe(true);
+    if (!below.ok) return;
+    // Alpha is cheaper but 0.80 + 0.05 < 0.95: uncertified.
+    expect(below.primary).toBe(BETA);
+
+    const above = rankCandidates(
+      base({
+        costs: costs({
+          [ALPHA]: { cost: '0.05', quality: '0.92' },
+          [BETA]: { cost: '0.10', quality: '0.95' },
+        }),
+        baselineQuality: '0.95',
+        maxRegression: '0.05',
+      }),
+    );
+    expect(above.ok).toBe(true);
+    if (!above.ok) return;
+    // 0.92 + 0.05 >= 0.95: certified, and cheaper.
+    expect(above.primary).toBe(ALPHA);
+  });
+
+  it('never compares cross-currency costs numerically', () => {
+    const result = rankCandidates(
+      base({
+        verdicts: [eligible(ALPHA), eligible(BETA)],
+        costs: {
+          [ALPHA]: {
+            expectedCost: { currency: 'USD', amount: '2.00' },
+            qualityLowerBound: '0.9',
+            successRate: '0.9',
+          },
+          [BETA]: {
+            expectedCost: { currency: 'EUR', amount: '1.00' },
+            qualityLowerBound: '0.9',
+            successRate: '0.9',
+          },
+        },
+      }),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    // EUR 1 vs USD 2 without exchange rates: reliability tied, stable ID decides.
+    expect(result.primary).toBe(ALPHA);
   });
 
   it('honors an eligible pin over cheaper candidates', () => {

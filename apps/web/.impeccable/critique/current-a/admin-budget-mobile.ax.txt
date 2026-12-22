@@ -1,0 +1,48 @@
+Browser tab: 1, Title: "Test budget", URL: "http://127.0.0.1:3100/admin/budget".
+1 AXWebArea Test budget, URL: 127.0.0.1:3100/admin/budget
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/admin/budget#main
+	3 container Platform navigation
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 button (collapsed) Platform menu, Secondary Actions: Expand
+			6 text Platform menu
+	7 container
+		8 text Platform operations
+		9 button Switch to dark theme
+	10 container main
+		11 heading Test budget, Value: 1
+			12 text Test budget
+		13 container Aggregate paid-test budget
+			14 heading Aggregate paid-test budget, Value: 2, ID: cap-heading
+				15 text Aggregate paid-test budget
+			16 definition list
+				17 container Cap
+					18 text Cap
+				19 container
+					20 text 200 USD  minor units
+				21 container Confirmed spend
+					22 text Confirmed spend
+				23 container
+					24 text 0 USD  minor units
+				25 container Outstanding reservations
+					26 text Outstanding reservations
+				27 container
+					28 text 0 USD  minor units
+				29 container Remaining
+					30 text Remaining
+				31 container
+					32 text 200 USD  minor units
+			33 text Amounts are exact API minor units, including fractional minor units. For USD, 100 minor units equal USD 1: enter 200 for a USD 2 cap. Stored values are shown without conversion or rounding.
+			34 container
+				35 text This single cap covers provider, classifier and evaluation calls and retries . A call whose worst-case cost cannot be bounded is refused rather than guessed, and an uncertain outcome keeps its reservation so a crash cannot restore budget.
+		36 container Change the cap
+			37 heading Change the cap, Value: 2, ID: change-cap-heading
+				38 text Change the cap
+			39 container
+				40 text New cap ( USD  minor units)
+				41 text field (settable) New cap (USD minor units), Value: 200, ID: cap-minor
+				42 text Reason (required, audited)
+				43 text field (settable) Reason (required, audited), ID: cap-reason
+				44 button Set cap
+			45 text Changing the cap does not reset cumulative spend and does not purchase any infrastructure.
+
+The focused UI element is 1 AXWebArea Test budget, URL: 127.0.0.1:3100/admin/budget

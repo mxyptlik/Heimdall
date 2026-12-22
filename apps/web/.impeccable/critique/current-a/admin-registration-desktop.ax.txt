@@ -1,0 +1,44 @@
+Browser tab: 1, Title: "Registration controls", URL: "http://127.0.0.1:3100/admin/registration".
+1 AXWebArea Registration controls, URL: 127.0.0.1:3100/admin/registration
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/admin/registration#main
+	3 container Platform navigation
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 text Platform operations
+		6 container Platform
+			7 content list
+				8 link Description: Overview, Value: 127.0.0.1:3100/admin
+				9 link Description: Registration, Value: 127.0.0.1:3100/admin/registration
+				10 link Description: Feature flags, Value: 127.0.0.1:3100/admin/flags
+				11 link Description: Test budget, Value: 127.0.0.1:3100/admin/budget
+				12 link Description: Support inbox, Value: 127.0.0.1:3100/admin/support
+		13 text local-fixture@example.test platform administrator
+		14 button Sign out
+	15 container
+		16 text Platform operations
+		17 button Switch to dark theme
+	18 container main
+		19 heading Registration, Value: 1
+			20 text Registration
+		21 container Admission mode
+			22 heading Admission mode, Value: 2, ID: mode-heading
+				23 text Admission mode
+			24 container
+				25 text Current mode:  invite-only
+			26 button Switch to open
+			27 text Invite-only admits only allowlisted verified addresses. Open admits any verified address. Unverified addresses are never admitted in either mode.
+		28 container Email allowlist
+			29 heading Email allowlist, Value: 2, ID: allowlist-heading
+				30 text Email allowlist
+			31 text No allowlisted addresses.
+			32 container
+				33 text Email
+				34 text field (settable) Email
+				35 text Note (optional)
+				36 text field (settable) Note (optional), ID: allow-note
+				37 button Add address
+		38 container Admission audit
+			39 heading Admission audit, Value: 2, ID: audit-heading
+				40 text Admission audit
+			41 text No admission decisions recorded yet.
+
+The focused UI element is 1 AXWebArea Registration controls, URL: 127.0.0.1:3100/admin/registration

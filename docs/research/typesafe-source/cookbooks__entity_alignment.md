@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -6,14 +7,14 @@
 
 > Decides which of 450 candidate pairs from two beer catalogues describe the same product. One TypeSafe Score question carries the whole decision, because its three levels are the three things you can do with a pair: merge it, leave it unlinked, or hand it to a curator. There is no threshold to fit, and three Noul questions ride along in the same request to tell the curator which field the two sources disagree on.
 
-*A key problem in knowledge graphs is deciding whether an incoming entity duplicates an
+_A key problem in knowledge graphs is deciding whether an incoming entity duplicates an
 existing one, especially when natural language from disparate sources is all that's
 available. Given potential duplicate pairs, a single TypeSafe `Score` decides
-whether each pair is a duplicate, or whether it deserves a closer look from a curator.*
+whether each pair is a duplicate, or whether it deserves a closer look from a curator._
 
 Suppose two data sources describe overlapping sets of the same things, and you need to
 know which entry on one side is the same thing as which entry on the other. A knowledge
-graph calls those entries *entities*, and holds the facts recorded about each. Some cheap
+graph calls those entries _entities_, and holds the facts recorded about each. Some cheap
 but rough first pass has already compared the two sources and picked out 450 pairs worth a
 closer look. What remains is to make a judgment call on each pair.
 
@@ -25,9 +26,9 @@ merge nor safe to drop.
 
 The judgment is a `Score` question with one level for each of the three outcomes:
 
-* **different product** — leave the two entities unlinked
-* **related, but possibly not the same** — hand it to a curator to decide
-* **same product** — merge them
+- **different product** — leave the two entities unlinked
+- **related, but possibly not the same** — hand it to a curator to decide
+- **same product** — merge them
 
 We use a Score question because we want to attach a semantic label, the score criteria,
 directly to each outcome, including the middle outcome. A Noul question could accomplish
@@ -147,7 +148,7 @@ print(json.dumps({k: PAIRS[0][k] for k in ("entity_a", "entity_b")}, indent=2)[:
 ## Ask one Score question and three Noul questions per candidate pair
 
 Both entities go into a single state, as `entity_a` and `entity_b`, so the questions are
-about the *pair* and not about either side on its own. All four ride in one request.
+about the _pair_ and not about either side on its own. All four ride in one request.
 
 The three level descriptions below are the entire decision: each level is one outcome.
 There is no threshold constant anywhere in this file. You can also write these descriptions
@@ -354,8 +355,8 @@ of the middle level is what moves pairs between the curator and the pairs left u
 ## Open it in the playground
 
 The playground link below opens `c428`, which scored 1.10 and went to the curator.
-It pairs *Ambleside Amber Ale* with *Bridge Ambleside Amber Ale - Pomegranate & Galena
-Hops*: same brewery, same alcohol content. All four questions come with it.
+It pairs _Ambleside Amber Ale_ with _Bridge Ambleside Amber Ale - Pomegranate & Galena
+Hops_: same brewery, same alcohol content. All four questions come with it.
 
 ```python theme={null}
 playground_link = make_playground_link(
@@ -371,4 +372,3 @@ display(
 ```
 
 <a href="https://console.typesafe.ai/playground#share/N4IgJg9gxgrgtgUwHYBcAqCAeKQC4AEIwAOiMigJYoCeA+gIakEkhL2JP6kCCcARgBsEAZwpgE+XnwQAnSUNIAaLiD4yEAd1nVOpAEIyxAcwkHNFJEfwBhCHAAO9JDpDLSwmgrwresilCdJfll8AHp8ACUEMHkEJRV6PgA3XRAAVgA6AGYABnwAUlIAXzcyVCo6Pk4WNg5vfUMwEyDBETEJKRDuIXwAWnwABTsEIxknehQJADJ8AHF6ITZ8AAkIe2F40jVNbVSDY1N1DQsrWwcnF1KPai8CHmC5brjXBOTUzNyC4qKXkHsZOz2FDCDDYbxEUgCCwAa1oHgmz2YpBo9kRKmEUAg6k2ICghkmhkY3gA2qQ0AALBDUfDiDGGaT4FAaCA0igAMzZsnI+H+EDAMCgwIyOIpVJpIjxFAZUAEEGECAE1PUAgRMV5-MFwkZ5Im+Dg9GpWL1BvwSAgKHwDJQlPwwnYEggSAQBHo+CS9EJqGUruEqKgFAW+GiVAojuURtdtQk1t1mJgAjVKpgokESoQnLkKBZCColJkwpeZMp1NpkoZjokThi1okdsQPIBGpQBYAuqULB4ZALKI6NvUQKsNDSWTXGcyg+UaOK6RQgaGkFrlQj8PQteru8IAPzFK722hR6rI6io1Jm+M4jsoLuC+d9u4gAAiI5tTOzk4oIltKGXo7rEmkIRRtuIAlOie7bFoMguEiIAomipBngIF4Lle3a3qk3DqNq0bjuQIafmyAJwNhtr2paRzaMBoHuHu1y3PgLBwaeEDnoWICXtePYLqkT4ka+E6UJQn6lvS0Y2n+loICEdEIFRPzKCA9D2BQABqsiiI64JJAAjL88pCIK0QALJ8gqwgkiAABWCBJL02kZNpABMIAtkUQA" target="_blank" rel="noreferrer" className="text-primary">Open this pair + questions in the TypeSafe playground →</a>
-

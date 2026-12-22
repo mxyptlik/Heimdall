@@ -1,0 +1,181 @@
+Browser tab: 1, Title: "Troubleshooting · Heimdall", URL: "http://127.0.0.1:3100/docs/guides/troubleshooting".
+1 AXWebArea Troubleshooting · Heimdall, URL: 127.0.0.1:3100/docs/guides/troubleshooting
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/docs/guides/troubleshooting#main
+	3 container
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 container Primary
+			6 content list
+				7 link Description: Product, Value: 127.0.0.1:3100/product
+				8 link Description: Models, Value: 127.0.0.1:3100/models
+				9 link Description: Docs, Value: 127.0.0.1:3100/docs
+				10 link Description: Set up, Value: 127.0.0.1:3100/setup
+				11 link Description: Self-host, Value: 127.0.0.1:3100/self-host
+		12 button Switch to dark theme
+		13 link Description: Sign in, Value: 127.0.0.1:3100/signin
+		14 link Description: Start building, Value: 127.0.0.1:3100/signup
+	15 container main
+		16 container Documentation navigation
+			17 container Documentation
+				18 link Description: Documentation, Value: 127.0.0.1:3100/docs
+				19 container
+					20 heading Overview, Value: 2
+						21 text Overview
+					22 content list
+						23 link Description: Getting started, Value: 127.0.0.1:3100/docs/getting-started
+				24 container
+					25 heading Concepts, Value: 2
+						26 text Concepts
+					27 content list
+						28 link Description: How a request is routed, Value: 127.0.0.1:3100/docs/concepts/routing
+						29 link Description: Policies, Value: 127.0.0.1:3100/docs/concepts/policies
+						30 link Description: Activity and cost, Value: 127.0.0.1:3100/docs/concepts/activity-and-cost
+						31 link Description: Idempotency, prepared routes and streaming, Value: 127.0.0.1:3100/docs/concepts/idempotency-and-streaming
+						32 link Description: Model profiles and evidence, Value: 127.0.0.1:3100/docs/concepts/model-profiles
+						33 link Description: Mock billing isolation, Value: 127.0.0.1:3100/docs/concepts/mock-billing
+				34 container
+					35 heading Guides, Value: 2
+						36 text Guides
+					37 content list
+						38 link Description: Python quickstart, Value: 127.0.0.1:3100/docs/guides/quickstart-python
+						39 link Description: TypeScript quickstart, Value: 127.0.0.1:3100/docs/guides/quickstart-typescript
+						40 link Description: Recipes, Value: 127.0.0.1:3100/docs/guides/recipes
+						41 link Description: Troubleshooting, Value: 127.0.0.1:3100/docs/guides/troubleshooting
+				42 container
+					43 heading Reference, Value: 2
+						44 text Reference
+					45 content list
+						46 link Description: Error reference, Value: 127.0.0.1:3100/docs/reference/errors
+				47 link Description: API reference, Value: 127.0.0.1:3100/docs/reference
+		48 text Search the documentation
+		49 search text field (settable) Search the documentation, ID: docs-search
+		50 text Type at least two characters. Nothing is sent to a server.
+		51 container
+			52 heading Troubleshooting, Value: 1, ID: troubleshooting
+				53 text Troubleshooting
+			54 text What each failure means, what to check first, and what information support needs.
+			55 container
+				56 text Updated  2026-09-26  ·  v1  · guide, errors, support
+			57 container On this page
+				58 heading On this page, Value: 2
+					59 text On this page
+				60 content list
+					61 link Description: The request never reached a model, Value: 127.0.0.1:3100/docs/guides/troubleshooting#the-request-never-reached-a-model
+					62 link Description: 401 Unauthenticated, Value: 127.0.0.1:3100/docs/guides/troubleshooting#401-unauthenticated
+					63 link Description: A policy or eligibility refusal, Value: 127.0.0.1:3100/docs/guides/troubleshooting#a-policy-or-eligibility-refusal
+					64 link Description: 409 Conflict, Value: 127.0.0.1:3100/docs/guides/troubleshooting#409-conflict
+					65 link Description: 428 Precondition Required, Value: 127.0.0.1:3100/docs/guides/troubleshooting#428-precondition-required
+					66 link Description: The result says interrupted, Value: 127.0.0.1:3100/docs/guides/troubleshooting#the-result-says-interrupted
+					67 link Description: The result says uncertain, Value: 127.0.0.1:3100/docs/guides/troubleshooting#the-result-says-uncertain
+					68 link Description: The cost looks wrong, Value: 127.0.0.1:3100/docs/guides/troubleshooting#the-cost-looks-wrong
+					69 link Description: The stream stops without finishing, Value: 127.0.0.1:3100/docs/guides/troubleshooting#the-stream-stops-without-finishing
+					70 link Description: Still stuck, Value: 127.0.0.1:3100/docs/guides/troubleshooting#still-stuck
+			71 text Start with the request id. Every error envelope carries one, and it is the only correlation identifier support can use. Add a brief description and the affected operation; never send provider keys, API keys or sensitive prompts.
+			72 heading The request never reached a model, Value: 2, ID: the-request-never-reached-a-model
+				73 link Description: The request never reached a model, Value: 127.0.0.1:3100/docs/guides/troubleshooting#the-request-never-reached-a-model
+			74 text Work through these in order; the console readiness page shows the same state.
+			75 content list
+				76 container
+					77 AXListMarker 1. 
+					78 text Is there a provider connection?
+					79 text  Without one, inference is correctly reported as not ready. Add a connection under Connections.
+				80 container
+					81 AXListMarker 2. 
+					82 text Is a policy version published?
+					83 text  A request names a policy reference; an unpublished reference is refused.
+				84 container
+					85 AXListMarker 3. 
+					86 text Is the key valid and scoped to this application?
+					87 text  A key belongs to one application in one workspace.
+				88 container
+					89 AXListMarker 4. 
+					90 text Does the policy admit the request?
+					91 text  A quality floor, latency ceiling, egress list or budget cap can each refuse it. The refusal names the gate.
+			92 heading 401 Unauthenticated, Value: 2, ID: 401-unauthenticated
+				93 link Description: 401 Unauthenticated, Value: 127.0.0.1:3100/docs/guides/troubleshooting#401-unauthenticated
+			94 text The key is missing, revoked, expired, or from another tenant. Revocation is immediate: a revoked key fails on the next request, not at the end of a window.
+			95 heading A policy or eligibility refusal, Value: 2, ID: a-policy-or-eligibility-refusal
+				96 link Description: A policy or eligibility refusal, Value: 127.0.0.1:3100/docs/guides/troubleshooting#a-policy-or-eligibility-refusal
+			97 text The request was understood and refused. The code names which rule fired:
+			98 content list
+				99 container
+					100 AXListMarker • 
+					101 text a 
+					102 text quality floor
+					103 text  was not met by any eligible candidate;
+				104 container
+					105 AXListMarker • 
+					106 text a 
+					107 text latency
+					108 text  or 
+					109 text reliability
+					110 text  bound excluded every candidate;
+				111 container
+					112 AXListMarker • 
+					113 text the 
+					114 text egress
+					115 text  rule excluded every candidate for the requested region or provider;
+				116 container
+					117 AXListMarker • 
+					118 text the 
+					119 text budget
+					120 text  hard cap would be exceeded.
+			121 text Inspect the typed code as well as HTTP status: policy refusal can be 
+			122 text 403
+			123 text , no eligible model or insufficient evidence 
+			124 text 422
+			125 text , and a budget refusal 
+			126 text 429
+			127 text . These do not all use the same status. Do not retry blindly; change the policy deliberately or relax the request.
+			128 heading 409 Conflict, Value: 2, ID: 409-conflict
+				129 link Description: 409 Conflict, Value: 127.0.0.1:3100/docs/guides/troubleshooting#409-conflict
+			130 text Usually a state transition that is not allowed, such as moving a support ticket from 
+			131 text resolved
+			132 text  back to 
+			133 text waiting_on_customer
+			134 text . The current state is the truth; read it back rather than assuming.
+			135 heading 428 Precondition Required, Value: 2, ID: 428-precondition-required
+				136 link Description: 428 Precondition Required, Value: 127.0.0.1:3100/docs/guides/troubleshooting#428-precondition-required
+			137 text A destructive action needs a fresh re-authentication — workspace deletion is the common case. This is deliberate: an old session must not be able to delete data.
+			138 heading The result says interrupted, Value: 2, ID: the-result-says-interrupted
+				139 link Description: The result says interrupted, Value: 127.0.0.1:3100/docs/guides/troubleshooting#the-result-says-interrupted
+			140 text The answer was cut short. The delivered prefix is preserved and must not be shown as a complete answer. Nothing is retried automatically, and a second model is never spliced onto a committed prefix.
+			141 heading The result says uncertain, Value: 2, ID: the-result-says-uncertain
+				142 link Description: The result says uncertain, Value: 127.0.0.1:3100/docs/guides/troubleshooting#the-result-says-uncertain
+			143 text The attempt may have been charged but the outcome is unknown. No automatic retry is offered, because a retry could pay twice. Check the activity record for the certainty and the recorded cost.
+			144 heading The cost looks wrong, Value: 2, ID: the-cost-looks-wrong
+				145 link Description: The cost looks wrong, Value: 127.0.0.1:3100/docs/guides/troubleshooting#the-cost-looks-wrong
+			146 text Cost certainty is labelled 
+			147 text estimated
+			148 text , 
+			149 text reserved
+			150 text , 
+			151 text confirmed
+			152 text  or 
+			153 text uncertain
+			154 text . Only 
+			155 text confirmed
+			156 text  is what was charged. Compare against the activity entry rather than the estimate shown before the call.
+			157 heading The stream stops without finishing, Value: 2, ID: the-stream-stops-without-finishing
+				158 link Description: The stream stops without finishing, Value: 127.0.0.1:3100/docs/guides/troubleshooting#the-stream-stops-without-finishing
+			159 text A proxy can close a connection cleanly. If no terminal frame arrived, treat the output as incomplete. The console playground labels this state explicitly.
+			160 heading Still stuck, Value: 2, ID: still-stuck
+				161 link Description: Still stuck, Value: 127.0.0.1:3100/docs/guides/troubleshooting#still-stuck
+			162 text Raise a ticket from the console support page and include the request id. Do not include secrets. A support response is not a request for your provider credentials.
+		163 container Documentation sequence
+			164 link Description: Previous Recipes, Value: 127.0.0.1:3100/docs/guides/recipes
+			165 link Description: Next Error reference, Value: 127.0.0.1:3100/docs/reference/errors
+	166 container
+		167 container Footer
+			168 content list
+				169 link Description: Documentation, Value: 127.0.0.1:3100/docs
+				170 link Description: Trust, Value: 127.0.0.1:3100/trust
+				171 link Description: Support, Value: 127.0.0.1:3100/support
+				172 link Description: Status, Value: 127.0.0.1:3100/status
+				173 link Description: Changelog, Value: 127.0.0.1:3100/changelog
+				174 link Description: Privacy, Value: 127.0.0.1:3100/legal/privacy
+				175 link Description: Terms, Value: 127.0.0.1:3100/legal/terms
+		176 text Heimdall routes coding-agent, chat and RAG requests under your policy. Tools are selected, never executed.
+		177 container version v0.0.0 pre-release
+			178 text v0.0.0 pre-release
+
+The focused UI element is 1 AXWebArea Troubleshooting · Heimdall, URL: 127.0.0.1:3100/docs/guides/troubleshooting

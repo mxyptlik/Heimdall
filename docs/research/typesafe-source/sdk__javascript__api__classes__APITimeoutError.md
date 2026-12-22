@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -8,7 +9,7 @@ The full response did not arrive within the timeout. A kind of `APIConnectionErr
 
 ## Extends
 
-* [`APIConnectionError`](/sdk/javascript/api/classes/APIConnectionError)
+- [`APIConnectionError`](/sdk/javascript/api/classes/APIConnectionError)
 
 ## Constructors
 
@@ -49,4 +50,3 @@ readonly timeoutMs: number;
 ```
 
 Configured timeout in milliseconds.
-

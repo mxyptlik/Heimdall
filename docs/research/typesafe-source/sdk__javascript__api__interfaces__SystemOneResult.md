@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -10,7 +11,7 @@ Answers keyed by question name, with model and usage metadata.
 
 ### Q
 
-`Q` *extends* [`Questions`](/sdk/javascript/api/interfaces/Questions)
+`Q` _extends_ [`Questions`](/sdk/javascript/api/interfaces/Questions)
 
 ## Properties
 
@@ -24,7 +25,7 @@ readonly answers: { readonly [K in string | number | symbol]: ResultFor<Q[K]> };
 
 Answers with types inferred from the supplied questions.
 
-***
+---
 
 <a id="sdk-model" />
 
@@ -36,7 +37,7 @@ readonly model: string;
 
 The model used to answer the request.
 
-***
+---
 
 <a id="sdk-usage" />
 
@@ -47,4 +48,3 @@ readonly usage: Usage;
 ```
 
 Token usage for the request.
-

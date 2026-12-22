@@ -1,0 +1,191 @@
+{
+  "artifactVersion": "task-cost-estimator.v1",
+  "classifierOverhead": {
+    "USD": "0.002"
+  },
+  "confidence": "0.90",
+  "datasetSha256": "88190b110fcb883187ab6fdc4ce1b466fafdfb14657f54d3ef65ae1edd4a7092",
+  "datasetVersion": "task-traces.v1",
+  "estimatorId": "task-cost-fixture-2026-09-24",
+  "fallback": {
+    "baselineOnlyFamilies": [
+      "refactor"
+    ],
+    "rule": "Groups without a fitted entry, and groups whose holdout evaluation does not beat the conservative bound, use the T011 conservative estimator; callers add the estimated switching cost when no measured switch loss exists."
+  },
+  "families": {
+    "bug-fix": {
+      "baselineOnlyCandidates": {},
+      "candidates": {
+        "cand_eval00000001": {
+          "admissionBound": {
+            "USD": "0.2"
+          },
+          "candidateId": "cand_eval00000001",
+          "costPerSuccess": {
+            "USD": "0.175"
+          },
+          "expectedAttempts": "1.20",
+          "expectedCost": {
+            "USD": "0.14"
+          },
+          "note": "5 fit observations",
+          "samples": 5,
+          "source": "fitted",
+          "successRate": "0.8000",
+          "successRateLowerBound": "0.4353",
+          "successes": 4,
+          "switchLoss": {
+            "USD": "0.1"
+          },
+          "switchLossSamples": 2,
+          "unknownSpendSamples": 0
+        },
+        "cand_eval00000002": {
+          "admissionBound": {
+            "USD": "0.05"
+          },
+          "candidateId": "cand_eval00000002",
+          "costPerSuccess": {
+            "USD": "0.0525"
+          },
+          "expectedAttempts": "1.00",
+          "expectedCost": {
+            "USD": "0.042"
+          },
+          "note": "5 fit observations",
+          "samples": 5,
+          "source": "fitted",
+          "successRate": "0.8000",
+          "successRateLowerBound": "0.4353",
+          "successes": 4,
+          "switchLoss": null,
+          "switchLossSamples": 0,
+          "unknownSpendSamples": 0
+        }
+      },
+      "family": "bug-fix",
+      "fitSamples": 10
+    },
+    "documentation": {
+      "baselineOnlyCandidates": {},
+      "candidates": {
+        "cand_eval00000001": {
+          "admissionBound": {
+            "USD": "0.062"
+          },
+          "candidateId": "cand_eval00000001",
+          "costPerSuccess": {
+            "USD": "0.062"
+          },
+          "expectedAttempts": "1.00",
+          "expectedCost": {
+            "USD": "0.062"
+          },
+          "note": "family-pooled: own rows 2, family pool 4",
+          "samples": 2,
+          "source": "family-pooled",
+          "successRate": "1.0000",
+          "successRateLowerBound": "0.4250",
+          "successes": 2,
+          "switchLoss": null,
+          "switchLossSamples": 0,
+          "unknownSpendSamples": 0
+        },
+        "cand_eval00000002": {
+          "admissionBound": {
+            "USD": "0.062"
+          },
+          "candidateId": "cand_eval00000002",
+          "costPerSuccess": {
+            "USD": "0.04"
+          },
+          "expectedAttempts": "1.00",
+          "expectedCost": {
+            "USD": "0.02"
+          },
+          "note": "family-pooled: own rows 2, family pool 4",
+          "samples": 2,
+          "source": "family-pooled",
+          "successRate": "0.5000",
+          "successRateLowerBound": "0.1209",
+          "successes": 1,
+          "switchLoss": null,
+          "switchLossSamples": 0,
+          "unknownSpendSamples": 0
+        }
+      },
+      "family": "documentation",
+      "fitSamples": 4
+    },
+    "refactor": {
+      "baselineOnlyCandidates": {
+        "cand_eval00000001": "only 2 observation(s) and family has 2, below minFamilySamples 4"
+      },
+      "candidates": {},
+      "family": "refactor",
+      "fitSamples": 2
+    },
+    "test-writing": {
+      "baselineOnlyCandidates": {},
+      "candidates": {
+        "cand_eval00000001": {
+          "admissionBound": {
+            "USD": "0.12"
+          },
+          "candidateId": "cand_eval00000001",
+          "costPerSuccess": {
+            "USD": "0.12"
+          },
+          "expectedAttempts": "1.00",
+          "expectedCost": {
+            "USD": "0.09"
+          },
+          "note": "4 fit observations",
+          "samples": 4,
+          "source": "fitted",
+          "successRate": "0.7500",
+          "successRateLowerBound": "0.3562",
+          "successes": 3,
+          "switchLoss": null,
+          "switchLossSamples": 0,
+          "unknownSpendSamples": 0
+        },
+        "cand_eval00000002": {
+          "admissionBound": {
+            "USD": "0.04"
+          },
+          "candidateId": "cand_eval00000002",
+          "costPerSuccess": {
+            "USD": "0.0325"
+          },
+          "expectedAttempts": "1.00",
+          "expectedCost": {
+            "USD": "0.0325"
+          },
+          "note": "4 fit observations",
+          "samples": 4,
+          "source": "fitted",
+          "successRate": "1.0000",
+          "successRateLowerBound": "0.5965",
+          "successes": 4,
+          "switchLoss": null,
+          "switchLossSamples": 0,
+          "unknownSpendSamples": 0
+        }
+      },
+      "family": "test-writing",
+      "fitSamples": 8
+    }
+  },
+  "generatedAt": "2026-09-24T00:00:00.000Z",
+  "params": {
+    "admissionQuantile": "0.9",
+    "maxUnderPredictionRate": "0.25",
+    "minFamilySamples": 4,
+    "minGroupSamples": 4,
+    "minMaeImprovementRatio": "0.1"
+  },
+  "provenance": "Synthetic task traces for the T044 estimator pipeline: hand-computable spend and outcome patterns per family and candidate, including failed attempts, retries, classifier overhead, verification cost, a measured switch-loss case, thin family-pooled candidates, and an unsupported family. Fixture numbers demonstrate the machinery and gates; they are not measured provider billing. Live traces replace them through the evaluation-report conversion.",
+  "status": "fixture-provisional"
+}

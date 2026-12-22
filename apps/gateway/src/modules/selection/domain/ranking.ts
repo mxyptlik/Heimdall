@@ -1,12 +1,13 @@
 // Deterministic candidate ranking and reason trace (T015). Consumes hard
 // eligibility verdicts (T010): ineligible candidates never rank, however
 // cheap. Survivors need sufficient evidence or the configured eligible
-// baseline; sparse evidence never masquerades as proven quality. Among
-// survivors the lowest expected total cost wins, with retention breaking ties
-// and a meaningful-savings bar for mid-task switches (context-transfer and
-// lost-cache costs are real). Compound requests use the best conservative
-// evidence, then cost. Fixed inputs and snapshots yield identical rankings:
-// the comparator is a total order ending in stable candidate ID.
+// baseline; sparse evidence never masquerades as proven quality. Retention is
+// sticky for continuing work: only an explicit pin, a compound request, or an
+// authorized reselection with proven meaningful savings moves off the
+// retained model. Baseline-relative quality floors apply when baseline
+// evidence is supplied; cross-currency costs never compare numerically.
+// Fixed inputs and snapshots yield identical rankings: the comparator is a
+// total order ending in stable candidate ID.
 import {
   makeError,
   parseDecimalToNanos,
@@ -37,8 +38,16 @@ export interface RankInputs {
   readonly compound: boolean;
   /** Configured eligible baseline for sparse evidence. Must itself be eligible. */
   readonly baseline?: CandidateId;
-  /** Minimum savings that justify a mid-task switch away from retention. */
+  /** Minimum savings that justify a switch on authorized reselection. */
   readonly minSavingsToSwitch: Money;
+  /**
+   * Measured quality of the profile baseline, when evaluation evidence
+   * exists (T032+). Enables baseline-relative floors; absent means
+   * presence-only certification.
+   */
+  readonly baselineQuality?: string;
+  /** Maximum tolerated regression from baseline quality. From the effective policy. */
+  readonly maxRegression?: string;
 }
 
 export interface RankedCandidate {
@@ -64,6 +73,23 @@ export type RankingResult =
     }
   | { readonly ok: false; readonly error: HeimdallError; readonly trace: RankingTrace };
 
+/**
+ * Baseline-relative certification. A lower bound alone certifies only when
+ * no baseline evidence exists yet; with a baseline, the bound must hold
+ * after the tolerated regression. Malformed baselines fail closed.
+ */
+function certifiedQuality(inputs: RankInputs, candidateId: string): boolean {
+  const lowerStr = inputs.costs[candidateId]?.qualityLowerBound;
+  if (lowerStr === undefined) return false;
+  if (inputs.baselineQuality === undefined) return true;
+  const lower = parseDecimalToNanos(lowerStr);
+  const baseline = parseDecimalToNanos(inputs.baselineQuality);
+  const margin =
+    inputs.maxRegression === undefined ? undefined : parseDecimalToNanos(inputs.maxRegression);
+  if (lower === undefined || baseline === undefined || margin === undefined) return false;
+  return lower + margin >= baseline;
+}
+
 function costEntry(
   candidateId: CandidateId,
   costs: Partial<Record<string, RankCosts>>,
@@ -82,7 +108,7 @@ function reliabilityNanos(rate: string | undefined): bigint | undefined {
   return parseDecimalToNanos(rate);
 }
 
-/** Total order: priced first, then cost, retained on ties, reliability, stable ID. */
+/** Total order: priced first, then same-currency cost, retained on ties, reliability, stable ID. */
 function compareRanked(
   a: RankedCandidate,
   b: RankedCandidate,
@@ -94,7 +120,11 @@ function compareRanked(
   if (costA !== undefined && costB === undefined) return -1;
   if (costA === undefined && costB !== undefined) return 1;
   if (costA !== undefined && costB !== undefined && costA !== costB) {
-    return costA < costB ? -1 : 1;
+    // No exchange rates exist: cross-currency costs are incomparable and must
+    // never decide cheapest. Reliability and stable ID decide instead.
+    if (a.expectedCost?.currency === b.expectedCost?.currency) {
+      return costA < costB ? -1 : 1;
+    }
   }
   if (retained !== undefined) {
     if (a.candidateId === retained && b.candidateId !== retained) return -1;
@@ -188,9 +218,7 @@ export function rankCandidates(inputs: RankInputs): RankingResult {
     }
   }
 
-  const certified = eligible.filter(
-    (v) => inputs.costs[v.candidateId]?.qualityLowerBound !== undefined,
-  );
+  const certified = eligible.filter((v) => certifiedQuality(inputs, v.candidateId));
   if (certified.length === 0) {
     const baseline =
       inputs.baseline !== undefined
@@ -267,37 +295,28 @@ function successResult(
   baselineUsed: boolean,
 ): RankingResult {
   let primary = primaryId;
-  let retained = inputs.retentionHolds && inputs.retainedCandidate === primaryId;
-  // A mid-task switch needs proven meaningful savings; otherwise retention holds.
+  // Sticky retention: continuing work keeps its eligible model. No economics
+  // apply here; explicit pins and compound requests already won above.
   if (
     inputs.retentionHolds &&
     inputs.retainedCandidate !== undefined &&
-    inputs.retainedCandidate !== primaryId
+    inputs.pin === undefined &&
+    !inputs.compound
   ) {
     const kept = ordered.find((c) => c.candidateId === inputs.retainedCandidate);
-    const challenger = ordered.find((c) => c.candidateId === primaryId);
-    let switchProven = false;
-    if (
-      kept?.expectedCost &&
-      challenger?.expectedCost &&
-      kept.expectedCost.currency === challenger.expectedCost.currency &&
-      challenger.expectedCost.currency === inputs.minSavingsToSwitch.currency
-    ) {
-      const keptNanos = parseDecimalToNanos(kept.expectedCost.amount);
-      const challengerNanos = parseDecimalToNanos(challenger.expectedCost.amount);
-      const threshold = parseDecimalToNanos(inputs.minSavingsToSwitch.amount);
-      switchProven =
-        keptNanos !== undefined &&
-        challengerNanos !== undefined &&
-        threshold !== undefined &&
-        challengerNanos < keptNanos &&
-        keptNanos - challengerNanos >= threshold;
-    }
-    if (!switchProven && kept) {
+    if (kept) {
       primary = kept.candidateId;
-      retained = true;
+    }
+  } else if (!inputs.retentionHolds && inputs.retainedCandidate !== undefined) {
+    // Authorized reselection with an eligible prior: a challenger needs
+    // proven meaningful savings after switching costs to displace it.
+    const kept = ordered.find((c) => c.candidateId === inputs.retainedCandidate);
+    const challenger = ordered.find((c) => c.candidateId === primaryId);
+    if (kept && challenger && challenger.candidateId !== kept.candidateId) {
+      primary = applySavingsBar(inputs, kept, challenger);
     }
   }
+  const retained = inputs.retainedCandidate !== undefined && primary === inputs.retainedCandidate;
   const fallbacks = ordered.map((c) => c.candidateId).filter((id) => id !== primary);
   return {
     ok: true,
@@ -311,4 +330,32 @@ function successResult(
       rejected,
     },
   };
+}
+
+/** Keep the prior unless the challenger beats it by the savings threshold. */
+function applySavingsBar(
+  inputs: RankInputs,
+  kept: RankedCandidate,
+  challenger: RankedCandidate,
+): CandidateId {
+  if (
+    kept.expectedCost &&
+    challenger.expectedCost &&
+    kept.expectedCost.currency === challenger.expectedCost.currency &&
+    challenger.expectedCost.currency === inputs.minSavingsToSwitch.currency
+  ) {
+    const keptNanos = parseDecimalToNanos(kept.expectedCost.amount);
+    const challengerNanos = parseDecimalToNanos(challenger.expectedCost.amount);
+    const threshold = parseDecimalToNanos(inputs.minSavingsToSwitch.amount);
+    if (
+      keptNanos !== undefined &&
+      challengerNanos !== undefined &&
+      threshold !== undefined &&
+      challengerNanos < keptNanos &&
+      keptNanos - challengerNanos >= threshold
+    ) {
+      return challenger.candidateId;
+    }
+  }
+  return kept.candidateId;
 }

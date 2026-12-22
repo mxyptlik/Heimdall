@@ -1,0 +1,688 @@
+{
+  "limitations": "DOM forms count was unreliable in read-only scope; removed; Playwright locator count confirmed one playground form.",
+  "observations": [
+    {
+      "route": "/product",
+      "mode": "320-light",
+      "current": "/product",
+      "h1": [
+        "More capable routing. Less guesswork."
+      ],
+      "images": [],
+      "scrollWidth": 308,
+      "width": 320
+    },
+    {
+      "route": "/models",
+      "mode": "320-light",
+      "current": "/models",
+      "h1": [
+        "Know what your models can do."
+      ],
+      "images": [],
+      "scrollWidth": 308,
+      "width": 320
+    },
+    {
+      "route": "/self-host",
+      "mode": "320-light",
+      "current": "/self-host",
+      "h1": [
+        "Your gateway. Your environment."
+      ],
+      "images": [],
+      "scrollWidth": 308,
+      "width": 320
+    },
+    {
+      "route": "/setup",
+      "mode": "320-light",
+      "current": "/setup",
+      "h1": [
+        "One gateway. Your application."
+      ],
+      "images": [],
+      "scrollWidth": 308,
+      "width": 320
+    },
+    {
+      "route": "/trust",
+      "mode": "320-light",
+      "current": "/trust",
+      "h1": [
+        "Trust and data boundaries"
+      ],
+      "images": [],
+      "scrollWidth": 308,
+      "width": 320
+    },
+    {
+      "route": "/support",
+      "mode": "320-light",
+      "current": "/support",
+      "h1": [
+        "Let’s get you unstuck."
+      ],
+      "images": [],
+      "scrollWidth": 308,
+      "width": 320
+    },
+    {
+      "route": "/status",
+      "mode": "320-light",
+      "current": "/status",
+      "h1": [
+        "Status"
+      ],
+      "images": [],
+      "scrollWidth": 308,
+      "width": 320
+    },
+    {
+      "route": "/changelog",
+      "mode": "320-light",
+      "current": "/changelog",
+      "h1": [
+        "Changelog"
+      ],
+      "images": [],
+      "scrollWidth": 308,
+      "width": 320
+    },
+    {
+      "route": "/legal/privacy",
+      "mode": "320-light",
+      "current": "/legal/privacy",
+      "h1": [
+        "Privacy"
+      ],
+      "images": [],
+      "scrollWidth": 308,
+      "width": 320
+    },
+    {
+      "route": "/legal/terms",
+      "mode": "320-light",
+      "current": "/legal/terms",
+      "h1": [
+        "Terms"
+      ],
+      "images": [],
+      "scrollWidth": 308,
+      "width": 320
+    },
+    {
+      "route": "/signin",
+      "mode": "320-light",
+      "brokenFragments": [],
+      "current": "/signin",
+      "h1": [
+        "Sign in"
+      ],
+      "scrollWidth": 308,
+      "theme": "light",
+      "width": 320
+    },
+    {
+      "route": "/signup",
+      "mode": "320-light",
+      "brokenFragments": [],
+      "current": "/signup",
+      "h1": [
+        "Create your account"
+      ],
+      "scrollWidth": 320,
+      "width": 320
+    },
+    {
+      "route": "/docs",
+      "mode": "320-light",
+      "brokenFragments": [],
+      "current": "/docs",
+      "h1": [
+        "Documentation"
+      ],
+      "scrollWidth": 308,
+      "theme": "light",
+      "width": 320
+    },
+    {
+      "route": "/docs/reference",
+      "mode": "320-light",
+      "brokenFragments": [],
+      "current": "/docs/reference",
+      "h1": [
+        "API reference"
+      ],
+      "scrollWidth": 308,
+      "theme": "light",
+      "width": 320
+    },
+    {
+      "route": "/docs/getting-started",
+      "mode": "320-light",
+      "brokenFragments": [],
+      "current": "/docs/getting-started",
+      "h1": [
+        "Getting started"
+      ],
+      "scrollWidth": 308,
+      "theme": "light",
+      "width": 320
+    },
+    {
+      "route": "/docs/concepts/routing",
+      "mode": "320-light",
+      "brokenFragments": [],
+      "current": "/docs/concepts/routing",
+      "h1": [
+        "How a request is routed"
+      ],
+      "scrollWidth": 308,
+      "theme": "light",
+      "width": 320
+    },
+    {
+      "route": "/docs/concepts/policies",
+      "mode": "320-light",
+      "brokenFragments": [],
+      "current": "/docs/concepts/policies",
+      "h1": [
+        "Policies"
+      ],
+      "scrollWidth": 308,
+      "theme": "light",
+      "width": 320
+    },
+    {
+      "route": "/docs/concepts/activity-and-cost",
+      "mode": "320-light",
+      "brokenFragments": [],
+      "current": "/docs/concepts/activity-and-cost",
+      "h1": [
+        "Activity and cost"
+      ],
+      "scrollWidth": 308,
+      "theme": "light",
+      "width": 320
+    },
+    {
+      "route": "/docs/concepts/idempotency-and-streaming",
+      "mode": "320-light",
+      "brokenFragments": [],
+      "current": "/docs/concepts/idempotency-and-streaming",
+      "h1": [
+        "Idempotency, prepared routes and streaming"
+      ],
+      "scrollWidth": 308,
+      "theme": "light",
+      "width": 320
+    },
+    {
+      "route": "/docs/concepts/mock-billing",
+      "mode": "320-light",
+      "brokenFragments": [],
+      "current": "/docs/concepts/mock-billing",
+      "h1": [
+        "Mock billing isolation"
+      ],
+      "scrollWidth": 308,
+      "theme": "light",
+      "width": 320
+    },
+    {
+      "route": "/docs/guides/quickstart-python",
+      "mode": "320-light",
+      "brokenFragments": [],
+      "current": "/docs/guides/quickstart-python",
+      "h1": [
+        "Python quickstart"
+      ],
+      "scrollWidth": 320,
+      "width": 320
+    },
+    {
+      "route": "/docs/guides/quickstart-typescript",
+      "mode": "320-light",
+      "brokenFragments": [],
+      "current": "/docs/guides/quickstart-typescript",
+      "h1": [
+        "TypeScript quickstart"
+      ],
+      "scrollWidth": 308,
+      "theme": "light",
+      "width": 320
+    },
+    {
+      "route": "/docs/guides/recipes",
+      "mode": "320-light",
+      "brokenFragments": [],
+      "current": "/docs/guides/recipes",
+      "h1": [
+        "Recipes"
+      ],
+      "scrollWidth": 308,
+      "theme": "light",
+      "width": 320
+    },
+    {
+      "route": "/docs/guides/troubleshooting",
+      "mode": "320-light",
+      "brokenFragments": [],
+      "current": "/docs/guides/troubleshooting",
+      "h1": [
+        "Troubleshooting"
+      ],
+      "scrollWidth": 308,
+      "theme": "light",
+      "width": 320
+    },
+    {
+      "route": "/console/applications",
+      "mode": "320-light",
+      "current": "/console/applications",
+      "h1": [
+        "Applications"
+      ],
+      "scrollWidth": 308,
+      "theme": "light",
+      "width": 320
+    },
+    {
+      "route": "/console/keys",
+      "mode": "320-light",
+      "current": "/console/keys",
+      "h1": [
+        "API keys"
+      ],
+      "scrollWidth": 308,
+      "theme": "light",
+      "width": 320
+    },
+    {
+      "route": "/console/connections",
+      "mode": "320-light",
+      "current": "/console/connections",
+      "h1": [
+        "Connections and readiness"
+      ],
+      "scrollWidth": 308,
+      "theme": "light",
+      "width": 320
+    },
+    {
+      "route": "/console/models",
+      "mode": "320-light",
+      "current": "/console/models",
+      "h1": [
+        "Models"
+      ],
+      "scrollWidth": 320,
+      "width": 320
+    },
+    {
+      "route": "/console/policies",
+      "mode": "320-light",
+      "current": "/console/policies",
+      "h1": [
+        "Policies"
+      ],
+      "scrollWidth": 308,
+      "theme": "light",
+      "width": 320
+    },
+    {
+      "route": "/console/tools",
+      "mode": "320-light",
+      "current": "/console/tools",
+      "h1": [
+        "Tools"
+      ],
+      "scrollWidth": 308,
+      "theme": "light",
+      "width": 320
+    },
+    {
+      "route": "/console/routes",
+      "mode": "320-light",
+      "current": "/console/routes",
+      "h1": [
+        "Route preview"
+      ],
+      "scrollWidth": 308,
+      "theme": "light",
+      "width": 320
+    },
+    {
+      "route": "/console/playground",
+      "mode": "320-light",
+      "current": "/console/playground",
+      "h1": [
+        "Playground"
+      ],
+      "scrollWidth": 320,
+      "width": 320
+    },
+    {
+      "route": "/console/requests",
+      "mode": "320-light",
+      "current": "/console/requests",
+      "h1": [
+        "Activity"
+      ],
+      "scrollWidth": 320,
+      "width": 320
+    },
+    {
+      "route": "/console/requests/request-visual",
+      "mode": "320-light",
+      "current": "/console/requests/request-visual",
+      "h1": [
+        "Request request-visual"
+      ],
+      "scrollWidth": 320,
+      "width": 320
+    },
+    {
+      "route": "/console/usage",
+      "mode": "320-light",
+      "current": "/console/usage",
+      "h1": [
+        "Usage"
+      ],
+      "scrollWidth": 308,
+      "theme": "light",
+      "width": 320
+    },
+    {
+      "route": "/console/billing",
+      "mode": "320-light",
+      "current": "/console/billing",
+      "h1": [
+        "Billing"
+      ],
+      "scrollWidth": 308,
+      "theme": "light",
+      "width": 320
+    },
+    {
+      "route": "/console/team",
+      "mode": "320-light",
+      "current": "/console/team",
+      "h1": [
+        "Team"
+      ],
+      "scrollWidth": 320,
+      "width": 320
+    },
+    {
+      "route": "/console/settings",
+      "mode": "320-light",
+      "current": "/console/settings",
+      "h1": [
+        "Settings"
+      ],
+      "scrollWidth": 320,
+      "width": 320
+    },
+    {
+      "route": "/console/support",
+      "mode": "320-light",
+      "current": "/console/support",
+      "h1": [
+        "Support"
+      ],
+      "scrollWidth": 308,
+      "theme": "light",
+      "width": 320
+    },
+    {
+      "route": "/console/support/ticket-visual",
+      "mode": "320-light",
+      "current": "/console/support/ticket-visual",
+      "h1": [
+        "Visual fixture: interrupted request"
+      ],
+      "scrollWidth": 320,
+      "width": 320
+    },
+    {
+      "route": "/admin",
+      "mode": "320-light",
+      "current": "/admin",
+      "h1": [
+        "Platform overview"
+      ],
+      "scrollWidth": 320,
+      "width": 320
+    },
+    {
+      "route": "/admin/registration",
+      "mode": "320-light",
+      "current": "/admin/registration",
+      "h1": [
+        "Registration"
+      ],
+      "scrollWidth": 320,
+      "width": 320
+    },
+    {
+      "route": "/admin/flags",
+      "mode": "320-light",
+      "current": "/admin/flags",
+      "h1": [
+        "Feature flags"
+      ],
+      "scrollWidth": 320,
+      "width": 320
+    },
+    {
+      "route": "/admin/budget",
+      "mode": "320-light",
+      "current": "/admin/budget",
+      "h1": [
+        "Test budget"
+      ],
+      "scrollWidth": 320,
+      "width": 320
+    },
+    {
+      "route": "/admin/support",
+      "mode": "320-light",
+      "current": "/admin/support",
+      "h1": [
+        "Support inbox"
+      ],
+      "scrollWidth": 320,
+      "width": 320
+    },
+    {
+      "route": "/admin/support/ticket-visual",
+      "mode": "320-light",
+      "current": "/admin/support/ticket-visual",
+      "h1": [
+        "Visual fixture: interrupted request"
+      ],
+      "scrollWidth": 308,
+      "theme": "light",
+      "width": 320
+    },
+    {
+      "route": "/",
+      "mode": "320-light",
+      "current": "/",
+      "h1": [
+        "The right modelfor the work."
+      ],
+      "scrollWidth": 308,
+      "theme": "light",
+      "width": 320
+    },
+    {
+      "route": "/docs/concepts/model-profiles",
+      "mode": "320-light",
+      "current": "/docs/concepts/model-profiles",
+      "h1": [
+        "Model profiles and evidence"
+      ],
+      "scrollWidth": 320,
+      "width": 320
+    },
+    {
+      "route": "/console",
+      "mode": "320-light",
+      "current": "/console",
+      "h1": [
+        "Overview"
+      ],
+      "scrollWidth": 320,
+      "width": 320
+    },
+    {
+      "route": "/platform-access?reason=forbidden",
+      "mode": "320-light",
+      "current": "/platform-access",
+      "h1": [
+        "This account does not have platform access."
+      ],
+      "scrollWidth": 308,
+      "theme": "light",
+      "width": 320
+    },
+    {
+      "route": "/docs/reference/errors",
+      "mode": "320-light",
+      "current": "/docs/reference/errors",
+      "h1": [
+        "Error reference"
+      ],
+      "scrollWidth": 308,
+      "theme": "light",
+      "width": 320
+    },
+    {
+      "route": "/",
+      "mode": "1280-light",
+      "current": "/",
+      "h1": [
+        "The right modelfor the work."
+      ],
+      "scrollWidth": 1268,
+      "theme": "light",
+      "width": 1280
+    },
+    {
+      "route": "/product",
+      "mode": "1280-light",
+      "current": "/product",
+      "h1": [
+        "More capable routing. Less guesswork."
+      ],
+      "scrollWidth": 1268,
+      "theme": "light",
+      "width": 1280
+    },
+    {
+      "route": "/signup",
+      "mode": "1280-light",
+      "current": "/signup",
+      "h1": [
+        "Create your account"
+      ],
+      "scrollWidth": 1280,
+      "width": 1280
+    },
+    {
+      "route": "/docs/guides/quickstart-python",
+      "mode": "1280-light",
+      "current": "/docs/guides/quickstart-python",
+      "h1": [
+        "Python quickstart"
+      ],
+      "scrollWidth": 1280,
+      "width": 1280
+    },
+    {
+      "route": "/console/keys",
+      "mode": "1280-light",
+      "current": "/console/keys",
+      "h1": [
+        "API keys"
+      ],
+      "scrollWidth": 1280,
+      "theme": "light",
+      "width": 1280
+    },
+    {
+      "route": "/console/policies",
+      "mode": "1280-light",
+      "current": "/console/policies",
+      "h1": [
+        "Policies"
+      ],
+      "scrollWidth": 1268,
+      "theme": "light",
+      "width": 1280
+    },
+    {
+      "route": "/console/routes",
+      "mode": "1280-light",
+      "current": "/console/routes",
+      "h1": [
+        "Route preview"
+      ],
+      "scrollWidth": 1280,
+      "width": 1280
+    },
+    {
+      "route": "/console/playground",
+      "mode": "1280-light",
+      "current": "/console/playground",
+      "h1": [
+        "Playground"
+      ],
+      "scrollWidth": 1280,
+      "width": 1280
+    },
+    {
+      "route": "/console/billing",
+      "mode": "1280-light",
+      "current": "/console/billing",
+      "h1": [
+        "Billing"
+      ],
+      "scrollWidth": 1280,
+      "width": 1280
+    },
+    {
+      "route": "/console/requests/request-visual",
+      "mode": "1280-light",
+      "current": "/console/requests/request-visual",
+      "h1": [
+        "Request request-visual"
+      ],
+      "scrollWidth": 1280,
+      "width": 1280
+    },
+    {
+      "route": "/admin/flags",
+      "mode": "1280-light",
+      "current": "/admin/flags",
+      "h1": [
+        "Feature flags"
+      ],
+      "scrollWidth": 1280,
+      "width": 1280
+    },
+    {
+      "route": "/admin/budget",
+      "mode": "1280-light",
+      "current": "/admin/budget",
+      "h1": [
+        "Test budget"
+      ],
+      "scrollWidth": 1280,
+      "width": 1280
+    }
+  ]
+}

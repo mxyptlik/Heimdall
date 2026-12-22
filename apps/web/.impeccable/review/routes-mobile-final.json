@@ -1,0 +1,195 @@
+[
+  {
+    "url": "/",
+    "bodyHeight": 6809,
+    "h1": [
+      "The right modelfor the work."
+    ],
+    "headingY": 192.8000030517578,
+    "scrollWidth": 378,
+    "scrollY": 0,
+    "viewport": 378,
+    "width": 390
+  },
+  {
+    "url": "/product",
+    "bodyHeight": 4365,
+    "h1": [
+      "More capable routing. Less guesswork."
+    ],
+    "headingY": 192.1999969482422,
+    "scrollWidth": 378,
+    "scrollY": 0,
+    "viewport": 378,
+    "width": 390
+  },
+  {
+    "url": "/setup",
+    "bodyHeight": 3747,
+    "h1": [
+      "One gateway. Your application."
+    ],
+    "headingY": 192.1999969482422,
+    "scrollWidth": 378,
+    "scrollY": 0,
+    "viewport": 378,
+    "width": 390
+  },
+  {
+    "url": "/docs",
+    "bodyHeight": 3707,
+    "h1": [
+      "Documentation"
+    ],
+    "headingY": 434,
+    "scrollWidth": 378,
+    "scrollY": 0,
+    "viewport": 378,
+    "width": 390
+  },
+  {
+    "url": "/docs/concepts/model-profiles",
+    "bodyHeight": 5855,
+    "h1": [
+      "Model profiles and evidence"
+    ],
+    "headingY": 426,
+    "scrollWidth": 378,
+    "scrollY": 0,
+    "viewport": 378,
+    "width": 390
+  },
+  {
+    "url": "/docs/guides/quickstart-python",
+    "bodyHeight": 5521,
+    "h1": [
+      "Python quickstart"
+    ],
+    "headingY": 426,
+    "scrollWidth": 378,
+    "scrollY": 0,
+    "viewport": 378,
+    "width": 390
+  },
+  {
+    "url": "/docs/reference",
+    "h1": [
+      "API reference"
+    ],
+    "headingY": 434,
+    "scrollWidth": 378,
+    "scrollY": 0,
+    "viewport": 378,
+    "width": 390
+  },
+  {
+    "url": "/signin",
+    "h1": [
+      "Sign in"
+    ],
+    "headingY": 467.4250183105469,
+    "scrollWidth": 378,
+    "scrollY": 0,
+    "viewport": 378,
+    "width": 390
+  },
+  {
+    "url": "/signup",
+    "h1": [
+      "Create your account"
+    ],
+    "headingY": 467.4250183105469,
+    "scrollWidth": 378,
+    "scrollY": 0,
+    "viewport": 378,
+    "width": 390
+  },
+  {
+    "url": "/console",
+    "h1": [
+      "Overview"
+    ],
+    "headingY": 370.4125061035156,
+    "scrollWidth": 378,
+    "scrollY": 0,
+    "viewport": 378,
+    "width": 390
+  },
+  {
+    "url": "/console/models",
+    "h1": [
+      "Models"
+    ],
+    "headingY": 370.4125061035156,
+    "scrollWidth": 378,
+    "scrollY": 0,
+    "viewport": 378,
+    "width": 390
+  },
+  {
+    "url": "/console/playground",
+    "h1": [
+      "Playground"
+    ],
+    "headingY": 370.4125061035156,
+    "scrollWidth": 378,
+    "scrollY": 0,
+    "viewport": 378,
+    "width": 390
+  },
+  {
+    "url": "/console/tools",
+    "h1": [
+      "Tools"
+    ],
+    "headingY": 370.4125061035156,
+    "scrollWidth": 378,
+    "scrollY": 0,
+    "viewport": 378,
+    "width": 390
+  },
+  {
+    "url": "/console/usage",
+    "h1": [
+      "Usage"
+    ],
+    "headingY": 370.4125061035156,
+    "scrollWidth": 378,
+    "scrollY": 0,
+    "viewport": 378,
+    "width": 390
+  },
+  {
+    "url": "/console/settings",
+    "h1": [
+      "Settings"
+    ],
+    "headingY": 370.4125061035156,
+    "scrollWidth": 378,
+    "scrollY": 0,
+    "viewport": 378,
+    "width": 390
+  },
+  {
+    "url": "/admin/flags",
+    "h1": [
+      "Feature flags"
+    ],
+    "headingY": 445.3125,
+    "scrollWidth": 378,
+    "scrollY": 0,
+    "viewport": 378,
+    "width": 390
+  },
+  {
+    "url": "/admin/support/ticket-visual",
+    "h1": [
+      "Visual fixture: interrupted request"
+    ],
+    "headingY": 445.3125,
+    "scrollWidth": 378,
+    "scrollY": 0,
+    "viewport": 378,
+    "width": 390
+  }
+]

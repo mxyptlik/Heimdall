@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -37,15 +38,18 @@ Use an object for most requests so each part of the state has a descriptive name
   "ticket": {
     "subject": "Duplicate charge",
     "messages": [
-      {"from": "customer", "text": "I was charged twice for order A-104. Please refund the duplicate."},
-      {"from": "support", "text": "We are checking the charges."}
+      {
+        "from": "customer",
+        "text": "I was charged twice for order A-104. Please refund the duplicate."
+      },
+      { "from": "support", "text": "We are checking the charges." }
     ]
   },
   "order": {
     "id": "A-104",
     "charges": [
-      {"amount_usd": 49, "status": "captured"},
-      {"amount_usd": 49, "status": "captured"}
+      { "amount_usd": 49, "status": "captured" },
+      { "amount_usd": 49, "status": "captured" }
     ]
   },
   "refund_policy": "Duplicate charges are eligible for a refund."
@@ -61,4 +65,3 @@ The state contains the content and supporting facts. [Questions](/primitives) de
 See [Primitives (Questions)](/primitives) for guidance on instructions, criteria, question types, and asking several questions about one state.
 
 See the [API reference](/api) for the request schema and [client SDKs](/sdk) for installation, typed inputs, and response handling.
-

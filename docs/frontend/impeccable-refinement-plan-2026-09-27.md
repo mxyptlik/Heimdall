@@ -1,0 +1,31 @@
+# Current-screen Impeccable review and implementation ledger
+
+Authority: founder's instruction to inspect all current screens, approval for two independent assessment agents, and direction to implement the concepts in `REDESIGN_HEIMDALL_MASTER_PROMPT.md`. Preserve the approved Precision optical bench identity, working contracts/permissions and unrelated local work. This is a refinement of the built world, not another unapproved rebrand.
+
+Status: all IR blocks DONE at documented local scope; independent scored-fix verdict ship and required design documentation verification complete. Source baseline: `impeccable-refinement-baseline-2026-09-27.json` (113 source/content/token files). Preview on 3100 uses `.next-refinement-finish` and nonpersistent protected-data fixtures on 4181; no real account/inference journey is implied. No paid calls, credentials entry or ignored environment reading.
+
+| Block | Status | Dependencies                  | Deliverable and acceptance                                                                                                                                                                      |
+| ----- | ------ | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| IR001 | DONE   | None                          | Independent A design review and B detector/browser evidence of all page sources and representative states; keep detector findings out of A/parent until A finishes                              |
+| IR002 | DONE   | IR001                         | Synthesize prioritized findings with route/source traces, distinguish mandatory master-prompt gaps from refinements, record authorized decisions and precise blockers                           |
+| IR003 | DONE   | IR002                         | Shared layout/native-required/token repairs; regression tests, native 320px controls and final short-state DOM/captures in verification                                                         |
+| IR004 | DONE   | IR002, applicable IR003 fixes | Five-stage exact narrative, manual stage/native scroll observations, source fallbacks and bounded observer; no new runtime dependency                                                           |
+| IR005 | DONE   | IR002, applicable IR003 fixes | Contextual recovery/permission distinctions, single guided composer, optional signup/mobile docs/policy/navigation/cost repairs; source/tests and representative browser evidence               |
+| IR006 | DONE   | IR003–IR005                   | Web123/UI9, type/build52/docs/contracts/format/bundle; complete narrow DOM sweep and bounded capture/fix confirmation; unsupported device checks explicitly remain open                         |
+| IR007 | DONE   | IR006                         | Independent full review after recapture; same-reviewer ship scores the named fixes resolved only, not whole-product certification; no second detector                                           |
+| IR008 | DONE   | IR007                         | Fresh required documenter merged current source descriptions/snippets; validator passed 8 sections/44 colors/11 type roles/schema2/10 samples; brain/evidence/handoff/critique records complete |
+
+The assessment files and findings are added after independent assessment completion. Blocks are not declared DONE from a plan or screenshot alone. If a finding is a previously unmet acceptance criterion, reconcile the relevant RD status with new evidence rather than preserving an inaccurate completion claim. Existing live FE/T gates and V2 exclusions remain separate.
+
+## Accepted repair batch and master mapping
+
+- P1 state context: common loader retains known account/workspace through resource failures; recovery controls preserve workspace. Platform authority now distinguishes 401/403/unavailable and never renders operator data on denial. RD008/RD018/RD021 state requirements.
+- P1 first execution: one request composer, explicit JSON/stream mode, shared temporary input, real application/policy/readiness reads through existing APIs, field-level guidance and exports. Known not-ready prevents submission; unknown remains explicit. RD017/RD019.
+- P1 unit clarity: exact string minor-unit labels for billing and request details; no ledger unit changes or paid budget increases. RD020.
+- P2 mobile/system: single-column collapsed protected header at narrow widths, bounded selects, native required primitive semantics, optional signup profile disclosure, mobile form first, compact docs outline, context-preserving activity links, key-role controls and destructive confirmations. RD008/RD010/RD015/RD018/RD022.
+- P2 cause/effect: five-stage deterministic geometry and active prose, optional tools and response context, product-page reuse, native desktop intersection observation and user stage controls. Reduced/mobile/no-JS start with all stages; no continuous canvas loop. RD011/RD012.
+- Refinement: task-grouped console navigation; actual current public destination; guided candidate policy fields preserve remaining stored JSON; ticket empty history; first-request docs now bridge the forms.
+
+Motion thesis: the public authored moment explains eligibility and responsibility boundaries. Request arrives, constraints exclude two illustrative branches, an eligible route is selected, optional authorized tool visibility is shown, then the response/decision handoff. No benchmark figures or provider calls. Native scroll owns viewport movement; an IntersectionObserver changes discrete state only at desktop non-reduced boundaries. Keyboard/touch stage controls supplement the full readable five-stage sequence. No new runtime dependencies or assets.
+
+The previous RD local-completion framing was too broad for routing narrative and narrow-shell/error-state acceptance. This ledger reopens those specific requirements for verification; an implementation status is not DONE. A independently scored 25/40; B corroborated narrow-layout, hover and permission defects. B saved a complete report, detector and browser evidence before its final transport turn failed on usage limits. Do not rerun its usable detector or claim a successful final handshake.

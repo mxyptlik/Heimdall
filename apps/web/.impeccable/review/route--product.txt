@@ -1,0 +1,117 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - link "Heimdall":
+    - /url: /
+    - generic: Heimdall
+  - navigation "Primary":
+    - list:
+      - link "Product":
+        - /url: /product
+      - link "Models":
+        - /url: /models
+      - link "Docs":
+        - /url: /docs
+      - link "Set up":
+        - /url: /setup
+      - link "Self-host":
+        - /url: /self-host
+  - button "Switch to dark theme": Dark
+  - link "Sign in":
+    - /url: /signin
+  - link "Start building":
+    - /url: /signup
+- main:
+  - heading "More capable routing. Less guesswork." [level=1]
+  - paragraph: A routing gateway between your application and model providers. It decides which model to use and which tools to expose, under a policy you control, and returns the decision with its reasons.
+  - note: Pre-release software. Live calls need a provider connection, an active catalog and a policy whose evidence requirements can be met. Check readiness before dispatch.
+  - region "Who does what":
+    - heading "Who does what" [level=2]
+    - table "Responsibility split between your application and Heimdall":
+      - caption: Responsibility split between your application and Heimdall
+      - rowgroup:
+        - row "Concern Your application Heimdall":
+          - columnheader "Concern"
+          - columnheader "Your application"
+          - columnheader "Heimdall"
+      - rowgroup:
+        - row "Conversation history Owns it Receives the messages for the request only":
+          - cell "Conversation history"
+          - cell "Owns it"
+          - cell "Receives the messages for the request only"
+        - row "Tool execution Executes tools Selects which tools to expose":
+          - cell "Tool execution"
+          - cell "Executes tools"
+          - cell "Selects which tools to expose"
+        - row "Model choice States the workload and policy Selects and records the candidate":
+          - cell "Model choice"
+          - cell "States the workload and policy"
+          - cell "Selects and records the candidate"
+        - row "Provider credentials Supplies its own (BYOK) Stores wrapped, never returns":
+          - cell "Provider credentials"
+          - cell "Supplies its own (BYOK)"
+          - cell "Stores wrapped, never returns"
+        - row "Spend authority Sets limits in policy Enforces them before dispatch":
+          - cell "Spend authority"
+          - cell "Sets limits in policy"
+          - cell "Enforces them before dispatch"
+  - region "Set the standard. Control the spend.":
+    - heading "Set the standard. Control the spend." [level=2]
+    - paragraph:
+      - text: A platform baseline sets the outer bounds. A workspace policy can only
+      - emphasis: narrow
+      - text: it — a tighter quality floor, a smaller budget, fewer egress regions. An attempt to widen it is refused with a reason rather than silently accepted.
+    - list:
+      - listitem: "Quality: a floor the candidate must meet, checked against measured evidence."
+      - listitem: "Latency and reliability: ceilings and minimums the candidate must satisfy."
+      - listitem: "Egress: which regions and providers may see the request."
+      - listitem: "Budget: a hard cap enforced before dispatch, not after the fact."
+  - region "Find the lowest expected cost that meets the requirements":
+    - heading "Find the lowest expected cost that meets the requirements" [level=2]
+    - paragraph: Heimdall filters models against hard requirements first. It ranks eligible candidates by expected total cost, using the available price and workload evidence. A low price cannot override a quality floor, capability requirement or egress rule.
+    - paragraph: Coding-agent requests retain an eligible model during continuing work by default. Chat and RAG select per invocation. Your application carries continuity state and can explicitly request reconsideration.
+  - region "Evidence, not invented scores":
+    - heading "Evidence, not invented scores" [level=2]
+    - paragraph: Every model field carries provenance. A declared value from a provider catalog is labelled declared; a measured value comes from a held-out evaluation with a recorded sample size; a fixture is labelled as a fixture. Unknown stays unknown — it never defaults to zero, and a capability is never inferred from a model name.
+  - region "Limits of this build":
+    - heading "Limits of this build" [level=2]
+    - list:
+      - listitem: The public site is static; the console is the live surface and reports readiness honestly rather than implying success.
+      - listitem: Billing is a demonstration. No payment gateway, no card or bank data, no published price.
+      - listitem: Support notifications are recorded but suppressed until a recipient and sender are configured.
+      - listitem: Retention is enforced as a read bound; scheduled physical pruning is not claimed.
+    - paragraph:
+      - text: See the
+      - link "trust page":
+        - /url: /trust
+      - text: for the full data-boundary statement.
+  - region "Next":
+    - heading "Next" [level=2]
+    - paragraph:
+      - link "Set up your first request":
+        - /url: /setup
+      - text: ", or read the"
+      - link "routing concept":
+        - /url: /docs/concepts/routing
+      - text: first.
+- contentinfo:
+  - navigation "Footer":
+    - list:
+      - link "Documentation":
+        - /url: /docs
+      - link "Trust":
+        - /url: /trust
+      - link "Support":
+        - /url: /support
+      - link "Status":
+        - /url: /status
+      - link "Changelog":
+        - /url: /changelog
+      - link "Privacy":
+        - /url: /legal/privacy
+      - link "Terms":
+        - /url: /legal/terms
+  - paragraph:
+    - text: Heimdall routes coding-agent, chat and RAG requests under your policy. Tools are selected, never executed.
+    - generic "version v0.0.0 pre-release": v0.0.0 pre-release
+- alert

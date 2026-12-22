@@ -1,4 +1,5 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
@@ -47,7 +48,7 @@ readonly baseURL: string;
 
 API root with trailing slashes removed.
 
-***
+---
 
 <a id="sdk-defaultheaders" />
 
@@ -59,7 +60,7 @@ readonly defaultHeaders: Readonly<Record<string, string>>;
 
 Additional headers sent with each request.
 
-***
+---
 
 <a id="sdk-defaultmodel" />
 
@@ -71,7 +72,7 @@ readonly defaultModel: string;
 
 Model used when a request omits `model`.
 
-***
+---
 
 <a id="sdk-fetch" />
 
@@ -83,7 +84,7 @@ readonly fetch: Fetch;
 
 HTTP fetch implementation.
 
-***
+---
 
 <a id="sdk-logger" />
 
@@ -95,7 +96,7 @@ readonly logger: Logger;
 
 The configured logger, filtered to `logLevel`.
 
-***
+---
 
 <a id="sdk-loglevel" />
 
@@ -107,7 +108,7 @@ readonly logLevel: LogLevel;
 
 Configured log verbosity.
 
-***
+---
 
 <a id="sdk-models" />
 
@@ -119,7 +120,7 @@ readonly models: Models;
 
 The models available to the account.
 
-***
+---
 
 <a id="sdk-retry" />
 
@@ -131,7 +132,7 @@ readonly retry: RetryPolicy;
 
 Retry settings with constructor overrides applied.
 
-***
+---
 
 <a id="sdk-timeout" />
 
@@ -159,7 +160,7 @@ Answer named questions about text or structured state.
 
 ##### Q
 
-`Q` *extends* [`Questions`](/sdk/javascript/api/interfaces/Questions)
+`Q` _extends_ [`Questions`](/sdk/javascript/api/interfaces/Questions)
 
 #### Parameters
 
@@ -201,9 +202,8 @@ The caller aborts the request.
 
 ```ts theme={null}
 const { answers } = await client.systemOne({
-  state: "I was charged twice. Please help.",
-  questions: { billing: noul("Is this about billing?") },
+  state: 'I was charged twice. Please help.',
+  questions: { billing: noul('Is this about billing?') },
 });
 console.log(answers.billing.noul);
 ```
-

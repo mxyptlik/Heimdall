@@ -1,0 +1,32 @@
+Browser tab: 7, Title: "Status · Heimdall", URL: "http://127.0.0.1:3100/status".
+1 AXWebArea Status · Heimdall, URL: 127.0.0.1:3100/status
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/status#main
+	3 container
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 container Primary
+			6 button (collapsed) Menu, Secondary Actions: Expand
+				7 text Menu
+		8 button Switch to dark theme
+		9 link Description: Sign in, Value: 127.0.0.1:3100/signin
+		10 link Description: Start building, Value: 127.0.0.1:3100/signup
+	11 container
+		12 heading Status, Value: 1
+			13 text Status
+		14 text This is a pre-release build. There is no public uptime record to report and none is implied; internal metrics are redacted and served privately. No service-level commitment is made for this build. For your configured deployment, the Connections screen reports service readiness. A reachable gateway and a live-ready model route are different checks.
+		15 link Description: Check workspace readiness, Value: 127.0.0.1:3100/console/connections
+		16 link Description: Get support, Value: 127.0.0.1:3100/support
+	17 container
+		18 container Footer
+			19 content list
+				20 link Description: Documentation, Value: 127.0.0.1:3100/docs
+				21 link Description: Trust, Value: 127.0.0.1:3100/trust
+				22 link Description: Support, Value: 127.0.0.1:3100/support
+				23 link Description: Status, Value: 127.0.0.1:3100/status
+				24 link Description: Changelog, Value: 127.0.0.1:3100/changelog
+				25 link Description: Privacy, Value: 127.0.0.1:3100/legal/privacy
+				26 link Description: Terms, Value: 127.0.0.1:3100/legal/terms
+		27 text Heimdall routes coding-agent, chat and RAG requests under your policy. Tools are selected, never executed.
+		28 container version v0.0.0 pre-release
+			29 text v0.0.0 pre-release
+
+The focused UI element is 1 AXWebArea Status · Heimdall, URL: 127.0.0.1:3100/status

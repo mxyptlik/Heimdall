@@ -1,0 +1,142 @@
+[
+  {
+    "url": "/docs",
+    "h1": [
+      "Documentation"
+    ],
+    "scrollWidth": 1428,
+    "scrollY": 0,
+    "viewport": 1428,
+    "width": 1440
+  },
+  {
+    "url": "/docs/reference",
+    "h1": [
+      "API reference"
+    ],
+    "scrollWidth": 1428,
+    "scrollY": 0,
+    "viewport": 1428,
+    "width": 1440
+  },
+  {
+    "url": "/signin",
+    "h1": [
+      "Sign in"
+    ],
+    "scrollWidth": 1428,
+    "scrollY": 0,
+    "viewport": 1428,
+    "width": 1440
+  },
+  {
+    "url": "/signup",
+    "h1": [
+      "Create your account"
+    ],
+    "scrollWidth": 1428,
+    "scrollY": 0,
+    "viewport": 1428,
+    "width": 1440
+  },
+  {
+    "url": "/console",
+    "h1": [
+      "Overview"
+    ],
+    "scrollWidth": 1440,
+    "scrollY": 0,
+    "viewport": 1440,
+    "width": 1440
+  },
+  {
+    "url": "/console/connections",
+    "h1": [
+      "Connections and readiness"
+    ],
+    "scrollWidth": 1428,
+    "scrollY": 0,
+    "viewport": 1428,
+    "width": 1440
+  },
+  {
+    "url": "/console/tools",
+    "h1": [
+      "Tools"
+    ],
+    "scrollWidth": 1428,
+    "scrollY": 0,
+    "viewport": 1428,
+    "width": 1440
+  },
+  {
+    "url": "/console/playground",
+    "h1": [
+      "Playground"
+    ],
+    "scrollWidth": 1428,
+    "scrollY": 0,
+    "viewport": 1428,
+    "width": 1440
+  },
+  {
+    "url": "/console/usage",
+    "h1": [
+      "Usage"
+    ],
+    "scrollWidth": 1428,
+    "scrollY": 0,
+    "viewport": 1428,
+    "width": 1440
+  },
+  {
+    "url": "/console/billing",
+    "h1": [
+      "Billing"
+    ],
+    "scrollWidth": 1428,
+    "scrollY": 0,
+    "viewport": 1428,
+    "width": 1440
+  },
+  {
+    "url": "/console/settings",
+    "h1": [
+      "Settings"
+    ],
+    "scrollWidth": 1428,
+    "scrollY": 0,
+    "viewport": 1428,
+    "width": 1440
+  },
+  {
+    "url": "/admin",
+    "h1": [
+      "Platform overview"
+    ],
+    "scrollWidth": 1428,
+    "scrollY": 0,
+    "viewport": 1428,
+    "width": 1440
+  },
+  {
+    "url": "/admin/flags",
+    "h1": [
+      "Feature flags"
+    ],
+    "scrollWidth": 1428,
+    "scrollY": 0,
+    "viewport": 1428,
+    "width": 1440
+  },
+  {
+    "url": "/admin/support/ticket-visual",
+    "h1": [
+      "Visual fixture: interrupted request"
+    ],
+    "scrollWidth": 1428,
+    "scrollY": 0,
+    "viewport": 1428,
+    "width": 1440
+  }
+]

@@ -1,0 +1,34 @@
+/*
+ * Code-language visibility bridge (W08).
+ *
+ * This is one of the few pieces of CSS that is deliberately **kept**, and it is
+ * kept on its merits rather than by inertia: the documentation pages are statically
+ * rendered, the reader's language preference must survive navigation, and the first
+ * paint must already show the right pane. Expressing that with utilities would
+ * require either state-driven rendering (a hydration flash) or a dynamic route
+ * (losing static docs).
+ *
+ * The rules only decide which pane is visible. Every pane is present in the SSR
+ * HTML, so a reader without JavaScript still sees the Python example, and search
+ * engines and assistive technology see all of the code.
+ */
+
+/* Default when no preference has been applied yet: the SSR default language. */
+[data-code-pane] {
+  display: none;
+}
+
+:root:not([data-code-lang]) [data-code-pane='python'],
+:root[data-code-lang='python'] [data-code-pane='python'],
+:root[data-code-lang='python-async'] [data-code-pane='python-async'],
+:root[data-code-lang='typescript'] [data-code-pane='typescript'],
+:root[data-code-lang='api'] [data-code-pane='api'] {
+  display: block;
+}
+
+/* The active tab reads as selected without relying on colour alone. */
+[data-code-tab][aria-selected='true'] {
+  border-block-end: 2px solid var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}

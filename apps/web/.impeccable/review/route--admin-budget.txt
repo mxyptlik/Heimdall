@@ -1,0 +1,50 @@
+- link "Skip to content":
+  - /url: "#main"
+- complementary "Platform navigation":
+  - link "Heimdall":
+    - /url: /
+    - generic: Heimdall
+  - paragraph: Platform operations
+  - navigation "Platform":
+    - list:
+      - link "Overview":
+        - /url: /admin
+      - link "Registration":
+        - /url: /admin/registration
+      - link "Feature flags":
+        - /url: /admin/flags
+      - link "Test budget":
+        - /url: /admin/budget
+      - link "Support inbox":
+        - /url: /admin/support
+  - generic: local-fixture@example.test
+  - generic: platform administrator
+  - button "Sign out"
+- banner:
+  - strong: Platform operations
+  - button "Switch to dark theme": Dark
+- main:
+  - heading "Test budget" [level=1]
+  - region "Aggregate paid-test budget":
+    - heading "Aggregate paid-test budget" [level=2]
+    - term: Cap
+    - definition: 200 USD
+    - term: Confirmed spend
+    - definition: 0 USD
+    - term: Outstanding reservations
+    - definition: 0 USD
+    - term: Remaining
+    - definition: 200 USD
+    - paragraph:
+      - text: This single cap covers provider, classifier and evaluation calls
+      - strong: and retries
+      - text: . A call whose worst-case cost cannot be bounded is refused rather than guessed, and an uncertain outcome keeps its reservation so a crash cannot restore budget.
+  - region "Change the cap":
+    - heading "Change the cap" [level=2]
+    - generic: New cap (USD)
+    - textbox "New cap (USD)"
+    - generic: Reason (required, audited)
+    - textbox "Reason (required, audited)"
+    - button "Set cap"
+    - status: Changing the cap does not reset cumulative spend and does not purchase any infrastructure.
+- alert

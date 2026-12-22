@@ -636,7 +636,7 @@ export interface PriceSchedule {
   request?: PriceRate;
 }
 /**
- * One sourced claim with observation time, optional expiry and sample size, and uncertainty. No unattributed specialization labels.
+ * One sourced claim with observation time, optional expiry, sample size, and uncertainty. An optional scope binds the claim to one fact family (for example modality:image, price, or quality:bug-fix); unscoped records cover every family but prove none specifically. No unattributed specialization labels.
  *
  * This interface was referenced by `HeimdallContractsV1`'s JSON-Schema
  * via the `definition` "evidenceRecord".
@@ -648,6 +648,7 @@ export interface EvidenceRecord {
   expiresAt?: Timestamp;
   sampleCount?: number;
   uncertainty?: Fraction;
+  scope?: string;
 }
 /**
  * Versioned model-candidate record. `fixture` marks unmistakably synthetic development data barred from production.
@@ -1338,4 +1339,34 @@ export interface ErrorEvent {
   seq: SeqNumber;
   kind: 'error';
   error: HeimdallError;
+}
+/**
+ * Native JSON invocation result envelope (FE011). This is the aggregated JSON form of an invocation; the streaming form emits the same StreamEvent payloads as SSE data frames with a terminal frame. `interrupted` is a committed-but-unfinished attempt whose delivered prefix must be preserved; it is never reported as a success. Provider usage is attached only when the provider reported it and is never fabricated.
+ *
+ * This interface was referenced by `HeimdallContractsV1`'s JSON-Schema
+ * via the `definition` "invocationResult".
+ */
+export interface InvocationResult {
+  status: 'completed' | 'interrupted';
+  candidateId: CandidateId;
+  /**
+   * @maxItems 1000000
+   */
+  events: StreamEvent[];
+  usage?: UsageRecord;
+  attemptsUsed?: number;
+}
+/**
+ * Uniform JSON error body for HTTP failures (FE011). `requestId` is always echoed so a caller can correlate a failure without exposing prompts, keys or provider internals.
+ *
+ * This interface was referenced by `HeimdallContractsV1`'s JSON-Schema
+ * via the `definition` "errorEnvelope".
+ */
+export interface ErrorEnvelope {
+  error: {
+    code: ErrorCode;
+    message: string;
+    retryable: boolean;
+    requestId: RequestId;
+  };
 }

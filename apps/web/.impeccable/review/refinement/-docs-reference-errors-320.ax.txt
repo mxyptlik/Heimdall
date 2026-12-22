@@ -1,0 +1,219 @@
+Browser tab: 7, Title: "Error reference · Heimdall", URL: "http://127.0.0.1:3100/docs/reference/errors".
+1 AXWebArea Error reference · Heimdall, URL: 127.0.0.1:3100/docs/reference/errors
+	2 link Description: Skip to content, Value: 127.0.0.1:3100/docs/reference/errors#main
+	3 container
+		4 link Description: Heimdall, Value: 127.0.0.1:3100/
+		5 container Primary
+			6 button (collapsed) Menu, Secondary Actions: Expand
+				7 text Menu
+		8 button Switch to dark theme
+		9 link Description: Sign in, Value: 127.0.0.1:3100/signin
+		10 link Description: Start building, Value: 127.0.0.1:3100/signup
+	11 container main
+		12 container Documentation navigation
+			13 button (collapsed) Browse documentation, Secondary Actions: Expand
+				14 text Browse documentation
+		15 text Search the documentation
+		16 search text field (settable) Search the documentation, ID: docs-search
+		17 text Type at least two characters. Nothing is sent to a server.
+		18 container
+			19 heading Error reference, Value: 1, ID: error-reference
+				20 text Error reference
+			21 text The typed error vocabulary and what each failure means for your application.
+			22 container
+				23 text Updated  2026-09-25  ·  v1  · reference, errors
+			24 container On this page
+				25 button (collapsed) On this page, Secondary Actions: Expand
+					26 text On this page
+			27 text Every failure returns a uniform envelope with a code, a message, a 
+			28 text requestId
+			29 text  and a 
+			30 text retryable
+			31 text  flag. The 
+			32 text requestId
+			33 text  is the fastest way to correlate a failure with your activity view.
+			34 container Reference table
+				35 table Reference table
+					36 row
+						37 cell
+							38 text Code
+						39 cell
+							40 text HTTP
+						41 cell
+							42 text Meaning
+						43 cell
+							44 text Safe to retry?
+					45 row
+						46 cell
+							47 text INVALID_REQUEST
+						48 cell
+							49 text 400
+						50 cell
+							51 text The request did not satisfy its schema.
+						52 cell
+							53 text No — fix the request.
+					54 row
+						55 cell
+							56 text UNSUPPORTED_OPTION
+						57 cell
+							58 text 400
+						59 cell
+							60 text An option is outside the supported subset.
+						61 cell
+							62 text No.
+					63 row
+						64 cell
+							65 text POLICY_DENIED
+						66 cell
+							67 text 403
+						68 cell
+							69 text A policy, pin or egress rule refused dispatch.
+						70 cell
+							71 text No — adjust the policy or request.
+					72 row
+						73 cell
+							74 text NO_ELIGIBLE_MODEL
+						75 cell
+							76 text 422
+						77 cell
+							78 text No candidate satisfied the hard gates.
+						79 cell
+							80 text No — change the policy or inputs.
+					81 row
+						82 cell
+							83 text INSUFFICIENT_EVIDENCE
+						84 cell
+							85 text 422
+						86 cell
+							87 text A required measurement is missing or stale.
+						88 cell
+							89 text No — publish evidence.
+					90 row
+						91 cell
+							92 text ESSENTIAL_TOOLS_DO_NOT_FIT
+						93 cell
+							94 text 422
+						95 cell
+							96 text Essential tools exceed the token budget.
+						97 cell
+							98 text No — raise the budget or drop essentials.
+					99 row
+						100 cell
+							101 text CONTEXT_OVERFLOW
+						102 cell
+							103 text 413
+						104 cell
+							105 text The request is larger than the accepted bound.
+						106 cell
+							107 text No.
+					108 row
+						109 cell
+							110 text BUDGET_EXCEEDED
+						111 cell
+							112 text 429
+						113 cell
+							114 text The request would exceed a hard cap.
+						115 cell
+							116 text After the cap changes.
+					117 row
+						118 cell
+							119 text DEADLINE_EXCEEDED
+						120 cell
+							121 text 504
+						122 cell
+							123 text The total deadline elapsed.
+						124 cell
+							125 text Possibly, as a new request.
+					126 row
+						127 cell
+							128 text PROVIDER_UNAVAILABLE
+						129 cell
+							130 text 502
+						131 cell
+							132 text The provider failed or was unreachable.
+						133 cell
+							134 text Possibly.
+					135 row
+						136 cell
+							137 text PROVIDER_PROTOCOL_ERROR
+						138 cell
+							139 text 502
+						140 cell
+							141 text The provider's response did not match the protocol.
+						142 cell
+							143 text No without investigation.
+					144 row
+						145 cell
+							146 text STREAM_INTERRUPTED
+						147 cell
+							148 text 502
+						149 cell
+							150 text The stream ended before a terminal event.
+						151 cell
+							152 text See below.
+					153 row
+						154 cell
+							155 text STALE_PREPARED_ROUTE
+						156 cell
+							157 text 410
+						158 cell
+							159 text The prepared decision no longer matches the request.
+						160 cell
+							161 text No — prepare again.
+					162 row
+						163 cell
+							164 text IDEMPOTENCY_CONFLICT
+						165 cell
+							166 text 409
+						167 cell
+							168 text The same key was reused with a different payload.
+						169 cell
+							170 text No — use a new key.
+					171 row
+						172 cell
+							173 text CATALOG_STALE
+						174 cell
+							175 text 503
+						176 cell
+							177 text No active catalog snapshot is available.
+						178 cell
+							179 text After publication.
+					180 row
+						181 cell
+							182 text CANCELLED
+						183 cell
+							184 text 499
+						185 cell
+							186 text The caller cancelled.
+						187 cell
+							188 text Only by explicit user action.
+			189 heading Interruptions are not retries, Value: 2, ID: interruptions-are-not-retries
+				190 link Description: Interruptions are not retries, Value: 127.0.0.1:3100/docs/reference/errors#interruptions-are-not-retries
+			191 text An 
+			192 text interrupted
+			193 text  result (or a 
+			194 text STREAM_INTERRUPTED
+			195 text  attempt) carries the content that was already delivered. Do 
+			196 text not
+			197 text  silently retry it onto another model: that would duplicate or splice output. Surface the interruption, preserve what was shown, and let the caller decide.
+			198 heading Duplicate requests, Value: 2, ID: duplicate-requests
+				199 link Description: Duplicate requests, Value: 127.0.0.1:3100/docs/reference/errors#duplicate-requests
+			200 text Send an idempotency key. A repeat with the same payload replays the prior result; the same key with a different payload is a conflict. Do not restart a committed or uncertain answer automatically. The gateway can use bounded eligible fallbacks before content is committed; that is distinct from replaying the same idempotency key.
+		201 container Documentation sequence
+			202 link Description: Previous Troubleshooting, Value: 127.0.0.1:3100/docs/guides/troubleshooting
+			203 link Description: Reference Explore the API, Value: 127.0.0.1:3100/docs/reference
+	204 container
+		205 container Footer
+			206 content list
+				207 link Description: Documentation, Value: 127.0.0.1:3100/docs
+				208 link Description: Trust, Value: 127.0.0.1:3100/trust
+				209 link Description: Support, Value: 127.0.0.1:3100/support
+				210 link Description: Status, Value: 127.0.0.1:3100/status
+				211 link Description: Changelog, Value: 127.0.0.1:3100/changelog
+				212 link Description: Privacy, Value: 127.0.0.1:3100/legal/privacy
+				213 link Description: Terms, Value: 127.0.0.1:3100/legal/terms
+		214 text Heimdall routes coding-agent, chat and RAG requests under your policy. Tools are selected, never executed.
+		215 container version v0.0.0 pre-release
+			216 text v0.0.0 pre-release
+
+The focused UI element is 1 AXWebArea Error reference · Heimdall, URL: 127.0.0.1:3100/docs/reference/errors

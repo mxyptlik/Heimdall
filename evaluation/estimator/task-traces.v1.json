@@ -1,0 +1,619 @@
+{
+  "datasetVersion": "task-traces.v1",
+  "observationKind": "fixture",
+  "provenance": "Synthetic task traces for the T044 estimator pipeline: hand-computable spend and outcome patterns per family and candidate, including failed attempts, retries, classifier overhead, verification cost, a measured switch-loss case, thin family-pooled candidates, and an unsupported family. Fixture numbers demonstrate the machinery and gates; they are not measured provider billing. Live traces replace them through the evaluation-report conversion.",
+  "observations": [
+    {
+      "taskId": "bf-a-01",
+      "family": "bug-fix",
+      "split": "fit",
+      "candidateId": "cand_eval00000001",
+      "completed": true,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000001",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.10"
+          },
+          "errorCode": null,
+          "retried": false
+        }
+      ]
+    },
+    {
+      "taskId": "bf-a-02",
+      "family": "bug-fix",
+      "split": "fit",
+      "candidateId": "cand_eval00000001",
+      "completed": true,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000001",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.10"
+          },
+          "errorCode": null,
+          "retried": false
+        }
+      ]
+    },
+    {
+      "taskId": "bf-a-03",
+      "family": "bug-fix",
+      "split": "fit",
+      "candidateId": "cand_eval00000001",
+      "completed": true,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000001",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.10"
+          },
+          "errorCode": null,
+          "retried": false
+        }
+      ]
+    },
+    {
+      "taskId": "bf-a-04",
+      "family": "bug-fix",
+      "split": "fit",
+      "candidateId": "cand_eval00000001",
+      "priorCandidate": "cand_eval00000002",
+      "completed": true,
+      "recoveryRequests": 1,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000001",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.10"
+          },
+          "errorCode": null,
+          "retried": false
+        },
+        {
+          "candidateId": "cand_eval00000001",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.10"
+          },
+          "errorCode": null,
+          "retried": true
+        }
+      ]
+    },
+    {
+      "taskId": "bf-a-05",
+      "family": "bug-fix",
+      "split": "fit",
+      "candidateId": "cand_eval00000001",
+      "priorCandidate": "cand_eval00000002",
+      "completed": false,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000001",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.20"
+          },
+          "errorCode": "PROVIDER_UNAVAILABLE",
+          "retried": false
+        }
+      ]
+    },
+    {
+      "taskId": "bf-b-01",
+      "family": "bug-fix",
+      "split": "fit",
+      "candidateId": "cand_eval00000002",
+      "completed": true,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000002",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.04"
+          },
+          "errorCode": null,
+          "retried": false
+        }
+      ]
+    },
+    {
+      "taskId": "bf-b-02",
+      "family": "bug-fix",
+      "split": "fit",
+      "candidateId": "cand_eval00000002",
+      "completed": true,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000002",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.05"
+          },
+          "errorCode": null,
+          "retried": false
+        }
+      ]
+    },
+    {
+      "taskId": "bf-b-03",
+      "family": "bug-fix",
+      "split": "fit",
+      "candidateId": "cand_eval00000002",
+      "completed": true,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000002",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.04"
+          },
+          "errorCode": null,
+          "retried": false
+        }
+      ]
+    },
+    {
+      "taskId": "bf-b-04",
+      "family": "bug-fix",
+      "split": "fit",
+      "candidateId": "cand_eval00000002",
+      "completed": false,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000002",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.04"
+          },
+          "errorCode": "PROVIDER_UNAVAILABLE",
+          "retried": false
+        }
+      ]
+    },
+    {
+      "taskId": "bf-b-05",
+      "family": "bug-fix",
+      "split": "fit",
+      "candidateId": "cand_eval00000002",
+      "completed": true,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000002",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.04"
+          },
+          "errorCode": null,
+          "retried": false
+        }
+      ]
+    },
+    {
+      "taskId": "bf-a-h1",
+      "family": "bug-fix",
+      "split": "holdout",
+      "candidateId": "cand_eval00000001",
+      "completed": true,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000001",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.12"
+          },
+          "errorCode": null,
+          "retried": false
+        }
+      ]
+    },
+    {
+      "taskId": "bf-a-h2",
+      "family": "bug-fix",
+      "split": "holdout",
+      "candidateId": "cand_eval00000001",
+      "completed": true,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000001",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.18"
+          },
+          "errorCode": null,
+          "retried": false
+        }
+      ]
+    },
+    {
+      "taskId": "bf-b-h1",
+      "family": "bug-fix",
+      "split": "holdout",
+      "candidateId": "cand_eval00000002",
+      "completed": true,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000002",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.045"
+          },
+          "errorCode": null,
+          "retried": false
+        }
+      ]
+    },
+    {
+      "taskId": "tw-a-01",
+      "family": "test-writing",
+      "split": "fit",
+      "candidateId": "cand_eval00000001",
+      "completed": true,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000001",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.08"
+          },
+          "errorCode": null,
+          "retried": false
+        }
+      ]
+    },
+    {
+      "taskId": "tw-a-02",
+      "family": "test-writing",
+      "split": "fit",
+      "candidateId": "cand_eval00000001",
+      "completed": true,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000001",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.08"
+          },
+          "errorCode": null,
+          "retried": false
+        }
+      ]
+    },
+    {
+      "taskId": "tw-a-03",
+      "family": "test-writing",
+      "split": "fit",
+      "candidateId": "cand_eval00000001",
+      "completed": true,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000001",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.10"
+          },
+          "errorCode": null,
+          "retried": false
+        }
+      ],
+      "verificationCost": {
+        "currency": "USD",
+        "amount": "0.02"
+      }
+    },
+    {
+      "taskId": "tw-a-04",
+      "family": "test-writing",
+      "split": "fit",
+      "candidateId": "cand_eval00000001",
+      "completed": false,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000001",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.08"
+          },
+          "errorCode": "DEADLINE_EXCEEDED",
+          "retried": false
+        }
+      ]
+    },
+    {
+      "taskId": "tw-b-01",
+      "family": "test-writing",
+      "split": "fit",
+      "candidateId": "cand_eval00000002",
+      "completed": true,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000002",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.03"
+          },
+          "errorCode": null,
+          "retried": false
+        }
+      ]
+    },
+    {
+      "taskId": "tw-b-02",
+      "family": "test-writing",
+      "split": "fit",
+      "candidateId": "cand_eval00000002",
+      "completed": true,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000002",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.03"
+          },
+          "errorCode": null,
+          "retried": false
+        }
+      ]
+    },
+    {
+      "taskId": "tw-b-03",
+      "family": "test-writing",
+      "split": "fit",
+      "candidateId": "cand_eval00000002",
+      "completed": true,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000002",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.04"
+          },
+          "errorCode": null,
+          "retried": false
+        }
+      ]
+    },
+    {
+      "taskId": "tw-b-04",
+      "family": "test-writing",
+      "split": "fit",
+      "candidateId": "cand_eval00000002",
+      "completed": true,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000002",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.03"
+          },
+          "errorCode": null,
+          "retried": false
+        }
+      ]
+    },
+    {
+      "taskId": "tw-a-h1",
+      "family": "test-writing",
+      "split": "holdout",
+      "candidateId": "cand_eval00000001",
+      "completed": true,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000001",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.085"
+          },
+          "errorCode": null,
+          "retried": false
+        }
+      ]
+    },
+    {
+      "taskId": "tw-b-h1",
+      "family": "test-writing",
+      "split": "holdout",
+      "candidateId": "cand_eval00000002",
+      "completed": true,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000002",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.15"
+          },
+          "errorCode": null,
+          "retried": false
+        }
+      ]
+    },
+    {
+      "taskId": "doc-a-01",
+      "family": "documentation",
+      "split": "fit",
+      "candidateId": "cand_eval00000001",
+      "completed": true,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000001",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.06"
+          },
+          "errorCode": null,
+          "retried": false
+        }
+      ],
+      "classifierCost": {
+        "currency": "USD",
+        "amount": "0.002"
+      }
+    },
+    {
+      "taskId": "doc-a-02",
+      "family": "documentation",
+      "split": "fit",
+      "candidateId": "cand_eval00000001",
+      "completed": true,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000001",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.06"
+          },
+          "errorCode": null,
+          "retried": false
+        }
+      ],
+      "classifierCost": {
+        "currency": "USD",
+        "amount": "0.002"
+      }
+    },
+    {
+      "taskId": "doc-b-01",
+      "family": "documentation",
+      "split": "fit",
+      "candidateId": "cand_eval00000002",
+      "completed": false,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000002",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.02"
+          },
+          "errorCode": "PROVIDER_UNAVAILABLE",
+          "retried": false
+        }
+      ]
+    },
+    {
+      "taskId": "doc-b-02",
+      "family": "documentation",
+      "split": "fit",
+      "candidateId": "cand_eval00000002",
+      "completed": true,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000002",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.02"
+          },
+          "errorCode": null,
+          "retried": false
+        }
+      ]
+    },
+    {
+      "taskId": "doc-a-h1",
+      "family": "documentation",
+      "split": "holdout",
+      "candidateId": "cand_eval00000001",
+      "completed": true,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000001",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.055"
+          },
+          "errorCode": null,
+          "retried": false
+        }
+      ]
+    },
+    {
+      "taskId": "ref-a-01",
+      "family": "refactor",
+      "split": "fit",
+      "candidateId": "cand_eval00000001",
+      "completed": true,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000001",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.05"
+          },
+          "errorCode": null,
+          "retried": false
+        }
+      ]
+    },
+    {
+      "taskId": "ref-a-02",
+      "family": "refactor",
+      "split": "fit",
+      "candidateId": "cand_eval00000001",
+      "completed": false,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000001",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.05"
+          },
+          "errorCode": "PROVIDER_UNAVAILABLE",
+          "retried": false
+        }
+      ]
+    },
+    {
+      "taskId": "ref-a-h1",
+      "family": "refactor",
+      "split": "holdout",
+      "candidateId": "cand_eval00000001",
+      "completed": true,
+      "recoveryRequests": 0,
+      "attempts": [
+        {
+          "candidateId": "cand_eval00000001",
+          "spend": {
+            "currency": "USD",
+            "amount": "0.05"
+          },
+          "errorCode": null,
+          "retried": false
+        }
+      ]
+    }
+  ]
+}

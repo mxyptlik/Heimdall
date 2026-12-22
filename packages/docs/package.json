@@ -1,0 +1,32 @@
+{
+  "name": "@heimdall/docs",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "heimdall-docs": "./bin/docs.mjs"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "generate": "node ./bin/docs.mjs",
+    "check": "node ./bin/docs.mjs --check",
+    "typecheck": "tsc -b && tsc --noEmit -p tsconfig.tests.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "24.11.1",
+    "typescript": "5.9.3",
+    "vitest": "4.1.8"
+  },
+  "dependencies": {
+    "marked": "18.0.14"
+  }
+}

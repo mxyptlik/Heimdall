@@ -1,0 +1,34 @@
+Browser tab: 1, Title: "Route preview · Heimdall", URL: "http://127.0.0.1:3100/console/routes".
+The following is a diff from the previous accessibility tree with ~ and + representing changed and added elements, respectively. Removed elements are summarized by ID range.
+Removed element IDs: 37-98
+~1 AXWebArea Route preview · Heimdall, URL: 127.0.0.1:3100/console/routes
+~	2 link Description: Skip to content, Value: 127.0.0.1:3100/console/routes#main
+~		32 heading Route preview, Value: 1
+~			33 text Route preview
+~		34 text Prepare a route without invoking a model: see the selected candidate, the exact tools it would expose, the ranked fallbacks, the reasons and the retention decision. This is a dry run — no completion provider is called, and no output is generated.
+~		35 container Prepare a route
+~			36 heading Prepare a route, Value: 2, ID: preview-heading
++				37 text Prepare a route
++			38 container
++				39 text Gateway API key (this request only)
++				40 text field (settable) Gateway API key (this request only)
++				41 text Application profile
++				42 pop up button (collapsed, settable) Application profile, Value: coding-agent, ID: preview-profile, Secondary Actions: Expand
++					43 menu
++						44 (selected) coding-agent
++						45 chat
++						46 rag
++				47 text Policy reference
++				48 text field (settable) Policy reference, ID: preview-policy
++				49 text Prompt
++				50 text entry area (settable) Prompt, ID: preview-prompt
++				51 button Prepare route (dry run)
++			52 button (collapsed) Use this request in your application, Secondary Actions: Expand
++				53 text Use this request in your application
++		54 text Route preparation can still perform metered semantic classification; it is not always free or offline. A refusal (no eligible model, insufficient evidence) is shown as it is returned, never as a fabricated selection.
++		55 container
++			56 link Description: Adjust the policy, Value: 127.0.0.1:3100/console/policies?workspace=ws-visual
++			57 text or
++			58 link Description: check the catalog, Value: 127.0.0.1:3100/console/models?workspace=ws-visual
++			59 text if a route is refused.
+The focused UI element is 1 AXWebArea Route preview · Heimdall, URL: 127.0.0.1:3100/console/routes

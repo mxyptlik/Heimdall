@@ -1,11 +1,18 @@
 > ## Documentation Index
+>
 > Fetch the complete documentation index at: https://docs.typesafe.ai/llms.txt
 > Use this file to discover all available pages before exploring further.
 
 # Type Alias: ResultFor<T>
 
 ```ts theme={null}
-type ResultFor<T> = T extends NoulQuestion ? NoulResponse : T extends ScoreQuestion<infer S> ? ScoreResponse<S> : T extends ChoiceQuestion<infer E> ? ChoiceResponse<E> : never;
+type ResultFor<T> = T extends NoulQuestion
+  ? NoulResponse
+  : T extends ScoreQuestion<infer S>
+    ? ScoreResponse<S>
+    : T extends ChoiceQuestion<infer E>
+      ? ChoiceResponse<E>
+      : never;
 ```
 
 The answer type for a question, preserving its criteria keys.
@@ -14,5 +21,4 @@ The answer type for a question, preserving its criteria keys.
 
 ### T
 
-`T` *extends* [`Question`](/sdk/javascript/api/type-aliases/Question)
-
+`T` _extends_ [`Question`](/sdk/javascript/api/type-aliases/Question)

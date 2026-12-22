@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://heimdall.local/docs/concepts/activity-and-cost</loc><lastmod>2026-09-25</lastmod></url>
+  <url><loc>https://heimdall.local/docs/concepts/idempotency-and-streaming</loc><lastmod>2026-09-26</lastmod></url>
+  <url><loc>https://heimdall.local/docs/concepts/mock-billing</loc><lastmod>2026-09-26</lastmod></url>
+  <url><loc>https://heimdall.local/docs/concepts/model-profiles</loc><lastmod>2026-09-27</lastmod></url>
+  <url><loc>https://heimdall.local/docs/concepts/policies</loc><lastmod>2026-09-25</lastmod></url>
+  <url><loc>https://heimdall.local/docs/concepts/routing</loc><lastmod>2026-09-25</lastmod></url>
+  <url><loc>https://heimdall.local/docs/getting-started</loc><lastmod>2026-09-27</lastmod></url>
+  <url><loc>https://heimdall.local/docs/guides/quickstart-python</loc><lastmod>2026-09-27</lastmod></url>
+  <url><loc>https://heimdall.local/docs/guides/quickstart-typescript</loc><lastmod>2026-09-27</lastmod></url>
+  <url><loc>https://heimdall.local/docs/guides/recipes</loc><lastmod>2026-09-28</lastmod></url>
+  <url><loc>https://heimdall.local/docs/guides/troubleshooting</loc><lastmod>2026-09-26</lastmod></url>
+  <url><loc>https://heimdall.local/docs/reference/errors</loc><lastmod>2026-09-25</lastmod></url>
+</urlset>

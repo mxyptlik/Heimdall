@@ -72,7 +72,22 @@ describe('budget ledger', () => {
     expect(remainingHeadroom(reconciled.value)).toEqual(USD('4'));
   });
 
-  it('rejects over-settlement as an accounting error', () => {
+  it('records observed spend above reservation instead of dropping it', () => {
+    const admitted = admitAttempt(ledger('10.00'), USD('6.00'));
+    expect(admitted.ok).toBe(true);
+    if (!admitted.ok) return;
+    const over = reconcileReservation(admitted.value, USD('6.00'), {
+      certain: true,
+      confirmed: USD('11.00'),
+    });
+    expect(over.ok).toBe(true);
+    if (!over.ok) return;
+    expect(over.value.confirmedTotal).toEqual(USD('11'));
+    expect(over.value.reservedActive).toEqual(USD('0'));
+    expect(diagnoseOverrun(over.value)).toBe('provider_uncertainty');
+  });
+
+  it('still rejects settling more reservation than is active', () => {
     const admitted = admitAttempt(ledger('10.00'), USD('6.00'));
     expect(admitted.ok).toBe(true);
     if (!admitted.ok) return;

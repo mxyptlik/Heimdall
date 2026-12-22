@@ -10,6 +10,7 @@ import {
   type EffectivePolicy,
   type EgressRule,
   type HeimdallError,
+  type LatencyLimits,
   type Money,
   type PolicyOverride,
   type PolicyRule,
@@ -125,14 +126,25 @@ function applyOverride(
     if (override.latency.maxP99Ms > rule.latency.maxP99Ms) {
       return `${level} latency limit widens platform rule`;
     }
+    // Merge field-wise: an omitted first-token bound inherits the parent
+    // instead of silently dropping it, and introducing one where the parent
+    // has none is a narrowing, not a widening.
+    const merged: LatencyLimits = {
+      maxP99Ms: override.latency.maxP99Ms,
+      ...(override.latency.maxTimeToFirstTokenMs !== undefined
+        ? { maxTimeToFirstTokenMs: override.latency.maxTimeToFirstTokenMs }
+        : rule.latency.maxTimeToFirstTokenMs === undefined
+          ? {}
+          : { maxTimeToFirstTokenMs: rule.latency.maxTimeToFirstTokenMs }),
+    };
     if (
-      override.latency.maxTimeToFirstTokenMs !== undefined &&
-      (rule.latency.maxTimeToFirstTokenMs === undefined ||
-        override.latency.maxTimeToFirstTokenMs > rule.latency.maxTimeToFirstTokenMs)
+      merged.maxTimeToFirstTokenMs !== undefined &&
+      rule.latency.maxTimeToFirstTokenMs !== undefined &&
+      merged.maxTimeToFirstTokenMs > rule.latency.maxTimeToFirstTokenMs
     ) {
       return `${level} time-to-first-token limit widens platform rule`;
     }
-    rule.latency = { ...override.latency };
+    rule.latency = merged;
   }
   if (override.reliability !== undefined) {
     const floor = compareDecimals(
@@ -167,16 +179,21 @@ function applyOverride(
   if (override.budgets !== undefined) {
     const cap = moneyLessOrEqual(override.budgets.hardCap, rule.budgets.hardCap);
     if (cap !== true) return `${level} hard cap raises or reprices the platform cap`;
-    if (override.budgets.softTarget !== undefined) {
-      const soft = moneyLessOrEqual(override.budgets.softTarget, rule.budgets.hardCap);
+    // An omitted soft target inherits the parent instead of silently
+    // dropping ranking guidance.
+    const softTarget = override.budgets.softTarget ?? rule.budgets.softTarget;
+    if (softTarget !== undefined) {
+      const soft = moneyLessOrEqual(softTarget, rule.budgets.hardCap);
       const base = rule.budgets.softTarget;
-      const softBase =
-        base === undefined ? true : moneyLessOrEqual(override.budgets.softTarget, base);
+      const softBase = base === undefined ? true : moneyLessOrEqual(softTarget, base);
       if (soft !== true || softBase !== true) {
         return `${level} soft target exceeds an enforced bound`;
       }
     }
-    rule.budgets = { ...override.budgets };
+    rule.budgets = {
+      hardCap: override.budgets.hardCap,
+      ...(softTarget === undefined ? {} : { softTarget }),
+    };
   }
   return rule;
 }

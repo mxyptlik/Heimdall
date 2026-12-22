@@ -1,0 +1,99 @@
+- link "Skip to content":
+  - /url: "#main"
+- complementary "Platform navigation":
+  - link "Heimdall":
+    - /url: /
+    - generic: Heimdall
+  - paragraph: Platform operations
+  - navigation "Platform":
+    - list:
+      - link "Overview":
+        - /url: /admin
+      - link "Registration":
+        - /url: /admin/registration
+      - link "Feature flags":
+        - /url: /admin/flags
+      - link "Test budget":
+        - /url: /admin/budget
+      - link "Support inbox":
+        - /url: /admin/support
+  - generic: local-fixture@example.test
+  - generic: platform administrator
+  - button "Sign out"
+- banner:
+  - strong: Platform operations
+  - button "Switch to dark theme": Dark
+- main:
+  - heading "Feature flags" [level=1]
+  - paragraph: Rules are evaluated deny-wins across platform, region, tenant and user scopes, and every dependency is evaluated too. Safety invariants cannot be disabled by any scope.
+  - table "Registered capabilities":
+    - caption: Registered capabilities
+    - rowgroup:
+      - row "Flag Owner Default Dependencies Protected Rules":
+        - columnheader "Flag"
+        - columnheader "Owner"
+        - columnheader "Default"
+        - columnheader "Dependencies"
+        - columnheader "Protected"
+        - columnheader "Rules"
+    - rowgroup:
+      - row "fixture.playground Synthetic feature declaration for visual review only visual-fixture on — no 1":
+        - cell "fixture.playground Synthetic feature declaration for visual review only":
+          - code: fixture.playground
+          - text: Synthetic feature declaration for visual review only
+        - cell "visual-fixture"
+        - cell "on"
+        - cell "—"
+        - cell "no"
+        - cell "1"
+      - row "fixture.authorization Synthetic protected invariant visual-fixture on — yes — invariant 0":
+        - cell "fixture.authorization Synthetic protected invariant":
+          - code: fixture.authorization
+          - text: Synthetic protected invariant
+        - cell "visual-fixture"
+        - cell "on"
+        - cell "—"
+        - cell "yes — invariant"
+        - cell "0"
+  - region "Set a rule":
+    - heading "Set a rule" [level=2]
+    - generic: Flag
+    - combobox "Flag":
+      - option "fixture.playground" [selected]
+    - generic: Scope
+    - combobox "Scope":
+      - option "platform" [selected]
+      - option "region"
+      - option "tenant"
+      - option "user"
+    - generic: Scope id (required unless platform)
+    - textbox "Scope id (required unless platform)"
+    - generic: Effect
+    - combobox "Effect":
+      - option "disable" [selected]
+      - option "enable"
+    - generic: Reason (required, audited)
+    - textbox "Reason (required, audited)"
+    - button "Apply rule"
+  - region "Current rules":
+    - heading "Current rules" [level=2]
+    - table "Rules by flag and scope":
+      - caption: Rules by flag and scope
+      - rowgroup:
+        - row "Flag Scope Scope id Effect Reason Revision":
+          - columnheader "Flag"
+          - columnheader "Scope"
+          - columnheader "Scope id"
+          - columnheader "Effect"
+          - columnheader "Reason"
+          - columnheader "Revision"
+      - rowgroup:
+        - row "fixture.playground region fixture-region disabled Synthetic disabled state 1":
+          - cell "fixture.playground":
+            - code: fixture.playground
+          - cell "region"
+          - cell "fixture-region"
+          - cell "disabled"
+          - cell "Synthetic disabled state"
+          - cell "1"
+- alert
