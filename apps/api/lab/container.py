@@ -19,6 +19,7 @@ IMAGE = (
 )
 START_SECONDS = 120  # The first run may have to download the image.
 RUN_SECONDS = 10
+STOP_SECONDS = 30
 MOST_OUTPUT = 1_000_000
 READY = b"ready\n"
 LIMITS = (
@@ -84,8 +85,14 @@ def _run(job: bytes) -> bytes:
     command = ["docker", "run", "--rm", "--interactive", f"--name={name}", *LIMITS, IMAGE]
 
     def stop() -> None:
-        subprocess.run(["docker", "kill", name], capture_output=True, check=False)  # noqa: S603, S607
+        # Ours first: Docker can wait for its output to be read before it ends a container.
         process.kill()
+        subprocess.run(  # noqa: S603
+            ["docker", "kill", name],  # noqa: S607
+            capture_output=True,
+            check=False,
+            timeout=STOP_SECONDS,
+        )
 
     with (
         tempfile.TemporaryFile() as errors,

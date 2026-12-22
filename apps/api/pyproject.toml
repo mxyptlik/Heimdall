@@ -37,6 +37,7 @@ packages = ["src/heimdall_api"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
+faulthandler_timeout = 90  # Show where a test is stuck.
 markers = [
   "container: runs code in a container, so it needs Docker",
   "own_database: breaks or restarts its database or server, so it shares neither",
