@@ -5,22 +5,22 @@ description = "Heimdall gateway: routes AI requests under a hard spending cap"
 requires-python = ">=3.12"
 dependencies = [
   "asyncpg>=0.31,<0.32",
-  "fastapi>=0.135,<0.136",
-  "httpx>=0.28,<0.29",
+  "fastapi>=0.135,<0.169",
+  "httpx>=0.28,<0.30",
   "pydantic>=2.12,<3",
   "pyjwt[crypto]>=2.10,<3",
-  "uvicorn>=0.42,<0.43",
+  "uvicorn>=0.42,<0.58",
 ]
 
 [dependency-groups]
 dev = [
-    "anthropic>=0.70,<1",
+    "anthropic>=0.70,<3",
     "asyncpg-stubs>=0.31,<0.32",
     "mypy>=2.1,<3",
-    "openai>=2,<3",
+    "openai>=2,<4",
     "pytest>=9,<10",
     "pytest-asyncio>=1.3,<2",
-    "ruff>=0.15,<0.16",
+    "ruff>=0.15,<0.18",
 ]
 
 [build-system]
