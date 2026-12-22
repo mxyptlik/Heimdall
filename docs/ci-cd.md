@@ -55,7 +55,7 @@ bash scripts/smoke-api-image.sh heimdall-api
 
 No secrets are needed: publishing uses the token GitHub gives each run.
 
-1. **Settings, Rules:** protect `master`. Require a pull request and the checks `api`, `image`, `build` and `sdk-python`, each once it has passed. Add `e2e` only after the connector's known timeout is fixed.
+1. **Settings, Rules:** protect `master`. Require a pull request and the checks `api`, `image`, `build` and `sdk-python`, each once it has passed. Leave out `e2e`, which fails: on Linux the job never builds the DeepSeek code it needs, and on Windows the test cannot match its template file.
 2. **Settings, Rules:** let only yourself create, move or delete `api-v*` tags. A tag publishes an image.
 3. **Settings, Actions, General:** set the default workflow permission to read-only.
 4. **Settings, Advanced Security:** turn on Dependabot alerts and secret scanning.

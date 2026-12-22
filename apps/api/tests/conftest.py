@@ -103,6 +103,8 @@ class Upstream:
     raw: bytes | None = None
     delay: float = 0
     mail_port: int = 0
+    refused: bool = False
+    """Whether any call was refused. The server then rests that model for a while."""
     down: dict[str, int] = field(default_factory=dict)
     """Models that refuse, and the status they refuse with."""
     headers: dict[str, str] = field(default_factory=dict)
@@ -190,6 +192,7 @@ class Upstream:
         await send({"type": "http.response.start", "status": status, "headers": raw})
 
     async def _reply(self, send: Any, status: int, body: bytes) -> None:
+        self.refused |= status >= 400
         await self._start(send, status, "application/json")
         await send({"type": "http.response.body", "body": body})
 
@@ -511,6 +514,10 @@ async def start(
         await gateway.client.aclose()
         gateway.kill()
     if not own and "usual" in shared_gateways:
+        if upstream.refused:  # a resting model would change what the next test sees
+            used = shared_gateways.pop("usual")
+            await used.client.aclose()
+            used.kill()
         await database.rows(
             "WITH a AS (DELETE FROM core.attempts),"
             " o AS (DELETE FROM core.outcomes), s AS (DELETE FROM core.sessions),"
