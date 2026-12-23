@@ -53,7 +53,7 @@ Someone with any agent changes one address and one key. Nothing else.
 | `routing.py` | One long rule that knows nothing about the task's evidence | Replaced in phase 3 |
 | `pool.json`, `pool.py` task lists | Good models per task written by hand, as estimates | Replaced in phase 3 |
 | Exam-style kinds in `decider.py` | Subjects, not tasks | Replaced in phase 3 |
-| Old gateway `apps/gateway`, and packages only it uses | Carries no traffic | **Kept as a reference. Deleted only if the owner says so** |
+| Old gateway `apps/gateway`, and packages only it uses | Carries no traffic | **Still needed.** Checked 2026-12-23: sign-in and about 20 console and admin pages call it, and so do CI and the Docker setup. The owner allows deleting it once nothing needs it, which is phase 8 |
 | Console pages that depend on the old gateway | No Python service behind them | Reviewed in phase 8; same rule |
 
 ### Built new
@@ -76,6 +76,8 @@ A phase is finished only when its test passes through the real server, or for ph
 | **Checkpoint B** | The honest answer | See below |
 | **7. Show it** | Customers see choices, costs and the comparison | A new person connects an agent and finds out why a model was chosen, without help |
 | **8. Go live** | Real customers | Hosting, monitoring, backups and restore tested; website claims match what is true; console pages reviewed |
+
+**Phase 2 status, 2026-12-23: built, two checks open.** The official OpenAI and Anthropic clients, unmodified, work with tools, images and streaming against a stand-in provider, and no agent is named in the code. Open: the official Open Responses tests have not been run (they need a download and a real model), and no image or file has been sent to a real provider. The [gaps are listed](../apps/api/README.md#formats).
 
 Phases 1 and 2 do not depend on each other. Phase 4 comes before 5 because moving a stuck agent needs to know it is stuck.
 

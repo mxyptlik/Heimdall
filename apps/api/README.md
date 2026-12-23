@@ -10,7 +10,13 @@ The Python gateway. Plan: [architecture v2](../../docs/architecture-v2.md). **St
 | `/v1/messages`         | Anthropic clients        |
 | `/v1/responses`        | OpenAI Responses clients |
 
-Requests and replies pass through unchanged, so tool-call ids and thinking blocks survive. A field that could make a call cost more than its hold (web search, priority speed, extra models, images for now) is refused by name.
+Requests and replies pass through unchanged, so tool-call ids and thinking blocks survive.
+
+**Images and files** work in all three formats, by link or inline, up to 32 MB a request. `auto` picks only models that can read them. The spending hold uses the most one image can cost where the maker publishes it. For files, and for models without a published figure, it holds the model's whole context window, so a file needs more room under the cap than it will normally cost.
+
+**Fields Heimdall does not know** are left out, not refused, so a newer client keeps working. Their names are in the `Heimdall-Ignored` reply header and on the receipt. A field is refused by name only if leaving it out would change the answer or passing it on could cost more than the hold.
+
+**Not supported yet:** sound and video, tools run by the provider (web search, or Anthropic's own bash and text editor), conversations stored by the provider (`previous_response_id`), files uploaded earlier and sent by id, and `/v1/messages/count_tokens`. Provider tools are left out if the request has other tools, and refused if not. `document` blocks work only with Claude models. No image or file has been sent to a real provider yet, and the official Open Responses test suite has not been run.
 
 Closing a stream stops the provider call. Closing a non-streamed call does not: it finishes and its cost is recorded. A stream the provider cuts off ends with an error event, so it never looks complete.
 
@@ -29,7 +35,7 @@ Send `"model": "auto"`. Two optional headers describe the work:
 
 Models that cannot take the request (no tools, prompt too long) are left out. If none can, the call is refused. A model named by the caller is never swapped.
 
-A conversation stays on its model. It can move only when its task or risk changes, the model is unavailable or cannot take the request, or it has been idle for an hour. It does not move between a tool call and its result unless the model cannot take the request. Conversations are recognised by their first message plus `session_id`, `prompt_cache_key`, `metadata.user_id` or the `Heimdall-Session` header, stored only as a hash. Send one of these if separate conversations may open with the same words.
+A conversation stays on its model. It can move only when its task or risk changes, the model is unavailable or cannot take the request, or it has been idle for an hour. It does not move between a tool call and its result unless the model cannot take the request. Conversations are recognised by their first message plus the first of these that is present, stored only as a hash: `session_id` or `prompt_cache_key` in the body; the `Heimdall-Session` or `X-Session-Id` header; `gen_ai.conversation.id` or `session.id` in the W3C `baggage` header; `metadata.user_id`. Send one of these if separate conversations may open with the same words.
 
 If an `auto` model is unavailable and nothing was billed, one backup is tried.
 
@@ -37,7 +43,7 @@ If an `auto` model is unavailable and nothing was billed, one backup is tried.
 
 ## Receipts
 
-`GET /v1/requests/{id}` shows the models considered, why any were left out, the reason for the choice, the expected and real cost, and token counts. The id is in the `Heimdall-Request-Id` reply header. Calls refused before a model is contacted have no receipt.
+`GET /v1/requests/{id}` shows the models considered, why any were left out, the reason for the choice, the expected and real cost, and token counts. The id is in the `Heimdall-Request-Id` reply header. Calls refused before a model is contacted have no receipt. If the caller sends a W3C `traceparent`, an OpenTelemetry `gen_ai.agent.name` or a `User-Agent`, the receipt shows the trace, agent and client. They are only labels and never change the choice.
 
 `POST /v1/requests/{id}/outcome` records how it went: `{"source": "tests", "result": "success"}`. Sources are `tests`, `user` and `judge`. Later learning depends on these reports.
 
@@ -162,4 +168,4 @@ The decision models are listed in [`lab/ask.py`](lab/ask.py); adding another is 
 
 No decision model reads live requests. That waits for the comparison, and also needs secrets removed from the text, a setting to turn it off for a workspace, and its name on the receipt.
 
-Images and files are refused, not ignored. `anthropic-beta` headers are not passed on. Uninvited sign-up is not offered. Web pages for receipts, routing and the operator are part of step 9. Answers are stored for 24 hours only when the caller sends an `Idempotency-Key`.
+`anthropic-beta` headers are not passed on. Uninvited sign-up is not offered. Web pages for receipts, routing and the operator are part of step 9. Answers are stored for 24 hours only when the caller sends an `Idempotency-Key`.
