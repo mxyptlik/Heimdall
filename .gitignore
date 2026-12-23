@@ -48,3 +48,6 @@ venv/
 
 # Local review scratch and PDF render intermediates (final deliverables live in output/)
 /tmp/
+
+# Question text for the evaluation lab (fetched on demand, never committed)
+apps/api/lab/questions.local.csv

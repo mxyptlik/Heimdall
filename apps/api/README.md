@@ -141,7 +141,25 @@ uv run python -m lab replay
 - `replay` runs the gateway's own routing code on [recorded public results](lab/embedllm.md). It compares the router with the best single model, the cheapest model, a task table and its own choices shuffled. Models are chosen on one set of questions and scored on another. It says "routing wins" only if the 95% ranges show it is cheaper for each success and at most 2 points less successful.
 - `tasks` checks eight small coding tasks against a right and a wrong answer, in the container. The container has no network, no writable disk and little memory. It never receives the expected answers, so code cannot pass by reading them or by printing "passed".
 - `fetch` downloads the recorded results again, about 555 MB, and keeps only which model was right.
+- `compare` scores hosted decision models on their saved answers and writes [the comparison](lab/decisions.md). Each subject is hidden in turn, to test work the rules were not learned from. The best model is picked on one set of questions and judged on another, with its fee counted. Two controls, "kind always right" and "kind at random", show whether the data can tell a good decision model from a bad one.
+- `ask` puts the 5,164 public questions to a decision model. **It spends money**, never more than the limit you give, and needs `OPENROUTER_API_KEY`. Answers are saved as they arrive, so a stopped run continues where it left off. Question text is fetched once (20 MB), checked, and never committed.
+
+```powershell
+uv run python -m lab ask perplexity/pplx-decider-v1.2 0.50
+```
+
+To refresh the scorecard, `lab/scorecard.json`, which holds the facts and published scores of every model OpenRouter lists (free, but it needs `OPENROUTER_API_KEY`):
+
+```bash
+uv run python -m lab scorecard
+```
+
+It also adds the text-to-SQL and academic-research scores in `lab/published.json`, copied from public leaderboards and papers, each credited there. That file is not refreshed automatically.
+
+The decision models are listed in [`lab/ask.py`](lab/ask.py); adding another is one line. Jev is left out until TypeSafe gives written permission.
 
 ## Not built yet
+
+No decision model reads live requests. That waits for the comparison, and also needs secrets removed from the text, a setting to turn it off for a workspace, and its name on the receipt.
 
 Images and files are refused, not ignored. `anthropic-beta` headers are not passed on. Uninvited sign-up is not offered. Web pages for receipts, routing and the operator are part of step 9. Answers are stored for 24 hours only when the caller sends an `Idempotency-Key`.

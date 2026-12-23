@@ -49,7 +49,7 @@ def billions(model: str) -> float | None:
 
 
 def right_share(model: str, questions: Sequence[Question]) -> float:
-    return fmean(model in q.right for q in questions)
+    return sum([model in q.right for q in questions]) / len(questions)
 
 
 def by_task(questions: Sequence[Question]) -> dict[str, list[Question]]:
@@ -72,6 +72,21 @@ class Plan:
     """The same knowledge in the form the gateway reads."""
 
 
+def good_enough(
+    ordered: Sequence[str], best: str, groups: Mapping[str, Sequence[Question]]
+) -> dict[str, list[str]]:
+    """For each group, the models that did nearly as well there as the best one."""
+    good: dict[str, list[str]] = {}
+    for group, questions in sorted(groups.items()):
+        floor = right_share(best, questions) - MARGIN
+        good[group] = [m for m in ordered if right_share(m, questions) >= floor]
+    return good
+
+
+def as_tasks(good: Mapping[str, Sequence[str]]) -> dict[str, Any]:
+    return {task: [{"model": m} for m in names] for task, names in good.items()}
+
+
 def plan(models: Sequence[str], fit: Sequence[Question]) -> Plan:
     known = {m: size for m in models if (size := billions(m)) is not None}
     sizes: dict[str, float] = {}
@@ -82,10 +97,7 @@ def plan(models: Sequence[str], fit: Sequence[Question]) -> Plan:
             sizes[pick] = known[pick]
     ordered = sorted(sizes, key=lambda m: (sizes[m], m))
     best = max(ordered, key=lambda m: right_share(m, fit))  # The smaller one wins a tie.
-    good: dict[str, list[str]] = {}
-    for task, questions in sorted(by_task(fit).items()):
-        floor = right_share(best, questions) - MARGIN
-        good[task] = [m for m in ordered if right_share(m, questions) >= floor]
+    good = good_enough(ordered, best, by_task(fit))
 
     def entry(model: str) -> dict[str, Any]:
         price = f"{sizes[model] * USD_PER_BILLION_PARAMETERS:.6f}"
@@ -110,7 +122,7 @@ def plan(models: Sequence[str], fit: Sequence[Question]) -> Plan:
             "basis": "measured",
             "safe_default": {"model": best},
             "high_risk": [{"model": best}],
-            "tasks": {task: [{"model": m} for m in names] for task, names in good.items()},
+            "tasks": as_tasks(good),
             "models": [entry(m) for m in ordered],
         },
     )

@@ -14,7 +14,7 @@ from .money import NANOS
 from .pool import Model
 
 # Refused before any model ran, so nothing was generated or billed.
-_REFUSED = {400, 401, 402, 403, 404, 413, 422, 429}
+REFUSED = {400, 401, 402, 403, 404, 413, 422, 429}
 # The caller can act on these, so they see the provider's own explanation.
 _EXPLAINED = {400, 413, 422}
 _GENERATION = re.compile(r"gen-[0-9A-Za-z-]{1,120}")
@@ -46,7 +46,7 @@ def _price(nanos: int) -> float:
     return float(Decimal(nanos) / NANOS)
 
 
-def _reason(content: bytes) -> str | None:
+def reason_given(content: bytes) -> str | None:
     try:
         message = json.loads(content)["error"]["message"]
     except (ValueError, KeyError, TypeError):
@@ -105,8 +105,8 @@ class OpenRouter:
             content = b""
         finally:
             await reply.aclose()
-        if reply.status_code in _REFUSED:
-            raise ProviderRefused(reply.status_code, _reason(content))
+        if reply.status_code in REFUSED:
+            raise ProviderRefused(reply.status_code, reason_given(content))
         raise ProviderUncertain
 
     async def look_up(self, generation_id: str) -> Usage | None:
