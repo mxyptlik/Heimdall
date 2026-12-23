@@ -3,10 +3,13 @@ import os
 import sys
 from decimal import Decimal, InvalidOperation
 
+from heimdall_api.gates import Needs, Rules
 from heimdall_api.money import nanos_to_usd, usd_to_nanos
+from heimdall_api.ranking import load_tasks, read_scores
 
-from . import embedllm, scorecard
+from . import embedllm, scorecard, which
 from .ask import ANSWERS, CANDIDATES, ask, in_order, load
+from .check_ranking import check
 from .code_tasks import TASKS
 from .compare import compare
 from .container import grade
@@ -21,6 +24,10 @@ USAGE = """usage: python -m lab <command>
   compare  score the decision models on their saved answers, and write the report
   scorecard
            fill the card of every model OpenRouter lists. Free, but needs OPENROUTER_API_KEY
+  which <task>
+           say which models suit a kind of work, and why. Without a task, list the tasks
+  check-ranking
+           hide real scores, rank without them, and show how far off it was
   ask <model> <limit in dollars> [how many questions]
            put the questions to a decision model. THIS SPENDS MONEY, never above the limit.
            Needs OPENROUTER_API_KEY. Run it again to continue where it stopped.
@@ -73,6 +80,19 @@ def main(arguments: list[str]) -> int:
             cards = asyncio.run(scorecard.fetch(key))
             scorecard.save(cards)
             print(f"{len(cards)} models, {sum(bool(c['scores']) for c in cards)} with scores")
+        case ["which"]:
+            print("\n".join(f"{t.id:22}{t.does}" for t in load_tasks().values()))
+        case ["which", name]:
+            task = load_tasks().get(name)
+            if task is None:
+                print(f"No task is called {name}. Run `which` without a name to see them.")
+                return 2
+            needs = Needs(input_tokens=20_000, tools=True)
+            print(which.render(task, needs, which.which(task, needs, Rules(), which.load_cards())))
+        case ["check-ranking"]:
+            cards = which.load_cards()
+            found = check(read_scores(cards), which.families(cards), list(load_tasks().values()))
+            print(found.render())
         case ["ask", model, limit]:
             return put_questions(model, limit)
         case ["ask", model, limit, count]:
