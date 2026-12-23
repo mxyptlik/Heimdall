@@ -28,6 +28,8 @@ COOLDOWN_S = 30
 # Rough sizes for comparing prices only. Holds use strict upper bounds instead.
 BYTES_PER_TOKEN = 4
 EXPECTED_OUTPUT_TOKENS = 1000
+IMAGE_TOKENS = 1500
+FILE_TOKENS = 10_000
 
 SessionState = Literal["none", "new", "stayed", "locked", "switched"]
 
@@ -50,8 +52,15 @@ class Ask:
     task: str | None
     high_risk: bool
     input_bytes: int
+    """Without the images, whose cost does not depend on their length."""
     output_limit: int | None
     turns: Turns
+
+    @property
+    def input_tokens(self) -> int:
+        """A rough guess at the size of the prompt."""
+        files = FILE_TOKENS if self.turns.needs & {"file", "document"} else 0
+        return self.input_bytes // BYTES_PER_TOKEN + self.turns.images * IMAGE_TOKENS + files
 
 
 @dataclass(frozen=True)
@@ -88,8 +97,12 @@ class Router:
             return "no_tools"
         if ask.turns.json_schema and not model.json_schema:
             return "no_json_schema"
-        tokens = ask.input_bytes // BYTES_PER_TOKEN
-        if tokens + min(ask.output_limit or 0, model.max_output_tokens) > model.context_tokens:
+        if missing := sorted(ask.turns.needs - model.reads):
+            return f"no_{missing[0]}s"
+        if (
+            ask.input_tokens + min(ask.output_limit or 0, model.max_output_tokens)
+            > model.context_tokens
+        ):
             return "too_long"
         if ask.output_limit is not None and ask.output_limit > model.max_output_tokens:
             return "output_too_long"
@@ -101,7 +114,7 @@ class Router:
     def _cost(self, choice: Choice, ask: Ask, *, cached: bool = False) -> int:
         output = min(ask.output_limit or EXPECTED_OUTPUT_TOKENS, EXPECTED_OUTPUT_TOKENS)
         model = self._pool.models[choice.model]
-        return model.expected(ask.input_bytes // BYTES_PER_TOKEN, output, cached=cached)
+        return model.expected(ask.input_tokens, output, cached=cached)
 
     def decide(self, ask: Ask, pin: Pin | None) -> Decision:
         if ask.model != AUTO:
@@ -164,6 +177,9 @@ class Router:
     def _named(self, ask: Ask) -> Decision:
         if ask.model not in self._pool.models:
             raise ApiError(404, "MODEL_NOT_FOUND", "That model is not available.")
+        if missing := sorted(ask.turns.needs - self._pool.models[ask.model].reads):
+            message = f"{ask.model} cannot read {missing[0]}s sent this way. Try 'auto'."
+            raise ApiError(400, "MODEL_CANNOT_READ_THIS", message)
         choice = Choice(ask.model, None)
         record = self._record(ask, choice, "named_by_caller", "none", "named", [])
         return Decision(choice, "named_by_caller", "none", (), record)
@@ -226,6 +242,8 @@ class Router:
             "features": {
                 "input_bytes": ask.input_bytes,
                 "output_limit": ask.output_limit,
+                "images": ask.turns.images,
+                "needs": sorted(ask.turns.needs),
                 "tools": ask.turns.tools,
                 "assistant_turns": ask.turns.assistant_turns,
                 "tool_results": ask.turns.tool_results,

@@ -178,11 +178,11 @@ async def test_bad_requests_reach_nobody(start: Start, upstream: Upstream) -> No
     gateway = await start()
     for body, status in [
         ({**CHAT, "stream": "yes"}, 400),
-        ({**CHAT, "plugins": []}, 400),
+        ({**CHAT, "plugins": [{"id": "web"}]}, 400),
         ({**CHAT, "max_tokens": 0}, 400),
         ({**CHAT, "messages": [{"role": "user", "content": "\ud800"}]}, 400),
         ({**CHAT, "model": "other"}, 404),
-        ({**CHAT, "messages": [{"role": "user", "content": "x" * 8_400_000}]}, 413),
+        ({**CHAT, "messages": [{"role": "user", "content": "x" * 33_600_000}]}, 413),
     ]:
         assert (await gateway.chat(body=body)).status_code == status
     for value in ("", "Bearer wrong", "Bearer \xe9"):

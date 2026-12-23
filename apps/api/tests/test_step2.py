@@ -412,21 +412,18 @@ async def test_extras_that_could_cost_more_than_the_hold_are_refused(
     start: Start, upstream: Upstream
 ) -> None:
     gateway = await start()
-    image = [{"type": "image_url", "image_url": {"url": "https://example.test/a.png"}}]
+    sound = [{"type": "input_audio", "input_audio": {"data": "AA==", "format": "wav"}}]
     orphan = [{"role": "tool", "content": "r"}]
     cases: list[tuple[str, Json]] = [
         ("chat", {"models": ["other/model"]}),
         ("chat", {"plugins": [{"id": "web"}]}),
         ("chat", {"provider": {"order": ["x"]}}),
-        ("chat", {"service_tier": "priority"}),
         ("chat", {"n": 5}),
         ("chat", {"tools": [{"type": "openrouter:web_search"}]}),
-        ("chat", {"messages": [{"role": "user", "content": image}]}),
+        ("chat", {"messages": [{"role": "user", "content": sound}]}),
         ("chat", {"messages": orphan}),
-        ("messages", {"speed": "fast"}),
         ("messages", {"tools": [{"type": "web_search_20250305", "name": "web_search"}]}),
-        ("messages", {"mcp_servers": []}),
-        ("messages", {"context_management": {"edits": [{"type": "compact_20260112"}]}}),
+        ("messages", {"mcp_servers": [{"type": "url", "url": "https://x.test", "name": "x"}]}),
         ("responses", {"previous_response_id": "resp_1"}),
         ("responses", {"background": True}),
         ("responses", {"tools": [{"type": "web_search"}]}),

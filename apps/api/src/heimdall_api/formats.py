@@ -3,15 +3,17 @@
 Requests and replies pass through unchanged, so tool-call ids, thinking blocks and cache
 marks survive. This module only checks a request and reads what a reply says about itself.
 
-A field is accepted only if it cannot make a call cost more than its hold. Anything else is
-refused by name, never silently dropped.
+A field is passed on only if it cannot make a call cost more than its hold. Agents send fields we
+have never heard of, so an unknown one is left out and named in the reply, not refused. A request
+is refused only when leaving something out would change what was asked for.
 """
 
 import json
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Any, ClassVar
+from typing import Any, ClassVar, NoReturn
 
 from .errors import Billed, invalid
 from .ledger import Usage
@@ -41,6 +43,59 @@ class Turns:
     tool_result_last: bool
     tools: int
     json_schema: bool
+    needs: frozenset[str] = frozenset()
+    """What a model must be able to read besides text: `image`, `file` or `document`."""
+    images: int = 0
+    media_bytes: int = 0
+    """Images sent inside the request. They are not billed by length."""
+
+
+@dataclass
+class Media:
+    needs: set[str] = field(default_factory=set)
+    images: int = 0
+    sent_bytes: int = 0
+
+    def image(self, url: Any, where: str) -> None:
+        if not isinstance(url, str) or not url.startswith(("https://", "http://", "data:image/")):
+            raise invalid(f"{where}: an image must be a web address or a data:image/ address")
+        self.needs.add("image")
+        self.images += 1
+        self.sent_bytes += len(url) if url.startswith("data:") else 0
+
+
+# Leaving these out would change the answer or its privacy, so the caller is told instead.
+_REFUSED = {
+    "n": "ask for one answer at a time",
+    "models": "send one model, or 'auto'",
+    "provider": "Heimdall sets the provider rules",
+    "plugins": "provider plugins are not supported",
+    "web_search_options": "the provider's own web search is not supported",
+    "previous_response_id": "send the whole conversation; Heimdall does not store it",
+    "conversation": "send the whole conversation; Heimdall does not store it",
+    "prompt": "stored prompts are not supported",
+    "background": "background replies are not supported",
+    "mcp_servers": "connect MCP servers in the agent instead",
+    "container": "provider containers are not supported",
+    "audio": "audio is not supported",
+    "functions": "use 'tools'",
+}
+_NAME = re.compile(r"[^A-Za-z0-9_.-]")
+
+
+def _refuse(name: str) -> NoReturn:
+    raise invalid(f"'{name}' is not supported: {_REFUSED[name]}")
+
+
+def _keep(value: Any, allowed: Iterable[str], where: str, ignored: list[str]) -> Json:
+    """Leave out the fields we do not know, and note their names."""
+    if not isinstance(value, dict):
+        raise invalid(f"{where} must be an object")
+    prefix = "" if where == "body" else f"{where}."
+    for name in [k for k in value if k not in allowed]:
+        if value.pop(name) is not None:
+            ignored.append(prefix + _NAME.sub("_", name)[:60])
+    return value
 
 
 def _plain(content: Any) -> str:
@@ -49,15 +104,6 @@ def _plain(content: Any) -> str:
         return content
     blocks = content if isinstance(content, list) else []
     return "\n".join(b["text"] for b in blocks if isinstance(b.get("text"), str))
-
-
-def _only(value: Any, allowed: Iterable[str], where: str) -> Json:
-    if not isinstance(value, dict):
-        raise invalid(f"{where} must be an object")
-    extra = [k for k in value if k not in allowed and value[k] is not None]
-    if extra:
-        raise invalid(f"{where}: '{extra[0][:60]}' is not supported")
-    return value
 
 
 def _items(value: Any, where: str) -> list[Json]:
@@ -101,29 +147,74 @@ class Format:
     limit_field: ClassVar[str]
     limit_aliases: ClassVar[tuple[str, ...]] = ()
     fields: ClassVar[frozenset[str]]
+    tool_kinds: ClassVar[tuple[str | None, ...]]
+    """The tools that the agent runs itself. The provider's own tools cost extra."""
 
-    def check(self, body: Json) -> None:
-        _only(
-            body, self.fields | {"model", "stream", self.limit_field, *self.limit_aliases}, "body"
-        )
+    def check(self, body: Json) -> list[str]:
+        """Refuse what cannot be sent, and leave out what need not be. Returns what was left out."""
+        ignored: list[str] = []
+        modalities = body.pop("modalities", None)
+        if modalities not in (None, ["text"]):
+            raise invalid("modalities: only text replies are supported")
+        if body.get("n") == 1:
+            del body["n"]
+        for name in _REFUSED:
+            if body.get(name):
+                _refuse(name)
+            body.pop(name, None)
+        known = self.fields | {"model", "stream", self.limit_field, *self.limit_aliases}
+        _keep(body, known, "body", ignored)
         if not isinstance(body.get("model"), str):
             raise invalid("model is required")
         if not isinstance(body.get("stream", False), bool):
             raise invalid("stream must be true or false")
         if body.get("service_tier") not in (None, "default"):
-            raise invalid("service_tier: only 'default' is supported")
+            del body["service_tier"]
+            ignored.append("service_tier")
+        if body.pop("store", None):
+            ignored.append("store")
         for name in ("response_format", "output_config", "text", "metadata"):
             if body.get(name) is not None and not isinstance(body[name], dict):
                 raise invalid(f"{name} must be an object")
-        for tool in _items(body.get("tools") or [], "tools"):
-            self.check_tool(tool)
-        self.check_input(body)
+        self._check_tools(body, ignored)
+        self.check_input(body, ignored)
+        return sorted(set(ignored))
 
-    def check_tool(self, tool: Json) -> None:
+    def _check_tools(self, body: Json, ignored: list[str]) -> None:
+        tools = _items(body.get("tools") or [], "tools")
+        kept = [t for t in tools if t.get("type") in self.tool_kinds]
+        for tool in kept:
+            self.check_tool(tool, ignored)
+        if len(kept) == len(tools):
+            return
+        lost = [t for t in tools if t.get("type") not in self.tool_kinds]
+        names = {str(t[k]) for t in lost for k in ("type", "name") if t.get(k)}
+        choice = body.get("tool_choice")
+        wanted = [choice] if isinstance(choice, dict) else []
+        if wanted and isinstance(wanted[0].get("tools"), list):
+            wanted = wanted[0]["tools"]
+        chosen = {str(w.get(k)) for w in wanted if isinstance(w, dict) for k in ("type", "name")}
+        if not kept or chosen & names:
+            kind = _NAME.sub("_", str(lost[0].get("type")))[:40]
+            raise invalid(f"tools: '{kind}' is not supported, only tools the agent runs itself")
+        body["tools"] = kept
+        ignored += [f"tools.{_NAME.sub('_', str(t.get('type')))[:40]}" for t in lost]
+
+    def check_tool(self, tool: Json, ignored: list[str]) -> None:
         raise NotImplementedError
 
-    def check_input(self, body: Json) -> None:
+    def check_input(self, body: Json, ignored: list[str]) -> None:
         raise NotImplementedError
+
+    def media(self, body: Json) -> Media:
+        """The images and files in a request that has been checked."""
+        raise NotImplementedError
+
+    def prepare(self, body: Json, media: Media) -> None:
+        """Last changes to what is sent, given what it contains."""
+        if "file" in media.needs:
+            # Otherwise a model that cannot read files gets them through a paid converter.
+            body["plugins"] = [{"id": "file-parser", "pdf": {"engine": "native"}}]
 
     def turns(self, body: Json) -> Turns:
         raise NotImplementedError
@@ -140,6 +231,10 @@ class Format:
         for name in ("session_id", "prompt_cache_key"):
             if isinstance(body.get(name), str) and body[name]:
                 return str(body[name])
+        return None
+
+    def user_id(self, body: Json) -> str | None:
+        """A weaker clue: names the user, who may have many conversations."""
         return None
 
     def take_limit(self, body: Json) -> int | None:
@@ -194,16 +289,16 @@ class Chat(Format):
         "messages temperature top_p top_k min_p stop seed frequency_penalty presence_penalty"
         " repetition_penalty logit_bias logprobs top_logprobs response_format tools tool_choice"
         " parallel_tool_calls reasoning reasoning_effort stream_options service_tier user"
-        " session_id metadata prompt_cache_key cache_control store".split()
+        " session_id metadata prompt_cache_key cache_control verbosity".split()
     )
+    tool_kinds = ("function",)
 
-    def check_tool(self, tool: Json) -> None:
-        _only(tool, ("type", "function", "cache_control"), "tools")
-        if tool.get("type") != "function":
-            raise invalid("tools: only function tools are supported")
-        _only(tool.get("function"), ("name", "description", "parameters", "strict"), "tools")
+    def check_tool(self, tool: Json, ignored: list[str]) -> None:
+        _keep(tool, ("type", "function", "cache_control"), "tools", ignored)
+        inner = ("name", "description", "parameters", "strict")
+        _keep(tool.get("function"), inner, "tools", ignored)
 
-    def check_input(self, body: Json) -> None:
+    def check_input(self, body: Json, ignored: list[str]) -> None:
         messages = _items(body.get("messages"), "messages")
         if not messages:
             raise invalid("messages must not be empty")
@@ -211,7 +306,7 @@ class Chat(Format):
             role = message.get("role")
             if role not in ("system", "developer", "user", "assistant", "tool"):
                 raise invalid("messages: unknown role")
-            _blocks(message.get("content"), ("text", "refusal"), "messages")
+            _blocks(message.get("content"), ("text", "refusal", "image_url", "file"), "messages")
             for name in ("audio", "images", "function_call"):
                 if message.get(name) is not None:
                     raise invalid(f"messages: '{name}' is not supported")
@@ -222,12 +317,25 @@ class Chat(Format):
                     raise invalid("messages.tool_calls: each call needs an id and a function")
             if role == "tool" and not isinstance(message.get("tool_call_id"), str):
                 raise invalid("messages: a tool result needs its tool_call_id")
-        if body.get("store"):
-            raise invalid("store: only false is supported")
-        _reasoning(body)
+        _reasoning(body, ignored)
+        self.media(body)
+
+    def media(self, body: Json) -> Media:
+        found = Media()
+        for message in body["messages"]:
+            content = message.get("content")
+            for block in content if isinstance(content, list) else []:
+                if block["type"] == "image_url":
+                    image = block.get("image_url")
+                    found.image(image.get("url") if isinstance(image, dict) else None, "messages")
+                elif block["type"] == "file":
+                    _file(block.get("file"), "file_data", "messages")
+                    found.needs.add("file")
+        return found
 
     def turns(self, body: Json) -> Turns:
         messages = body["messages"]
+        media = self.media(body)
         users = [_plain(m.get("content")) for m in messages if m["role"] == "user"]
         results = sum(m["role"] == "tool" for m in messages)
         shape = body.get("response_format")
@@ -239,6 +347,9 @@ class Chat(Format):
             tool_result_last=messages[-1]["role"] == "tool",
             tools=len(body.get("tools") or []),
             json_schema=isinstance(shape, dict) and shape.get("type") == "json_schema",
+            needs=frozenset(media.needs),
+            images=media.images,
+            media_bytes=media.sent_bytes,
         )
 
     def has_effort(self, body: Json) -> bool:
@@ -291,13 +402,15 @@ class Chat(Format):
         )
 
 
-def _reasoning(body: Json) -> None:
+def _reasoning(body: Json, ignored: list[str]) -> None:
     if body.get("reasoning") is not None:
-        _only(
-            body["reasoning"],
-            ("effort", "max_tokens", "exclude", "enabled", "summary"),
-            "reasoning",
-        )
+        allowed = ("effort", "max_tokens", "exclude", "enabled", "summary")
+        _keep(body["reasoning"], allowed, "reasoning", ignored)
+
+
+def _file(value: Any, name: str, where: str) -> None:
+    if not isinstance(value, dict) or not isinstance(value.get(name), str):
+        raise invalid(f"{where}: send the file itself as '{name}'; stored files are not supported")
 
 
 class Messages(Format):
@@ -308,19 +421,19 @@ class Messages(Format):
         "messages system temperature top_p top_k stop_sequences tools tool_choice thinking"
         " output_config context_management metadata cache_control service_tier session_id".split()
     )
+    tool_kinds = (None, "custom")
 
-    def check_tool(self, tool: Json) -> None:
+    def check_tool(self, tool: Json, ignored: list[str]) -> None:
         allowed = ("type", "name", "description", "input_schema", "strict", "cache_control")
-        _only(tool, (*allowed, "eager_input_streaming"), "tools")
-        if tool.get("type") not in (None, "custom"):
-            raise invalid("tools: only custom tools are supported")
+        _keep(tool, (*allowed, "eager_input_streaming"), "tools", ignored)
 
-    def check_input(self, body: Json) -> None:
+    def check_input(self, body: Json, ignored: list[str]) -> None:
         _blocks(body.get("system"), ("text",), "system")
         messages = _items(body.get("messages"), "messages")
         if not messages:
             raise invalid("messages must not be empty")
-        kinds = ("text", "thinking", "redacted_thinking", "tool_use", "tool_result")
+        media = ("text", "image", "document")
+        kinds = (*media, "thinking", "redacted_thinking", "tool_use", "tool_result")
         for message in messages:
             if message.get("role") not in ("user", "assistant", "system"):
                 raise invalid("messages: unknown role")
@@ -330,18 +443,56 @@ class Messages(Format):
                 if block["type"] == "tool_result":
                     if not isinstance(block.get("tool_use_id"), str):
                         raise invalid("messages: a tool result needs its tool_use_id")
-                    _blocks(block.get("content"), ("text",), "messages.tool_result")
+                    _blocks(block.get("content"), media, "messages.tool_result")
         if body.get("output_config") is not None:
-            _only(body["output_config"], ("effort", "format"), "output_config")
+            _keep(body["output_config"], ("effort", "format"), "output_config", ignored)
         if body.get("context_management") is not None:
-            edits = _only(body["context_management"], ("edits",), "context_management")
-            for edit in _items(edits.get("edits") or [], "context_management.edits"):
-                # Clearing old turns is free; compaction runs an extra billed call.
-                if not str(edit.get("type")).startswith("clear_"):
-                    raise invalid("context_management: only clearing edits are supported")
+            edits = _keep(body["context_management"], ("edits",), "context_management", ignored)
+            listed = _items(edits.get("edits") or [], "context_management.edits")
+            # Clearing old turns is free; compaction runs an extra billed call.
+            kept = [e for e in listed if str(e.get("type")).startswith("clear_")]
+            if len(kept) != len(listed):
+                ignored.append("context_management.edits")
+                edits["edits"] = kept
+            if not kept:
+                del body["context_management"]
+        self.media(body)
+
+    def media(self, body: Json) -> Media:
+        found = Media()
+        for message in body["messages"]:
+            content = message.get("content")
+            waiting = list(content) if isinstance(content, list) else []
+            while waiting:
+                block = waiting.pop()
+                if block["type"] == "tool_result" and isinstance(block.get("content"), list):
+                    waiting += block["content"]
+                if block["type"] in ("image", "document"):
+                    self._source(block, found)
+        return found
+
+    @staticmethod
+    def _source(block: Json, found: Media) -> None:
+        source = block.get("source")
+        source = source if isinstance(source, dict) else {}
+        kind, where = source.get("type"), f"messages.{block['type']}"
+        if kind not in ("base64", "url") and not (block["type"] == "document" and kind == "text"):
+            raise invalid(f"{where}: send it as base64 or a web address")
+        if block["type"] == "document":
+            if kind != "text":  # plain text is billed by length, like any other text
+                found.needs.add("document")
+        elif kind == "url":
+            found.image(source.get("url"), where)
+        else:
+            found.image(f"data:{source.get('media_type')};base64,", where)
+            data = source.get("data")
+            if not isinstance(data, str):
+                raise invalid(f"{where}: the image has no data")
+            found.sent_bytes += len(data)
 
     def turns(self, body: Json) -> Turns:
         messages = body["messages"]
+        media = self.media(body)
         users = [_plain(m.get("content")) for m in messages if m["role"] == "user"]
         blocks = [
             [b for b in m["content"] if b["type"] == "tool_result"]
@@ -359,6 +510,9 @@ class Messages(Format):
             tool_result_last=bool(blocks[-1]),
             tools=len(body.get("tools") or []),
             json_schema=config.get("format") is not None,
+            needs=frozenset(media.needs),
+            images=media.images,
+            media_bytes=media.sent_bytes,
         )
 
     def has_effort(self, body: Json) -> bool:
@@ -368,10 +522,10 @@ class Messages(Format):
     def set_effort(self, body: Json, effort: str) -> None:
         body["output_config"] = {**(body.get("output_config") or {}), "effort": effort}
 
-    def session_id(self, body: Json) -> str | None:
+    def user_id(self, body: Json) -> str | None:
         metadata = body.get("metadata")
         user = metadata.get("user_id") if isinstance(metadata, dict) else None
-        return super().session_id(body) or (user if isinstance(user, str) else None)
+        return user if isinstance(user, str) else None
 
     def error_body(self, code: str, message: str, billed: Billed, status: int) -> Json:
         kinds = {
@@ -427,33 +581,35 @@ class Responses(Format):
     limit_field = "max_output_tokens"
     fields = frozenset(
         "input instructions temperature top_p top_k top_logprobs frequency_penalty"
-        " presence_penalty tools tool_choice parallel_tool_calls reasoning text include store"
+        " presence_penalty tools tool_choice parallel_tool_calls reasoning text include"
         " truncation metadata prompt_cache_key safety_identifier service_tier user session_id"
         " cache_control".split()
     )
+    tool_kinds = ("function", "custom")
 
-    def check_tool(self, tool: Json) -> None:
-        _only(tool, ("type", "name", "description", "parameters", "strict", "format"), "tools")
-        if tool.get("type") not in ("function", "custom"):
-            raise invalid("tools: only function and custom tools are supported")
+    def check_tool(self, tool: Json, ignored: list[str]) -> None:
+        allowed = ("type", "name", "description", "parameters", "strict", "format")
+        _keep(tool, allowed, "tools", ignored)
 
-    def check_input(self, body: Json) -> None:
-        if body.get("store"):
-            raise invalid("store: only false is supported")
-        if any(i != "reasoning.encrypted_content" for i in body.get("include") or []):
-            raise invalid("include: only 'reasoning.encrypted_content' is supported")
+    def check_input(self, body: Json, ignored: list[str]) -> None:
+        include = body.get("include") or []
+        if not isinstance(include, list):
+            raise invalid("include must be a list")
+        if any(i != "reasoning.encrypted_content" for i in include):
+            ignored.append("include")
+            body["include"] = [i for i in include if i == "reasoning.encrypted_content"]
         shape = (body.get("text") or {}).get("format")
         if shape is not None and not isinstance(shape, dict):
             raise invalid("text.format must be an object")
         if body.get("truncation") not in (None, "disabled", "auto"):
             raise invalid("truncation must be 'auto' or 'disabled'")
-        _reasoning(body)
+        _reasoning(body, ignored)
         if isinstance(body.get("input"), str):
             return
         items = _items(body.get("input"), "input")
         if not items:
             raise invalid("input must not be empty")
-        texts = ("input_text", "output_text", "refusal")
+        texts = ("input_text", "output_text", "refusal", "input_image", "input_file")
         for item in items:
             kind = item.get("type", "message")
             if kind == "message":
@@ -467,6 +623,21 @@ class Responses(Format):
                 _blocks(item.get("output"), texts, "input")
             elif kind != "reasoning":
                 raise invalid(f"input: item type '{str(kind)[:40]}' is not supported")
+        self.media(body)
+
+    def media(self, body: Json) -> Media:
+        found = Media()
+        items = body["input"] if isinstance(body["input"], list) else []
+        for item in items:
+            for content in (item.get("content"), item.get("output")):
+                blocks = content if isinstance(content, list) else []
+                for block in [b for b in blocks if isinstance(b, dict)]:
+                    if block.get("type") == "input_image":
+                        found.image(block.get("image_url"), "input")
+                    elif block.get("type") == "input_file":
+                        _file(block, "file_url" if block.get("file_url") else "file_data", "input")
+                        found.needs.add("file")
+        return found
 
     def turns(self, body: Json) -> Turns:
         given = body["input"]
@@ -476,6 +647,7 @@ class Responses(Format):
         outputs = ("function_call_output", "custom_tool_call_output")
         made = ("function_call", "custom_tool_call", "reasoning")
         shape = (body.get("text") or {}).get("format") or {}
+        media = self.media(body)
         return Turns(
             first_user_text=users[0] if users else "",
             assistant_turns=sum(
@@ -486,6 +658,9 @@ class Responses(Format):
             tool_result_last=kinds[-1] in outputs,
             tools=len(body.get("tools") or []),
             json_schema=shape.get("type") == "json_schema",
+            needs=frozenset(media.needs),
+            images=media.images,
+            media_bytes=media.sent_bytes,
         )
 
     def error_event(self, code: str, message: str) -> bytes:
