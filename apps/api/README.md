@@ -154,6 +154,13 @@ uv run python -m lab replay
 uv run python -m lab ask perplexity/pplx-decider-v1.2 0.50
 ```
 
+- `which` says which models suit a kind of work, and why, from public tests. Without a name it lists the 36 tasks. It shows every model's place, what the place is based on, the most the request could cost, and why models were ruled out. It does not pick the best value: that rule is not decided. Live requests do not use it yet.
+- `check-ranking` hides real scores, ranks without them, and shows how far off the ranking was.
+
+```powershell
+uv run python -m lab which sql-hard
+```
+
 To refresh the scorecard, `lab/scorecard.json`, which holds the facts and published scores of every model OpenRouter lists (free, but it needs `OPENROUTER_API_KEY`):
 
 ```bash

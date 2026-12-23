@@ -79,9 +79,13 @@ A phase is finished only when its test passes through the real server, or for ph
 
 **Phase 2 status, 2026-12-23: built, two checks open.** The official OpenAI and Anthropic clients, unmodified, work with tools, images and streaming against a stand-in provider, and no agent is named in the code. Open: the official Open Responses tests have not been run (they need a download and a real model), and no image or file has been sent to a real provider. The [gaps are listed](../apps/api/README.md#formats).
 
+**Phase 1 status, 2026-12-23: built, passes its test.** 36 tasks, all of the scorecard's 770 models, a full order for every task, also with 80% of scores and 30% of prices and facts removed. It is not connected to live requests; that is phase 3. How close to the best counts as "close" is a setting that has not been tuned.
+
 Phases 1 and 2 do not depend on each other. Phase 4 comes before 5 because moving a stuck agent needs to know it is stuck.
 
 ### Checkpoint A: is there anything to gain?
+
+**Early warning from phase 1.** On 49 public tests with at least 8 models, the model that was strongest on everything else also came first in 31. So the gain from routing is more likely to be **the same quality for less money** than better answers. This is a rough count on public tests, not a verdict.
 
 First free, on public results: for each task, could a perfect chooser beat the best single model, and by how much? Then a small paid test, priced and approved first.
 

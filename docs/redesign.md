@@ -119,11 +119,20 @@ Every task has a full ranking, worked out ahead of time. Each candidate's estima
 3. public tests of related tasks;
 4. overall strength and the model's family.
 
-These are blended, not switched: with few results of our own the public estimate leads; as results arrive, they take over. The thinner the evidence, the lower the cautious score used for choosing. Public scores are compared only inside the same test, as a position, never across tests.
+These are blended, not switched: with few results of our own the public estimate leads; as results arrive, they take over. The thinner the evidence, the lower the cautious score used for choosing. Public scores are never compared across tests directly. Each test is first tied to one common scale by the models it shares with the others, because last among the strongest can beat first among the weakest.
 
 Then the weak tail is dropped: only models close to the best for this task go through. How close is a setting.
 
-**Tested on our scorecard.** Hiding 4,057 real scores one at a time and estimating each gave the right order for 88% of pairs, and only 17 had nothing to estimate from. Among the strongest models it was right only about 67% of the time, on a slightly different set of tests. So **an estimate is good enough to drop weak models and not good enough to separate the best ones.** Close calls need a real test or our own results. This says nothing yet about live agent work.
+**Tested on our scorecard** (`python -m lab check-ranking`). We hid 2,345 real results, a tenth at a time, and ranked without them:
+
+| Ranked by | Pairs in the right order | Among the strongest models |
+|---|---|---|
+| Overall strength only | 86.0% | 70.0% |
+| Plus tests of the same and related tasks | 86.2% | 71.0% |
+
+So **an estimate is good enough to drop weak models and not good enough to separate the best ones**, and so far **knowing the task adds almost nothing to knowing which models are strong overall.** Close calls need a real test or our own results. This says nothing yet about live agent work.
+
+*Correction, 2026-12-23: this section first said 4,057 scores and 88%, and the task blend looked clearly useful. 109 batch and free listings carried copies of another model's scores, which leaked the answers. With the copies removed the same method shows no clear gain from the blend: 0.001, range -0.040 to 0.042.*
 
 *From SAVERouter (blending), PandaOrchestrator (caution), Tokedex (effort) and ClawRouter (closeness).*
 
