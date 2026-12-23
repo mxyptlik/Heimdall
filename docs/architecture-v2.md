@@ -132,6 +132,12 @@ A step is done only when its test passes **through the real server**, using reco
 
 Outside code is pinned to exact versions. LiteLLM is not used as the layer that holds keys: its releases were compromised twice in 2026.
 
+**Step 6 status, 2026-12-22: built, not passed.** The full comparison has not run. A free live check ran on 20 public questions with Perplexity Decider v1.3: 18 of 20 kinds matched our hand sorting, about 0.4 seconds each once warm, $0. That proves the connection, not that it helps. The controls show that this pass test cannot be met with the public data: on hidden subjects, even always recognising the kind of work fails (4.3 points below the best model, at 53% of its cost). On subjects we have evidence for, the same control passes clearly (3.4 points above, at 57%), and random answers fail. So the data can judge "recognises work we know", not "handles work we have never seen". Which of the two decides is the founder's choice. See [the comparison](../apps/api/lab/decisions.md).
+
+**Proposed new design, 2026-12-23:** after reading 43 open-source routers, see [redesign.md](redesign.md). It starts from the vision; the phases are in [build-plan.md](build-plan.md). Not approved or built.
+
+**Proposed change of direction, 2026-12-22:** route by what agents do, such as literature review or SQL, instead of exam subjects, and pick the best value rather than the cheapest listed model. See [agent tasks and the best-value rule](agent-tasks.md). Not approved or built yet.
+
 ## What it costs to learn more
 
 At current list prices, one single-turn prompt with 1,000 tokens in and 2,000 out costs about $0.08 across a five-model pool like Opus 5.5, GPT-6.1 Sol, Gemini 3.8 Flash, DeepSeek V4.1 Flash and Haiku 5.5. So 100 prompts cost about $8 and 300 about $23, before reasoning tokens, which can multiply that several times. The USD 25 cap fits a first pilot.

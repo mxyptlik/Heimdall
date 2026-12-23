@@ -45,3 +45,6 @@ apps/web/public/docs-search.json
 apps/web/public/llms.txt
 apps/web/public/sitemap.xml
 apps/web/public/generated/
+
+# Written by `python -m lab scorecard`, which would undo hand formatting.
+apps/api/lab/scorecard.json

@@ -2,10 +2,14 @@
 
 The dataset is Apache-2.0 (https://huggingface.co/datasets/RZ412/EmbedLLM). The two files used
 are about 555 MB, so they are read as they arrive. Only results are kept, never question text.
+
+Decision models have to read the questions, so `texts` fetches those separately (20 MB). They
+stay on this computer and are never committed.
 """
 
 import csv
 import hashlib
+import io
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +24,9 @@ FILES = {
     "fit": ("val.csv", "802f312809e7c7086233510b3c1e12619ab72051e06664ebb8bff24cf0f67fce"),
     "test": ("test.csv", "385e701c97e65285e6c687164a8ebd63e0afa3ea70b28cca0092d601c3d9d72a"),
 }
+QUESTIONS_FILE = Path(__file__).parent / "questions.local.csv"
+QUESTIONS_SHA = "024a43fd073dda8d37c9dae0590fc42faf5f5538f3d5efb11aa5657afc96d1f2"
+BASE = f"https://huggingface.co/datasets/RZ412/EmbedLLM/resolve/{REVISION}"
 
 
 class DataError(Exception):
@@ -113,11 +120,26 @@ def load(path: Path = RECORDED) -> Recorded:
 
 
 def fetch(path: Path = RECORDED) -> None:
-    base = f"https://huggingface.co/datasets/RZ412/EmbedLLM/resolve/{REVISION}"
-    found = {part: collect(_lines(f"{base}/{name}", sha)) for part, (name, sha) in FILES.items()}
+    found = {part: collect(_lines(f"{BASE}/{name}", sha)) for part, (name, sha) in FILES.items()}
     models = found["fit"][0]
     if models != found["test"][0]:
         raise DataError("the two files cover different models")
     save(path, models, {part: questions for part, (_, questions, _) in found.items()})
     for part, (_, questions, left_out) in found.items():
         print(f"{part}: kept {len(questions)} questions, left out {left_out} recorded repeatedly")
+
+
+def texts(questions: Iterable[Question], path: Path = QUESTIONS_FILE) -> dict[str, str]:
+    """The words of each question, fetched once and checked every time."""
+    if not path.exists():
+        whole = "".join(_lines(f"{BASE}/question_order.csv", QUESTIONS_SHA))
+        path.write_text(whole, encoding="utf-8", newline="")
+    content = path.read_bytes()
+    if hashlib.sha256(content).hexdigest() != QUESTIONS_SHA:
+        raise DataError(f"{path} is not the file this lab was built with. Delete it and retry")
+    rows = csv.DictReader(io.StringIO(content.decode(), newline=""))
+    found = {row["prompt_id"]: row["prompt"] for row in rows}
+    wanted = {q.id: q.input_bytes for q in questions}
+    if any(len(found.get(key, "").encode()) != size for key, size in wanted.items()):
+        raise DataError("a question does not match its recorded result")
+    return {key: found[key] for key in wanted}

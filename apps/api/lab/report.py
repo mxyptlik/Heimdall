@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 
+from .compare import Comparison, Row
 from .replay import MARGIN, OUTPUT_TOKENS, USD_PER_BILLION_PARAMETERS, Report, Score
 from .stats import Interval
 
@@ -99,3 +100,102 @@ def render(report: Report) -> str:
             "",
         ]
     )
+
+
+def _decision_row(row: Row) -> list[str]:
+    return [
+        f"`{row.name}`" if "/" in row.name else row.name,
+        f"{100 * row.success:.1f}",
+        _range(row.difference, 100, 1, "+"),
+        _range(row.cost_ratio, 100, 0),
+        _range(row.lift, 100, 1, "+"),
+        f"{100 * row.fee_share:.1f}",
+    ]
+
+
+def decision_verdict(found: Comparison) -> str:
+    blind = "Even always recognising the kind of work fails this test, so this data cannot tell."
+    if found.picked is None:
+        waiting = "Not decided: no decision model has answered every question yet."
+        return waiting if found.can_tell else f"{waiting} {blind}"
+    if found.passes:
+        return f"Use `{found.picked}`: it beats the task table and shuffled choices."
+    won = next(r for r in found.hidden if r.name == found.picked)
+    missed = [
+        *([] if won.beats_table else ["the task table"]),
+        *([] if won.beats_shuffled else ["shuffled choices"]),
+    ]
+    failed = f"the best one, `{found.picked}`, does not clearly beat {' or '.join(missed)}."
+    if found.can_tell:
+        return f"Use no decision model: {failed}"
+    return f"Not shown: {failed} {blind}"
+
+
+def render_decisions(found: Comparison) -> str:
+    head = ["Described by", "Success, %", "Against best model, points"]
+    head += ["Cost against best model, %", "Against shuffled, points", "Its fee, % of cost"]
+    lines = [
+        "# Comparison of decision models",
+        "",
+        "Written by `python -m lab compare`. Do not edit.",
+        "",
+        f"**{decision_verdict(found)}**",
+        "",
+        "## Work it has not seen",
+        "",
+        f"Each of {found.subjects} subjects is hidden in turn, and the rules for it are learned "
+        "from the others. The models and the best single model stay the same. This decides.",
+        "",
+        *_table([head, *map(_decision_row, found.hidden)]),
+        "",
+        "- **To pass**, the cost range must be below 100%, the success range no lower than "
+        f"-{100 * MARGIN:g} points, and the range against shuffled above 0.",
+        "- **Task table** knows nothing about a hidden subject, so it always uses the best model.",
+        "- **Length** is free. A decision model that does no better than this is not worth paying.",
+        "- **Nothing** describes no question: it uses the cheapest model that did nearly as well "
+        "as the best one overall.",
+        "- **Controls** are not decision models. They show the best and worst that recognising the "
+        "kind of work could do here. The kinds were sorted by hand.",
+        f"- The decision model is picked on {found.fit_questions:,} questions and judged on "
+        f"{found.questions:,} others.",
+        "- Ranges are 95% intervals. Each subject counts as one piece of evidence, so they are "
+        "wider than in the [replay](embedllm.md).",
+        "",
+        "## Work it has seen",
+        "",
+        "Rules are learned from every subject. The task table is told the exact task, which a "
+        "real request rarely says. Ranges here count each question, as in the replay.",
+        "",
+        *_table([head, *map(_decision_row, found.known)]),
+        "",
+        "## The decision models",
+        "",
+    ]
+    if found.asked:
+        rows = [["Asked for", "Answered by", "Typical ms", "Slow ms", "Paid, $", "Declined"]]
+        rows += [
+            [
+                f"`{a.name}`",
+                f"`{a.version}`",
+                f"{a.typical_ms:.0f}",
+                f"{a.slow_ms:.0f}",
+                f"{a.cost:.4f}",
+                str(a.declined),
+            ]
+            for a in found.asked
+        ]
+        lines += [*_table(rows), ""]
+    else:
+        lines += ["None has answered every question yet.", ""]
+    lines += [f"- `{name}` has answered only {n:,}." for name, n in found.unfinished.items()]
+    lines += [""] if found.unfinished else []
+    lines += [
+        "## What this does not show",
+        "",
+        "- The limits of the [replay](embedllm.md) apply here too: old models, assumed prices and "
+        "short questions.",
+        "- Fees are real but the models' prices are assumed, so the fee's share is a rough guide.",
+        "- Risk and the need for tools are not tested: these questions have neither.",
+        "",
+    ]
+    return "\n".join(lines)
