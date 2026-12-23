@@ -17,13 +17,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
-from . import db
+from . import caller, db
 from .access import Access, Limits
 from .books import DB_ERRORS, keep_books, ledger_down, ledger_errors
 from .calls import Call, Calls, Plan
 from .config import Settings
 from .errors import ApiError, invalid
-from .formats import FORMATS, Format, Json
+from .formats import FORMATS, Format, Json, Media
 from .ledger import Ledger, Replay, Session
 from .mail import Mailer
 from .money import nanos_to_usd
@@ -36,7 +36,8 @@ from .signin import SignIn
 
 log = logging.getLogger("heimdall")
 
-MAX_BODY_BYTES = 8 * 1024 * 1024
+# Room for several images. The largest official limit for one request in this form is similar.
+MAX_BODY_BYTES = 32 * 1024 * 1024
 DEFAULT_OUTPUT_TOKENS = 32_000
 # Room for the template and tool instructions a provider wraps around the request.
 OVERHEAD_TOKENS = 2048
@@ -49,7 +50,7 @@ async def read_body(request: Request) -> bytes:
     async for chunk in request.stream():
         chunks += chunk
         if len(chunks) > MAX_BODY_BYTES:
-            raise ApiError(413, "REQUEST_TOO_LARGE", "The request is larger than 8 MB.")
+            raise ApiError(413, "REQUEST_TOO_LARGE", "The request is larger than 32 MB.")
     return bytes(chunks)
 
 
@@ -57,15 +58,15 @@ def _no_constants(name: str) -> None:
     raise ValueError(f"{name} is not valid JSON")
 
 
-def parse(raw: bytes, fmt: Format) -> Json:
+def parse(raw: bytes, fmt: Format) -> tuple[Json, list[str]]:
+    """The request, and the names of any fields left out of it."""
     try:
         body = json.loads(raw, parse_constant=_no_constants)
     except (ValueError, RecursionError) as exc:
         raise invalid("The body is not valid JSON.") from exc
     if not isinstance(body, dict):
         raise invalid("The body must be a JSON object.")
-    fmt.check(body)
-    return body
+    return body, fmt.check(body)
 
 
 def serialise(body: Json) -> bytes:
@@ -82,6 +83,7 @@ class PlanRules:
     record: dict[str, Any]
     session_key: bytes | None
     task: str | None
+    media: Media
 
 
 def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules: PlanRules) -> Plan:
@@ -97,9 +99,15 @@ def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules:
     callers_effort = fmt.has_effort(body)
     if choice.effort is not None and not callers_effort:
         fmt.set_effort(sent, choice.effort)
+    media = rules.media
+    fmt.prepare(sent, media)
     payload = serialise(sent)
-    # An upper bound: a token is at least one byte, so bytes bound the token count.
-    held = model.worst_case(len(payload) + OVERHEAD_TOKENS, limit, hour_cache=b'"1h"' in payload)
+    most = model.most_tokens(
+        len(payload) - media.sent_bytes + OVERHEAD_TOKENS,
+        media.images,
+        files=bool(media.needs - {"image"}),
+    )
+    held = model.worst_case(most, limit, hour_cache=b'"1h"' in payload)
     effort = None if callers_effort else choice.effort
     decision = {
         **rules.record,
@@ -235,9 +243,25 @@ def create_app(settings: Settings) -> FastAPI:
     @app.get("/v1/models")
     async def models(_: Workspace) -> dict[str, Any]:
         names = ["auto", *settings.pool.models]
+        # One shape that both the OpenAI and the Anthropic clients can read.
+        shown = [
+            {
+                "id": n,
+                "object": "model",
+                "created": 0,
+                "owned_by": "heimdall",
+                "type": "model",
+                "display_name": n,
+                "created_at": "1970-01-01T00:00:00Z",
+            }
+            for n in names
+        ]
         return {
             "object": "list",
-            "data": [{"id": n, "object": "model", "owned_by": "heimdall"} for n in names],
+            "data": shown,
+            "has_more": False,
+            "first_id": names[0],
+            "last_id": names[-1],
         }
 
     @app.get("/v1/requests/{request_id}")
@@ -272,7 +296,7 @@ def create_app(settings: Settings) -> FastAPI:
         if risk not in ("normal", "high"):
             raise invalid("Heimdall-Risk must be 'normal' or 'high'.")
         raw = await read_body(request)
-        body = parse(raw, fmt)
+        body, ignored = parse(raw, fmt)
         about = json.dumps([fmt.name, task, risk]).encode()
         digest = hashlib.sha256(about + b"\n" + raw).digest()
         ledger: Ledger = app.state.ledger
@@ -285,8 +309,8 @@ def create_app(settings: Settings) -> FastAPI:
 
         asked = fmt.take_limit(body)
         turns = fmt.turns(body)
-        ask = Ask(body["model"], task, risk == "high", len(raw), asked, turns)
-        named = fmt.session_id(body) or request.headers.get("heimdall-session")
+        ask = Ask(body["model"], task, risk == "high", len(raw) - turns.media_bytes, asked, turns)
+        named = fmt.session_id(body) or caller.conversation(request.headers) or fmt.user_id(body)
         session = session_key(named, turns) if ask.model == AUTO else None
         pin = None
         if session is not None and turns.assistant_turns:
@@ -294,13 +318,18 @@ def create_app(settings: Settings) -> FastAPI:
                 row = await ledger.session(workspace_id, session)
             pin = None if row is None else Pin(**row)
         chosen = router.decide(ask, pin)
+        record = {
+            **chosen.record,
+            "caller": caller.describe(request.headers),
+            "ignored_fields": ignored,
+        }
         rules = PlanRules(
-            settings.pool, settings.allow_data_collection, chosen.record, session, task
+            settings.pool, settings.allow_data_collection, record, session, task, fmt.media(body)
         )
         plan = make_plan(fmt, body, chosen.choice, asked, rules)
         backup = None
         if chosen.backups:
-            record = {**chosen.record, "reason": "backup", "session": chosen.session}
+            record = {**record, "reason": "backup", "session": chosen.session}
             if chosen.session == "stayed":
                 record["session"] = "switched"
             backup = make_plan(fmt, body, chosen.backups[0], asked, replace(rules, record=record))
@@ -318,7 +347,7 @@ def create_app(settings: Settings) -> FastAPI:
             )
         if isinstance(claim, Replay):
             return replayed(claim, stream)
-        call = Call(fmt, claim, plan, backup, keep_reply=key is not None)
+        call = Call(fmt, claim, plan, backup, keep_reply=key is not None, ignored=tuple(ignored))
         calls: Calls = app.state.calls
         return await (calls.stream(call, request) if stream else calls.whole(call))
 

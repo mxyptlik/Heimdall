@@ -51,10 +51,14 @@ class Call:
     plan: Plan
     backup: Plan | None
     keep_reply: bool
+    ignored: tuple[str, ...] = ()
 
     @property
     def headers(self) -> dict[str, str]:
+        # The full list is on the receipt. A header has to stay short.
+        left_out = {"Heimdall-Ignored": ", ".join(self.ignored[:10])} if self.ignored else {}
         return {
+            **left_out,
             "Heimdall-Request-Id": str(self.hold.request_id),
             "Heimdall-Model": self.plan.model,
             "Heimdall-Reason": str(self.plan.decision["reason"]),

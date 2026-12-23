@@ -79,7 +79,7 @@ POOL: dict[str, Any] = {
     },
     "models": [
         model("model", "1"),
-        model("strong", "3"),
+        model("strong", "3", reads=["image", "file", "document"], image_tokens=1500),
         model("cheap", "0.1"),
         model("plain", "0.05", tools=False, json_schema=False, context_tokens=20_000),
     ],

@@ -37,6 +37,16 @@ class Model:
     tools: bool
     json_schema: bool
     efforts: frozenset[str]
+    reads: frozenset[str] = frozenset()
+    """What it takes besides text: `image`, `file`, and `document` for files in Anthropic's form."""
+    image_tokens: int | None = None
+    """The most one image can cost, as published by its maker. None if not published."""
+
+    def most_tokens(self, text_bytes: int, images: int, *, files: bool) -> int:
+        """No request can use more input than this. A token is never shorter than a byte."""
+        if files or (images and self.image_tokens is None):
+            return self.context_tokens
+        return min(text_bytes + images * (self.image_tokens or 0), self.context_tokens)
 
     def worst_case(self, input_tokens: int, output_tokens: int, *, hour_cache: bool) -> int:
         """The most a call can cost, given upper bounds on its tokens."""
@@ -99,7 +109,13 @@ def _model(item: Mapping[str, Any]) -> Model:
         tools=item["tools"] is True,
         json_schema=item["json_schema"] is True,
         efforts=frozenset(str(e) for e in item["efforts"]),
+        reads=frozenset(str(r) for r in item.get("reads", [])),
+        image_tokens=None if item.get("image_tokens") is None else int(item["image_tokens"]),
     )
+    if not model.reads <= {"image", "file", "document"}:
+        raise PoolError(f"{model.id}: reads may list only image, file and document")
+    if model.image_tokens is not None and model.image_tokens < 1:
+        raise PoolError(f"{model.id}: image_tokens must be positive")
     if model.context_tokens < 1 or model.max_output_tokens < 1:
         raise PoolError(f"{model.id}: token limits must be positive")
     if any(p.above_tokens < 1 for p in longer):
