@@ -4,6 +4,7 @@ These need Docker, and fail rather than skip without it. To leave them out: -m "
 """
 
 import subprocess
+import time
 
 import pytest
 
@@ -87,10 +88,12 @@ def test_endless_work_and_endless_output_are_stopped(monkeypatch: pytest.MonkeyP
     flood = "import os\nwhile True:\n    for fd in range(3, 9):\n        try:\n"
     flood += "            os.write(fd, b'x' * 65536)\n        except OSError:\n            pass"
     assert not grade(ECHO, flood)
-    left = subprocess.run(
-        ["docker", "ps", "-q", "--filter", "name=heimdall-lab-"], capture_output=True, check=True
-    )
-    assert left.stdout == b""
+    # `docker kill` returns once the signal is sent, so the container can be listed a little longer.
+    command = ["docker", "ps", "-q", "--filter", "name=heimdall-lab-"]
+    until = time.monotonic() + 10
+    while left := subprocess.run(command, capture_output=True, check=True).stdout:
+        assert time.monotonic() < until, left
+        time.sleep(0.2)
 
 
 def test_a_container_that_cannot_start_is_not_a_wrong_answer(
