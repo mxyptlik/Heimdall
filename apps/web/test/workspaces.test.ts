@@ -23,8 +23,7 @@ import {
   invite,
   removePerson,
   replaceKey,
-  setModels,
-  setTraining,
+  setRouting,
   signOut,
 } from '../src/lib/workspace-actions';
 import { dollars } from '../src/lib/workspace-api';
@@ -52,7 +51,7 @@ describe('workspace pages', () => {
   it('passes on only the sign-in cookie, with the browser origin', async () => {
     const fetcher = answer(201, { key: 'hd_once' });
     const result = await createKey(null, form({ name: 'app', days: '30' }));
-    expect(result).toEqual({ ok: true, message: 'Key created.', secret: 'hd_once' });
+    expect(result).toEqual({ ok: true, message: '', secret: 'hd_once' });
     const [url, init] = fetcher.mock.calls[0]!;
     expect(url).toContain('/v1/workspaces/ws%2F1/keys');
     expect(init.headers).toMatchObject({
@@ -61,7 +60,6 @@ describe('workspace pages', () => {
     });
     expect(JSON.parse(String(init.body))).toEqual({
       name: 'app',
-      access: 'call',
       models: [],
       limit_usd: null,
       limit_period: null,
@@ -72,13 +70,12 @@ describe('workspace pages', () => {
 
   it('sends every limit of a key, and leaves its expiry alone when told to', async () => {
     const fetcher = answer(200, {});
-    const values = { key: 'k', name: 'app', access: 'full', models: 'a/b,\n c/d', limit: '5' };
+    const values = { key: 'k', name: 'app', models: 'a/b,\n c/d', limit: '5' };
     await changeKey(null, form({ ...values, period: 'day', per_minute: '9', days: 'keep' }));
     const [url, init] = fetcher.mock.calls[0]!;
     expect([init.method, url.endsWith('/keys/k')]).toEqual(['PATCH', true]);
     expect(JSON.parse(String(init.body))).toEqual({
       name: 'app',
-      access: 'full',
       models: ['a/b', 'c/d'],
       limit_usd: '5',
       limit_period: 'day',
@@ -96,7 +93,7 @@ describe('workspace pages', () => {
   it('says when an invitation was not emailed, and shows refusals', async () => {
     answer(201, { emailed: false });
     const unsent = await invite(null, form({ email: 'a@b.example', role: 'viewer' }));
-    expect(unsent.message).toContain('no email was sent');
+    expect(unsent.copy).toBe('https://heimdall.example/workspaces');
     answer(403, { error: { message: 'Only an owner can invite an owner.' } });
     const refused = await invite(null, form({ email: 'a@b.example', role: 'owner' }));
     expect(refused).toEqual({ ok: false, message: 'Only an owner can invite an owner.' });
@@ -108,44 +105,37 @@ describe('workspace pages', () => {
     expect(removed.message).toBe('Removed. These keys no longer work: app, nightly.');
   });
 
-  it('changes only the choice about training', async () => {
-    const saved = { setting: 'save', models: ['a/b'], blocked: ['c/d'], version: 'v1' };
-    const fetcher = answer(200, { ...saved, no_training: false, models_left: 4 });
-    const result = await setTraining(null, form({ no_training: 'on' }));
-    expect(result.ok).toBe(true);
-    const [, init] = fetcher.mock.calls[1]!;
-    expect(init.method).toBe('PUT');
-    expect(JSON.parse(String(init.body))).toEqual({ ...saved, no_training: true });
-    await setTraining(null, form({}));
-    expect(JSON.parse(String(fetcher.mock.calls[3]![1].body)).no_training).toBe(false);
-  });
-
-  it('saves the choice of models, keeps the one about training, and shows warnings', async () => {
-    const fetcher = answer(200, {
-      no_training: true,
-      models_left: 2,
-      warnings: [{ code: 'NO_TOOLS', message: 'None can use tools.' }],
-    });
-    const result = await setModels(
-      null,
-      form({ setting: 'save', models: 'a/b\n c/d, e/f', blocked: '', version: 'v1' }),
-    );
-    expect(result.message).toBe('Saved. Heimdall can choose from 2 models. None can use tools.');
-    expect(JSON.parse(String(fetcher.mock.calls[1]![1].body))).toEqual({
+  it('saves every choice about models at once, guarded by the version', async () => {
+    const fetcher = answer(200, { models_left: 2, warnings: [] });
+    const picked = { setting: 'save', scope: 'some', models: 'a/b\nc/d', blocked: 'e/f' };
+    const result = await setRouting(null, form({ ...picked, no_training: 'on', version: 'v1' }));
+    expect(result.message).toBe('Saved. Heimdall can choose from 2 models.');
+    const sent = () => JSON.parse(String(fetcher.mock.lastCall![1].body));
+    expect(sent()).toEqual({
       setting: 'save',
-      models: ['a/b', 'c/d', 'e/f'],
-      blocked: [],
+      models: ['a/b', 'c/d'],
+      blocked: ['e/f'],
       no_training: true,
       version: 'v1',
     });
+    await setRouting(null, form({ ...picked, scope: 'any' }));
+    expect(sent()).toMatchObject({ models: [], no_training: false, version: null });
+  });
+
+  it('never reads "only models I choose" with none chosen as "any model"', async () => {
+    const fetcher = answer(200, {});
+    const none = form({ name: 'app', key: 'k', scope: 'some', models: '' });
+    for (const save of [setRouting, createKey, changeKey])
+      expect((await save(null, none)).ok).toBe(false);
+    expect(fetcher).not.toHaveBeenCalled();
   });
 
   it('does not claim a sign-out the server did not confirm', async () => {
     answer(503, { error: { message: 'down' } });
-    await expect(signOut()).rejects.toThrow('problem=SIGN_OUT_FAILED');
+    await expect(signOut(new FormData())).rejects.toThrow('problem=SIGN_OUT_FAILED');
     expect(set).not.toHaveBeenCalled();
     answer(204, null);
-    await expect(signOut()).rejects.toThrow('redirect /workspaces');
+    await expect(signOut(new FormData())).rejects.toThrow('redirect /workspaces');
     expect(set).toHaveBeenCalledTimes(2);
   });
 

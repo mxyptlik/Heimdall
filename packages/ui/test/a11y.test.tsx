@@ -117,6 +117,33 @@ describe('dialog', () => {
     expect(document.activeElement).toBe(opener);
     expect((opener as HTMLElement).inert).not.toBe(true);
   });
+
+  it('closes from outside, unless something would be lost', async () => {
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <Dialog open onClose={onClose} title="Saved key" closable={false}>
+        <input aria-label="Key" />
+        <button type="button" data-autofocus>
+          Done
+        </button>
+      </Dialog>,
+    );
+    const outside = () => screen.getByRole('dialog').parentElement as HTMLElement;
+    expect(document.activeElement?.textContent).toBe('Done');
+    expect(screen.queryByRole('button', { name: 'Close this window' })).toBeNull();
+    await user.keyboard('{Escape}');
+    await user.click(outside());
+    expect(onClose).not.toHaveBeenCalled();
+    rerender(
+      <Dialog open onClose={onClose} title="Saved key">
+        <p>Body</p>
+      </Dialog>,
+    );
+    await user.click(outside());
+    await user.click(screen.getByRole('button', { name: 'Close this window' }));
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('tabs', () => {

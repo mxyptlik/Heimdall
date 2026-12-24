@@ -48,7 +48,7 @@
         "for-each-key",
         "for-people"
       ],
-      "excerpt": "The rules you set Heimdall chooses only inside your rules. For the workspace My models: the models to choose from. Empty means any. Never use: models that are always left out. Setting: best, balanced or save. Never train on our data: use on"
+      "excerpt": "The rules you set Heimdall chooses only inside your rules. For the workspace Owners and admins set these on the Models page. What matters most: best quality, balanced or save money. Only models I choose: tick them in a list. Otherwise Heimd"
     },
     {
       "slug": "concepts/activity-and-cost",

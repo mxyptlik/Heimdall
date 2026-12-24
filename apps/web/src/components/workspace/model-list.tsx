@@ -1,0 +1,249 @@
+'use client';
+
+import { useEffect, useId, useState } from 'react';
+import type { Model, ModelPage } from '@/lib/workspace-api';
+import { price } from '@/lib/workspace-words';
+
+const CAN = { free: 'Free', tools: 'Uses tools', images: 'Reads images', files: 'Reads files' };
+type Can = keyof typeof CAN;
+const MOST_PICKED = 200;
+/** How close to the end of the list, in pixels, the next page is fetched. */
+const NEAR_END = 200;
+
+async function readPage(query: URLSearchParams, signal?: AbortSignal): Promise<ModelPage> {
+  const reply = await fetch(`/v1/catalog?${query}`, signal ? { signal } : {});
+  if (!reply.ok) throw new Error(String(reply.status));
+  return (await reply.json()) as ModelPage;
+}
+
+/**
+ * The models Heimdall supports, 50 at a time, with search. With `picked` it is a checklist.
+ */
+export function ModelList({
+  picked,
+  onPick,
+  tall = false,
+}: {
+  picked?: readonly string[];
+  onPick?: (id: string, on: boolean) => void;
+  tall?: boolean;
+}) {
+  const id = useId();
+  const [search, setSearch] = useState('');
+  const [can, setCan] = useState<readonly Can[]>([]);
+  const [sort, setSort] = useState('newest');
+  const [models, setModels] = useState<readonly Model[]>([]);
+  const [found, setFound] = useState<{ total: number; next: number | null } | null>(null);
+  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [again, setAgain] = useState(0);
+
+  const query = (offset: number) => {
+    const params = new URLSearchParams({ search, sort, offset: String(offset) });
+    can.forEach((each) => params.append('can', each));
+    return params;
+  };
+
+  useEffect(() => {
+    const stop = new AbortController();
+    setState('loading');
+    // Wait for a pause in the typing.
+    const timer = setTimeout(async () => {
+      try {
+        const page = await readPage(query(0), stop.signal);
+        setModels(page.models);
+        setFound(page);
+        setState('ready');
+      } catch {
+        if (!stop.signal.aborted) setState('failed');
+      }
+    }, 200);
+    return () => {
+      clearTimeout(timer);
+      stop.abort();
+    };
+    // `query` is made from these.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search, can, sort, again]);
+
+  async function more() {
+    if (state !== 'ready' || !found || found.next === null) return;
+    const asked = query(found.next).toString();
+    setState('loading');
+    try {
+      const page = await readPage(new URLSearchParams(asked));
+      setModels((before) => {
+        const known = new Set(before.map((each) => each.id));
+        return [...before, ...page.models.filter((each) => !known.has(each.id))];
+      });
+      setFound(page);
+      setState('ready');
+    } catch {
+      setState('failed');
+    }
+  }
+
+  return (
+    <div className="hd-models">
+      <div className="hd-models-top">
+        <div className="hd-field">
+          <label htmlFor={`${id}-search`}>Search models</label>
+          <input
+            id={`${id}-search`}
+            type="search"
+            autoComplete="off"
+            placeholder="Claude, GPT, Gemini…"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') event.preventDefault(); // It would send the whole form.
+            }}
+          />
+        </div>
+        <div className="hd-field">
+          <label htmlFor={`${id}-sort`}>Show first</label>
+          <select id={`${id}-sort`} value={sort} onChange={(event) => setSort(event.target.value)}>
+            <option value="newest">Newest</option>
+            <option value="cheapest">Cheapest</option>
+            <option value="name">A to Z</option>
+          </select>
+        </div>
+      </div>
+      <div className="hd-chips" role="group" aria-label="Only show models that">
+        {(Object.keys(CAN) as Can[]).map((each) => (
+          <label key={each} className="hd-chip">
+            <input
+              type="checkbox"
+              aria-label={CAN[each]}
+              checked={can.includes(each)}
+              onChange={(event) =>
+                setCan(event.target.checked ? [...can, each] : can.filter((one) => one !== each))
+              }
+            />
+            <span>{CAN[each]}</span>
+          </label>
+        ))}
+      </div>
+      <p role="status" className="hd-hint">
+        {state === 'failed'
+          ? 'The list could not be loaded.'
+          : found
+            ? `${found.total} ${found.total === 1 ? 'model' : 'models'}. Prices are for a million tokens, about 750,000 words.`
+            : 'Loading models…'}
+      </p>
+      {state === 'failed' ? (
+        <button type="button" className="hd-btn hd-btn--quiet" onClick={() => setAgain(again + 1)}>
+          Try again
+        </button>
+      ) : null}
+      <ul
+        className={`hd-model-rows ${tall ? 'hd-model-rows--tall' : ''}`}
+        aria-label="Models"
+        tabIndex={0}
+        aria-busy={state === 'loading'}
+        onScroll={(event) => {
+          const box = event.currentTarget;
+          if (box.scrollHeight - box.scrollTop - box.clientHeight < NEAR_END) void more();
+        }}
+      >
+        {models.map((model) => {
+          const about = (
+            <>
+              <span className="min-w-0 flex-1">
+                <strong>{model.name}</strong>
+                <small>{model.id}</small>
+              </span>
+              <span className="hd-price">
+                {price(model.input_usd_per_million, model.output_usd_per_million)}
+              </span>
+            </>
+          );
+          return (
+            <li key={model.id}>
+              {picked ? (
+                <label className="hd-model">
+                  <input
+                    type="checkbox"
+                    aria-label={model.name}
+                    checked={picked.includes(model.id)}
+                    disabled={!picked.includes(model.id) && picked.length >= MOST_PICKED}
+                    onChange={(event) => onPick?.(model.id, event.target.checked)}
+                  />
+                  {about}
+                </label>
+              ) : (
+                <div className="hd-model">{about}</div>
+              )}
+            </li>
+          );
+        })}
+        {found && found.next !== null ? (
+          <li>
+            <button
+              type="button"
+              className="hd-btn hd-btn--link"
+              disabled={state === 'loading'}
+              onClick={() => void more()}
+            >
+              {state === 'loading' ? 'Loading…' : 'Show more'}
+            </button>
+          </li>
+        ) : null}
+      </ul>
+      {found?.total === 0 && state === 'ready' ? (
+        <p>No model matches. Try a shorter name or fewer filters.</p>
+      ) : null}
+    </div>
+  );
+}
+
+/** Pick models from the list. What is picked is sent as `name`, one on each line. */
+export function ModelPicker({
+  name,
+  label,
+  initial,
+}: {
+  name: string;
+  label: string;
+  initial: readonly string[];
+}) {
+  const [picked, setPicked] = useState(initial);
+  return (
+    <div className="grid gap-3">
+      <input type="hidden" name={name} value={picked.join('\n')} />
+      <div>
+        <p className="mb-2 font-semibold">
+          {label} <span className="hd-hint">({picked.length} chosen)</span>
+        </p>
+        {picked.length === 0 ? null : (
+          <ul className="hd-picked" aria-label={label}>
+            {picked.map((id) => (
+              <li key={id}>
+                {id}
+                <button
+                  type="button"
+                  aria-label={`Remove ${id}`}
+                  onClick={() => setPicked(picked.filter((each) => each !== id))}
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+            {picked.length > 1 ? (
+              <li className="hd-picked-clear">
+                <button type="button" onClick={() => setPicked([])}>
+                  Clear all
+                </button>
+              </li>
+            ) : null}
+          </ul>
+        )}
+      </div>
+      <ModelList
+        picked={picked}
+        onPick={(id, on) =>
+          setPicked((before) => (on ? [...before, id] : before.filter((each) => each !== id)))
+        }
+      />
+    </div>
+  );
+}

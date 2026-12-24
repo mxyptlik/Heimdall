@@ -1,11 +1,13 @@
 import Link from 'next/link';
-import { redirect } from 'next/navigation';
-import { ActionForm } from '@/components/action-form';
-import { KEY_ACCESS, KeyFields, spending } from '@/components/workspace-keys';
-import { WorkspaceProblem } from '@/components/workspace-problem';
-import { WorkspaceShell } from '@/components/workspace-shell';
-import { changeKey, pauseKey, replaceKey, revokeKey } from '@/lib/workspace-actions';
-import { api, day, type Key, type Me } from '@/lib/workspace-api';
+import { ActionButton } from '@/components/workspace/form-dialog';
+import { KeyBadge } from '@/components/workspace/key-badge';
+import { KeyActions } from '@/components/workspace/key-dialogs';
+import { LocalTime } from '@/components/workspace/local-time';
+import { PageHead, Shell } from '@/components/workspace/shell';
+import { pauseKey } from '@/lib/workspace-actions';
+import { api, type Key } from '@/lib/workspace-api';
+import { load, Problem } from '@/lib/workspace-page';
+import { ACCESS_TEXT, spending } from '@/lib/workspace-words';
 
 export const metadata = { title: 'API key', robots: { index: false } };
 
@@ -15,102 +17,90 @@ export default async function KeyPage({
   params: Promise<{ workspaceId: string; keyId: string }>;
 }) {
   const { workspaceId, keyId } = await params;
-  const home = `/workspaces/${encodeURIComponent(workspaceId)}`;
-  const [me, found] = await Promise.all([
-    api<Me>('/auth/me'),
-    api<{ keys: readonly Key[] }>(`/v1${home}/keys`),
-  ]);
-  if (!me.ok && me.status === 401) redirect('/workspaces');
-  if (!me.ok) return <WorkspaceProblem what="Key" problem={me} />;
-  if (!found.ok) return <WorkspaceProblem what="Key" problem={found} email={me.value.email} />;
+  const loaded = await load(workspaceId, `/keys/${encodeURIComponent(keyId)}`);
+  if (loaded.problem !== undefined) return loaded.problem;
+  const { me, workspace } = loaded;
+  const home = `/workspaces/${encodeURIComponent(workspace.id)}`;
+  const found = await api<{ keys: readonly Key[] }>(`/v1${home}/keys`);
+  if (!found.ok) return <Problem what="Key" why={found} email={me.email} />;
   const key = found.value.keys.find(({ id }) => id === keyId);
   if (!key) {
-    const problem = { status: 404, message: 'There is no such key, or someone else made it.' };
-    return <WorkspaceProblem what="Key" problem={problem} email={me.value.email} />;
+    const why = { status: 404, message: 'There is no such key, or someone else made it.' };
+    return <Problem what="Key" why={why} email={me.email} />;
   }
-  const fields = { workspace: workspaceId, key: key.id };
   const paused = key.status === 'paused';
 
   return (
-    <WorkspaceShell email={me.value.email}>
+    <Shell email={me.email} workspace={workspace} page="/keys">
       <p>
-        <Link href={home}>Back to the workspace</Link>
+        <Link href={`${home}/keys`}>All keys</Link>
       </p>
-      <h1>{key.name}</h1>
-      <dl>
-        <dt>Status</dt>
-        <dd>{key.status}</dd>
-        <dt>Ends in</dt>
-        <dd>
-          <code>{key.ending}</code>
-        </dd>
-        <dt>Spent</dt>
-        <dd>{spending(key)}</dd>
-        <dt>Can</dt>
-        <dd>{KEY_ACCESS[key.access]}</dd>
-        <dt>Created</dt>
-        <dd>
-          {day(key.created_at)}
-          {key.created_by ? ` by ${key.created_by}` : ''}
-        </dd>
-        <dt>Expires</dt>
-        <dd>{day(key.expires_at)}</dd>
+      <PageHead
+        title={
+          <span className="flex flex-wrap items-center gap-3 [overflow-wrap:anywhere]">
+            {key.name} <KeyBadge current={key} />
+          </span>
+        }
+      >
+        Ends in {key.ending}
+      </PageHead>
+      {key.environment ? (
+        <p className="hd-notice">
+          This key is part of the server’s own settings, so it can only be changed there.
+        </p>
+      ) : key.status === 'revoked' ? null : (
+        <div className="flex flex-wrap gap-3">
+          <KeyActions workspace={workspace.id} current={key} />
+          <ActionButton
+            action={pauseKey}
+            fields={{ workspace: workspace.id, key: key.id, paused: String(!paused) }}
+          >
+            {paused ? 'Start again' : 'Pause'}
+          </ActionButton>
+        </div>
+      )}
+      <dl className="hd-facts hd-panel">
+        <div>
+          <dt>Spent</dt>
+          <dd>{spending(key)}</dd>
+        </div>
+        <div>
+          <dt>For</dt>
+          <dd>{ACCESS_TEXT[key.access].name}</dd>
+        </div>
+        <div>
+          <dt>Models</dt>
+          <dd className="[overflow-wrap:anywhere]">
+            {key.models.length ? key.models.join(', ') : 'Any this workspace allows'}
+          </dd>
+        </div>
+        <div>
+          <dt>Requests a minute</dt>
+          <dd>{key.requests_per_minute ?? 'Same as the workspace'}</dd>
+        </div>
+        <div>
+          <dt>Stops working</dt>
+          <dd>{key.expires_at ? <LocalTime at={key.expires_at} only="date" /> : 'Never'}</dd>
+        </div>
+        <div>
+          <dt>Made</dt>
+          <dd className="[overflow-wrap:anywhere]">
+            <LocalTime at={key.created_at} only="date" />
+            {key.created_by ? ` by ${key.created_by}` : ''}
+          </dd>
+        </div>
         {key.old_key_works_until ? (
-          <>
-            <dt>The key before it works until</dt>
-            <dd>{key.old_key_works_until.slice(0, 16).replace('T', ' ')} UTC</dd>
-          </>
+          <div>
+            <dt>The old key works until</dt>
+            <dd>
+              <LocalTime at={key.old_key_works_until} />
+            </dd>
+          </div>
         ) : null}
       </dl>
       <p>
-        <Link href={`${home}/logs?key=${encodeURIComponent(key.id)}`}>
-          See the requests it made
-        </Link>
+        <Link href={`${home}/logs?key=${encodeURIComponent(key.id)}`}>See its requests</Link>
       </p>
-      {key.environment ? (
-        <p>This key is set in the server’s settings, so it can only be changed there.</p>
-      ) : key.status === 'revoked' ? (
-        <p>This key was revoked. Make a new one.</p>
-      ) : (
-        <>
-          <section className="heimdall-card" aria-labelledby="change">
-            <h2 id="change">Change it</h2>
-            <ActionForm action={changeKey} fields={fields} submitLabel="Save">
-              <KeyFields key={JSON.stringify(key)} current={key} />
-            </ActionForm>
-          </section>
-          <section className="heimdall-card" aria-labelledby="stop">
-            <h2 id="stop">Stop or replace it</h2>
-            <ActionForm
-              action={pauseKey}
-              fields={{ ...fields, paused: String(!paused) }}
-              submitLabel={paused ? 'Let it work again' : 'Pause'}
-            />
-            <ActionForm
-              action={replaceKey}
-              fields={fields}
-              submitLabel="Replace"
-              secretLabel="New API key:"
-              confirmation="You get a new key with the same limits, good for 90 days."
-            >
-              <div className="heimdall-field">
-                <label htmlFor="grace">The old key</label>
-                <select id="grace" name="grace" defaultValue="24">
-                  <option value="0">Stops now (it may have leaked)</option>
-                  <option value="24">Works for one more day</option>
-                  <option value="168">Works for one more week</option>
-                </select>
-              </div>
-            </ActionForm>
-            <ActionForm
-              action={revokeKey}
-              fields={fields}
-              submitLabel="Revoke"
-              confirmation="Programs using it stop working at once. This cannot be undone."
-            />
-          </section>
-        </>
-      )}
-    </WorkspaceShell>
+    </Shell>
   );
 }

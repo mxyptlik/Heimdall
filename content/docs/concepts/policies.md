@@ -16,10 +16,12 @@ Heimdall chooses only inside your rules.
 
 ## For the workspace
 
-- **My models:** the models to choose from. Empty means any.
-- **Never use:** models that are always left out.
-- **Setting:** best, balanced or save.
-- **Never train on our data:** use only computers that neither keep nor train on what you send.
+Owners and admins set these on the **Models** page.
+
+- **What matters most:** best quality, balanced or save money.
+- **Only models I choose:** tick them in a list. Otherwise Heimdall may use any.
+- **Models to never use:** always left out.
+- **Keep my data out of training:** use only computers that neither keep nor train on what you send.
 - **Spending cap:** set by the person who runs the server. A request that could pass it is refused before it is sent.
 
 Rules are about models, never whole companies.
@@ -28,13 +30,13 @@ Rules are about models, never whole companies.
 
 | Limit               | What it does                                       |
 | ------------------- | -------------------------------------------------- |
-| Access              | Call models, only read the log, or both            |
+| What it is for      | Use models, only see requests, or both. Fixed      |
 | Models              | A shorter list than the workspace's                |
 | Spending            | An amount for each day, week or month, or in total |
 | Requests per minute | On top of the workspace's own limit                |
 | Expiry              | 90 days unless you choose otherwise                |
 
-You can pause a key, revoke it, or replace it. Replacing gives a new secret with the same limits, and the old one can keep working for a while so you can swap it over. Every change to a key is recorded.
+You can pause a key, delete it, or replace it. Replacing gives a new secret with the same limits, and the old one can keep working for a while so you can swap it over. Every change to a key is recorded.
 
 ## For people
 

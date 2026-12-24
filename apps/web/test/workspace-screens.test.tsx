@@ -1,0 +1,180 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TOOLS } from '../src/components/workspace/connect';
+import { FormDialog } from '../src/components/workspace/form-dialog';
+import { ModelPicker } from '../src/components/workspace/model-list';
+import { Toaster } from '../src/components/workspace/toast';
+import { reasonText } from '../src/lib/workspace-words';
+
+const push = vi.hoisted(() => vi.fn());
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const model = (at: number) => ({
+  id: `maker/model-${at}`,
+  name: `Model ${at}`,
+  maker: 'maker',
+  released: null,
+  input_usd_per_million: at,
+  output_usd_per_million: at * 2,
+  context_tokens: 1000,
+  can: ['tools'],
+});
+const ALL = Array.from({ length: 120 }, (_, at) => model(at));
+
+describe('the model picker', () => {
+  const asked: URLSearchParams[] = [];
+  beforeEach(() => {
+    asked.length = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const query = new URL(url, 'https://heimdall.example').searchParams;
+        asked.push(query);
+        const offset = Number(query.get('offset'));
+        const found = ALL.filter((each) => each.id.includes(query.get('search') ?? ''));
+        const next = offset + 50 < found.length ? offset + 50 : null;
+        const body = { models: found.slice(offset, offset + 50), total: found.length, next };
+        return new Response(JSON.stringify(body));
+      }),
+    );
+  });
+  const picked = () => document.querySelector<HTMLInputElement>('input[name=models]')!.value;
+
+  it('lists models 50 at a time and sends the ones that are ticked', async () => {
+    const user = userEvent.setup();
+    render(<ModelPicker name="models" label="Allowed models" initial={['old/gone']} />);
+    await user.click(await screen.findByRole('checkbox', { name: 'Model 7' }));
+    expect(picked()).toBe('old/gone\nmaker/model-7');
+    expect(screen.queryByRole('checkbox', { name: 'Model 60' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(await screen.findByRole('checkbox', { name: 'Model 60' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Remove old/gone' }));
+    expect(picked()).toBe('maker/model-7');
+  });
+
+  it('searches without losing what was ticked', async () => {
+    const user = userEvent.setup();
+    render(<ModelPicker name="models" label="Allowed models" initial={['maker/model-3']} />);
+    await screen.findByRole('checkbox', { name: 'Model 3' });
+    await user.type(screen.getByLabelText('Search models'), 'model-11');
+    await waitFor(() => expect(screen.getByText(/^11 models/)).toBeTruthy());
+    expect(asked.length).toBeLessThan(6); // it waits for a pause in the typing
+    expect(picked()).toBe('maker/model-3');
+  });
+
+  it('says so when the list cannot be loaded', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('', { status: 503 })),
+    );
+    render(<ModelPicker name="models" label="Allowed models" initial={[]} />);
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy();
+  });
+});
+
+describe('a form in a window', () => {
+  const open = async (props: Partial<Parameters<typeof FormDialog>[0]>) => {
+    const user = userEvent.setup();
+    const action = vi.fn(async () => ({ ok: true, message: 'Saved.' }));
+    render(
+      <Toaster>
+        <FormDialog trigger="Edit" title="Edit key" submit="Save" action={action} {...props}>
+          <label htmlFor="name">Name</label>
+          <input id="name" name="name" />
+        </FormDialog>
+      </Toaster>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    return { user, action, dialog: () => screen.queryByRole('dialog') };
+  };
+
+  it('closes when saved and says so', async () => {
+    const { user, dialog } = await open({});
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(dialog()).toBeNull());
+    expect(screen.getByRole('status').textContent).toContain('Saved.');
+  });
+
+  it('keeps what was typed when the server says no', async () => {
+    const { user, dialog } = await open({
+      action: async () => ({ ok: false, message: 'That name is taken.' }),
+    });
+    await user.type(screen.getByLabelText('Name'), 'my agent');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('That name is taken.');
+    expect(within(dialog()!).getByLabelText<HTMLInputElement>('Name').value).toBe('my agent');
+  });
+
+  it('asks before throwing away what was typed', async () => {
+    const { user, dialog } = await open({});
+    await user.type(screen.getByLabelText('Name'), 'x');
+    fireEvent.mouseDown(dialog()!.parentElement!);
+    await user.click(screen.getByRole('button', { name: 'Keep editing' }));
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Close it' }));
+    expect(dialog()).toBeNull();
+  });
+
+  it('shows a new key until the person has saved it', async () => {
+    const { user, dialog } = await open({
+      action: async () => ({ ok: true, message: '', secret: 'hd-secret' }),
+    });
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('hd-secret')).toBeTruthy();
+    await user.keyboard('{Escape}');
+    fireEvent.mouseDown(dialog()!.parentElement!);
+    expect(dialog()).not.toBeNull();
+    await user.click(screen.getByRole('button', { name: 'I have saved it' }));
+    expect(dialog()).toBeNull();
+    expect(document.body.innerHTML).not.toContain('hd-secret');
+  });
+
+  it('starts on the safe button when something would be lost', async () => {
+    await open({ danger: true });
+    expect(document.activeElement?.textContent).toBe('Cancel');
+  });
+});
+
+describe('what the screens say', () => {
+  const api = join(__dirname, '..', '..', 'api');
+
+  it('has a sentence for every reason the server can give', () => {
+    const read = (name: string) =>
+      readFileSync(join(api, 'src', 'heimdall_api', `${name}.py`), 'utf8');
+    const find = (text: string, pattern: RegExp) =>
+      [...text.matchAll(pattern)].map((found) => found[1]!);
+    const router = read('routing') + read('live');
+    const given = [
+      ...find(router, /done\([^)]*?"([a-z_]+)", "(?:new|stayed|switched|locked)"/g),
+      ...find(
+        router,
+        /(?:return|else) "((?!no_tools|no_json|too_|output_|switched|stayed)[a-z_]+)"/g,
+      ),
+      ...find(read('value'), /(?:reason = |else )"([a-z_]+)"/g),
+      ...find(read('generate'), /"reason": "([a-z_]+)"/g),
+      'named_by_caller',
+    ];
+    expect(given).toEqual(
+      expect.arrayContaining(['best_value', 'no_task_given', 'tool_call_open', 'backup']),
+    );
+    for (const reason of given) expect(reasonText(reason), reason).not.toBeNull();
+  });
+
+  it('gives the same agent settings as the tested ones in the server guide', () => {
+    const guide = readFileSync(join(api, 'README.md'), 'utf8').replaceAll('\r', '');
+    const settings = (tool: string) =>
+      TOOLS[tool]!.code('http://127.0.0.1:8080', 'your-heimdall-key');
+    expect(guide).toContain(settings('claude-code'));
+    expect(guide).toContain(settings('codex'));
+    const shown = /```json\n(\{\n {2}"model": "heimdall[\s\S]*?)```/.exec(guide)![1]!;
+    expect(JSON.parse(settings('opencode'))).toEqual(JSON.parse(shown));
+  });
+});

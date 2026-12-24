@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { SiteChrome } from '@/components/site-chrome';
+import { ModelList } from '@/components/workspace/model-list';
 import {
   Actions,
   ButtonLink,
@@ -14,7 +15,7 @@ import {
 export const metadata = {
   title: 'Models',
   description:
-    'What Heimdall knows about 300 AI models, where it comes from, and how to choose which may be used.',
+    'Search the AI models Heimdall can use, with what each one can do and what it costs.',
   alternates: { canonical: '/models' },
 };
 
@@ -47,6 +48,13 @@ export default function ModelsPage() {
         </div>
       </PageHero>
 
+      <PageSection labelledBy="supported">
+        <SectionTitle id="supported">Every model Heimdall supports</SectionTitle>
+        <div className="max-w-[72ch]">
+          <ModelList tall />
+        </div>
+      </PageSection>
+
       <PageSection labelledBy="sources">
         <SectionTitle id="sources">A report card, with sources</SectionTitle>
         <dl className="max-w-[72ch] space-y-4">
@@ -62,8 +70,8 @@ export default function ModelsPage() {
       <PageSection labelledBy="catalog">
         <SectionTitle id="catalog">See which model answered</SectionTitle>
         <p className="max-w-[72ch]">
-          Every request in your workspace&apos;s log shows the models considered and why one was
-          chosen.
+          Your workspace lists every request, with the model that answered, why it was chosen and
+          what it cost.
         </p>
         <Actions>
           <ButtonLink href="/workspaces">Open your workspace</ButtonLink>

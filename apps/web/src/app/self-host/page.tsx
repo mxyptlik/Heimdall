@@ -21,6 +21,14 @@ const OPTIONAL: readonly string[] = [
   'A small model that reads what kind of task each request is. Each reading is a paid call.',
 ];
 
+const SIGN_IN: readonly string[] = [
+  'In Google Cloud, open “Google Auth Platform” and make a client of the type “Web application”.',
+  'As its redirect address, give your website’s address followed by /auth/callback. On your own computer that is http://localhost:3000/auth/callback.',
+  'Put the client’s ID and secret in HEIMDALL_GOOGLE_CLIENT_ID and HEIMDALL_GOOGLE_CLIENT_SECRET, and your website’s address in HEIMDALL_PUBLIC_URL.',
+  'Restart Heimdall. People you invite can now sign in.',
+  'To let anyone sign up, set HEIMDALL_SIGN_UP_CAP_USD to the most each new workspace may spend. You pay for what they use.',
+];
+
 export default function SelfHostPage() {
   return (
     <SiteChrome>
@@ -48,6 +56,15 @@ export default function SelfHostPage() {
             <li key={item}>{item}</li>
           ))}
         </ul>
+      </PageSection>
+
+      <PageSection labelledBy="sign-in">
+        <SectionTitle id="sign-in">Turn on sign-in with Google</SectionTitle>
+        <ol className="max-w-[72ch] list-decimal space-y-2 pl-6">
+          {SIGN_IN.map((item) => (
+            <li key={item}>{item}</li>
+          ))}
+        </ol>
       </PageSection>
 
       <PageSection labelledBy="config">

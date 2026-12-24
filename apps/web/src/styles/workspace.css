@@ -1,0 +1,283 @@
+/* The /workspaces pages and the windows that open over them. */
+@layer components {
+  .hd-app h1 {
+    @apply m-0 font-sans text-[1.75rem] leading-tight font-semibold tracking-[-0.03em];
+  }
+  .hd-app h2 {
+    @apply m-0 text-lg font-semibold tracking-[-0.01em];
+  }
+  .hd-app :is(p, dl, dd) {
+    @apply m-0;
+  }
+  .hd-app p {
+    @apply max-w-[68ch];
+  }
+  .hd-lede {
+    @apply text-muted;
+  }
+  .hd-nav {
+    @apply flex gap-1 overflow-x-auto overflow-y-hidden border-b border-border max-[640px]:flex-wrap;
+    scrollbar-width: none;
+  }
+  .hd-nav a {
+    @apply border-b-2 border-transparent px-3 py-3 text-[0.9375rem] whitespace-nowrap text-muted no-underline hover:text-ink;
+  }
+  .hd-nav a[aria-current='page'] {
+    @apply border-accent font-semibold text-ink;
+  }
+  .hd-btn {
+    @apply inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-md border border-border bg-transparent px-4 py-2 text-sm font-semibold whitespace-nowrap text-ink no-underline hover:bg-surface-sunken;
+    transition: background var(--motion-fast);
+  }
+  .hd-btn--main {
+    @apply border-accent bg-accent text-on-accent hover:bg-accent hover:shadow-[inset_0_0_0_1px_currentColor];
+  }
+  .hd-btn--danger {
+    @apply border-transparent bg-status-danger-bg text-status-danger-fg hover:bg-status-danger-bg hover:shadow-[inset_0_0_0_1px_currentColor];
+  }
+  .hd-btn--link {
+    @apply min-h-6 border-0 px-0 text-accent underline underline-offset-4 hover:bg-transparent;
+  }
+  .hd-panel {
+    @apply rounded-lg border border-border bg-surface p-5;
+  }
+  .hd-row {
+    @apply flex flex-wrap items-center justify-between gap-x-6 gap-y-3 py-4;
+  }
+  .hd-rows {
+    @apply m-0 list-none divide-y divide-border rounded-lg border border-border bg-surface p-0;
+  }
+  .hd-rows > li {
+    @apply m-0 px-5;
+  }
+  .hd-hint {
+    @apply text-sm font-normal text-muted;
+  }
+  .hd-error {
+    @apply rounded-md bg-status-danger-bg px-4 py-3 text-sm text-status-danger-fg;
+  }
+  .hd-notice {
+    @apply rounded-md bg-status-caution-bg px-4 py-3 text-sm text-status-caution-fg;
+  }
+  .hd-badge {
+    @apply inline-block rounded-full bg-status-neutral-bg px-2.5 py-0.5 text-xs font-semibold text-status-neutral-fg;
+  }
+  .hd-badge--good {
+    @apply bg-status-positive-bg text-status-positive-fg;
+  }
+  .hd-badge--warn {
+    @apply bg-status-caution-bg text-status-caution-fg;
+  }
+  .hd-badge--bad {
+    @apply bg-status-danger-bg text-status-danger-fg;
+  }
+  .hd-facts {
+    @apply grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-5;
+  }
+  .hd-facts dt {
+    @apply text-sm font-normal text-muted;
+  }
+  .hd-facts dd {
+    @apply mt-1 text-ink;
+  }
+  .hd-field {
+    @apply grid gap-1.5;
+  }
+  .hd-field > label,
+  .hd-set > legend {
+    @apply text-sm font-semibold;
+  }
+  .hd-field small {
+    @apply text-sm text-muted;
+  }
+  .hd-field :is(input, select) {
+    @apply min-h-11 w-full rounded-sm border border-muted bg-surface px-3 py-2 text-base text-ink;
+  }
+  .hd-set {
+    @apply m-0 min-w-0 border-0 p-0;
+  }
+  .hd-set > legend {
+    @apply mb-2 p-0;
+  }
+  .hd-cards {
+    @apply grid gap-2;
+  }
+  .hd-card {
+    @apply flex cursor-pointer items-start gap-3 rounded-md border border-border bg-surface px-4 py-3 hover:border-muted;
+  }
+  .hd-card:has(input:checked) {
+    @apply border-accent shadow-[inset_0_0_0_1px_var(--accent)];
+  }
+  .hd-card input {
+    @apply mt-1.5 shrink-0;
+  }
+  .hd-card :is(strong, small) {
+    @apply block;
+  }
+  .hd-card strong {
+    @apply font-semibold;
+  }
+  .hd-card small {
+    @apply text-sm text-muted;
+  }
+  .hd-chips {
+    @apply flex flex-wrap gap-2;
+  }
+  .hd-chip {
+    @apply relative cursor-pointer;
+  }
+  .hd-chip input {
+    @apply absolute inset-0 m-0 size-full cursor-pointer opacity-0;
+  }
+  .hd-chip span {
+    @apply inline-flex min-h-9 items-center rounded-full border border-border bg-surface px-3.5 text-sm;
+  }
+  .hd-chip:hover span {
+    @apply border-muted;
+  }
+  .hd-chip input:checked + span {
+    @apply border-accent bg-accent text-on-accent;
+  }
+  .hd-chip input:focus-visible + span {
+    outline: 3px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+  .hd-more {
+    @apply rounded-md border border-border px-4 py-1;
+  }
+  .hd-more[open] {
+    @apply pb-4;
+  }
+  .hd-more > summary {
+    @apply min-h-11 cursor-pointer py-2.5 text-sm font-semibold;
+  }
+  .hd-dialog-end {
+    @apply flex flex-wrap items-center justify-end gap-3 pt-1;
+  }
+  .hd-secret {
+    @apply rounded-md bg-surface-sunken p-4;
+  }
+  .hd-secret output {
+    @apply block font-mono text-sm [overflow-wrap:anywhere];
+  }
+  .hd-app .heimdall-copy-control > button,
+  [role='dialog'] .heimdall-copy-control > button {
+    @apply mt-3 min-h-9 cursor-pointer rounded-md border border-border bg-surface px-3 text-sm font-semibold text-ink hover:border-muted;
+  }
+  .hd-code {
+    @apply m-0 overflow-x-auto rounded-md bg-surface-sunken p-4 text-[0.8125rem] leading-relaxed;
+  }
+  .hd-models {
+    @apply grid gap-3;
+  }
+  .hd-models-top {
+    @apply grid grid-cols-[minmax(0,1fr)_160px] gap-3 max-[500px]:grid-cols-1;
+  }
+  .hd-model-rows {
+    @apply m-0 max-h-72 list-none divide-y divide-border overflow-y-auto rounded-md border border-border bg-surface p-0;
+  }
+  .hd-model-rows--tall {
+    @apply max-h-[36rem];
+  }
+  .hd-model-rows > li {
+    @apply m-0;
+  }
+  .hd-model-rows > li > .hd-btn {
+    @apply mx-4 my-2;
+  }
+  .hd-model {
+    @apply flex items-center gap-3 px-4 py-2.5;
+  }
+  label.hd-model {
+    @apply cursor-pointer hover:bg-surface-sunken;
+  }
+  .hd-model :is(strong, small) {
+    @apply block text-sm [overflow-wrap:anywhere];
+  }
+  .hd-model strong {
+    @apply font-semibold;
+  }
+  .hd-model small {
+    @apply text-xs text-muted;
+  }
+  .hd-price {
+    @apply shrink-0 text-right text-xs text-muted max-[500px]:max-w-24;
+  }
+  .hd-picked {
+    @apply m-0 flex max-h-40 list-none flex-wrap gap-2 overflow-y-auto p-0;
+  }
+  .hd-picked > li {
+    @apply m-0 inline-flex items-center gap-1 rounded-full bg-surface-sunken py-1 pr-1 pl-3 text-xs;
+  }
+  .hd-picked button {
+    @apply inline-grid min-h-6 min-w-6 cursor-pointer place-items-center rounded-full border-0 bg-transparent text-sm text-muted hover:text-ink;
+  }
+  .hd-picked > .hd-picked-clear {
+    @apply bg-transparent pl-0;
+  }
+  .hd-picked-clear button {
+    @apply text-xs text-accent underline underline-offset-4;
+  }
+  .hd-save {
+    @apply sticky bottom-0 flex flex-wrap items-center justify-end gap-4 border-t border-border bg-canvas py-4;
+  }
+  .hd-bar {
+    @apply mt-3 h-2 overflow-hidden rounded-full bg-surface-sunken;
+  }
+  .hd-bar > span {
+    @apply block h-full rounded-full bg-accent;
+  }
+  .hd-table {
+    @apply table w-full text-sm;
+  }
+  .hd-table :is(th, td) {
+    @apply min-w-0 px-4 py-3;
+  }
+  .hd-table td a {
+    @apply font-semibold;
+  }
+  .hd-menu {
+    @apply relative;
+  }
+  .hd-menu > summary {
+    @apply flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-md border border-border px-3 text-sm hover:bg-surface-sunken;
+  }
+  .hd-menu > summary::-webkit-details-marker {
+    display: none;
+  }
+  .hd-menu > div {
+    @apply absolute right-0 z-20 mt-2 grid w-64 gap-1 rounded-lg border border-border bg-surface-raised p-2 shadow-xl;
+  }
+  .hd-menu > div :is(button, a) {
+    @apply w-full cursor-pointer rounded-md border-0 bg-transparent px-3 py-2.5 text-left text-sm text-ink no-underline hover:bg-surface-sunken;
+  }
+  .hd-toast-area {
+    @apply pointer-events-none fixed inset-x-0 top-4 z-[1100] grid justify-items-center px-4;
+  }
+  .hd-toast {
+    @apply pointer-events-auto flex max-w-xl items-center gap-4 rounded-lg bg-ink px-5 py-3 text-sm text-canvas shadow-xl;
+  }
+  .hd-toast button {
+    @apply min-h-6 min-w-6 cursor-pointer border-0 bg-transparent text-lg text-canvas;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .heimdall-dialog-backdrop {
+      animation: hd-fade var(--motion-fast) ease-out;
+    }
+    .heimdall-dialog-backdrop > [role='dialog'],
+    .hd-toast {
+      animation: hd-rise var(--motion-normal) var(--ease-out);
+    }
+  }
+}
+@keyframes hd-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes hd-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}

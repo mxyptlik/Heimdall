@@ -6,6 +6,7 @@
 @import 'tailwindcss/utilities.css' layer(utilities);
 @import '../styles/tailwind-theme.css';
 @import '../styles/code-language.css';
+@import '../styles/workspace.css';
 @import './console/console.css' layer(legacy);
 
 /* Legacy sheet, ordered below Tailwind utilities so a utility can override it.

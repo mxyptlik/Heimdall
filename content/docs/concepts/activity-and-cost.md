@@ -22,7 +22,7 @@ A call that never started costs nothing. If the real cost is not known, for exam
 
 ## The log
 
-Each request that reached a model has a line: when, which key, which model, how it ended, the tokens and the cost. Open one to see which models were considered, why others were left out and why this one was chosen.
+Each request that reached a model has a line: when, which key, which model, how it ended, the tokens and the cost. Open one to see why that model was chosen. `GET /v1/requests/{id}` also gives your program the models that were considered and why others were left out.
 
 The log never holds what was asked or answered. Requests refused before a model was chosen are not in it.
 

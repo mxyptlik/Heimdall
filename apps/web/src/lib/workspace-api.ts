@@ -1,5 +1,7 @@
 import { cookies, headers } from 'next/headers';
 
+export { dollars } from './workspace-words';
+
 /**
  * Server-side access to the Python API for the `/workspaces` pages.
  *
@@ -104,6 +106,22 @@ export interface Receipt {
     readonly cache_read_tokens: number | null;
   }[];
 }
+/** A model as the server lists it, 50 at a time. */
+export interface Model {
+  readonly id: string;
+  readonly name: string;
+  readonly maker: string;
+  readonly released: string | null;
+  readonly input_usd_per_million: number;
+  readonly output_usd_per_million: number;
+  readonly context_tokens: number;
+  readonly can: readonly ('tools' | 'images' | 'files' | 'free')[];
+}
+export interface ModelPage {
+  readonly models: readonly Model[];
+  readonly total: number;
+  readonly next: number | null;
+}
 /** What the workspace chose for routing. `version` guards against two people saving at once. */
 export interface Routing {
   readonly setting: string;
@@ -112,6 +130,7 @@ export interface Routing {
   readonly no_training: boolean;
   readonly version: string | null;
   readonly models_left: number;
+  readonly no_longer_available?: readonly string[];
   readonly warnings: readonly { readonly code: string; readonly message: string }[];
 }
 export interface People {
@@ -127,13 +146,16 @@ export type Result<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly status: number; readonly message: string };
 
+const SIGNED_OUT =
+  'You are signed out. Sign in again in another tab, then try again here. What you typed is kept.';
+
 export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<Result<T>> {
   const cookie = (await cookies())
     .getAll()
     .filter(({ name }) => LOGIN_COOKIES.includes(name))
     .map(({ name, value }) => `${name}=${value}`)
     .join('; ');
-  if (!cookie) return { ok: false, status: 401, message: 'Please sign in.' };
+  if (!cookie) return { ok: false, status: 401, message: SIGNED_OUT };
   const sent: Record<string, string> = { cookie, accept: 'application/json' };
   // The API accepts changes only from this site, so the browser's own origin is passed on.
   const origin = (await headers()).get('origin');
@@ -150,22 +172,12 @@ export async function api<T>(path: string, method = 'GET', body?: unknown): Prom
     const text = await reply.text();
     const data: unknown = text ? JSON.parse(text) : null;
     if (reply.ok) return { ok: true, value: data as T };
+    if (reply.status === 401) return { ok: false, status: 401, message: SIGNED_OUT };
     const message = (data as { error?: { message?: string } } | null)?.error?.message;
     return { ok: false, status: reply.status, message: message ?? 'Something went wrong.' };
   } catch {
     return { ok: false, status: 0, message: 'Heimdall is not answering. Try again soon.' };
   }
-}
-
-export const day = (when: string | null) => (when ? when.slice(0, 10) : '—');
-
-/** `sql-hard` or `best_value` as words. */
-export const words = (name: string | null) => (name ? name.replaceAll(/[_-]/g, ' ') : '—');
-
-/** `1.500000000` as `$1.50`, keeping any smaller amounts that matter. */
-export function dollars(amount: string): string {
-  const [whole = '0', fraction = ''] = amount.split('.');
-  return `$${whole}.${fraction.replace(/0+$/, '').padEnd(2, '0')}`;
 }
 
 /** Whether the server is up. */
@@ -179,4 +191,25 @@ export async function serverAnswers(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** What the sign-in page can offer. Null when the server does not answer. */
+export async function signInOptions(): Promise<{ google: boolean; sign_up: boolean } | null> {
+  try {
+    const reply = await fetch(`${API}/auth/options`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(5000),
+    });
+    return reply.ok ? ((await reply.json()) as { google: boolean; sign_up: boolean }) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The address agents send requests to, or null when only the person running the server knows. */
+export function agentAddress(): string | null {
+  const set = process.env['HEIMDALL_AGENT_URL'];
+  if (set) return set.replace(/\/+$/, '');
+  // On one computer, the address this site uses works for agents too.
+  return /^http:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(API) ? API.replace(/\/+$/, '') : null;
 }

@@ -17,7 +17,7 @@ Every reply that reached a model carries a `Heimdall-Request-Id` header. Use it 
 
 ## The key is refused
 
-It may be mistyped, expired, revoked or paused. The workspace page shows each key's state. A key that may only read the log cannot call models.
+It may be mistyped, expired, revoked or paused. The **API keys** page shows each key's state. A key that may only read the log cannot call models.
 
 ## The spending limit is reached
 
@@ -29,7 +29,7 @@ The message says what ruled the models out, such as images, length, or your own 
 
 ## It chose a model you did not expect
 
-Open the request in the log. It shows the models considered and the reason. Add the ones you never want to **Never use**.
+Open it on the **Requests** page to see the reason. On the **Models** page, choose what matters most, pick the models Heimdall may use, or add one to **Models to never use**.
 
 ## The stream stopped early
 

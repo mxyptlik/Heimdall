@@ -20,20 +20,24 @@ export interface DialogProps {
   readonly title: string;
   readonly children: ReactNode;
   readonly footer?: ReactNode;
+  /** False when something would be lost, such as a key shown once. The content must then offer the way out. */
+  readonly closable?: boolean;
 }
 
 /**
  * A modal dialog: `role="dialog"` + `aria-modal`, focus moves inside on open,
- * Tab is trapped, Escape closes, and focus returns to the opener on close.
+ * Tab is trapped, Escape or a click outside closes, and focus returns to the opener on close.
+ * Focus starts on `[data-autofocus]`, or else on the first control of the content.
  */
-export function Dialog({ open, onClose, title, children, footer }: DialogProps) {
+export function Dialog({ open, onClose, title, children, footer, closable = true }: DialogProps) {
   const titleId = useId();
   const ref = useRef<HTMLDivElement>(null);
   const openerRef = useRef<Element | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   useEffect(() => {
-    closeRef.current = onClose;
-  }, [onClose]);
+    closeRef.current = closable ? onClose : () => undefined;
+  }, [onClose, closable]);
 
   useEffect(() => {
     if (!open) return;
@@ -53,7 +57,10 @@ export function Dialog({ open, onClose, title, children, footer }: DialogProps) 
     }
     const oldOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    const first = node?.querySelector<HTMLElement>(FOCUSABLE);
+    const first =
+      node.querySelector<HTMLElement>('[data-autofocus]') ??
+      bodyRef.current?.querySelector<HTMLElement>(FOCUSABLE) ??
+      node.querySelector<HTMLElement>(FOCUSABLE);
     (first ?? node).focus();
     const keepFocusInside = (event: FocusEvent) => {
       if (!node.contains(event.target as Node))
@@ -91,25 +98,45 @@ export function Dialog({ open, onClose, title, children, footer }: DialogProps) 
       document.removeEventListener('focusin', keepFocusInside);
       for (const sibling of inertSiblings) sibling.element.inert = sibling.before;
       document.body.style.overflow = oldOverflow;
-      (openerRef.current as HTMLElement | null)?.focus?.();
+      // The opener may be gone, for example when its row was removed.
+      const opener = openerRef.current as HTMLElement | null;
+      if (opener?.isConnected) opener.focus?.();
+      else document.querySelector<HTMLElement>('main')?.focus();
     };
   }, [open]);
 
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-[1000] grid place-items-center bg-black/40 p-4">
+    <div
+      className="heimdall-dialog-backdrop fixed inset-0 z-[1000] grid place-items-center bg-black/50 p-4 max-[640px]:place-items-end max-[640px]:p-0"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) closeRef.current();
+      }}
+    >
       <div
         ref={ref}
         role="dialog"
         tabIndex={-1}
         aria-modal="true"
         aria-labelledby={titleId}
-        className="w-full max-w-[560px] max-h-[calc(100dvh-48px)] overflow-y-auto rounded-lg border border-border bg-surface-raised p-6 text-ink"
+        className="w-full max-w-[560px] max-h-[calc(100dvh-48px)] overflow-y-auto rounded-lg border border-border bg-surface-raised p-6 text-ink shadow-xl max-[640px]:max-w-none max-[640px]:rounded-b-none max-[640px]:p-5"
       >
-        <h2 id={titleId} className="mt-0">
-          {title}
-        </h2>
-        <div>{children}</div>
+        <div className="mb-4 flex items-start justify-between gap-4">
+          <h2 id={titleId} className="m-0 text-xl">
+            {title}
+          </h2>
+          {closable ? (
+            <button
+              type="button"
+              aria-label="Close this window"
+              onClick={() => closeRef.current()}
+              className="-mr-2 -mt-1 grid size-9 shrink-0 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-xl text-muted hover:bg-surface-sunken hover:text-ink"
+            >
+              <span aria-hidden="true">×</span>
+            </button>
+          ) : null}
+        </div>
+        <div ref={bodyRef}>{children}</div>
         {footer ? <div className="mt-4">{footer}</div> : null}
       </div>
     </div>

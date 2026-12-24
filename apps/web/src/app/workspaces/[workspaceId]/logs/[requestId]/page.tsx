@@ -1,97 +1,103 @@
 import Link from 'next/link';
-import { redirect } from 'next/navigation';
-import { WorkspaceProblem } from '@/components/workspace-problem';
-import { WorkspaceShell } from '@/components/workspace-shell';
-import { api, dollars, words, type Me, type Receipt } from '@/lib/workspace-api';
+import { CopyButton } from '@/components/copy-button';
+import { LocalTime } from '@/components/workspace/local-time';
+import { StateBadge } from '@/components/workspace/request-rows';
+import { PageHead, Shell } from '@/components/workspace/shell';
+import { api, type Receipt } from '@/lib/workspace-api';
+import { load, Problem } from '@/lib/workspace-page';
+import { dollars, errorText, reasonText, words } from '@/lib/workspace-words';
 
 export const metadata = { title: 'Request', robots: { index: false } };
 
-const clock = (when: string | null) => (when ? when.slice(0, 19).replace('T', ' ') : '—');
+const TURNED_OUT: Record<string, string> = {
+  worked: 'It was reported to work.',
+  failed: 'It was reported not to work.',
+  redone: 'It seems the work had to be redone.',
+};
+const count = (tokens: number | null) => (tokens === null ? '—' : tokens.toLocaleString('en'));
 
-/** One request in full: each model tried, and everything that went into the choice. */
+/** One request: which model answered, why, and what it cost. */
 export default async function RequestPage({
   params,
 }: {
   params: Promise<{ workspaceId: string; requestId: string }>;
 }) {
   const { workspaceId, requestId } = await params;
-  const home = `/workspaces/${encodeURIComponent(workspaceId)}`;
-  const [me, found] = await Promise.all([
-    api<Me>('/auth/me'),
-    api<Receipt>(`/v1${home}/requests/${encodeURIComponent(requestId)}`),
-  ]);
-  if (!me.ok && me.status === 401) redirect('/workspaces');
-  if (!me.ok) return <WorkspaceProblem what="Request" problem={me} />;
-  if (!found.ok) {
-    return <WorkspaceProblem what="Request" problem={found} email={me.value.email} />;
-  }
+  const path = `/logs/${encodeURIComponent(requestId)}`;
+  const loaded = await load(workspaceId, path);
+  if (loaded.problem !== undefined) return loaded.problem;
+  const { me, workspace } = loaded;
+  const home = `/workspaces/${encodeURIComponent(workspace.id)}`;
+  const found = await api<Receipt>(`/v1${home}/requests/${encodeURIComponent(requestId)}`);
+  if (!found.ok) return <Problem what="Request" why={found} email={me.email} />;
   const request = found.value;
-  const reason = request.decision?.['reason'];
+  const last = request.attempts.at(-1);
+  const missed = request.attempts.slice(0, -1).map((each) => each.model);
+  const reason = reasonText(request.decision?.['reason']);
+  const task = request.decision?.['task'];
+  const seconds = request.finished_at
+    ? (Date.parse(request.finished_at) - Date.parse(request.created_at)) / 1000
+    : null;
+  const error = errorText(request.error);
+  const outcome = TURNED_OUT[request.result];
 
   return (
-    <WorkspaceShell email={me.value.email}>
+    <Shell email={me.email} workspace={workspace} page="/logs">
       <p>
         <Link href={`${home}/logs`}>All requests</Link>
       </p>
-      <h1>Request</h1>
-      <dl>
-        <dt>Number</dt>
-        <dd>
-          <code className="[overflow-wrap:anywhere]">{request.request_id}</code>
-        </dd>
-        <dt>Asked for</dt>
-        <dd>{request.requested_model}</dd>
-        <dt>Why this model</dt>
-        <dd>{words(typeof reason === 'string' ? reason : null)}</dd>
-        <dt>Result</dt>
-        <dd>
-          {request.state}
-          {request.error ? `: ${words(request.error).toLowerCase()}` : ''}
-        </dd>
-        <dt>How it turned out</dt>
-        <dd>{words(request.result)}</dd>
-        <dt>Started and finished (UTC)</dt>
-        <dd>
-          {clock(request.created_at)} to {clock(request.finished_at)}
-        </dd>
-        <dt>Cost</dt>
-        <dd>{request.cost === null ? 'Not known yet' : dollars(request.cost)}</dd>
+      <PageHead
+        title={
+          <span className="flex flex-wrap items-center gap-3 [overflow-wrap:anywhere]">
+            {last?.model ?? 'No model was used'} <StateBadge state={request.state} />
+          </span>
+        }
+      >
+        <LocalTime at={request.created_at} />
+      </PageHead>
+      {error ? <p className="hd-error">{error}</p> : null}
+      {reason || missed.length > 0 || outcome ? (
+        <section aria-labelledby="why" className="grid gap-2">
+          <h2 id="why">Why this model?</h2>
+          {reason ? <p>{reason}</p> : null}
+          {missed.length > 0 ? <p>Tried first, without an answer: {missed.join(', ')}.</p> : null}
+          {outcome ? <p>{outcome}</p> : null}
+        </section>
+      ) : null}
+      <dl className="hd-facts hd-panel">
+        <div>
+          <dt>Cost</dt>
+          <dd>{request.cost === null ? 'Not known yet' : dollars(request.cost)}</dd>
+        </div>
+        <div>
+          <dt>Time taken</dt>
+          <dd>
+            {seconds === null
+              ? '—'
+              : seconds < 1
+                ? 'Under a second'
+                : `${seconds.toFixed(1)} seconds`}
+          </dd>
+        </div>
+        <div>
+          <dt>Kind of work</dt>
+          <dd>{typeof task === 'string' ? words(task) : 'Not known'}</dd>
+        </div>
+        <div>
+          <dt>Tokens sent and received</dt>
+          <dd>
+            {count(last?.input_tokens ?? null)} and {count(last?.output_tokens ?? null)}
+          </dd>
+        </div>
+        <div>
+          <dt>Your program asked for</dt>
+          <dd className="[overflow-wrap:anywhere]">{request.requested_model}</dd>
+        </div>
       </dl>
-      <h2>Models tried</h2>
-      <div className="overflow-x-auto" tabIndex={0} role="group" aria-label="Models tried table">
-        <table aria-label="Models tried">
-          <thead>
-            <tr>
-              <th scope="col">Model</th>
-              <th scope="col">State</th>
-              <th scope="col">Tokens in / out</th>
-              <th scope="col">Read from cache</th>
-              <th scope="col">Set aside</th>
-              <th scope="col">Cost</th>
-            </tr>
-          </thead>
-          <tbody>
-            {request.attempts.map((each, at) => (
-              <tr key={at}>
-                <td>{each.served_model ?? each.model}</td>
-                <td>{each.state}</td>
-                <td>
-                  {each.input_tokens ?? '—'} / {each.output_tokens ?? '—'}
-                </td>
-                <td>{each.cache_read_tokens ?? '—'}</td>
-                <td>{dollars(each.held)}</td>
-                <td>{each.cost === null ? 'Not known yet' : dollars(each.cost)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <details>
-        <summary>Everything that went into the choice</summary>
-        <pre className="overflow-x-auto" tabIndex={0}>
-          {JSON.stringify(request.decision, null, 2)}
-        </pre>
-      </details>
-    </WorkspaceShell>
+      <p className="hd-hint">
+        Need help with this one? Quote its number: <code>{request.request_id}</code>{' '}
+        <CopyButton text={request.request_id} label="Copy" />
+      </p>
+    </Shell>
   );
 }

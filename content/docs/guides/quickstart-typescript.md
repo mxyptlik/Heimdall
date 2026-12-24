@@ -20,7 +20,7 @@ Heimdall speaks the same language as OpenAI's API, so you use the official `open
 npm install openai
 ```
 
-Set `HEIMDALL_BASE_URL` to your server's address and `HEIMDALL_API_KEY` to a key from your workspace page. Call Heimdall from your own server, never from a browser.
+Set `HEIMDALL_BASE_URL` to your server's address and `HEIMDALL_API_KEY` to a key from the **API keys** page of your workspace. Call Heimdall from your own server, never from a browser.
 
 ## Make a request
 

@@ -12,6 +12,9 @@ const CHANGES: readonly { readonly date: string; readonly items: readonly string
   {
     date: '2026-12-24',
     items: [
+      'You pick models from a searchable list of everything Heimdall supports, not by typing names.',
+      'Keys, invitations and roles are changed in small windows. Each workspace has separate pages, with help you can open.',
+      'People can sign up on their own, if whoever runs the server allows it. An unused sign-in ends after two hours.',
       'Heimdall chooses the best value model for each kind of work, and keeps a conversation on it.',
       'A workspace can pick its models, block others, and refuse companies that train on prompts.',
       'Each API key has its own spending limit, models, expiry and permissions, and can be paused or replaced.',

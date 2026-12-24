@@ -72,6 +72,11 @@ const nextConfig = {
         source: '/auth/:path*',
         destination: `${new URL(api).origin}/auth/:path*`,
       },
+      {
+        // The public list of models, which the model picker reads a page at a time.
+        source: '/v1/catalog',
+        destination: `${new URL(api).origin}/v1/catalog`,
+      },
       ...(consoleGateway
         ? [
             {

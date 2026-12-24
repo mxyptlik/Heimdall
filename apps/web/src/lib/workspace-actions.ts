@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import type { ActionState } from './console-actions';
 import { api, type Routing } from './workspace-api';
@@ -30,9 +30,17 @@ async function change<T>(
   return { ok: true, ...done(result.value) };
 }
 
+const NONE_CHOSEN = 'Choose at least one model from the list, or allow any model.';
+
+/** Whether "Only models I choose" was picked without choosing one, which would mean any model. */
+function noneChosen(form: FormData): boolean {
+  return text(form, 'scope') === 'some' && names(form, 'models').length === 0;
+}
+
 export async function createKey(_: ActionState | null, form: FormData): Promise<ActionState> {
+  if (noneChosen(form)) return { ok: false, message: NONE_CHOSEN };
   return change<{ key: string }>(form, '/keys', 'POST', keySettings(form), ({ key }) => ({
-    message: 'Key created.',
+    message: '',
     secret: key,
   }));
 }
@@ -49,8 +57,9 @@ function keySettings(form: FormData): Record<string, unknown> {
   const [days, limit, perMinute] = ['days', 'limit', 'per_minute'].map((name) => text(form, name));
   return {
     name: text(form, 'name'),
-    access: text(form, 'access') || 'call',
-    models: names(form, 'models'),
+    // Only a new key has this. It cannot be changed later.
+    ...(text(form, 'access') ? { access: text(form, 'access') } : {}),
+    models: text(form, 'scope') === 'any' ? [] : names(form, 'models'),
     limit_usd: limit || null,
     limit_period: text(form, 'period') || null,
     requests_per_minute: perMinute ? Number(perMinute) : null,
@@ -63,6 +72,7 @@ function keyPath(form: FormData): string {
 }
 
 export async function changeKey(_: ActionState | null, form: FormData): Promise<ActionState> {
+  if (noneChosen(form)) return { ok: false, message: NONE_CHOSEN };
   return change(form, keyPath(form), 'PATCH', keySettings(form), () => ({ message: 'Saved.' }));
 }
 
@@ -82,29 +92,32 @@ export async function replaceKey(_: ActionState | null, form: FormData): Promise
     { grace_hours: hours },
     ({ key, old_key_works_until: until }) => ({
       message: until
-        ? `Replaced. The old key works until ${until.slice(0, 16).replace('T', ' ')} UTC.`
-        : 'Replaced. The old key no longer works.',
+        ? `The old key works until ${until.slice(0, 16).replace('T', ' ')} UTC.`
+        : 'The old key no longer works.',
       secret: key,
     }),
   );
 }
 
 export async function revokeKey(_: ActionState | null, form: FormData): Promise<ActionState> {
-  return change(form, keyPath(form), 'DELETE', undefined, () => ({ message: 'Key revoked.' }));
+  return change(form, keyPath(form), 'DELETE', undefined, () => ({ message: 'Key deleted.' }));
 }
 
 export async function invite(_: ActionState | null, form: FormData): Promise<ActionState> {
   const email = text(form, 'email');
+  const site = (await headers()).get('origin') ?? '';
   return change<{ emailed: boolean }>(
     form,
     '/invitations',
     'POST',
     { email, role: text(form, 'role') },
-    ({ emailed }) => ({
-      message: emailed
-        ? `Invitation emailed to ${email}.`
-        : `${email} is invited, but no email was sent. Ask them to open this site's /workspaces page and sign in with Google.`,
-    }),
+    ({ emailed }) =>
+      emailed
+        ? { message: `Invitation sent to ${email}.` }
+        : {
+            message: `${email} is invited for 7 days, but this server does not send email. Give them this link and ask them to sign in with that address.`,
+            copy: `${site}/workspaces`,
+          },
   );
 }
 
@@ -139,52 +152,37 @@ export async function removePerson(_: ActionState | null, form: FormData): Promi
   );
 }
 
-export async function setTraining(_: ActionState | null, form: FormData): Promise<ActionState> {
-  const refuse = form.get('no_training') === 'on';
-  // Saving replaces every choice, so the others are read first and sent back unchanged.
-  const now = await api<Routing>(`${base(form)}/routing`);
-  if (!now.ok) return { ok: false, message: now.message };
-  const { setting, models, blocked, version } = now.value;
-  return change(
-    form,
-    '/routing',
-    'PUT',
-    { setting, models, blocked, no_training: refuse, version },
-    () => ({
-      message: refuse
-        ? 'Saved. Companies that store prompts or train on them no longer answer your requests.'
-        : 'Saved. Every company may be used, including those that train on prompts.',
-    }),
-  );
+/** Remove yourself. */
+export async function leave(before: ActionState | null, form: FormData): Promise<ActionState> {
+  const result = await removePerson(before, form);
+  return result.ok ? { ok: true, message: 'You left the workspace.' } : result;
 }
 
-export async function setModels(_: ActionState | null, form: FormData): Promise<ActionState> {
-  // Saving replaces every choice, so the one about training is read first and sent back unchanged.
-  const now = await api<Routing>(`${base(form)}/routing`);
-  if (!now.ok) return { ok: false, message: now.message };
+export async function rename(_: ActionState | null, form: FormData): Promise<ActionState> {
+  return change(form, '', 'PATCH', { name: text(form, 'name') }, () => ({ message: 'Renamed.' }));
+}
+
+export async function setRouting(_: ActionState | null, form: FormData): Promise<ActionState> {
+  if (noneChosen(form)) return { ok: false, message: NONE_CHOSEN };
   return change<Routing>(
     form,
     '/routing',
     'PUT',
     {
       setting: text(form, 'setting'),
-      models: names(form, 'models'),
+      models: text(form, 'scope') === 'any' ? [] : names(form, 'models'),
       blocked: names(form, 'blocked'),
-      no_training: now.value.no_training,
+      no_training: form.get('no_training') === 'on',
       // The version this form was filled from, so another person's change is not overwritten.
       version: text(form, 'version') || null,
     },
-    ({ models_left: left, warnings }) => ({
-      message: [
-        `Saved. Heimdall can choose from ${left} models.`,
-        ...warnings.map((each) => each.message),
-      ].join(' '),
-    }),
+    ({ models_left: left }) => ({ message: `Saved. Heimdall can choose from ${left} models.` }),
   );
 }
 
-export async function signOut(): Promise<void> {
-  const result = await api('/auth/sign-out', 'POST');
+export async function signOut(form: FormData): Promise<void> {
+  const everywhere = form.get('everywhere') === 'true';
+  const result = await api(`/auth/sign-out${everywhere ? '?everywhere=true' : ''}`, 'POST');
   // If the API could not end the sign-in, say so instead of only clearing this browser.
   if (!result.ok && result.status !== 401) redirect('/workspaces?problem=SIGN_OUT_FAILED');
   const store = await cookies();
