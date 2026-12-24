@@ -26,4 +26,12 @@ Each request that reached a model has a line: when, which key, which model, how 
 
 The log never holds what was asked or answered. Requests refused before a model was chosen are not in it.
 
+## Usage
+
+The Usage page adds it up: spending, requests and tokens for the last day, week, month or year, split by model, key, person or kind of work. A person's usage is what was done with the keys they made. Everyone in a workspace can see its usage and its log, but they never see another workspace's.
+
+Your program can read the same numbers with its key: `GET /v1/usage/history?period=month&by=model`. `period` is `day`, `week`, `month` or `year`, and `by` is `model`, `key` or `task`. A key made only for using models sees only its own.
+
+The Requests page can save its list as a CSV file for a spreadsheet, up to the latest 10,000.
+
 You can set the limits on [each key](/docs/concepts/policies).

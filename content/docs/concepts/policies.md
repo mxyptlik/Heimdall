@@ -48,3 +48,7 @@ You can pause a key, delete it, or replace it. Replacing gives a new secret with
 | Owner     | Everything in the workspace                           |
 
 Removing a person revokes the keys they created.
+
+## Deleting
+
+An owner can delete a workspace on its Settings page. Its keys stop at once, and its log is erased soon after. You can delete your own account on the Your account page, unless you are the only owner of a workspace: delete it or name another owner first. Neither can be undone.

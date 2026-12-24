@@ -11,7 +11,7 @@ import { useEffect, useState } from 'react';
  * - `three` is large. Loading it for a reader who never reaches the scene, or who
  *   cannot run WebGL, would be a real cost for no benefit. Measured: the scene is a
  *   132 KiB gzipped chunk, kept out of every other route.
- * - The scene must never enter the docs, console or admin bundles, which is
+ * - The scene must never enter the docs or workspace bundles, which is
  *   guaranteed by only importing this wrapper from public pages.
  *
  * **The still plate is the server-rendered default.** That matters for three cases

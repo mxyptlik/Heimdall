@@ -1,13 +1,19 @@
 import Link from 'next/link';
 import { RequestRows } from '@/components/workspace/request-rows';
 import { PageHead, Shell } from '@/components/workspace/shell';
-import { api, REQUEST_STATES, type Key, type LoggedRequest } from '@/lib/workspace-api';
+import {
+  api,
+  REQUEST_STATES,
+  type Key,
+  type LoggedRequest,
+  type People,
+} from '@/lib/workspace-api';
 import { load, Problem } from '@/lib/workspace-page';
 import { STATE_TEXT } from '@/lib/workspace-words';
 
 export const metadata = { title: 'Requests', robots: { index: false } };
 
-const FILTERS = ['key', 'state', 'model', 'period', 'before'] as const;
+const FILTERS = ['key', 'person', 'state', 'model', 'period', 'before'] as const;
 const HOUR = 3_600_000;
 const PERIODS: Record<string, { name: string; hours: number }> = {
   hour: { name: 'Last hour', hours: 1 },
@@ -18,6 +24,7 @@ const PERIODS: Record<string, { name: string; hours: number }> = {
 const HELP = [
   'Open a request to see why that model was chosen.',
   'What was asked and answered is never shown here.',
+  'The spreadsheet holds up to the latest 10,000 requests that match.',
   'Requests that were turned away before a model was chosen, such as those over a limit, are not listed.',
 ];
 
@@ -44,12 +51,13 @@ export default async function LogsPage({
   asked.delete('period');
   const period = PERIODS[query.get('period') ?? ''];
   if (period) asked.set('since', new Date(Date.now() - period.hours * HOUR).toISOString());
-  const [found, keys, used] = await Promise.all([
+  const [found, keys, used, people] = await Promise.all([
     api<{ requests: readonly LoggedRequest[]; next: string | null }>(
       `/v1${home}/requests?${asked}`,
     ),
     api<{ keys: readonly Key[] }>(`/v1${home}/keys`),
     api<{ models: readonly string[] }>(`/v1${home}/requests/models`),
+    api<People>(`/v1${home}/members`),
   ]);
   if (!found.ok) return <Problem what="Requests" why={found} email={me.email} />;
   const { requests, next } = found.value;
@@ -58,6 +66,8 @@ export default async function LogsPage({
   const newest = new URLSearchParams(query);
   newest.delete('before');
   const filtered = query.size > 0;
+  const file = new URLSearchParams(asked);
+  file.delete('before');
   const selects = [
     {
       name: 'period',
@@ -77,6 +87,14 @@ export default async function LogsPage({
       any: 'Every key',
       options: (keys.ok ? keys.value.keys : []).map(
         (key) => [key.id, `${key.name} (${key.ending})`] as const,
+      ),
+    },
+    {
+      name: 'person',
+      label: 'Person',
+      any: 'Everyone',
+      options: (people.ok ? people.value.members : []).map(
+        (each) => [each.id, each.email] as const,
       ),
     },
     {
@@ -137,11 +155,16 @@ export default async function LogsPage({
           ) : (
             <RequestRows home={home} requests={requests} />
           )}
-          <p className="flex gap-6">
+          <p className="flex flex-wrap gap-6">
             {query.has('before') ? (
               <Link href={`${home}/logs?${newest}`}>Back to newest</Link>
             ) : null}
             {next ? <Link href={`${home}/logs?${older}`}>Older requests</Link> : null}
+            {requests.length ? (
+              <a href={`/v1${home}/requests/csv?${file}`} download>
+                Download as a spreadsheet (CSV)
+              </a>
+            ) : null}
           </p>
         </>
       )}

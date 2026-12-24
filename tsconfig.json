@@ -5,12 +5,6 @@
   },
   "references": [
     {
-      "path": "./packages/console-contracts"
-    },
-    {
-      "path": "./packages/console-client"
-    },
-    {
       "path": "./packages/ui"
     },
     {

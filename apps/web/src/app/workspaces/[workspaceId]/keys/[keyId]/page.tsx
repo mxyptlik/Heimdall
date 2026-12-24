@@ -4,8 +4,9 @@ import { KeyBadge } from '@/components/workspace/key-badge';
 import { KeyActions } from '@/components/workspace/key-dialogs';
 import { LocalTime } from '@/components/workspace/local-time';
 import { PageHead, Shell } from '@/components/workspace/shell';
+import { UsageChart, UsageTotals } from '@/components/workspace/usage-chart';
 import { pauseKey } from '@/lib/workspace-actions';
-import { api, type Key } from '@/lib/workspace-api';
+import { api, type Key, type Usage } from '@/lib/workspace-api';
 import { load, Problem } from '@/lib/workspace-page';
 import { ACCESS_TEXT, spending } from '@/lib/workspace-words';
 
@@ -21,7 +22,11 @@ export default async function KeyPage({
   if (loaded.problem !== undefined) return loaded.problem;
   const { me, workspace } = loaded;
   const home = `/workspaces/${encodeURIComponent(workspace.id)}`;
-  const found = await api<{ keys: readonly Key[] }>(`/v1${home}/keys`);
+  const id = encodeURIComponent(keyId);
+  const [found, usage] = await Promise.all([
+    api<{ keys: readonly Key[] }>(`/v1${home}/keys`),
+    api<Usage>(`/v1${home}/usage?key=${id}`),
+  ]);
   if (!found.ok) return <Problem what="Key" why={found} email={me.email} />;
   const key = found.value.keys.find(({ id }) => id === keyId);
   if (!key) {
@@ -98,9 +103,23 @@ export default async function KeyPage({
           </div>
         ) : null}
       </dl>
-      <p>
-        <Link href={`${home}/logs?key=${encodeURIComponent(key.id)}`}>See its requests</Link>
-      </p>
+      <section aria-labelledby="used" className="grid gap-4">
+        <h2 id="used">Usage in the last 30 days</h2>
+        {!usage.ok ? (
+          <p role="alert">{usage.message}</p>
+        ) : usage.value.total.requests === 0 ? (
+          <p>It was not used.</p>
+        ) : (
+          <>
+            <UsageTotals usage={usage.value} />
+            <UsageChart usage={usage.value} />
+          </>
+        )}
+        <p className="flex flex-wrap gap-6">
+          <Link href={`${home}/usage?key=${id}`}>See more of its usage</Link>
+          <Link href={`${home}/logs?key=${id}`}>See its requests</Link>
+        </p>
+      </section>
     </Shell>
   );
 }

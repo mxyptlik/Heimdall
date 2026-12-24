@@ -82,10 +82,12 @@ describe('accessibility invariants (FE054)', () => {
 
   it('announces async results with a live region or a status role', () => {
     // Every screen that shows a form result must expose it to assistive tech.
-    const formScreens = TSX.filter((file) => file.source.includes('ActionForm'));
+    const formScreens = TSX.filter((file) => file.source.includes('FormDialog'));
     expect(formScreens.length).toBeGreaterThan(0);
-    const actionForm = TSX.find((file) => file.path.endsWith('action-form.tsx'));
-    expect(actionForm?.source).toContain("role={state.ok ? 'status' : 'alert'}");
+    const dialog = TSX.find((file) => file.path.endsWith('form-dialog.tsx'));
+    expect(dialog?.source).toContain('role="alert"');
+    const toast = TSX.find((file) => file.path.endsWith('toast.tsx'));
+    expect(toast?.source).toMatch(/role="status"|aria-live/);
   });
 
   it('never renders two h1 elements in the same returned branch', () => {

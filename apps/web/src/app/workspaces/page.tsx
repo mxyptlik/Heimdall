@@ -12,6 +12,8 @@ const PROBLEMS: Record<string, string> = {
   EMAIL_NOT_VERIFIED: 'Google has not verified that address yet. Verify it, then try again.',
   SIGN_IN_UNAVAILABLE: 'Google sign-in is not answering. Try again soon.',
   SIGN_OUT_FAILED: 'You are still signed in, because Heimdall did not answer. Try again.',
+  SIGNED_UP_RECENTLY:
+    'You already had a workspace here in the last 30 days. Try again later, or ask someone to invite you.',
   TOO_MANY_SIGN_UPS: 'Many people signed up today. Try again tomorrow.',
 };
 

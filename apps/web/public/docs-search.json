@@ -46,7 +46,8 @@
         "the-rules-you-set",
         "for-the-workspace",
         "for-each-key",
-        "for-people"
+        "for-people",
+        "deleting"
       ],
       "excerpt": "The rules you set Heimdall chooses only inside your rules. For the workspace Owners and admins set these on the Models page. What matters most: best quality, balanced or save money. Only models I choose: tick them in a list. Otherwise Heimd"
     },
@@ -61,7 +62,8 @@
       "headings": [
         "cost-and-the-log",
         "how-spending-works",
-        "the-log"
+        "the-log",
+        "usage"
       ],
       "excerpt": "Cost and the log How spending works Heimdall works out the most a request could cost. It holds that amount. If that would pass a cap, the request is refused and nothing is sent. When the answer is done, the hold is replaced by the real cost"
     },

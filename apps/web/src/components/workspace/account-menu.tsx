@@ -30,11 +30,11 @@ export function AccountMenu({ email }: { email: string }) {
         <Link href="/workspaces?all=1" onClick={close}>
           Your workspaces
         </Link>
+        <Link href="/workspaces/account" onClick={close}>
+          Your account
+        </Link>
         <form action={signOut} className="m-0">
           <button type="submit">Sign out</button>
-          <button type="submit" name="everywhere" value="true">
-            Sign out on every device
-          </button>
         </form>
       </div>
     </details>

@@ -1,11 +1,8 @@
-# @heimdall/web — public site, docs and console (FE009 scaffold)
+# @heimdall/web: the website
 
-> The gateway described here was removed on 2026-12-24. Pages under `/console`, `/admin`, `/signin` and `/signup` lead to `/workspaces` unless `HEIMDALL_CONSOLE_API_URL` names a server that still answers `/console/v1`. Pages under `/workspaces` use `apps/api`.
+The public pages, the guides, and the `/workspaces` pages where people manage keys, models and other people and see their usage. React, TypeScript and Next.js.
 
-React + TypeScript + Next.js (App Router). This package is the browser/presentation surface. It is
-**not** a second business backend: it consumes versioned gateway APIs (`/v1`, `/console/v1`) and
-must never import gateway internals. Session-authenticated server routes, when they arrive, are
-thin presentation/session adapters only.
+It has no database and no rules of its own. Every page under `/workspaces` asks `apps/api`, passing on the visitor's sign-in cookie, and `apps/api` decides what is allowed. Its settings are at the end of [.env.example](../../.env.example).
 
 ## Commands
 
@@ -34,7 +31,7 @@ From the repo root, `pnpm test:web` runs all three in sequence and is part of `p
 | `/docs`                                            | The guides, from `content/docs`                         |
 | `/trust`, `/support`, `/changelog`, `/legal/…`     | Written by hand. Keep them true when the server changes |
 | `/status`                                          | Asks the server on each visit whether it is up          |
-| `/workspaces`                                      | Keys, models, people, limits and the log                |
+| `/workspaces`                                      | Keys, models, people, usage, the log and settings       |
 
 Set `HEIMDALL_SITE_URL` to the website's own address when building. The site map, `robots.txt` and link previews use it. `test/links.test.ts` fails if a page links to one that does not exist or is switched off.
 

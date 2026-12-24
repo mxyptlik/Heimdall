@@ -116,10 +116,10 @@ describe('WebGL routing scene (W11/W12)', () => {
     expect(boundary).toMatch(/if \(interactive\) return <RoutingScene/);
   });
 
-  it('never enters the docs, console or admin bundles', () => {
+  it('never enters the docs or workspace bundles', () => {
     // Only public marketing pages may import the scene, so a reader of the docs or
     // an operator in the console never downloads three.
-    const forbidden = ['src/app/docs', 'src/app/console', 'src/app/admin'];
+    const forbidden = ['src/app/docs', 'src/app/workspaces'];
     const importers = FILES.filter(
       (file) =>
         file.source.includes('routing-scene') &&

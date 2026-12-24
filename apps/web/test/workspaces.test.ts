@@ -8,7 +8,7 @@ vi.mock('next/navigation', () => ({
 }));
 const jar = [
   { name: 'heimdall', value: 'login-secret' },
-  { name: 'heimdall_session', value: 'old-console' },
+  { name: 'other', value: 'not-ours' },
   { name: 'theme', value: 'dark' },
 ];
 const set = vi.fn();
@@ -20,6 +20,8 @@ vi.mock('next/headers', () => ({
 import {
   changeKey,
   createKey,
+  deleteAccount,
+  deleteWorkspace,
   invite,
   removePerson,
   replaceKey,
@@ -137,6 +139,25 @@ describe('workspace pages', () => {
     answer(204, null);
     await expect(signOut(new FormData())).rejects.toThrow('redirect /workspaces');
     expect(set).toHaveBeenCalledTimes(2);
+  });
+
+  it('signs out only when the account was really deleted', async () => {
+    answer(409, { error: { message: 'You are the only owner of Acme.' } });
+    const refused = await deleteAccount(null, form({ typed: 'me@example.com' }));
+    expect(refused).toEqual({ ok: false, message: 'You are the only owner of Acme.' });
+    expect(set).not.toHaveBeenCalled();
+    const fetcher = answer(204, null);
+    expect((await deleteAccount(null, form({ typed: 'me@example.com' }))).ok).toBe(true);
+    expect(fetcher.mock.calls[0]![0]).toContain('/auth/delete-account');
+    expect(set).toHaveBeenCalledTimes(2);
+  });
+
+  it('sends the name that was typed when deleting a workspace', async () => {
+    const fetcher = answer(204, null);
+    await deleteWorkspace(null, form({ typed: ' Acme ' }));
+    const [url, init] = fetcher.mock.calls[0]!;
+    expect(url).toContain('/v1/workspaces/ws%2F1/delete');
+    expect(JSON.parse(String(init.body))).toEqual({ typed: 'Acme' });
   });
 
   it('shows money without losing small amounts', () => {

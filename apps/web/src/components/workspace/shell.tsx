@@ -12,7 +12,9 @@ const PAGES = [
   { path: '/models', name: 'Models' },
   { path: '/people', name: 'People' },
   { path: '/logs', name: 'Requests' },
+  { path: '/usage', name: 'Usage' },
   { path: '/connect', name: 'Connect' },
+  { path: '/settings', name: 'Settings' },
 ] as const;
 export type PagePath = (typeof PAGES)[number]['path'];
 

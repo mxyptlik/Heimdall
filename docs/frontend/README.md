@@ -1,5 +1,7 @@
 # Heimdall frontend build resources
 
+> These are records of the first website, its console and its gateway, all removed. For the website as it is, see [apps/web](../../apps/web/README.md).
+
 Current local redesign: 2026-09-27. Start with the [redesign handoff](redesign-handoff-2026-09-27.md), [verification record](redesign-verification-2026-09-27.md) and [execution ledger](redesign-execution-plan.md). Public, auth, docs, console and admin presentation is implemented and locally verified; real auth/provider, database and release gates remain separate. The approved warm optical-bench identity supersedes the original green brand specification. Authentication now includes Heimdall-owned email/password plus configured Google OIDC; production delivery and actual Google callback verification remain open.
 
 The resources below retain the original 2026-09-24 planning baseline and later amendments. Current FE status belongs to the implementation-plan cards; original TODO counts and vendor assumptions are historical, not current completion claims.

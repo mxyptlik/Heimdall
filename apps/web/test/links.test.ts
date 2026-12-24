@@ -27,12 +27,6 @@ const pages = all
 const docs = loadDocs().map((doc) => `/docs/${doc.slug}`);
 const OLD = /^\/(console|admin|signin|signup|platform-access)(\/|$)/;
 
-/** Files made for the first gateway. Their pages are switched off. */
-const oldFile = (path: string) =>
-  /app.(console|admin|signin|signup|platform-access)|components.(auth-|console-)|lib.(console-|operator-|return-to)/.test(
-    path,
-  );
-
 function links(path: string): string[] {
   const source = readFileSync(path, 'utf8');
   return [...source.matchAll(/href(?:=|: )["'](\/[^"'#?]*)/g)].map((found) => found[1]!);
@@ -41,7 +35,7 @@ function links(path: string): string[] {
 describe('links between pages', () => {
   it('lead to a page that exists and is switched on', () => {
     const bad: string[] = [];
-    for (const path of all.filter((each) => !oldFile(each)))
+    for (const path of all)
       for (const link of links(path)) {
         const exists =
           pages.includes(link) || docs.includes(link) || PUBLIC_PAGES.some((p) => p === link);

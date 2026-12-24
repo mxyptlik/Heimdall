@@ -56,12 +56,10 @@ describe('web boundary and route inventory (FE009)', () => {
     const routes = [
       'src/app/layout.tsx',
       'src/app/page.tsx',
-      'src/app/console/page.tsx',
+      'src/app/workspaces/page.tsx',
       'src/app/docs/page.tsx',
       'src/app/models/page.tsx',
       'src/app/self-host/page.tsx',
-      'src/app/signin/page.tsx',
-      'src/app/signup/page.tsx',
       'src/app/support/page.tsx',
       'src/app/status/page.tsx',
       'src/app/changelog/page.tsx',

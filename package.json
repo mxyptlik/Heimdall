@@ -16,7 +16,7 @@
     "bundle:budget": "node scripts/check-bundle-budget.mjs",
     "test:web": "pnpm --filter @heimdall/web test && pnpm --filter @heimdall/web typecheck && pnpm --filter @heimdall/web build",
     "docs:check": "pnpm --filter @heimdall/docs build && pnpm --filter @heimdall/docs test && pnpm --filter @heimdall/docs check",
-    "ci": "pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm --filter \"./packages/*\" typecheck && pnpm --filter @heimdall/console-contracts gen:check && pnpm --filter \"./packages/*\" test && pnpm docs:check && pnpm test:web && pnpm bundle:budget"
+    "ci": "pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm --filter \"./packages/*\" typecheck && pnpm --filter \"./packages/*\" test && pnpm docs:check && pnpm test:web && pnpm bundle:budget"
   },
   "devDependencies": {
     "@types/node": "24.11.1",

@@ -154,6 +154,9 @@
   .hd-dialog-end {
     @apply flex flex-wrap items-center justify-end gap-3 pt-1;
   }
+  .heimdall-form-error {
+    @apply text-status-danger-fg;
+  }
   .hd-secret {
     @apply rounded-md bg-surface-sunken p-4;
   }
@@ -226,6 +229,24 @@
   }
   .hd-bar > span {
     @apply block h-full rounded-full bg-accent;
+  }
+  .hd-chart {
+    @apply flex h-44 items-stretch gap-0.5 border-b border-border;
+  }
+  .hd-chart-step {
+    @apply relative flex min-w-0 flex-1 items-end justify-center;
+  }
+  .hd-chart-step > span {
+    @apply block w-full max-w-6 rounded-t bg-accent;
+  }
+  .hd-chart-step > p {
+    @apply pointer-events-none invisible absolute top-0 z-10 grid whitespace-nowrap rounded-md border border-border bg-surface px-3 py-2 text-sm;
+  }
+  .hd-chart-step:hover {
+    @apply bg-surface;
+  }
+  .hd-chart-step:hover > p {
+    @apply visible;
   }
   .hd-table {
     @apply table w-full text-sm;

@@ -4,7 +4,7 @@ import { Dialog } from '@heimdall/ui';
 import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import type { ActionState } from '@/lib/console-actions';
+import type { ActionState } from '@/lib/action-state';
 import { CopyButton } from '../copy-button';
 import { useToast } from './toast';
 

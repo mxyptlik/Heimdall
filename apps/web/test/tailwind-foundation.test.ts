@@ -117,7 +117,7 @@ describe('Tailwind foundation (W04)', () => {
 
   it('keeps the existing stylesheets imported, so nothing regressed during W04', async () => {
     const globals = readFileSync(join(WEB, 'src', 'app', 'globals.css'), 'utf8');
-    for (const sheet of ['tokens.css', 'console/console.css']) {
+    for (const sheet of ['tokens.css', 'workspace.css']) {
       expect(globals, sheet).toContain(sheet);
     }
   });

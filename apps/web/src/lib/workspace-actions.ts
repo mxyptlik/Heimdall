@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
-import type { ActionState } from './console-actions';
+import type { ActionState } from './action-state';
 import { api, type Routing } from './workspace-api';
 
 /** Changes made on the `/workspaces` pages. Each passes one request to the API. */
@@ -162,6 +162,25 @@ export async function rename(_: ActionState | null, form: FormData): Promise<Act
   return change(form, '', 'PATCH', { name: text(form, 'name') }, () => ({ message: 'Renamed.' }));
 }
 
+export async function deleteWorkspace(_: ActionState | null, form: FormData): Promise<ActionState> {
+  return change(form, '/delete', 'POST', { typed: text(form, 'typed') }, () => ({
+    message: 'Workspace deleted.',
+  }));
+}
+
+export async function deleteAccount(_: ActionState | null, form: FormData): Promise<ActionState> {
+  const result = await api('/auth/delete-account', 'POST', { typed: text(form, 'typed') });
+  if (!result.ok) return { ok: false, message: result.message };
+  await forgetSignIn();
+  return { ok: true, message: 'Your account is deleted.' };
+}
+
+async function forgetSignIn(): Promise<void> {
+  const store = await cookies();
+  store.set('heimdall', '', { path: '/', maxAge: 0 });
+  store.set('__Host-heimdall', '', { path: '/', maxAge: 0, secure: true });
+}
+
 export async function setRouting(_: ActionState | null, form: FormData): Promise<ActionState> {
   if (noneChosen(form)) return { ok: false, message: NONE_CHOSEN };
   return change<Routing>(
@@ -185,8 +204,6 @@ export async function signOut(form: FormData): Promise<void> {
   const result = await api(`/auth/sign-out${everywhere ? '?everywhere=true' : ''}`, 'POST');
   // If the API could not end the sign-in, say so instead of only clearing this browser.
   if (!result.ok && result.status !== 401) redirect('/workspaces?problem=SIGN_OUT_FAILED');
-  const store = await cookies();
-  store.set('heimdall', '', { path: '/', maxAge: 0 });
-  store.set('__Host-heimdall', '', { path: '/', maxAge: 0, secure: true });
+  await forgetSignIn();
   redirect('/workspaces');
 }

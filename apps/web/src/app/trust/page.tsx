@@ -56,6 +56,11 @@ const PROTECTED: readonly { readonly title: string; readonly detail: string }[] 
     detail: 'The server checks who is asking on every request. Hiding a button is never the lock.',
   },
   {
+    title: 'You can leave',
+    detail:
+      'You can delete your account, and an owner can delete a workspace. Its keys stop at once, and its log is erased within minutes, or a day if a cost is still being checked.',
+  },
+  {
     title: 'Spending stops at the cap',
     detail: 'The most a call could cost is set aside first. Over the cap, nothing is sent.',
   },
@@ -63,7 +68,7 @@ const PROTECTED: readonly { readonly title: string; readonly detail: string }[] 
 
 const NOT_YET: readonly string[] = [
   'Nobody outside the project has checked its security. There are no certificates.',
-  'There is no button to delete an account or a workspace, and the log of requests is kept until the person who runs the server deletes it.',
+  'The log of requests has no end date. It is kept until its workspace is deleted.',
   'A key cannot be limited to certain internet addresses.',
 ];
 

@@ -133,6 +133,21 @@ export interface Routing {
   readonly no_longer_available?: readonly string[];
   readonly warnings: readonly { readonly code: string; readonly message: string }[];
 }
+interface Used {
+  readonly requests: number;
+  readonly failed: number;
+  readonly cost: string;
+  readonly input_tokens: number;
+  readonly output_tokens: number;
+}
+/** What was used over a time, for each hour, day or month and for each model, key or person. */
+export interface Usage {
+  readonly step: 'hour' | 'day' | 'month';
+  readonly total: Used;
+  readonly steps: readonly (Used & { readonly at: string })[];
+  readonly groups: readonly (Used & { readonly id: string | null; readonly name: string | null })[];
+  readonly groups_left_out: number;
+}
 export interface People {
   readonly members: readonly { readonly id: string; readonly email: string; readonly role: Role }[];
   readonly invited: readonly {

@@ -1,4 +1,4 @@
-import type { Key, KeyEvent, RequestState, Role } from './workspace-api';
+import type { Key, KeyEvent, RequestState, Role, Usage } from './workspace-api';
 
 /** Heimdall's own names for things, as words a person would use. */
 
@@ -6,6 +6,38 @@ import type { Key, KeyEvent, RequestState, Role } from './workspace-api';
 export function dollars(amount: string): string {
   const [whole = '0', fraction = ''] = amount.split('.');
   return `$${whole}.${fraction.replace(/0+$/, '').padEnd(2, '0')}`;
+}
+
+export const count = (number: number) => number.toLocaleString('en');
+
+export const USAGE_PERIODS: Record<string, string> = {
+  day: 'Last 24 hours',
+  week: 'Last 7 days',
+  month: 'Last 30 days',
+  year: 'Last 12 months',
+};
+/** The ways to split usage, and what is shown when the server has no name for a part. */
+export const USAGE_BY: Record<string, { name: string; none: string }> = {
+  model: { name: 'Model', none: 'No model answered' },
+  key: { name: 'Key', none: 'No key' },
+  person: { name: 'Person', none: 'Not a current member, or the server’s own key' },
+  task: { name: 'Kind of work', none: 'Not recognised' },
+};
+export function usageGroupName(by: string, group: Usage['groups'][number]): string {
+  if (group.id === 'task-reader') return 'Recognising tasks';
+  if (group.id === null) return USAGE_BY[by]?.none ?? '—';
+  const name = group.name ?? group.id;
+  return by === 'task' ? words(name) : name;
+}
+
+/** The hour, day or month a bar stands for, in UTC like the server counts them. */
+export function stepName(at: string, step: Usage['step']): string {
+  const parts: Record<Usage['step'], Intl.DateTimeFormatOptions> = {
+    hour: { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false },
+    day: { day: 'numeric', month: 'short' },
+    month: { month: 'short', year: 'numeric' },
+  };
+  return new Intl.DateTimeFormat('en-GB', { ...parts[step], timeZone: 'UTC' }).format(new Date(at));
 }
 
 /** `sql-hard` or `best_value` as words. */

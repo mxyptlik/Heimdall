@@ -1,5 +1,4 @@
 import Link from 'next/link';
-import { Rename } from '@/components/workspace/people-dialogs';
 import { RequestRows } from '@/components/workspace/request-rows';
 import { PageHead, Shell } from '@/components/workspace/shell';
 import { api, type Key, type LoggedRequest, type Routing } from '@/lib/workspace-api';
@@ -45,10 +44,7 @@ export default async function OverviewPage({ params }: Params) {
 
   return (
     <Shell email={me.email} workspace={workspace} page="">
-      <PageHead
-        title="Overview"
-        action={manages ? <Rename workspace={workspace.id} name={workspace.name} /> : null}
-      />
+      <PageHead title="Overview" />
       {usesKeys && keys?.ok && log.ok && !(hasKey && requests.length > 0) ? (
         <section aria-labelledby="start" className="grid gap-3">
           <h2 id="start">Get started</h2>
@@ -83,6 +79,9 @@ export default async function OverviewPage({ params }: Params) {
         <p className="hd-hint mt-3">
           Heimdall stops at this limit. Up to {workspace.requests_per_minute.toLocaleString('en')}{' '}
           requests a minute, {workspace.concurrent_requests.toLocaleString('en')} at the same time.
+        </p>
+        <p className="mt-3">
+          <Link href={`${home}/usage`}>See what it was spent on</Link>
         </p>
       </section>
       {routing.ok ? (

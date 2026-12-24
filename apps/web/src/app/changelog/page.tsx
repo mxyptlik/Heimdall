@@ -12,6 +12,8 @@ const CHANGES: readonly { readonly date: string; readonly items: readonly string
   {
     date: '2026-12-24',
     items: [
+      'A Usage page shows what was spent over time, by model, key, person and kind of work. The list of requests can be saved as a spreadsheet.',
+      'You can delete your account, and an owner can delete a workspace.',
       'You pick models from a searchable list of everything Heimdall supports, not by typing names.',
       'Keys, invitations and roles are changed in small windows. Each workspace has separate pages, with help you can open.',
       'People can sign up on their own, if whoever runs the server allows it. An unused sign-in ends after two hours.',

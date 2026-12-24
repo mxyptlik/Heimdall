@@ -7,7 +7,6 @@
 @import '../styles/tailwind-theme.css';
 @import '../styles/code-language.css';
 @import '../styles/workspace.css';
-@import './console/console.css' layer(legacy);
 
 /* Legacy sheet, ordered below Tailwind utilities so a utility can override it.
    Removing rules from here is W16's job; this layer only settles precedence. */
@@ -298,121 +297,6 @@
     padding: 16px 0;
     border-top: 1px solid var(--border);
   }
-  .heimdall-auth-card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    padding: 40px;
-  }
-  .heimdall-auth-card h1 {
-    margin-bottom: 12px;
-    font-size: 2rem;
-    letter-spacing: -0.03em;
-  }
-  .heimdall-auth-intro,
-  .heimdall-auth-footnote,
-  .heimdall-auth-switch {
-    color: var(--muted);
-  }
-  .heimdall-auth-intro {
-    font-size: 0.9375rem;
-    margin-bottom: 28px;
-  }
-  .heimdall-auth-card form {
-    display: grid;
-    gap: 20px;
-  }
-  .heimdall-auth-card label {
-    display: grid;
-    gap: 8px;
-    font-size: 0.875rem;
-    font-weight: 600;
-  }
-  .heimdall-auth-card label span {
-    color: var(--muted);
-    font-weight: 400;
-  }
-  .heimdall-auth-card input,
-  .heimdall-auth-card textarea {
-    width: 100%;
-    min-height: 48px;
-    padding: 12px 14px;
-    border: 1px solid var(--muted);
-    border-radius: var(--radius-sm);
-    color: var(--ink);
-    background: var(--surface);
-    font-size: 1rem;
-  }
-  .heimdall-auth-card input:focus-visible,
-  .heimdall-auth-card textarea:focus-visible {
-    outline-offset: 2px;
-  }
-  .heimdall-auth-google {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 48px;
-    padding: 12px;
-    border: 1px solid var(--muted);
-    border-radius: var(--radius-md);
-    color: var(--ink);
-    background: var(--surface);
-    text-decoration: none;
-    font-size: 0.9375rem;
-    font-weight: 550;
-  }
-  .heimdall-auth-google:hover {
-    background: var(--surface-sunken);
-  }
-  .heimdall-auth-divider {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    margin: 24px 0;
-    color: var(--muted);
-    font-size: 0.8125rem;
-  }
-  .heimdall-auth-divider::before,
-  .heimdall-auth-divider::after {
-    content: '';
-    height: 1px;
-    flex: 1;
-    background: var(--border);
-  }
-  .heimdall-auth-error {
-    color: var(--status-danger-fg);
-    background: var(--status-danger-bg);
-    padding: 12px 16px;
-    border-radius: var(--radius-sm);
-  }
-  .heimdall-auth-message {
-    padding: 12px 16px;
-    background: var(--status-positive-bg);
-    color: var(--status-positive-fg);
-    border-radius: var(--radius-sm);
-  }
-  .heimdall-auth-link {
-    display: inline-block;
-    margin-right: 16px;
-    min-height: 44px;
-    border: 0;
-    background: none;
-    color: var(--accent);
-    padding: 10px 0;
-    text-align: left;
-    text-decoration: underline;
-    text-underline-offset: 4px;
-  }
-  .heimdall-auth-switch {
-    margin: 24px 0 0;
-    padding-top: 24px;
-    border-top: 1px solid var(--border);
-    font-size: 0.9375rem;
-  }
-  .heimdall-auth-footnote {
-    margin: 20px 0 0;
-    font-size: 0.8125rem;
-  }
   .heimdall-sr-only {
     position: absolute;
     width: 1px;
@@ -438,11 +322,6 @@
     background: var(--accent);
     border-radius: var(--radius-sm);
   }
-
-  @media (max-width: 1100px) {
-  }
-  @media (max-width: 960px) {
-  }
   @media (max-width: 640px) {
     .heimdall-shell {
       padding-inline: 20px;
@@ -457,7 +336,6 @@
     .heimdall-section {
       padding-block: 32px;
     }
-    .heimdall-auth-card,
     .heimdall-card {
       padding: 24px;
     }
@@ -509,106 +387,10 @@
     background: var(--surface);
     border-color: var(--border);
   }
-  .heimdall-doc-body :is(ul, ol) {
-    padding-left: 24px;
-  }
-  @media (max-width: 1200px) {
-  }
-  @media (max-width: 900px) {
-  }
-  @media (max-width: 640px) {
-  }
-  .heimdall-diagram-caption {
-    color: var(--muted);
-    font-size: 0.75rem;
-    margin-top: 20px;
-  }
-  @media (prefers-reduced-motion: no-preference) {
-  }
-  .heimdall-request-readiness {
-    border-block: 1px solid var(--border);
-    padding-block: 24px;
-    margin-block: 32px;
-  }
-  .heimdall-request-readiness .heimdall-actions {
-    margin-top: 20px;
-  }
-  @media (max-width: 900px) {
-  }
-  .heimdall-auth-card {
-    border: 0;
-    padding: 40px;
-  }
-  .heimdall-auth-card h1 {
-    font-family: var(--font-sans);
-    font-weight: 600;
-  }
-  .heimdall-auth-card label span {
-    font-size: 0.75rem;
-  }
-  .heimdall-request-export {
-    border-block: 1px solid var(--border);
-    margin-block: 24px;
-    padding-block: 8px;
-  }
-  .heimdall-request-export > summary {
-    min-height: 44px;
-    padding-block: 12px;
-    font-weight: 600;
-  }
-  .heimdall-request-export > p {
-    margin-top: 16px;
-  }
   .heimdall-copy-control {
     display: inline-flex;
     align-items: center;
     gap: 12px;
     margin-top: 12px;
-  }
-  @media (max-width: 1000px) {
-  }
-  @media (max-width: 760px) {
-    .heimdall-auth-card {
-      padding: 24px;
-    }
-  }
-
-  .heimdall-auth-optional {
-    border-top: 1px solid var(--border);
-    padding-top: 12px;
-  }
-  .heimdall-auth-optional summary {
-    min-height: 44px;
-    cursor: pointer;
-  }
-  .heimdall-auth-optional[open] {
-    display: grid;
-    gap: 16px;
-  }
-  .heimdall-auth-optional label {
-    margin-top: 16px;
-  }
-  .heimdall-policy-editor {
-    flex-basis: 100%;
-    min-width: 0;
-  }
-  .heimdall-policy-editor fieldset {
-    margin-block: 20px;
-    border: 1px solid var(--border);
-    padding: 16px;
-  }
-  .heimdall-policy-editor .heimdall-field + .heimdall-field {
-    margin-top: 16px;
-  }
-  .heimdall-destructive-action summary {
-    min-height: 44px;
-    padding-block: 10px;
-    color: var(--status-danger-fg);
-    cursor: pointer;
-  }
-  .heimdall-destructive-action p {
-    max-width: 45ch;
-  }
-  @media (max-width: 900px) {
   }
 }

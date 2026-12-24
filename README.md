@@ -15,7 +15,6 @@ Heimdall sits between an AI agent and the models it uses. It looks at the work t
 
 ## What does not work yet
 
-- The pages under `/console` and `/admin` were made for the old gateway, which is gone, so they are switched off and lead to `/workspaces`, which works.
 - It notices few failures by itself, does not move stuck work to another model, and does not learn from results yet.
 - When far more requests arrive than one server can handle, it answers slowly or says it is busy (503). In a test with 200 people at once on a small two-core computer, half got their answer within 5.6 seconds.
 
@@ -36,8 +35,8 @@ Then [connect your agent](apps/api/README.md#connect-an-agent). The full guide i
 | Folder               | What it is                                                                                   |
 | -------------------- | -------------------------------------------------------------------------------------------- |
 | [apps/api](apps/api) | The Heimdall server, in Python with FastAPI. Work happens here                               |
-| [apps/web](apps/web) | The website and console, in TypeScript                                                       |
-| `packages`           | Shared parts of the website and console                                                      |
+| [apps/web](apps/web) | The website, in TypeScript                                                                   |
+| `packages`           | Shared parts of the website                                                                  |
 | `content`, `design`  | The public guides and examples, and the brand files                                          |
 | [docs](docs)         | [Design](docs/redesign.md), [plan](docs/build-plan.md), [checks and releases](docs/ci-cd.md) |
 

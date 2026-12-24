@@ -21,7 +21,7 @@ A push to another branch runs nothing until it has a pull request. A draft is en
 
 **`ci`** ([ci.yml](../.github/workflows/ci.yml)) covers the rest:
 
-- `build`: the website, the console, the packages they use, and the public guides.
+- `build`: the website, the packages they use, and the public guides.
 
 [Dependabot](../.github/dependabot.yml) opens at most one pull request a month each for GitHub Actions, Python packages and the image's base. npm packages are not included yet.
 

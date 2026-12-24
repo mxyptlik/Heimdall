@@ -7,7 +7,10 @@ import { TOOLS } from '../src/components/workspace/connect';
 import { FormDialog } from '../src/components/workspace/form-dialog';
 import { ModelPicker } from '../src/components/workspace/model-list';
 import { Toaster } from '../src/components/workspace/toast';
-import { reasonText } from '../src/lib/workspace-words';
+import { UsageChart } from '../src/components/workspace/usage-chart';
+import { DeleteWorkspace } from '../src/components/workspace/delete-dialogs';
+import type { Usage } from '../src/lib/workspace-api';
+import { reasonText, stepName, usageGroupName } from '../src/lib/workspace-words';
 
 const push = vi.hoisted(() => vi.fn());
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
@@ -140,6 +143,63 @@ describe('a form in a window', () => {
   it('starts on the safe button when something would be lost', async () => {
     await open({ danger: true });
     expect(document.activeElement?.textContent).toBe('Cancel');
+  });
+});
+
+describe('usage', () => {
+  const none = { requests: 0, failed: 0, cost: '0.000000000', input_tokens: 0, output_tokens: 0 };
+  const usage = (...costs: string[]): Usage => ({
+    step: 'day',
+    total: { ...none, requests: 3, cost: costs[0] ?? '0' },
+    steps: costs.map((cost, at) => ({
+      ...none,
+      at: `2026-12-2${at}T00:00:00+00:00`,
+      cost,
+      requests: at,
+    })),
+    groups: [],
+    groups_left_out: 0,
+  });
+  const heights = () =>
+    [...document.querySelectorAll<HTMLElement>('.hd-chart-step > span')].map((b) => b.style.height);
+
+  it('draws each bar in proportion and gives the numbers as a table', () => {
+    render(<UsageChart usage={usage('2.000000000', '0.500000000', '0.000000000')} />);
+    expect(heights()).toEqual(['100%', '25%', '0%']);
+    const rows = within(document.querySelector('table')!).getAllByRole('row', { hidden: true });
+    expect(rows[2]!.textContent).toBe('21 Dec10$0.50');
+  });
+
+  it('counts requests when everything was free', () => {
+    render(<UsageChart usage={usage('0.000000000', '0.000000000', '0.000000000')} />);
+    expect(screen.getByText('Requests each day')).toBeTruthy();
+    expect(heights()).toEqual(['0%', '50%', '100%']);
+  });
+
+  it('names times in UTC, and parts the server has no name for', () => {
+    expect(stepName('2026-12-01T00:00:00+00:00', 'month')).toBe('Dec 2026');
+    const part = { ...none, id: null, name: null };
+    expect(usageGroupName('model', part)).toBe('No model answered');
+    expect(usageGroupName('model', { ...part, id: 'task-reader' })).toBe('Recognising tasks');
+    expect(usageGroupName('task', { ...part, id: 'sql-hard', name: 'sql-hard' })).toBe('sql hard');
+  });
+});
+
+describe('deleting', () => {
+  it('names what is lost and starts on the safe button', async () => {
+    const user = userEvent.setup();
+    render(
+      <Toaster>
+        <DeleteWorkspace workspace="ws_1" name="Acme" />
+      </Toaster>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Delete workspace' }));
+    expect(screen.getByRole('dialog').textContent).toContain('cannot be undone');
+    expect(document.activeElement?.textContent).toBe('Cancel');
+    expect(screen.getByLabelText(/type the workspace’s name: Acme/)).toHaveProperty(
+      'required',
+      true,
+    );
   });
 });
 

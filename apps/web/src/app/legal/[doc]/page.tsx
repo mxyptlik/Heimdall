@@ -31,7 +31,7 @@ const LEGAL: Record<
       },
       {
         heading: 'How long it is kept',
-        body: 'Conversation fingerprints are deleted 30 days after the last use. Accounts and request records have no end date yet. To have yours deleted, ask the person who runs the server.',
+        body: 'Conversation fingerprints are deleted 30 days after the last use. Accounts and request records are kept until you delete them. Deleting a workspace erases its keys and request records, usually within minutes and at most about a day later. Deleting your account erases your email address and Google id; requests made with your keys stay in the workspace without your name. If signing up gave you a workspace, a fingerprint of your Google id is kept for 30 days so that starting over does not give a new amount to spend. Copies in backups made by the person who runs the server are up to them.',
       },
       {
         heading: 'Cookies',
