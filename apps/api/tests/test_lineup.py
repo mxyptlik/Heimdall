@@ -3,6 +3,7 @@
 import random
 import time
 from datetime import date
+from functools import partial
 from typing import Any
 
 import pytest
@@ -60,7 +61,7 @@ def test_a_router_that_remembers_chooses_like_a_new_one(catalog: Catalog) -> Non
             rng.choice([None, "best", "save"]),
             rng.choice([None, 10**12, 10**8]),
         )
-        new = LiveRouter(catalog, lambda at=now: at, lambda: TODAY)
+        new = LiveRouter(catalog, partial(float, now), lambda: TODAY)
         for model, since in down.items():
             if since + COOLDOWN_S > now:
                 new._resting[model] = since + COOLDOWN_S
