@@ -15,6 +15,7 @@ from .access import MANAGES_PEOPLE, Access, Person, missing
 from .db import Database
 from .errors import ApiError, invalid
 from .gates import Needs, Rules, State, company, customer_refuses, how_far_back, reasons
+from .ledger import Balance
 from .value import DEFAULT, Setting
 
 if TYPE_CHECKING:
@@ -50,6 +51,16 @@ class Preferences:
         return Rules(self.models, self.blocked, no_training=self.no_training)
 
 
+def _read(row: asyncpg.Record) -> Preferences:
+    return Preferences(
+        row["setting"],
+        frozenset(row["models"]),
+        frozenset(row["blocked"]),
+        row["no_training"],
+        row["updated_at"].isoformat(),
+    )
+
+
 class PreferenceStore:
     def __init__(self, pool: Database) -> None:
         self._pool = pool
@@ -66,15 +77,21 @@ class PreferenceStore:
             " FROM core.preferences WHERE workspace_id = $1",
             workspace,
         )
-        if row is None:
-            return Preferences()
-        return Preferences(
-            row["setting"],
-            frozenset(row["models"]),
-            frozenset(row["blocked"]),
-            row["no_training"],
-            row["updated_at"].isoformat(),
+        return Preferences() if row is None else _read(row)
+
+    async def with_balance(self, workspace: str) -> tuple[Preferences, Balance]:
+        """Everything a choice of model needs, in one question to the database."""
+        row = await self._pool.fetchrow(
+            "SELECT w.cap_nanos, w.held_nanos, w.spent_nanos,"
+            " p.setting, p.models, p.blocked, p.no_training, p.updated_at"
+            " FROM core.workspaces w LEFT JOIN core.preferences p ON p.workspace_id = w.id"
+            " WHERE w.id = $1",
+            workspace,
         )
+        if row is None:
+            raise missing("workspace")
+        chosen = Preferences() if row["setting"] is None else _read(row)
+        return chosen, Balance(row["cap_nanos"], row["held_nanos"], row["spent_nanos"])
 
     @asynccontextmanager
     async def changing(self, workspace: str) -> AsyncIterator[asyncpg.pool.PoolConnectionProxy]:

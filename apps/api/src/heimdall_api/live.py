@@ -11,16 +11,17 @@ There is always a choice while the customer's rules, and the request itself, all
 """
 
 import time
-from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
+from functools import lru_cache
 from typing import Any
 
 from .catalog import GENERAL, Catalog
-from .effort import LONG_THINKING, ROOM_TO_THINK, likely_output
+from .effort import FULL_THINKING, ROOM_TO_THINK, likely_output
 from .errors import ApiError
-from .gates import Needs, Reason, Rules, State, customer_refuses, how_far_back
+from .gates import Needs, Rules
+from .lineup import OVER_CAP, Kind, Lineup, Lineups
 from .money import nanos_to_usd
 from .pool import Choice
 from .preferences import Preferences
@@ -35,8 +36,8 @@ from .routing import (
     Pin,
     SessionState,
 )
-from .shortlist import Place, Shortlist, shortlist
-from .value import CLOSENESS, MOST_BACKUPS, MOST_PRIVATE_BACKUPS, Pick, Setting, pick
+from .shortlist import Place, Shortlist
+from .value import CLOSENESS, MOST_BACKUPS, MOST_PRIVATE_BACKUPS, Pick, Setting, pick_from
 
 AUTO_NAMES: Mapping[str, Setting | None] = {
     AUTO: None,
@@ -49,7 +50,8 @@ DEFAULT_OUTPUT_TOKENS = 32_000
 """The most a request may use when it does not say."""
 ADDED_BYTES = 3072
 """Room for what is added around the request before it is sent."""
-OVER_CAP = "over_the_spending_limit"
+ALWAYS_ROOM = max(ROOM_TO_THINK, FULL_THINKING + EXPECTED_OUTPUT_TOKENS)
+"""An output limit above this changes nothing about the choice."""
 NOT_PRIVATE_S = 3600
 """How long to remember that no host of a model promises not to train on prompts."""
 MARGIN_TO_MOVE = 0.5
@@ -68,8 +70,8 @@ class _View:
     basis: str
     setting: Setting
     rules: Rules
-    state: State
-    found: Shortlist
+    resting: frozenset[str]
+    lineup: Lineup
     best: Pick | None
     money: int | None
     """What the workspace could spend if nothing else were running."""
@@ -86,6 +88,8 @@ class LiveRouter:
         self._cards = {c["model_id"]: c for c in catalog.cards}
         accepts = {name: model.efforts for name, model in catalog.models.items()}
         self._known = EffortRanker(catalog.ranker, accepts)
+        self._lineups = Lineups(catalog, self._known)
+        self._dearest = lru_cache(1024)(self._find_dearest)
         self._clock = clock
         self._today = today
         self._resting: dict[str, float] = {}
@@ -102,20 +106,14 @@ class LiveRouter:
         else:
             self._resting[model] = self._clock() + COOLDOWN_S
 
-    def _state(self, no_training: bool) -> State:
+    def _resting_now(self, no_training: bool) -> frozenset[str]:
         now = self._clock()
         found = [*self._resting.items(), *(self._not_private.items() if no_training else ())]
-        resting = frozenset(m for m, until in found if until > now)
-        return State(self._today(), resting, self._catalog.replaced)
+        return frozenset(m for m, until in found if until > now)
 
     def allowed(self, rules: Rules) -> list[str]:
         """The models this customer may name."""
-        return [m for m in self._cards if not self._forbidden(m, rules)]
-
-    def _forbidden(self, model: str, rules: Rules) -> list[str]:
-        refused = customer_refuses(model, rules)
-        closed = rules.open_weights_only and not self._cards[model]["open_weight"]
-        return [*([refused] if refused else []), *(["not_open_weights"] if closed else [])]
+        return [m for m in self._cards if not self._lineups.forbidden(m, rules)]
 
     def decide(
         self,
@@ -156,63 +154,69 @@ class LiveRouter:
         task = self._catalog.tasks.get(ask.task or "")
         basis = "task" if task else "unknown_task" if ask.task else "no_task_given"
         setting = "best" if ask.high_risk else setting
-        state = self._state(rules.no_training)
-        cannot = self._cannot(ask, rules, left_nanos)
-        cards = [card for name, card in self._cards.items() if name not in cannot]
-        needs = _needs(ask)
         limit = ask.output_limit
-        found = shortlist(task or GENERAL, needs, rules, state, cards, self._known, limit)
-        if ask.effort is not None:
-            found = replace(found, order=self._at(ask.effort, found.order, task or GENERAL))
-        elif limit is not None and limit < ROOM_TO_THINK:
-            found = replace(found, order=_quick(found.order))
-        found = replace(found, out={**found.out, **cannot})
+        kind = Kind(
+            task=task.id if task else None,
+            needs=_needs(ask),
+            media=ask.turns.needs,
+            effort=ask.effort,
+            limit=limit if limit is not None and limit < ALWAYS_ROOM else None,
+            rules=rules,
+            today=self._today(),
+        )
+        resting = self._resting_now(rules.no_training)
+        too_dear = self._too_dear(ask, left_nanos)
+        lineup = self._lineups.get(kind, ask.input_tokens, resting, too_dear)
         # The same price as on the receipt, so that the receipt explains the choice.
         backups = MOST_PRIVATE_BACKUPS if rules.no_training else MOST_BACKUPS
-        best = pick(found, setting, lambda place: self._cost(place.who, ask), backups)
+        tokens = ask.input_tokens
+        best = pick_from(lineup.fields(setting), lambda p: lineup.cost(p.who, tokens), backups)
         money = None if left_nanos is None else left_nanos + busy_nanos
-        return _View(ask, task or GENERAL, basis, setting, rules, state, found, best, money)
+        return _View(ask, task or GENERAL, basis, setting, rules, resting, lineup, best, money)
 
-    def _at(self, effort: str, order: Sequence[Place], task: Task) -> tuple[Place, ...]:
-        """Every model at the effort the caller asked for, if any of them accepts it."""
-        models = {p.who.model: p for p in order}
-        takes = [m for m in models if effort in self._catalog.models[m].efforts]
-        places = [
-            replace(
-                models[m],
-                who=Candidate(m, effort),
-                estimate=self._known.estimate(Candidate(m, effort), task),
-            )
-            for m in takes or models
-        ]
-        return tuple(
-            sorted(
-                places,
-                key=lambda p: (how_far_back(p.against), -p.estimate.cautious, p.who.model),
-            )
+    def _too_dear(self, ask: Ask, left_nanos: int | None) -> frozenset[str]:
+        """The models whose hold would not fit in what is left."""
+        if left_nanos is None:
+            return frozenset()
+        found = []
+        size, images = _up(ask.input_bytes), _up(ask.turns.images)
+        limit = None if ask.output_limit is None else _up(ask.output_limit)
+        for most, name in self._dearest(size, images, ask.turns.needs, limit, ask.hour_cache):
+            if most <= left_nanos:
+                break  # All the others are cheaper still.
+            if self._most(name, ask) > left_nanos:
+                found.append(name)
+        return frozenset(found)
+
+    def _find_dearest(
+        self, size: int, images: int, needs: frozenset[str], limit: int | None, hour_cache: bool
+    ) -> list[tuple[int, str]]:
+        """The most each model could cost for a request up to this size, dearest first."""
+        holds = (
+            (self._hold(name, size, images, needs, limit, hour_cache), name) for name in self._cards
         )
-
-    def _cannot(
-        self, ask: Ask, rules: Rules, left_nanos: int | None
-    ) -> dict[str, tuple[Reason, ...]]:
-        """What the gates cannot tell from a scorecard: the form of a file, and the exact hold."""
-        found: dict[str, tuple[Reason, ...]] = {}
-        for name, model in self._catalog.models.items():
-            why = [f"cannot_read_{kind}" for kind in sorted(ask.turns.needs - model.reads)]
-            if left_nanos is not None and self._most(name, ask) > left_nanos:
-                why.append(OVER_CAP)
-            if why:
-                why += self._forbidden(name, rules)
-                found[name] = tuple(Reason(w, "never") for w in why)
-        return found
+        return sorted(holds, reverse=True)
 
     def _most(self, name: str, ask: Ask) -> int:
         """What the ledger will hold for this request."""
+        turns = ask.turns
+        return self._hold(
+            name, ask.input_bytes, turns.images, turns.needs, ask.output_limit, ask.hour_cache
+        )
+
+    def _hold(
+        self,
+        name: str,
+        size: int,
+        images: int,
+        needs: frozenset[str],
+        limit: int | None,
+        hour_cache: bool,
+    ) -> int:
         model = self._catalog.models[name]
-        files = bool(ask.turns.needs - {"image"})
-        most = model.most_tokens(ask.input_bytes + ADDED_BYTES, ask.turns.images, files=files)
-        output = min(ask.output_limit or DEFAULT_OUTPUT_TOKENS, model.max_output_tokens)
-        return model.worst_case(most, output, hour_cache=ask.hour_cache)
+        most = model.most_tokens(size + ADDED_BYTES, images, files=bool(needs - {"image"}))
+        output = min(limit or DEFAULT_OUTPUT_TOKENS, model.max_output_tokens)
+        return model.worst_case(most, output, hour_cache=hour_cache)
 
     def expected_cost(self, choice: Choice, ask: Ask) -> str:
         return nanos_to_usd(self._cost(Candidate(choice.model, choice.effort), ask))
@@ -240,8 +244,8 @@ class LiveRouter:
             )
         if best is None:
             raise _nothing(view)
-        if pin.model in view.found.out:
-            why = next(r.name for r in view.found.out[pin.model] if r.strength == "never")
+        if pin.model in view.lineup.found.out:
+            why = next(r.name for r in view.lineup.found.out[pin.model] if r.strength == "never")
             return self._done(view, best.place.who, why, "switched")
         if view.ask.turns.tool_result_last:
             return self._done(view, kept, "tool_call_open", "locked")
@@ -253,7 +257,7 @@ class LiveRouter:
 
     def _only_waiting(self, view: _View, model: str) -> bool:
         """Whether nothing stands in this model's way but money that is held for a moment."""
-        why = {r.name for r in view.found.out.get(model, ()) if r.strength == "never"}
+        why = {r.name for r in view.lineup.found.out.get(model, ()) if r.strength == "never"}
         return (
             why == {OVER_CAP}
             and view.money is not None
@@ -265,7 +269,7 @@ class LiveRouter:
     ) -> str | None:
         """A reason to leave the current model, or None to stay."""
         ask, to = view.ask, best.place
-        if kept.model in view.state.resting and to.who.model not in view.state.resting:
+        if kept.model in view.resting and to.who.model not in view.resting:
             return "unavailable"
         strength = self._known.estimate(kept, view.task).cautious
         good = strength >= to.estimate.cautious - CLOSENESS[view.setting] - MARGIN_TO_MOVE
@@ -276,8 +280,8 @@ class LiveRouter:
         idle = pin.idle_seconds > CACHE_LIFETIME_S
         if ask.task is not None and (idle or seen_twice):
             # Staying is cheaper than it looks: the current model has the history cached.
-            stay = self._cost(kept, ask, cached=not idle)
-            if self._cost(to.who, ask) * (1 if idle else REPAY) < stay:
+            stay = view.lineup.cost(kept, ask.input_tokens, cached=not idle)
+            if view.lineup.cost(to.who, ask.input_tokens) * (1 if idle else REPAY) < stay:
                 return "cache_expired" if idle else "cheaper_for_this_task"
         return None
 
@@ -285,7 +289,7 @@ class LiveRouter:
         model = self._catalog.models.get(ask.model)
         if model is None:
             raise ApiError(404, "MODEL_NOT_FOUND", "That model is not available.")
-        if self._forbidden(ask.model, rules):
+        if self._lineups.forbidden(ask.model, rules):
             message = f"This workspace does not allow {ask.model}."
             raise ApiError(403, "MODEL_NOT_ALLOWED", message)
         if missing := sorted(ask.turns.needs - model.reads):
@@ -307,35 +311,18 @@ class LiveRouter:
         ]
         record = {
             **self._basics(view.ask, to, reason, session),
-            "considered": self._considered(view, to, others),
+            "considered": _considered(view, to, others),
             "chosen_from": view.basis,
             "setting": view.setting,
             "own_list": bool(view.rules.models),
             "counts": {
-                "possible": len({p.who.model for p in view.found.order}),
+                "possible": view.lineup.possible,
                 "good_enough": 0 if best is None else best.passed,
                 "close": 0 if best is None else best.close,
-                "ruled_out": _ruled_out(view.found),
+                "ruled_out": view.lineup.ruled_out,
             },
         }
         return Decision(Choice(to.model, to.effort), reason, session, tuple(backups), record)
-
-    def _considered(self, view: _View, to: Candidate, others: list[Place]) -> list[dict[str, Any]]:
-        """The choice, its backups and the strongest: enough to explain it on one screen."""
-        chosen = [p for p in view.found.order if p.who == to]
-        shown = {p.who: p for p in [*chosen, *others, *view.found.order[:3]]}
-        return [
-            {
-                "model": who.model,
-                "effort": who.effort,
-                "strength": round(p.estimate.cautious, 2),
-                "based_on": p.estimate.evidence,
-                "tests": list(p.estimate.tests),
-                "expected_cost": nanos_to_usd(self._cost(who, view.ask)),
-                "against": [r.name for r in p.against],
-            }
-            for who, p in shown.items()
-        ]
 
     def _basics(
         self, ask: Ask, to: Candidate, reason: str, session: SessionState
@@ -356,35 +343,45 @@ class LiveRouter:
         }
 
 
-def _ruled_out(found: Shortlist) -> dict[str, int]:
-    """How many models each reason ruled out. A model can have several."""
-    names = (r.name for rs in found.out.values() for r in rs if r.strength == "never")
-    return dict(sorted(Counter(names).items()))
+def _considered(view: _View, to: Candidate, others: list[Place]) -> list[dict[str, Any]]:
+    """The choice, its backups and the strongest: enough to explain it on one screen."""
+    chosen = view.lineup.places.get(to)
+    first = [] if chosen is None else [chosen]
+    shown = {p.who: p for p in [*first, *others, *view.lineup.found.order[:3]]}
+    return [
+        {
+            "model": who.model,
+            "effort": who.effort,
+            "strength": round(p.estimate.cautious, 2),
+            "based_on": p.estimate.evidence,
+            "tests": list(p.estimate.tests),
+            "expected_cost": nanos_to_usd(view.lineup.cost(who, view.ask.input_tokens)),
+            "against": [r.name for r in p.against],
+        }
+        for who, p in shown.items()
+    ]
 
 
 def _nothing(view: _View) -> ApiError:
     """Say what stood in the way of the models the customer does allow."""
     allowed = {
         model: found
-        for model, found in view.found.out.items()
+        for model, found in view.lineup.found.out.items()
         if not any(r.name in CUSTOMER for r in found)
     }
     only = ({r.name for r in found if r.strength == "never"} for found in allowed.values())
     if {OVER_CAP} in only:  # Some model could do it, and only the money is missing.
         message = "What is left under the spending cap is too little for this request."
         return ApiError(402, "BUDGET_EXCEEDED", message)
-    blame = Shortlist((), allowed or view.found.out).rules_to_blame()[:3]
+    blame = Shortlist((), allowed or view.lineup.found.out).rules_to_blame()[:3]
     whose = "No model" if view.rules == Rules() else "None of the models this workspace allows"
     message = f"{whose} can take this request: {', '.join(blame)}."
     return ApiError(400, "NO_SUITABLE_MODEL", message)
 
 
-def _quick(order: Sequence[Place]) -> tuple[Place, ...]:
-    """Without the efforts that could think the whole answer away, where a model has others."""
-    # A maker's own default has no name, and may be a long one.
-    long = {None, *LONG_THINKING}
-    quick = {p.who.model for p in order if p.who.effort not in long}
-    return tuple(p for p in order if p.who.effort not in long or p.who.model not in quick)
+def _up(size: int) -> int:
+    """The next power of two, so that requests of about the same size share one answer."""
+    return 1 << max(0, size - 1).bit_length() if size else 0
 
 
 def _likely_answer(ask: Ask) -> int:
@@ -392,11 +389,10 @@ def _likely_answer(ask: Ask) -> int:
 
 
 def _needs(ask: Ask) -> Needs:
-    """The output is a likely amount. Agents often allow far more, and a model that allows less
-    is simply sent its own limit."""
+    """All but the length. The output is a likely amount: agents often allow far more, and a model
+    that allows less is simply sent its own limit."""
     reads = {"file" if kind == "document" else kind for kind in ask.turns.needs}
     return Needs(
-        input_tokens=ask.input_tokens,
         output_tokens=_likely_answer(ask),
         reads=frozenset({"text", *reads}),
         tools=ask.turns.tools > 0,

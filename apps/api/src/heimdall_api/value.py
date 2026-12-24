@@ -2,6 +2,8 @@
 
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from itertools import groupby
+from math import inf
 from typing import Literal
 
 from .effort import step
@@ -9,6 +11,7 @@ from .gates import how_far_back
 from .shortlist import Place, Shortlist
 
 Setting = Literal["best", "balanced", "save"]
+Reason = Literal["strongest", "best_value", "strongest_below_pass_mark"]
 DEFAULT: Setting = "balanced"
 PASS_MARK = 1.0
 """The least cautious strength that counts as good. A starting guess, not yet tuned."""
@@ -22,13 +25,46 @@ MOST_PRIVATE_BACKUPS = 10
 @dataclass(frozen=True)
 class Pick:
     place: Place
-    reason: Literal["strongest", "best_value", "strongest_below_pass_mark"]
+    reason: Reason
     backups: tuple[Place, ...]
     """Other models to try, best first. Never the same model at another effort."""
     passed: int
     """How many models reached the pass mark in the group chosen from. 0 if none did."""
     close: int
     """How many of those were close enough to the best to be compared on cost."""
+
+
+@dataclass(frozen=True)
+class Field:
+    """A shortlist made ready to pick from. Only the costs are still missing."""
+
+    close: tuple[Place, ...]
+    """The good ones near enough to the best to be compared on cost."""
+    others: tuple[tuple[Place, ...], ...]
+    """Everything, strongest first, in groups that only cost can tell apart."""
+    reason: Reason
+    passed: int
+    near: int
+
+
+def make_field(order: Sequence[Place], setting: Setting) -> Field:
+    failing = [p for p in order if how_far_back(p.against) == 2]
+    usable = [p for p in order if how_far_back(p.against) != 2]
+    passers = _passers(usable or failing)
+    close = _close(passers, CLOSENESS[setting])
+    reason: Reason
+    if not passers:
+        reason = "strongest_below_pass_mark"
+    else:
+        reason = "strongest" if setting == "best" else "best_value"
+    groups = [g for stage in (passers, usable, failing) for g in _strongest_first(stage)]
+    return Field(
+        tuple(sorted(close, key=_same_cost)),
+        tuple(groups),
+        reason,
+        _models(passers),
+        _models(close),
+    )
 
 
 def pick(
@@ -38,37 +74,42 @@ def pick(
     backups: int = MOST_BACKUPS,
 ) -> Pick | None:
     """None only when the shortlist is empty."""
-    if not found.order:
+    return pick_from(make_field(found.order, setting), likely_cost, backups)
+
+
+def pick_from(
+    field: Field, likely_cost: Callable[[Place], float | None], backups: int = MOST_BACKUPS
+) -> Pick | None:
+    """None only when there is nothing to pick from."""
+
+    def cost(p: Place) -> float:
+        known = likely_cost(p)
+        return inf if known is None else known
+
+    first: dict[str, Place] = {}
+    for group in (field.close, *field.others):
+        # Sorting keeps the order of those that cost the same.
+        for p in sorted(group, key=cost) if len(group) > 1 else group:
+            first.setdefault(p.who.model.split(":")[0], p)  # Sold two ways, it fails twice.
+        if len(first) > backups:
+            break
+    if not first:
         return None
+    best, *others = first.values()
+    return Pick(best, field.reason, tuple(others[:backups]), field.passed, field.near)
 
-    def cheapest_first(p: Place) -> tuple[object, ...]:
-        # Less thinking breaks a tie on cost: it uses fewer tokens.
-        cost = likely_cost(p)
-        effort = step(p.who.effort)
-        name = (p.who.model, p.who.effort or "")
-        return (cost is None, cost or 0.0, effort, -p.estimate.cautious, name)
 
-    def strongest_first(p: Place) -> tuple[object, ...]:
-        return (-p.estimate.cautious, len(p.against), *cheapest_first(p))
+def _same_cost(p: Place) -> tuple[object, ...]:
+    """Less thinking breaks a tie on cost: it uses fewer tokens."""
+    return (step(p.who.effort), -p.estimate.cautious, p.who.model, p.who.effort or "")
 
-    failing = [p for p in found.order if how_far_back(p.against) == 2]
-    usable = [p for p in found.order if how_far_back(p.against) != 2]
-    passers = _passers(usable or failing)
-    close = _close(passers, CLOSENESS[setting])
-    first, *others = _one_per_model(
-        [
-            *sorted(close, key=cheapest_first),
-            *sorted(passers, key=strongest_first),
-            *sorted(usable, key=strongest_first),
-            *sorted(failing, key=strongest_first),
-        ]
-    )
-    reason: Literal["strongest", "best_value", "strongest_below_pass_mark"]
-    if not passers:
-        reason = "strongest_below_pass_mark"
-    else:
-        reason = "strongest" if setting == "best" else "best_value"
-    return Pick(first, reason, tuple(others[:backups]), _models(passers), _models(close))
+
+def _strongest_first(places: Sequence[Place]) -> list[tuple[Place, ...]]:
+    def strength(p: Place) -> tuple[float, int]:
+        return (-p.estimate.cautious, len(p.against))
+
+    ordered = sorted(sorted(places, key=_same_cost), key=strength)
+    return [tuple(group) for _, group in groupby(ordered, key=strength)]
 
 
 def _passers(places: Sequence[Place]) -> list[Place]:
@@ -80,13 +121,6 @@ def _passers(places: Sequence[Place]) -> list[Place]:
 def _close(passers: Sequence[Place], closeness: float) -> list[Place]:
     best = max((p.estimate.cautious for p in passers), default=0.0)
     return [p for p in passers if p.estimate.cautious >= best - closeness]
-
-
-def _one_per_model(places: Iterable[Place]) -> list[Place]:
-    first: dict[str, Place] = {}
-    for p in places:
-        first.setdefault(p.who.model.split(":")[0], p)  # Sold two ways, it fails twice.
-    return list(first.values())
 
 
 def _models(places: Iterable[Place]) -> int:

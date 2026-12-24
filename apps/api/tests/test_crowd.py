@@ -264,6 +264,8 @@ async def test_a_crowd_gets_the_right_answers_bills_and_receipts(
         # Busy means that the rest of the cap is held by answers still on their way.
         spent_out = {"402 BUDGET_EXCEEDED", "402 billing_error"}
         busy = {"429 BUDGET_BUSY", "429 rate_limit_error"}
+        # Its model was down, and what it had left was too little for any backup.
+        busy.add("429 PROVIDER_BUSY")
         assert set(teams[-1].refused) <= spent_out | busy
         print(f"readings counted at their most {unsure}")
         assert seen.stayed > 0

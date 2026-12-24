@@ -376,13 +376,15 @@ class Ledger:
             )
             return await self._earlier(conn, workspace, key, body_hash) if used else None
 
-    async def session(self, workspace: str, key: bytes) -> asyncpg.Record | None:
+    async def session(self, workspace: str, *keys: bytes) -> asyncpg.Record | None:
+        """What is saved under the first of these keys that is known."""
         return await self._pool.fetchrow(
-            "SELECT model, effort, task, task_id,"
+            "SELECT key, model, effort, task, task_id,"
             " extract(epoch FROM now() - used_at)::float8 AS idle_seconds"
-            " FROM core.sessions WHERE workspace_id = $1 AND key = $2",
+            " FROM core.sessions WHERE workspace_id = $1 AND key = ANY($2::bytea[])"
+            " ORDER BY array_position($2::bytea[], key) LIMIT 1",
             workspace,
-            key,
+            list(keys),
         )
 
     async def replace(

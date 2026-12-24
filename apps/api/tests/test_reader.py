@@ -19,6 +19,7 @@ from heimdall_api.ledger import Balance, Ledger
 from heimdall_api.ranking import load_tasks
 from heimdall_api.reader import (
     CUT_MARK,
+    LONGEST_PAUSE_S,
     MAX_CHARS,
     PAUSE_S,
     SURE_ENOUGH,
@@ -373,7 +374,17 @@ async def test_three_failures_pause_it_and_one_request_tries_again(bench: Bench)
     assert await asyncio.gather(*(bench.read() for _ in range(5))) == [None] * 5
     assert len(bench.maker.seen) == 4
 
-    bench.now += PAUSE_S
+    # Each trial that fails doubles the wait, up to a limit.
+    for wait in (2 * PAUSE_S, 4 * PAUSE_S, 8 * PAUSE_S, LONGEST_PAUSE_S, LONGEST_PAUSE_S):
+        before = len(bench.maker.seen)
+        bench.now += wait - 1
+        assert await bench.read() is None
+        assert len(bench.maker.seen) == before
+        bench.now += 1
+        assert await bench.read() is None
+        assert len(bench.maker.seen) == before + 1
+
+    bench.now += LONGEST_PAUSE_S
     bench.maker.status = 200
     assert await bench.read() is not None
     assert await bench.read() is not None
@@ -381,6 +392,19 @@ async def test_three_failures_pause_it_and_one_request_tries_again(bench: Bench)
     bench.maker.status = 429  # The count starts again from nothing.
     assert await bench.read() is None
     bench.maker.status = 200
+    assert await bench.read() is not None
+
+
+async def test_our_own_slow_database_does_not_pause_it(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def slow(*_: object, **__: object) -> None:
+        raise TimeoutError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(bench.ledger, "reserve", slow)
+        for _ in range(5):
+            assert await bench.read() is None
     assert await bench.read() is not None
 
 

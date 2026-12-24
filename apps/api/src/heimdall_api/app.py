@@ -28,7 +28,7 @@ from .errors import ApiError, invalid
 from .formats import FORMATS, Format, Json, Media
 from .gates import customer_refuses
 from .guard import Guard, read_body, refuse_too_many_parts
-from .ledger import Hold, Ledger, Replay, Session, Work
+from .ledger import Balance, Hold, Ledger, Replay, Session, Work
 from .live import AUTO_NAMES, DEFAULT_OUTPUT_TOKENS, LiveRouter
 from .mail import Mailer
 from .money import nanos_to_usd
@@ -317,6 +317,11 @@ def create_app(settings: Settings) -> FastAPI:
             store: PreferenceStore = app.state.preferences
             return await store.get(workspace_id)
 
+    async def preferences_and_balance(workspace_id: str) -> tuple[Preferences, Balance]:
+        async with ledger_errors():
+            store: PreferenceStore = app.state.preferences
+            return await store.with_balance(workspace_id)
+
     @app.get("/healthz")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
@@ -481,22 +486,20 @@ def create_app(settings: Settings) -> FastAPI:
         pin = before = None
         # An answer before the first message is a greeting, not a conversation to go on with.
         if turns.first_reply or (own is not None and turns.assistant_turns):
-            for place in keys:
-                async with ledger_errors():
-                    row = await ledger.session(workspace_id, place)
-                if row is not None:
-                    pin = Pin(**row)
-                    before = pin if place == keys[0] else None
-                    break
+            async with ledger_errors():
+                row = await ledger.session(workspace_id, *keys) if keys else None
+            if row is not None:
+                saved = dict(row)
+                under = saved.pop("key")
+                pin = Pin(**saved)
+                before = pin if under == keys[0] else None
         reading: Json = {}
-        wishes = await preferences(workspace_id)
+        wishes, balance = await preferences_and_balance(workspace_id)
         if live is not None:
             before_task = pin.task if pin else None
             ask, reading = await read_task(live, workspace_id, ask, wishes, before_task)
             if reading.get("reader"):  # Reading took a while, and the rules may have changed.
-                wishes = await preferences(workspace_id)
-            async with ledger_errors():
-                balance = await ledger.balance(workspace_id)
+                wishes, balance = await preferences_and_balance(workspace_id)
             left = balance.cap_nanos - balance.held_nanos - balance.spent_nanos
             chosen = live.decide(ask, pin, wishes, setting, left, balance.held_nanos)
         else:

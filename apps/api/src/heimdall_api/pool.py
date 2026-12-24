@@ -61,8 +61,12 @@ class Model:
                 worst = max(worst, cost + token_cost_ceiling(output_tokens, price.output))
         return worst
 
+    def price_at(self, input_tokens: int) -> Prices:
+        """The price for a prompt this long."""
+        return [p for p in self.prices if input_tokens > p.above_tokens or p.above_tokens == 0][-1]
+
     def expected(self, input_tokens: int, output_tokens: int, *, cached: bool) -> int:
-        price = [p for p in self.prices if input_tokens > p.above_tokens or p.above_tokens == 0][-1]
+        price = self.price_at(input_tokens)
         return token_cost_ceiling(
             input_tokens, price.cache_read if cached else price.input
         ) + token_cost_ceiling(output_tokens, price.output)
