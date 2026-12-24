@@ -1,0 +1,16 @@
+services:
+  work:
+    image: mcr.microsoft.com/devcontainers/python:3.12
+    command: sleep infinity
+    # Shares the database's network, so that the tests find it on localhost.
+    network_mode: service:db
+    environment:
+      TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/postgres
+    volumes:
+      - ..:/workspaces/Heimdall:cached
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      # Nothing outside this one computer can reach it, and it only holds test data.
+      POSTGRES_HOST_AUTH_METHOD: trust
