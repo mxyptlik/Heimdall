@@ -22,6 +22,7 @@ log = logging.getLogger("heimdall")
 
 TIMEOUT_S = 30.0
 MAX_BYTES = 32 * 1024 * 1024
+MAX_DEPTH = 128
 MAX_REDIRECTS = 5
 REDIRECT_CODES = frozenset({301, 302, 303, 307, 308})
 RECENT = timedelta(seconds=60)
@@ -257,12 +258,36 @@ def _parse(raw: bytes) -> object:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise FetchError("The reply is not valid UTF-8.") from exc
+    if _too_deep(text):
+        raise FetchError("The reply is nested too deeply.")
     try:
         return json.loads(text, parse_float=Decimal, parse_constant=_no_constant)
     except RecursionError as exc:
         raise FetchError("The reply is nested too deeply.") from exc
     except ValueError as exc:
         raise FetchError(f"The reply is not valid JSON: {exc}") from exc
+
+
+def _too_deep(text: str) -> bool:
+    depth = 0
+    in_string = escaped = False
+    for char in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char in "[{":
+            depth += 1
+            if depth > MAX_DEPTH:
+                return True
+        elif char in "]}":
+            depth -= 1
+    return False
 
 
 def _no_constant(name: str) -> Decimal:

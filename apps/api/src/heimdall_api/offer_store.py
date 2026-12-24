@@ -12,17 +12,17 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
-from typing import Literal
+from typing import Literal, cast
 
 import asyncpg
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
 
 from .db import Database
 from .offer import Offer
 
 type Json = None | bool | int | float | str | list[Json] | dict[str, Json]
 type _Conn = asyncpg.pool.PoolConnectionProxy
-ChangeKind = Literal["new", "changed", "gone", "back"]
+type ChangeKind = Literal["new", "changed", "gone", "back"]
 CHANGE_KINDS: tuple[ChangeKind, ...] = ("new", "changed", "gone", "back")
 
 DEFAULT_INTERVAL = timedelta(hours=1)
@@ -64,67 +64,16 @@ class RefreshResult:
     skipped: tuple[tuple[str, str], ...] = ()
 
     def as_json(self) -> dict[str, Json]:
-        return {
-            "connection": self.connection,
-            "at": self.at.isoformat(),
-            "ok": self.ok,
-            "offers": self.offers,
-            "new": self.new,
-            "changed": self.changed,
-            "gone": self.gone,
-            "back": self.back,
-            "error": self.error,
-            "skipped": [[name, reason] for name, reason in self.skipped],
-        }
+        plain = cast(dict[str, Json], _RESULT.dump_python(self, mode="json"))
+        plain["at"] = self.at.isoformat()
+        return plain
 
     @classmethod
     def from_json(cls, data: object) -> "RefreshResult":
-        if not isinstance(data, dict):
-            raise ValueError("a saved refresh result must be an object")
+        return _RESULT.validate_python(data)
 
-        def text(key: str) -> str:
-            value = data.get(key)
-            if not isinstance(value, str):
-                raise ValueError(f"refresh result {key} must be text")
-            return value
 
-        def count(key: str) -> int:
-            value = data.get(key, 0)
-            if isinstance(value, bool) or not isinstance(value, int):
-                raise ValueError(f"refresh result {key} must be a whole number")
-            return value
-
-        ok = data.get("ok")
-        if not isinstance(ok, bool):
-            raise ValueError("refresh result ok must be true or false")
-        error = data.get("error")
-        if error is not None and not isinstance(error, str):
-            raise ValueError("refresh result error must be text or null")
-        raw_skipped = data.get("skipped", [])
-        if not isinstance(raw_skipped, list):
-            raise ValueError("refresh result skipped must be a list")
-        skipped: list[tuple[str, str]] = []
-        for item in raw_skipped:
-            if (
-                not isinstance(item, list)
-                or len(item) != 2
-                or not isinstance(item[0], str)
-                or not isinstance(item[1], str)
-            ):
-                raise ValueError("each skipped entry must be a name and a reason")
-            skipped.append((item[0], item[1]))
-        return cls(
-            connection=text("connection"),
-            at=datetime.fromisoformat(text("at")),
-            ok=ok,
-            offers=count("offers"),
-            new=count("new"),
-            changed=count("changed"),
-            gone=count("gone"),
-            back=count("back"),
-            error=error,
-            skipped=tuple(skipped),
-        )
+_RESULT = TypeAdapter(RefreshResult)
 
 
 @dataclass(frozen=True)
@@ -157,13 +106,12 @@ class OfferStore:
 
     async def ensure(self, connections: Sequence[str]) -> None:
         """Makes sure each connection has a reading state row."""
-        if not connections:
-            return
-        await self._pool.execute(
-            "INSERT INTO core.offer_readings (connection) SELECT unnest($1::text[])"
-            " ON CONFLICT (connection) DO NOTHING",
-            list(connections),
-        )
+        if connections:
+            await self._pool.execute(
+                "INSERT INTO core.offer_readings (connection) SELECT unnest($1::text[])"
+                " ON CONFLICT (connection) DO NOTHING",
+                list(connections),
+            )
 
     async def claim(
         self, connection: str, token: uuid.UUID, now: datetime, until: datetime
@@ -206,11 +154,9 @@ class OfferStore:
         )
         if row is None or row["last_result"] is None:
             return None
-        last_try = _time(row["last_try"])
-        lease_until = _time(row["lease_until"])
-        if last_try is None:
-            return None
-        if lease_until is not None and lease_until > now:
+        last_try: datetime | None = row["last_try"]
+        lease_until: datetime | None = row["lease_until"]
+        if last_try is None or (lease_until is not None and lease_until > now):
             return None
         if last_try < now - within:
             return None
@@ -221,25 +167,12 @@ class OfferStore:
     ) -> RefreshResult:
         """Records a reading that could not be fetched or read. No offer changes."""
         async with self._pool.acquire() as conn, conn.transaction():
-            state = await conn.fetchrow(
-                "SELECT failures, short_streak, lease_token FROM core.offer_readings"
-                " WHERE connection = $1 FOR UPDATE",
-                connection,
-            )
-            if state is None or state["lease_token"] != token:
-                raise LostLease(connection)
-            failures = _integer(state["failures"]) + 1
-            streak = _integer(state["short_streak"])
+            state = await _locked_state(conn, connection, token)
+            failures: int = state["failures"] + 1
+            streak: int = state["short_streak"]
             result = RefreshResult(connection, at, ok=False, error=error)
             await _save_failure(
-                conn,
-                connection,
-                at,
-                error,
-                self._failure_at(at, failures),
-                failures,
-                streak,
-                result,
+                conn, connection, result, self._failure_at(at, failures), failures, streak
             )
             return result
 
@@ -252,36 +185,40 @@ class OfferStore:
         skipped: Sequence[tuple[str, str]] = (),
     ) -> RefreshResult:
         """Applies a whole reading in one transaction, or refuses a broken list."""
-        canonical = [_canonical(offer) for offer in offers]
-        digests = [_digest(offer) for offer in canonical]
         async with self._pool.acquire() as conn, conn.transaction():
-            state = await conn.fetchrow(
-                "SELECT last_success, failures, short_streak, lease_token"
-                " FROM core.offer_readings WHERE connection = $1 FOR UPDATE",
-                connection,
-            )
-            if state is None or state["lease_token"] != token:
-                raise LostLease(connection)
+            state = await _locked_state(conn, connection, token)
             rows = await conn.fetch(
                 "SELECT id, offer, missed, gone_at FROM core.offers WHERE connection = $1",
                 connection,
             )
             present = [row for row in rows if row["gone_at"] is None]
-            first = _time(state["last_success"]) is None
-            failures = _integer(state["failures"])
-            streak = _integer(state["short_streak"])
+            first = state["last_success"] is None
+            failures: int = state["failures"]
+            streak: int = state["short_streak"]
             low = not first and len(present) > 0 and len(offers) * 2 < len(present)
             if low and streak + 1 < LOW_LIMIT:
-                return await self._refuse(
-                    conn, connection, at, offers, present, skipped, failures, streak
+                streak += 1
+                error = (
+                    f"The list lost more than half its offers: {len(offers)} of"
+                    f" {len(present)} still present, seen {streak} of {LOW_LIMIT} times."
                 )
+                result = RefreshResult(
+                    connection, at, False, len(offers), error=error, skipped=tuple(skipped)
+                )
+                await _save_failure(
+                    conn,
+                    connection,
+                    result,
+                    self._failure_at(at, failures + 1),
+                    failures + 1,
+                    streak,
+                )
+                return result
             return await self._save_reading(
                 conn,
                 connection,
                 at,
                 offers,
-                canonical,
-                digests,
                 rows,
                 present,
                 skipped,
@@ -289,126 +226,75 @@ class OfferStore:
                 streak + 1 if low else 0,
             )
 
-    async def _refuse(
-        self,
-        conn: _Conn,
-        connection: str,
-        at: datetime,
-        offers: Sequence[Offer],
-        present: Sequence[asyncpg.Record],
-        skipped: Sequence[tuple[str, str]],
-        failures: int,
-        streak: int,
-    ) -> RefreshResult:
-        streak += 1
-        message = (
-            f"The list lost more than half its offers: {len(offers)} of {len(present)}"
-            f" still present, seen {streak} of {LOW_LIMIT} times."
-        )
-        result = RefreshResult(
-            connection,
-            at,
-            ok=False,
-            offers=len(offers),
-            error=message,
-            skipped=tuple(skipped),
-        )
-        failures += 1
-        await _save_failure(
-            conn,
-            connection,
-            at,
-            message,
-            self._failure_at(at, failures),
-            failures,
-            streak,
-            result,
-        )
-        return result
-
     async def _save_reading(
         self,
         conn: _Conn,
         connection: str,
         at: datetime,
         offers: Sequence[Offer],
-        canonical: Sequence[dict[str, Json]],
-        digests: Sequence[bytes],
         rows: Sequence[asyncpg.Record],
         present: Sequence[asyncpg.Record],
         skipped: Sequence[tuple[str, str]],
         first: bool,
         streak: int,
     ) -> RefreshResult:
+        canonical = [_canonical(offer) for offer in offers]
+        digests = [_digest(offer) for offer in canonical]
         existing = {str(row["id"]): row for row in rows}
-        inserts: list[tuple[str, str, bytes]] = []
-        updates: list[tuple[str, str, bytes]] = []
+        writes: list[tuple[str, str, bytes]] = []
         touches: list[str] = []
         changes: list[tuple[str, str, dict[str, Json]]] = []
-        present_ids = {str(row["id"]) for row in present}
-        seen_ids: set[str] = set()
+        seen: set[str] = set()
         new_count = changed_count = gone_count = back_count = 0
         for offer, canon, digest in zip(offers, canonical, digests, strict=True):
-            seen_ids.add(offer.id)
-            text = json.dumps(canon, sort_keys=True, ensure_ascii=False)
+            seen.add(offer.id)
             prev = existing.get(offer.id)
+            fields: dict[str, Json] = {}
+            if prev is not None and not first:
+                fields = _differences(_content(_stored_offer(prev["offer"])), _content(canon))
+            back = prev is not None and prev["gone_at"] is not None
+            if prev is not None and not back and not fields:
+                touches.append(offer.id)
+                continue
+            writes.append((offer.id, _as_text(canon), digest))
             if prev is None:
-                inserts.append((offer.id, text, digest))
                 if not first:
                     changes.append((offer.id, "new", {}))
                     new_count += 1
-                continue
-            old = _stored_offer(prev["offer"])
-            fields = {} if first else _differences(_content(old), _content(canon))
-            if prev["gone_at"] is not None:
-                updates.append((offer.id, text, digest))
-                changes.append((offer.id, "back", {}))
-                back_count += 1
+            else:
+                if back:
+                    changes.append((offer.id, "back", {}))
+                    back_count += 1
                 if fields:
                     changes.append((offer.id, "changed", fields))
                     changed_count += 1
-            elif fields:
-                updates.append((offer.id, text, digest))
-                changes.append((offer.id, "changed", fields))
-                changed_count += 1
-            else:
-                touches.append(offer.id)
-        missing_once: list[str] = []
+        missing: list[str] = []
         gone_now: list[str] = []
         if not first:
             for row in present:
                 model_id = str(row["id"])
-                if model_id in seen_ids:
+                if model_id in seen:
                     continue
-                if _integer(row["missed"]) + 1 >= MISSED_LIMIT:
+                if row["missed"] + 1 >= MISSED_LIMIT:
                     gone_now.append(model_id)
                     changes.append((model_id, "gone", {}))
                     gone_count += 1
                 else:
-                    missing_once.append(model_id)
-        if inserts:
+                    missing.append(model_id)
+        if writes:
             await conn.execute(
                 "INSERT INTO core.offers"
                 " (connection, id, offer, content_hash, first_seen, last_seen)"
                 " SELECT $1, u.id, u.offer::jsonb, u.hash, $2, $2"
-                " FROM unnest($3::text[], $4::text[], $5::bytea[]) AS u(id, offer, hash)",
-                connection,
-                at,
-                [item[0] for item in inserts],
-                [item[1] for item in inserts],
-                [item[2] for item in inserts],
-            )
-        if updates:
-            await conn.execute(
-                "UPDATE core.offers o SET offer = u.offer::jsonb, content_hash = u.hash,"
-                " last_seen = $2, missed = 0, gone_at = NULL"
                 " FROM unnest($3::text[], $4::text[], $5::bytea[]) AS u(id, offer, hash)"
-                " WHERE o.connection = $1 AND o.id = u.id",
+                " ON CONFLICT (connection, id) DO UPDATE SET offer = EXCLUDED.offer,"
+                " content_hash = EXCLUDED.content_hash, last_seen = EXCLUDED.last_seen,"
+                " missed = 0, gone_at = NULL",
                 connection,
                 at,
-                [item[0] for item in updates],
-                [item[1] for item in updates],
-                [item[2] for item in updates],
+                [item[0] for item in writes],
+                [item[1] for item in writes],
+                [item[2] for item in writes],
             )
         if touches:
             await conn.execute(
@@ -418,20 +304,15 @@ class OfferStore:
                 at,
                 touches,
             )
-        if missing_once:
+        if missing or gone_now:
             await conn.execute(
-                "UPDATE core.offers SET missed = missed + 1"
-                " WHERE connection = $1 AND id = ANY($2::text[])",
-                connection,
-                missing_once,
-            )
-        if gone_now:
-            await conn.execute(
-                "UPDATE core.offers SET missed = missed + 1, gone_at = $2"
-                " WHERE connection = $1 AND id = ANY($3::text[])",
+                "UPDATE core.offers SET missed = missed + 1,"
+                " gone_at = CASE WHEN id = ANY($3::text[]) THEN $2 ELSE gone_at END"
+                " WHERE connection = $1 AND id = ANY($4::text[])",
                 connection,
                 at,
                 gone_now,
+                missing + gone_now,
             )
         if changes:
             await conn.execute(
@@ -442,9 +323,9 @@ class OfferStore:
                 connection,
                 [item[0] for item in changes],
                 [item[1] for item in changes],
-                [json.dumps(item[2], sort_keys=True, ensure_ascii=False) for item in changes],
+                [_as_text(item[2]) for item in changes],
             )
-        present_ids = (present_ids | seen_ids) - set(gone_now)
+        present_ids = ({str(row["id"]) for row in present} | seen) - set(gone_now)
         result = RefreshResult(
             connection,
             at,
@@ -466,17 +347,13 @@ class OfferStore:
             len(present_ids),
             at + self._jittered_interval(),
             streak,
-            json.dumps(result.as_json(), sort_keys=True, ensure_ascii=False),
+            _as_text(result.as_json()),
         )
         return result
 
     def _failure_at(self, at: datetime, failures: int) -> datetime:
-        delay = self._interval
-        for _ in range(max(0, failures - 1)):
-            if delay >= MAX_FAILURE_WAIT:
-                break
-            delay *= 2
-        return at + min(delay, MAX_FAILURE_WAIT)
+        delay = min(self._interval * 2 ** max(0, failures - 1), MAX_FAILURE_WAIT)
+        return at + delay
 
     def _jittered_interval(self) -> timedelta:
         fraction = min(max(self._random_fraction(), 0.0), 1.0)
@@ -525,6 +402,17 @@ class OfferStore:
         return None if row is None else _reading_state(row)
 
 
+async def _locked_state(conn: _Conn, connection: str, token: uuid.UUID) -> asyncpg.Record:
+    state = await conn.fetchrow(
+        "SELECT last_success, failures, short_streak, lease_token"
+        " FROM core.offer_readings WHERE connection = $1 FOR UPDATE",
+        connection,
+    )
+    if state is None or state["lease_token"] != token:
+        raise LostLease(connection)
+    return state
+
+
 def _canonical(offer: Offer) -> dict[str, Json]:
     plain = _plain(offer)
     if not isinstance(plain, dict):
@@ -538,8 +426,7 @@ def _plain(value: object) -> Json:
     if isinstance(value, dict):
         return {str(key): _plain(item) for key, item in value.items()}
     if isinstance(value, (set, frozenset)):
-        items = [_plain(item) for item in value]
-        return sorted(items, key=_json_key)
+        return sorted((_plain(item) for item in value), key=_as_text)
     if isinstance(value, (list, tuple)):
         return [_plain(item) for item in value]
     if isinstance(value, Decimal):
@@ -551,7 +438,7 @@ def _plain(value: object) -> Json:
     raise TypeError(f"cannot store {type(value).__name__} as an offer")
 
 
-def _json_key(value: Json) -> str:
+def _as_text(value: Json) -> str:
     return json.dumps(value, sort_keys=True, ensure_ascii=False)
 
 
@@ -579,45 +466,33 @@ def _differences(old: dict[str, Json], new: dict[str, Json], prefix: str = "") -
 async def _save_failure(
     conn: _Conn,
     connection: str,
-    at: datetime,
-    error: str,
+    result: RefreshResult,
     next_due: datetime,
     failures: int,
     streak: int,
-    result: RefreshResult,
 ) -> None:
     await conn.execute(
         "UPDATE core.offer_readings SET last_try = $2, last_error = $3, next_due = $4,"
         " failures = $5, short_streak = $6, lease_until = NULL, lease_token = NULL,"
         " last_result = $7::jsonb WHERE connection = $1",
         connection,
-        at,
-        error,
+        result.at,
+        result.error,
         next_due,
         failures,
         streak,
-        json.dumps(result.as_json(), sort_keys=True, ensure_ascii=False),
+        _as_text(result.as_json()),
     )
-
-
-def _as_json(value: object) -> Json:
-    if value is None or isinstance(value, (bool, int, float, str)):
-        return value
-    if isinstance(value, list):
-        return [_as_json(item) for item in value]
-    if isinstance(value, dict):
-        return {str(key): _as_json(item) for key, item in value.items()}
-    raise TypeError(f"cannot read {type(value).__name__} as JSON")
 
 
 def _db_json(value: object) -> Json:
     """asyncpg gives jsonb columns as text, so decode them here."""
     if isinstance(value, str):
         try:
-            return _as_json(json.loads(value))
+            value = json.loads(value)
         except ValueError as exc:
             raise ValueError("a stored JSON value is not valid JSON") from exc
-    return _as_json(value)
+    return cast(Json, value)
 
 
 def _stored_offer(value: object) -> dict[str, Json]:
@@ -632,60 +507,29 @@ def _offer(value: object) -> Offer:
 
 
 def _change_kind(value: object) -> ChangeKind:
-    if isinstance(value, str):
-        for kind in CHANGE_KINDS:
-            if value == kind:
-                return kind
+    if isinstance(value, str) and value in CHANGE_KINDS:
+        return value
     raise ValueError(f"unknown change kind {value!r}")
 
 
 def _change(row: asyncpg.Record) -> OfferChange:
-    at = _time(row["at"])
-    connection = _text(row["connection"])
-    offer_id = _text(row["offer_id"])
-    if at is None or connection is None or offer_id is None:
-        raise ValueError("a change must have a time, a connection and an offer id")
     fields = _db_json(row["fields"])
     if not isinstance(fields, dict):
         raise ValueError("a change's fields must be an object")
-    return OfferChange(at, connection, offer_id, _change_kind(row["what"]), fields)
-
-
-def _reading_state(row: asyncpg.Record) -> ReadingState:
-    connection = _text(row["connection"])
-    if connection is None:
-        raise ValueError("a reading state must have a connection")
-    raw = row["last_result"]
-    last = None if raw is None else RefreshResult.from_json(_db_json(raw))
-    return ReadingState(
-        connection=connection,
-        last_try=_time(row["last_try"]),
-        last_success=_time(row["last_success"]),
-        last_error=_text(row["last_error"]),
-        offer_count=_integer(row["offer_count"]),
-        next_due=_time(row["next_due"]),
-        failures=_integer(row["failures"]),
-        last_result=last,
+    return OfferChange(
+        row["at"], row["connection"], row["offer_id"], _change_kind(row["what"]), fields
     )
 
 
-def _integer(value: object) -> int:
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError(f"expected a whole number, found {type(value).__name__}")
-    return value
-
-
-def _time(value: object) -> datetime | None:
-    if value is None:
-        return None
-    if not isinstance(value, datetime):
-        raise TypeError(f"expected a time, found {type(value).__name__}")
-    return value
-
-
-def _text(value: object) -> str | None:
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        raise ValueError(f"expected text, found {type(value).__name__}")
-    return value
+def _reading_state(row: asyncpg.Record) -> ReadingState:
+    raw = row["last_result"]
+    return ReadingState(
+        connection=row["connection"],
+        last_try=row["last_try"],
+        last_success=row["last_success"],
+        last_error=row["last_error"],
+        offer_count=row["offer_count"],
+        next_due=row["next_due"],
+        failures=row["failures"],
+        last_result=None if raw is None else RefreshResult.from_json(_db_json(raw)),
+    )
