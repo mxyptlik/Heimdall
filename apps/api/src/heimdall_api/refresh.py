@@ -6,7 +6,6 @@ import logging
 import random
 import uuid
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Protocol
@@ -15,8 +14,8 @@ from urllib.parse import SplitResult, urljoin, urlsplit
 import httpx
 
 from .db import Database
-from .offer import Offer
 from .offer_store import OfferStore, RefreshResult
+from .sources._common import Reading
 
 log = logging.getLogger("heimdall")
 
@@ -38,12 +37,6 @@ READ_ERRORS = (
     ArithmeticError,
     RecursionError,
 )
-
-
-@dataclass(frozen=True)
-class Reading:
-    offers: tuple[Offer, ...]
-    skipped: tuple[tuple[str, str], ...] = ()
 
 
 class Source(Protocol):

@@ -20,6 +20,8 @@ from heimdall_api.refresh import (
     Refresher,
     download,
 )
+from heimdall_api.sources import BY_CONNECTION
+from heimdall_api.sources._common import Reading as SourceReading
 
 from .conftest import new_database
 
@@ -700,6 +702,33 @@ async def test_a_reply_is_parsed_with_exact_decimals() -> None:
     assert data[0]["pricing"][0]["input_price"] == Decimal("0.0000015")
     assert data[1]["input_price"] == -1
     assert not isinstance(data[0]["input_price"], float)
+
+
+async def test_the_real_openrouter_source_round_trips_through_the_refresher(
+    pool: db.Database,
+) -> None:
+    assert Reading is SourceReading
+    clock = Clock()
+    source = BY_CONNECTION["openrouter"]
+    reply = {
+        "data": [
+            {
+                "id": "vendor/one",
+                "name": "One",
+                "pricing": {"prompt": "0.0000015", "completion": "0.000003"},
+            }
+        ]
+    }
+    async with client_for(lambda request: httpx.Response(200, json=reply)) as client:
+        refresher = Refresher(pool, [source], client, clock=clock, random_fraction=lambda: 0.5)
+        result = await refresher.refresh("openrouter")
+    assert result.ok and result.offers == 1 and result.new == 0
+    [offer] = await OfferStore(pool).present("openrouter")
+    assert (offer.connection, offer.id, offer.name) == ("openrouter", "vendor/one", "One")
+    assert [(price.what, price.usd) for price in offer.prices] == [
+        ("input", Decimal("1.5")),
+        ("output", Decimal("3.0")),
+    ]
 
 
 async def test_a_reply_round_trips_through_the_store(pool: db.Database) -> None:

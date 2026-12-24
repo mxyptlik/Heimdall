@@ -16,6 +16,9 @@ class Source(NamedTuple):
     needs_key: bool = False
     """This list address needs an API key."""
 
+    def read(self, reply: Any, read_at: datetime) -> Reading:
+        return self.reader(reply, read_at)
+
 
 SOURCES: tuple[Source, ...] = (
     Source("openrouter", openrouter.URL, openrouter.read_models),

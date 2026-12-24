@@ -64,7 +64,7 @@ def flag(value: Any) -> bool | None:
 @dataclass(frozen=True)
 class Reading:
     offers: tuple[Offer, ...]
-    skipped: tuple[tuple[str, str], ...]
+    skipped: tuple[tuple[str, str], ...] = ()
 
 
 class Skip(Exception):
