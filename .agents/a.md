@@ -1,0 +1,6 @@
+Finish Task A, "hold and settle in one trip each" (`ledger.py`, `migrations/0013_one_trip.sql`, `tests/test_one_trip.py`).
+
+1. `tests/test_step1.py::test_same_key_at_once_makes_one_call` failed once with 3 answers of 200 and 17 of 409, instead of 1 and 19, on a very slow computer. It sends one Idempotency-Key 20 times at once. Find out which of these it is, with evidence and not by opinion: (a) harmless, because the first call had finished and two late requests were given its stored answer, or (b) a fault, because more than one call was made or billed. Count the calls the stand-in provider received and the attempts rows. Run it 30 times on this branch and 30 times on `origin/feat/friendlier-workspace` in a temporary worktree, also with the processor kept busy. If it is (b), fix it. If it is (a), do not touch the test; write what you found.
+2. Check that the order of locks is attempt, workspace, key everywhere in `core.settle`, and workspace, then key in `core.reserve`. Check that a refusal leaves nothing behind.
+3. Look for anything `core.reserve` or `core.settle` does differently from the Python it replaced: `git show origin/feat/friendlier-workspace:apps/api/src/heimdall_api/ledger.py`. List every difference, also harmless ones.
+4. Must pass: test_one_trip, test_step1, test_keys, test_tasks, test_signs, test_step4, test_red_team, test_crowd.
