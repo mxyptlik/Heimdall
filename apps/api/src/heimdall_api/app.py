@@ -2,14 +2,10 @@
 
 import asyncio
 import logging
-import multiprocessing
-import os
-import signal
-import sys
 import uuid
 from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager, suppress
-from typing import Annotated, Any, Literal, NoReturn
+from typing import Annotated, Any, Literal
 
 import httpx
 from fastapi import Depends, FastAPI, Header, Request, Response
@@ -29,6 +25,7 @@ from .guard import Guard
 from .keys import key_usage
 from .ledger import Ledger
 from .live import AUTO_NAMES, LiveRouter
+from .log_setup import configure_logging
 from .logs import key_log_route
 from .mail import Mailer
 from .model_list import model_list_route
@@ -45,39 +42,13 @@ from .usage import key_usage_route
 log = logging.getLogger("heimdall")
 
 
-def _without_query(record: logging.LogRecord) -> bool:
-    """A sign-in address carries a one-use code, which does not belong in a log."""
-    if isinstance(record.args, tuple) and len(record.args) == 5:
-        client, method, path, *rest = record.args
-        record.args = (client, method, str(path).split("?")[0], *rest)
-    return True
-
-
-def configure_logging() -> None:
-    """The logging set-up, repeated in every worker process."""
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    logging.getLogger("httpx").setLevel(logging.WARNING)
-    access = logging.getLogger("uvicorn.access")
-    if _without_query not in access.filters:
-        access.addFilter(_without_query)
-
-
-def _configuration_error(exc: ConfigError) -> NoReturn:
-    """Stop with one line, even in a worker whose parent would otherwise restart it."""
-    print(f"configuration error: {exc}", file=sys.stderr, flush=True)
-    if multiprocessing.parent_process() is not None:
-        with suppress(OSError):
-            os.kill(os.getppid(), signal.SIGTERM)
-    raise SystemExit(1)
-
-
 def from_environment() -> FastAPI:
     """Build a worker's app, reading the settings again from the environment."""
     configure_logging()
     try:
         settings = load_settings()
     except ConfigError as exc:
-        _configuration_error(exc)
+        raise SystemExit(f"configuration error: {exc}") from exc
     return create_app(settings)
 
 

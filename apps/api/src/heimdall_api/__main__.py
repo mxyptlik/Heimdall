@@ -2,10 +2,9 @@ import sys
 
 import uvicorn
 
-from .app import _without_query, configure_logging, create_app
+from .app import create_app
 from .config import ConfigError, load_settings
-
-__all__ = ["_without_query", "main"]
+from .log_setup import configure_logging
 
 
 def main() -> None:
