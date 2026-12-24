@@ -7,12 +7,13 @@ from typing import Any
 from ..offer import Abilities, Door, Effort, Limits, Media, Offer
 from ._common import (
     Reading,
-    Skip,
     Stage,
     day,
+    identity,
     positive,
-    read_entries,
-    unread_fields,
+    read_envelope,
+    stage,
+    unknown_paths,
     word,
 )
 
@@ -38,27 +39,16 @@ IGNORED: dict[str, str] = {
     "capabilities.thinking.types.enabled": "thinking type detail; support is kept",
 }
 
-_ENTRY_READ = {
-    "id",
-    "display_name",
-    "created_at",
-    "deprecated_at",
-    "lifecycle",
-    "line",
-    "max_input_tokens",
-    "max_tokens",
-    "retires_at",
-    "capabilities.batch.supported",
-    "capabilities.effort.supported",
-    "capabilities.image_input.supported",
-    "capabilities.pdf_input.supported",
-    "capabilities.structured_outputs.supported",
-    "capabilities.server_tools.web_search.supported",
-    "capabilities.thinking.supported",
-    "capabilities.thinking.types.disabled.supported",
-    *{f"capabilities.effort.{level}.supported" for level in _LEVELS},
+_READ_WORDS = (
+    "id display_name created_at deprecated_at lifecycle line max_input_tokens max_tokens "
+    "retires_at capabilities.batch.supported capabilities.effort.supported "
+    "capabilities.image_input.supported capabilities.pdf_input.supported "
+    "capabilities.structured_outputs.supported capabilities.server_tools.web_search.supported "
+    "capabilities.thinking.supported capabilities.thinking.types.disabled.supported"
+)
+READ = frozenset(_READ_WORDS.split()) | {
+    f"capabilities.effort.{level}.supported" for level in _LEVELS
 }
-READ = frozenset(_ENTRY_READ)
 
 
 def _supported(node: Any, *keys: str) -> bool | None:
@@ -70,32 +60,15 @@ def _supported(node: Any, *keys: str) -> bool | None:
     return current if isinstance(current, bool) else None
 
 
-_STAGES: dict[str, Stage] = {
-    "active": "active",
-    "deprecated": "deprecated",
-    "retired": "retired",
-}
-
-
-def _stage(entry: Mapping[str, Any]) -> Stage | None:
-    lifecycle = entry.get("lifecycle")
-    if isinstance(lifecycle, str):
-        found = _STAGES.get(lifecycle.strip().lower())
-        if found is not None:
-            return found
-    if day(entry.get("deprecated_at")) is not None:
-        return "deprecated"
-    return None
+def _lifecycle(entry: Mapping[str, Any]) -> Stage | None:
+    found = stage(entry.get("lifecycle"))
+    if found is not None:
+        return found
+    return "deprecated" if day(entry.get("deprecated_at")) is not None else None
 
 
 def _one(entry: Mapping[str, Any], read_at: datetime) -> Offer:
-    raw_id = entry.get("id")
-    if not isinstance(raw_id, str) or not raw_id.strip():
-        raise Skip("<unknown>", "missing id")
-    model_id = raw_id.strip()
-    raw_name = entry.get("display_name")
-    if not isinstance(raw_name, str) or not raw_name.strip():
-        raise Skip(model_id, "missing display_name")
+    item_id, name = identity(entry, "display_name")
     raw_caps = entry.get("capabilities")
     capabilities = raw_caps if isinstance(raw_caps, Mapping) else None
     reads: frozenset[Media] | None = None
@@ -125,13 +98,13 @@ def _one(entry: Mapping[str, Any], read_at: datetime) -> Offer:
             effort = Effort(levels=levels, can_turn_off=can_turn_off)
     return Offer(
         connection=CONNECTION,
-        id=model_id,
-        name=raw_name.strip(),
+        id=item_id,
+        name=name,
         kind="chat",
         read_at=read_at,
         maker="anthropic",
         family=word(entry.get("line")),
-        stage=_stage(entry),
+        stage=_lifecycle(entry),
         released=day(entry.get("created_at")),
         retires=day(entry.get("retires_at")),
         reads=reads,
@@ -149,28 +122,12 @@ def _one(entry: Mapping[str, Any], read_at: datetime) -> Offer:
         ),
         doors=(Door(format="messages", base_url=BASE_URL),),
         paid_by="use",
-        not_understood=unread_fields(entry, READ, IGNORED),
+        not_understood=unknown_paths(entry, READ, IGNORED),
     )
 
 
 def read_models(data: Mapping[str, Any], read_at: datetime) -> Reading:
-    entries = data.get("data")
-    if not isinstance(entries, list):
-        return Reading((), (("<unknown>", "data is not a list"),))
-    envelope = {key: value for key, value in data.items() if key != "data"}
-    envelope_unknown = unread_fields(envelope, READ, IGNORED)
-    reading = read_entries(entries, lambda entry: _one(entry, read_at))
-    if not envelope_unknown:
-        return reading
-    offers = tuple(
-        offer.model_copy(
-            update={
-                "not_understood": tuple(sorted(set(offer.not_understood) | set(envelope_unknown)))
-            }
-        )
-        for offer in reading.offers
-    )
-    return Reading(offers, reading.skipped)
+    return read_envelope(data, lambda entry: _one(entry, read_at), READ, IGNORED)
 
 
 read = read_models

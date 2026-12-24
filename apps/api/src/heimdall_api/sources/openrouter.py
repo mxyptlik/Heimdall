@@ -7,41 +7,28 @@ from typing import Any
 
 from ..offer import Abilities, Door, Effort, Hours, Kind, Limits, Offer, Price, Unit, When
 from ._common import (
+    DAYS,
     DayName,
     Reading,
-    Skip,
     day,
+    dedupe_prices,
+    flag,
+    identity,
     listing,
     mapping,
     media,
     money,
     positive,
-    read_entries,
+    read_envelope,
+    text,
     unix_day,
-    unread_fields,
+    unknown_paths,
     word,
 )
 
 CONNECTION = "openrouter"
 URL = "https://openrouter.ai/api/v1/models"
 BASE_URL = "https://openrouter.ai/api/v1"
-
-_DAYS: dict[str, DayName] = {
-    "monday": "mon",
-    "tuesday": "tue",
-    "wednesday": "wed",
-    "thursday": "thu",
-    "friday": "fri",
-    "saturday": "sat",
-    "sunday": "sun",
-    "mon": "mon",
-    "tue": "tue",
-    "wed": "wed",
-    "thu": "thu",
-    "fri": "fri",
-    "sat": "sat",
-    "sun": "sun",
-}
 
 # OpenRouter prices are dollars per token; these are the keys it has sent.
 _PRICE_FIELDS: dict[str, tuple[str, Unit, bool, int | None]] = {
@@ -92,35 +79,21 @@ IGNORED: dict[str, str] = {
     "benchmarks": "benchmark results belong to the scorecard",
 }
 
-_READ = frozenset(
-    {
-        "id",
-        "name",
-        "canonical_slug",
-        "is_open_weight",
-        "created",
-        "context_length",
-        "top_provider.context_length",
-        "top_provider.max_completion_tokens",
-        "architecture.input_modalities",
-        "architecture.output_modalities",
-        "supported_parameters",
-        "knowledge_cutoff",
-        "expiration_date",
-        "endpoints",
-        "alias_target.slug",
-        "reasoning.mandatory",
-        "reasoning.supported_efforts",
-        "reasoning.default_effort",
-        "pricing.overrides[].min_prompt_tokens",
-        "pricing.overrides[].utc_start",
-        "pricing.overrides[].utc_end",
-        "pricing.overrides[].utc_days",
-    }
+_READ_WORDS = (
+    "id name canonical_slug is_open_weight created context_length top_provider.context_length "
+    "top_provider.max_completion_tokens architecture.input_modalities "
+    "architecture.output_modalities supported_parameters knowledge_cutoff expiration_date "
+    "endpoints alias_target.slug reasoning.mandatory reasoning.supported_efforts "
+    "reasoning.default_effort pricing.overrides[].min_prompt_tokens "
+    "pricing.overrides[].utc_start pricing.overrides[].utc_end pricing.overrides[].utc_days"
+)
+READ = (
+    frozenset(_READ_WORDS.split())
     | {f"pricing.{key}" for key in _PRICE_FIELDS}
     | {f"pricing.overrides[].{key}" for key in _PRICE_FIELDS}
 )
-READ: frozenset[str] = _READ
+
+_WHEN_KEYS = frozenset({"min_prompt_tokens", "utc_start", "utc_end", "utc_days"})
 
 
 def _kind(outputs: Sequence[str]) -> Kind:
@@ -141,26 +114,34 @@ def _hhmm(value: Any) -> int | None:
     return hour * 60 + minute if minute < 60 else None
 
 
-def _when(item: Mapping[str, Any]) -> When:
-    above = positive(item.get("min_prompt_tokens"))
+def _when(item: Mapping[str, Any]) -> When | None:
+    if any(key not in _PRICE_FIELDS and key not in _WHEN_KEYS for key in item):
+        return None
     fields: dict[str, Any] = {}
-    if above is not None:
+    if "min_prompt_tokens" in item:
+        above = positive(item["min_prompt_tokens"])
+        if above is None:
+            return None
         fields["above_tokens"] = above
     if any(key in item for key in ("utc_start", "utc_end", "utc_days")):
-        start = _hhmm(item.get("utc_start", 0))
-        end = _hhmm(item.get("utc_end", 2400))
+        start = _hhmm(item["utc_start"]) if "utc_start" in item else 0
+        end = _hhmm(item["utc_end"]) if "utc_end" in item else _hhmm(2400)
         days: list[DayName] = []
-        for raw in listing(item.get("utc_days")):
-            if isinstance(raw, str) and raw.lower() in _DAYS:
-                days.append(_DAYS[raw.lower()])
-        if start is not None and end is not None:
-            fields["hours"] = (Hours(days=tuple(days), start=start, end=end),)
+        if "utc_days" in item:
+            raw_days = item["utc_days"]
+            if not isinstance(raw_days, list):
+                return None
+            for raw in raw_days:
+                if not isinstance(raw, str) or raw.lower() not in DAYS:
+                    return None
+                days.append(DAYS[raw.lower()])
+        if start is None or end is None:
+            return None
+        fields["hours"] = (Hours(days=tuple(days), start=start, end=end),)
     return When(**fields) if fields else When()
 
 
-def _prices_from(
-    pricing: Mapping[str, Any], when: When, seen: set[tuple[str, str, When]]
-) -> list[Price]:
+def _prices_from(pricing: Mapping[str, Any], when: When) -> list[Price]:
     found: list[Price] = []
     for key, (what, per, per_token, kept) in _PRICE_FIELDS.items():
         if key not in pricing:
@@ -173,21 +154,19 @@ def _prices_from(
             if when.kept_minutes is not None and when.kept_minutes != kept:
                 continue
             applicable = when.model_copy(update={"kept_minutes": kept})
-        line = (what, per, applicable)
-        if line in seen:
-            continue
-        seen.add(line)
         found.append(Price(what=what, usd=usd, per=per, when=applicable))
     return found
 
 
 def _prices(pricing: Mapping[str, Any]) -> tuple[Price, ...]:
-    seen: set[tuple[str, str, When]] = set()
-    lines = _prices_from(pricing, When(), seen)
+    lines = _prices_from(pricing, When())
     for item in listing(pricing.get("overrides")):
-        if isinstance(item, Mapping):
-            lines.extend(_prices_from(item, _when(item), seen))
-    return tuple(lines)
+        if not isinstance(item, Mapping):
+            continue
+        when = _when(item)
+        if when is not None:
+            lines.extend(_prices_from(item, when))
+    return dedupe_prices(lines)
 
 
 def _doors(endpoints: Sequence[Any]) -> tuple[Door, ...]:
@@ -222,26 +201,19 @@ def _effort(reasoning: Mapping[str, Any] | None) -> Effort | None:
     return Effort(levels=levels, default=default, can_turn_off=can_turn_off)
 
 
-def _maker(model_id: str) -> str | None:
-    return word(model_id.split("/", 1)[0].lstrip("~"))
+def _maker(item_id: str) -> str | None:
+    return word(item_id.split("/", 1)[0].lstrip("~"))
 
 
 def _one(entry: Mapping[str, Any], read_at: datetime) -> Offer:
-    raw_id = entry.get("id")
-    if not isinstance(raw_id, str) or not raw_id.strip():
-        raise Skip("<unknown>", "missing id")
-    model_id = raw_id.strip()
-    raw_name = entry.get("name")
-    if not isinstance(raw_name, str) or not raw_name.strip():
-        raise Skip(model_id, "missing name")
-
+    item_id, name = identity(entry)
     architecture = mapping(entry.get("architecture"))
     inputs = listing(architecture.get("input_modalities"))
     outputs = listing(architecture.get("output_modalities"))
     kind = _kind([str(o) for o in outputs]) if outputs else "chat"
     top = mapping(entry.get("top_provider"))
     context = positive(entry.get("context_length")) or positive(top.get("context_length"))
-    answer = positive(top.get("max_completion_tokens"))
+    answer = positive(top.get("max_completion_tokens"), filler_one=True)
     raw_params = entry.get("supported_parameters")
     params = raw_params if isinstance(raw_params, list) else None
     settings: tuple[str, ...] | None = None
@@ -262,21 +234,16 @@ def _one(entry: Mapping[str, Any], read_at: datetime) -> Offer:
     elif params is not None:
         reasoning_supported = reasoning_word
     alias = mapping(entry.get("alias_target"))
-    alias_slug = alias.get("slug")
-    alias_of = alias_slug.strip() if isinstance(alias_slug, str) and alias_slug.strip() else None
-    canonical = entry.get("canonical_slug")
-    canonical_id = canonical.strip() if isinstance(canonical, str) and canonical.strip() else None
-    open_weights = entry.get("is_open_weight")
     return Offer(
         connection=CONNECTION,
-        id=model_id,
-        name=raw_name.strip(),
+        id=item_id,
+        name=name,
         kind=kind,
         read_at=read_at,
-        maker=_maker(model_id),
-        canonical_id=canonical_id,
-        alias_of=alias_of,
-        open_weights=open_weights if isinstance(open_weights, bool) else None,
+        maker=_maker(item_id),
+        canonical_id=text(entry.get("canonical_slug")),
+        alias_of=text(alias.get("slug")),
+        open_weights=flag(entry.get("is_open_weight")),
         released=unix_day(entry.get("created")),
         retires=day(entry.get("expiration_date")),
         knowledge_until=day(entry.get("knowledge_cutoff")),
@@ -293,28 +260,12 @@ def _one(entry: Mapping[str, Any], read_at: datetime) -> Offer:
         doors=_doors(listing(entry.get("endpoints"))),
         paid_by="use",
         prices=_prices(mapping(entry.get("pricing"))),
-        not_understood=unread_fields(entry, READ, IGNORED),
+        not_understood=unknown_paths(entry, READ, IGNORED),
     )
 
 
 def read_models(data: Mapping[str, Any], read_at: datetime) -> Reading:
-    entries = data.get("data")
-    if not isinstance(entries, list):
-        return Reading((), (("<unknown>", "data is not a list"),))
-    envelope = {key: value for key, value in data.items() if key != "data"}
-    envelope_unknown = unread_fields(envelope, READ, IGNORED)
-    reading = read_entries(entries, lambda entry: _one(entry, read_at))
-    if not envelope_unknown:
-        return reading
-    offers = tuple(
-        offer.model_copy(
-            update={
-                "not_understood": tuple(sorted(set(offer.not_understood) | set(envelope_unknown)))
-            }
-        )
-        for offer in reading.offers
-    )
-    return Reading(offers, reading.skipped)
+    return read_envelope(data, lambda entry: _one(entry, read_at), READ, IGNORED)
 
 
 read = read_models

@@ -16,8 +16,6 @@ from ..offer import (
     Door,
     Effort,
     Hours,
-    Kind,
-    Limits,
     Offer,
     Price,
     Privacy,
@@ -26,21 +24,29 @@ from ..offer import (
     When,
 )
 from ._common import (
+    DAYS,
+    KINDS,
     DayName,
     Reading,
     Skip,
-    Stage,
     day,
+    dedupe_prices,
+    flag,
+    identity,
     listing,
+    maker,
     mapping,
-    media,
     merge_when,
     money,
     number,
     positive,
-    read_entries,
+    read_envelope,
+    read_limits,
+    read_modalities,
+    stage,
+    text,
     unix_day,
-    unread_fields,
+    unknown_paths,
     word,
 )
 
@@ -49,40 +55,7 @@ ZEN_CONNECTION = "opencode-zen"
 GO_URL = "https://opencode.ai/inference/go/openai/v1/models"
 ZEN_URL = "https://opencode.ai/inference/openai/v1/models"
 
-_DAYS: dict[str, DayName] = {
-    "mon": "mon",
-    "tue": "tue",
-    "wed": "wed",
-    "thu": "thu",
-    "fri": "fri",
-    "sat": "sat",
-    "sun": "sun",
-    "monday": "mon",
-    "tuesday": "tue",
-    "wednesday": "wed",
-    "thursday": "thu",
-    "friday": "fri",
-    "saturday": "sat",
-    "sunday": "sun",
-}
 _KEPT_MINUTES = {"5m": 5, "30m": 30, "1h": 60, "12h": 720}
-_KINDS: dict[str, Kind] = {
-    "chat": "chat",
-    "decision": "decision",
-    "embedding": "embedding",
-    "image": "image",
-    "video": "video",
-    "speech": "speech",
-    "transcription": "transcription",
-    "realtime": "realtime",
-}
-_STAGES: dict[str, Stage] = {
-    "active": "active",
-    "beta": "preview",
-    "preview": "preview",
-    "deprecated": "deprecated",
-    "retired": "retired",
-}
 _UNITS: dict[str, Unit] = {
     "million_tokens": "million_tokens",
     "minute": "minute",
@@ -91,21 +64,10 @@ _UNITS: dict[str, Unit] = {
     "request": "request",
     "thousand_searches": "thousand_searches",
 }
-
 _API_PROTOCOLS = (
-    "chat-completions",
-    "messages",
-    "responses",
-    "generate-content",
-    "interactions",
-    "embeddings",
-    "systemone",
-    "live",
-    "images",
-    "speech",
-    "transcriptions",
-    "videos",
-)
+    "chat-completions messages responses generate-content interactions embeddings "
+    "systemone live images speech transcriptions videos"
+).split()
 
 IGNORED: dict[str, str] = {
     "object": "constant string 'model'",
@@ -129,98 +91,57 @@ IGNORED: dict[str, str] = {
     },
 }
 
-_READ = {
-    "id",
-    "name",
-    "type",
-    "canonical_id",
-    "family",
-    "open_weights",
-    "knowledge",
-    "release_date",
-    "created",
-    "status",
-    "owned_by",
-    "modalities.input",
-    "modalities.output",
-    "limit.context",
-    "limit.input",
-    "limit.output",
-    "capabilities.tools.supported",
-    "capabilities.reasoning.supported",
-    "capabilities.reasoning.effort",
-    "capabilities.reasoning.default.type",
-    "capabilities.reasoning.default.value",
-    "capabilities.reasoning.budget",
-    "capabilities.reasoning.budget.min",
-    "capabilities.reasoning.budget.max",
-    "capabilities.reasoning.toggle",
-    "capabilities.structured_output",
-    "capabilities.temperature",
-    "capabilities.top_p",
-    "capabilities.top_k",
-    "capabilities.cache",
-    "capabilities.batch",
-    "go.monthly_usage",
-    "go.training",
-    "go.zdr",
-    "go.limited_regions",
-    # Cost fields that are read into prices. Multiplier date conditions are deliberately absent,
-    # so they are reported in not_understood.
-    "cost.text.input.price",
-    "cost.text.output.price",
-    "cost.text.input.unit",
-    "cost.text.input.cache.read",
-    "cost.text.input.cache.write",
-    "cost.text.input.cache.write.5m",
-    "cost.text.input.cache.write.30m",
-    "cost.text.input.cache.write.1h",
-    "cost.text.input.cache.write.12h",
-    "cost.text.input.overrides[].price",
-    "cost.text.input.overrides[].cache.read",
-    "cost.text.input.overrides[].cache.write",
-    "cost.text.input.overrides[].cache.write.30m",
-    "cost.text.input.overrides[].cache.write.12h",
-    "cost.text.input.overrides[].when.context.gt",
-    "cost.text.output.overrides[].price",
-    "cost.text.output.overrides[].when.context.gt",
-    "cost.audio.input.price",
-    "cost.audio.output.price",
-    "cost.audio.input.unit",
-    "cost.audio.input.cache.read",
-    "cost.audio.input.cache.write.30m",
-    "cost.audio.input.cache.write.12h",
-    "cost.audio.input.overrides[].price",
-    "cost.audio.input.overrides[].cache.read",
-    "cost.audio.input.overrides[].cache.write.30m",
-    "cost.audio.input.overrides[].cache.write.12h",
-    "cost.audio.input.overrides[].when.context.gt",
-    "cost.image.input.price",
-    "cost.image.output.price",
-    "cost.image.input.unit",
-    "cost.image.output.unit",
-    "cost.image.output.overrides[].price",
-    "cost.image.output.overrides[].when.all[].quality.equals",
-    "cost.image.output.overrides[].when.all[].resolution.equals",
-    "cost.image.output.overrides[].when.resolution.equals",
-    "cost.video.input.price",
-    "cost.video.output.price",
-    "cost.video.input.unit",
-    "cost.video.output.unit",
-    "cost.video.input.overrides[].price",
-    "cost.video.input.overrides[].when.resolution.equals",
-    "cost.video.output.overrides[].price",
-    "cost.video.output.overrides[].when.input_video.equals",
-    "cost.video.output.overrides[].when.resolution.equals",
-    "cost.multipliers[].factor",
-    "cost.multipliers[].when.any[].all[].utc_hours.gte",
-    "cost.multipliers[].when.any[].all[].utc_hours.lt",
-    "cost.multipliers[].when.utc_days.in",
-    "cost.multipliers[].when.batch.equals",
-    "cost.multipliers[].when.service_tier.equals",
-}
 
-READ = frozenset(_READ | {f"api.{protocol}.base_url" for protocol in _API_PROTOCOLS})
+def _price_paths(base: str, direction: str) -> set[str]:
+    root = f"cost.{base}.{direction}"
+    paths = {
+        f"{root}.price",
+        f"{root}.unit",
+        f"{root}.cache.read",
+        f"{root}.cache.write",
+        f"{root}.overrides[].price",
+        f"{root}.overrides[].cache.read",
+        f"{root}.overrides[].cache.write",
+        f"{root}.overrides[].when.context.gt",
+    }
+    paths |= {f"{root}.cache.write.{label}" for label in _KEPT_MINUTES}
+    paths |= {f"{root}.overrides[].cache.write.{label}" for label in _KEPT_MINUTES}
+    return paths
+
+
+_READ_WORDS = (
+    "id name type canonical_id family open_weights knowledge release_date created status "
+    "owned_by modalities.input modalities.output limit.context limit.input limit.output "
+    "capabilities.tools.supported capabilities.reasoning.supported "
+    "capabilities.reasoning.effort capabilities.reasoning.default.type "
+    "capabilities.reasoning.default.value capabilities.reasoning.budget "
+    "capabilities.reasoning.budget.min capabilities.reasoning.budget.max "
+    "capabilities.reasoning.toggle capabilities.structured_output capabilities.temperature "
+    "capabilities.top_p capabilities.top_k capabilities.cache capabilities.batch "
+    "go.monthly_usage go.training go.zdr go.limited_regions cost.multipliers[].factor "
+    "cost.multipliers[].when.any[].all[].utc_hours.gte "
+    "cost.multipliers[].when.any[].all[].utc_hours.gt "
+    "cost.multipliers[].when.any[].all[].utc_hours.lt "
+    "cost.multipliers[].when.any[].all[].utc_hours.lte "
+    "cost.multipliers[].when.utc_days.in cost.multipliers[].when.batch.equals "
+    "cost.multipliers[].when.service_tier.equals "
+    "cost.image.output.overrides[].when.all[].quality.equals "
+    "cost.image.output.overrides[].when.all[].resolution.equals "
+    "cost.image.output.overrides[].when.resolution.equals "
+    "cost.video.input.overrides[].when.resolution.equals "
+    "cost.video.output.overrides[].when.input_video.equals "
+    "cost.video.output.overrides[].when.resolution.equals"
+)
+READ = frozenset(
+    _READ_WORDS.split()
+    + [
+        path
+        for base in ("text", "audio", "image", "video")
+        for direction in ("input", "output")
+        for path in _price_paths(base, direction)
+    ]
+    + [f"api.{protocol}.base_url" for protocol in _API_PROTOCOLS]
+)
 
 
 def _per(unit: Any) -> Unit | None:
@@ -241,9 +162,7 @@ def _clock(value: Any) -> int | None:
         return None
     if hour == 24 and minute == 0:
         return 1440
-    if not (0 <= hour < 24 and 0 <= minute < 60):
-        return None
-    return hour * 60 + minute
+    return hour * 60 + minute if 0 <= hour < 24 and 0 <= minute < 60 else None
 
 
 def _days(value: Any) -> tuple[DayName, ...] | None:
@@ -251,83 +170,76 @@ def _days(value: Any) -> tuple[DayName, ...] | None:
         return None
     found: list[DayName] = []
     for item in value["in"]:
-        if not isinstance(item, str) or item.lower() not in _DAYS:
+        if not isinstance(item, str) or item.lower() not in DAYS:
             return None
-        found.append(_DAYS[item.lower()])
+        found.append(DAYS[item.lower()])
     return tuple(found)
 
 
 def _hours_from(node: Mapping[str, Any], days: tuple[DayName, ...]) -> list[Hours] | None:
-    """Read one hour branch such as {'all': [{'utc_hours': {'gte': ...}}, ...]}."""
-    if "all" in node and isinstance(node["all"], list):
-        start = end = None
+    spans: list[Mapping[str, Any]] = []
+    if isinstance(node.get("all"), list):
         for part in node["all"]:
-            if not isinstance(part, Mapping) or "utc_hours" not in part:
+            if not isinstance(part, Mapping) or not isinstance(part.get("utc_hours"), Mapping):
                 return None
-            span = part["utc_hours"]
-            if not isinstance(span, Mapping):
+            spans.append(part["utc_hours"])
+    elif isinstance(node.get("utc_hours"), Mapping):
+        spans.append(node["utc_hours"])
+    else:
+        return None
+    start: int | None = None
+    end: int | None = None
+    for span in spans:
+        for key, value in span.items():
+            if key in ("gte", "gt"):
+                start = _clock(value)
+            elif key in ("lt", "lte"):
+                end = _clock(value)
+            else:
                 return None
-            for key, value in span.items():
-                if key in ("gte", "gt"):
-                    start = _clock(value)
-                elif key in ("lt", "lte"):
-                    end = _clock(value)
-                else:
-                    return None
-        if start is None and end is None:
-            return None
-        return [Hours(days=days, start=start or 0, end=end if end is not None else 1440)]
-    if "utc_hours" in node and isinstance(node["utc_hours"], Mapping):
-        span = node["utc_hours"]
-        start = next((_clock(span[k]) for k in ("gte", "gt") if k in span), None)
-        end = next((_clock(span[k]) for k in ("lt", "lte") if k in span), None)
-        if start is None and end is None:
-            return None
-        return [Hours(days=days, start=start or 0, end=end if end is not None else 1440)]
-    return None
+    if start is None and end is None:
+        return None
+    return [Hours(days=days, start=start or 0, end=end if end is not None else 1440)]
 
 
-def _multiplier_when(when: Any) -> When | None:
+def _multiplier_when(when: Any, problems: set[str]) -> When | None:
     if not isinstance(when, Mapping):
         return None
+    fields: dict[str, Any] = {}
     days: tuple[DayName, ...] = ()
     if "utc_days" in when:
-        parsed = _days(when["utc_days"])
-        if parsed is None:
+        found_days = _days(when["utc_days"])
+        if found_days is None:
             return None
-        days = parsed
-    fields: dict[str, Any] = {}
-    hours: list[Hours] = []
+        days = found_days
     if "any" in when:
-        if not isinstance(when["any"], list):
+        branches = when["any"]
+        if not isinstance(branches, list):
             return None
-        for branch in when["any"]:
-            if not isinstance(branch, Mapping):
-                return None
-            found = _hours_from(branch, days)
+        hours: list[Hours] = []
+        for branch in branches:
+            found = _hours_from(branch, days) if isinstance(branch, Mapping) else None
             if found is None:
                 return None
             hours.extend(found)
-    elif "all" in when or "utc_hours" in when:
+        fields["hours"] = tuple(hours)
+    elif isinstance(when.get("all"), list) or isinstance(when.get("utc_hours"), Mapping):
         found = _hours_from(when, days)
         if found is None:
             return None
-        hours.extend(found)
+        fields["hours"] = tuple(found)
     elif days:
-        hours.append(Hours(days=days, start=0, end=1440))
-    if hours:
-        fields["hours"] = tuple(hours)
-    for key, value in when.items():
-        if key in ("utc_days", "any", "all", "utc_hours"):
-            continue
-        if key == "batch" and isinstance(value, Mapping) and isinstance(value.get("equals"), bool):
-            fields["batch"] = value["equals"]
-        elif key == "service_tier" and isinstance(value, Mapping):
-            tier = word(value.get("equals"))
-            if tier is None:
-                return None
-            fields["tier"] = tier
-        else:
+        fields["hours"] = (Hours(days=days, start=0, end=1440),)
+    if isinstance(when.get("batch"), Mapping) and isinstance(when["batch"].get("equals"), bool):
+        fields["batch"] = when["batch"]["equals"]
+    if isinstance(when.get("service_tier"), Mapping):
+        tier = word(when["service_tier"].get("equals"))
+        if tier is None:
+            return None
+        fields["tier"] = tier
+    for key in when:
+        if key not in ("utc_days", "any", "batch", "service_tier"):
+            problems.add(f"cost.multipliers[].when.{key}")
             return None
     try:
         return When(**fields)
@@ -335,47 +247,36 @@ def _multiplier_when(when: Any) -> When | None:
         return None
 
 
-def _fragment(name: str, value: Any) -> str | None:
-    token: str | None = "true" if value is True else "false" if value is False else word(value)
-    return f"{name}_{token}" if token else None
-
-
-def _override_when(item: Mapping[str, Any]) -> When | None:
+def _override_when(item: Mapping[str, Any], prefix: str, problems: set[str]) -> When | None:
     node = item.get("when")
     if node is None:
         return When()
     if not isinstance(node, Mapping):
         return None
+    parts = node["all"] if isinstance(node.get("all"), list) else [node]
     fields: dict[str, Any] = {}
     details: list[str] = []
-
-    def visit(current: Mapping[str, Any]) -> bool:
-        for key, value in current.items():
-            if key == "context" and isinstance(value, Mapping) and "gt" in value:
-                above = positive(value["gt"])
+    for part in parts:
+        if not isinstance(part, Mapping):
+            return None
+        for key, value in part.items():
+            if key == "all":
+                continue
+            if key == "context" and isinstance(value, Mapping):
+                above = positive(value.get("gt"))
                 if above is None:
-                    return False
+                    return None
                 fields["above_tokens"] = above
-            elif key == "all" and isinstance(value, list):
-                for part in value:
-                    if not isinstance(part, Mapping) or not visit(part):
-                        return False
             elif key in ("resolution", "quality", "input_video") and isinstance(value, Mapping):
-                if "equals" not in value:
-                    return False
-                piece = _fragment(key, value["equals"])
-                if piece is None:
-                    return False
-                details.append(piece)
+                raw = value.get("equals")
+                token = "true" if raw is True else "false" if raw is False else word(raw)
+                if token is None:
+                    return None
+                details.append(f"{key}_{token}")
             else:
-                return False
-        return True
-
-    if not visit(node):
-        return None
-    detail = word("_".join(details)) if details else None
-    if detail is not None:
-        fields["detail"] = detail
+                return None
+    if details:
+        fields["detail"] = word("_".join(details))
     try:
         return When(**fields)
     except ValueError:
@@ -384,18 +285,11 @@ def _override_when(item: Mapping[str, Any]) -> When | None:
 
 def _price(what: str, value: Any, per: Unit, when: When) -> Price | None:
     usd = money(value)
-    if usd is None:
-        return None
-    return Price(what=what, usd=usd, per=per, when=when)
+    return None if usd is None else Price(what=what, usd=usd, per=per, when=when)
 
 
 def _cache_lines(
-    base: str,
-    direction: str,
-    cache: Any,
-    prefix: str,
-    when: When,
-    problems: set[str],
+    base: str, direction: str, cache: Any, prefix: str, when: When, problems: set[str]
 ) -> list[Price]:
     if not isinstance(cache, Mapping):
         return []
@@ -412,11 +306,8 @@ def _cache_lines(
     if isinstance(write, Mapping):
         for label, value in write.items():
             kept = _KEPT_MINUTES.get(str(label))
-            if kept is None:
-                problems.add(f"{prefix}.cache.write.{label}")
-                continue
-            applicable = merge_when(when, When(kept_minutes=kept))
-            if applicable is None:
+            applicable = None if kept is None else merge_when(when, When(kept_minutes=kept))
+            if kept is None or applicable is None:
                 problems.add(f"{prefix}.cache.write.{label}")
                 continue
             line = _price(write_what, value, "million_tokens", applicable)
@@ -430,11 +321,7 @@ def _cache_lines(
 
 
 def _direction_lines(
-    base: str,
-    direction: str,
-    node: Mapping[str, Any],
-    prefix: str,
-    problems: set[str],
+    base: str, direction: str, node: Mapping[str, Any], prefix: str, problems: set[str]
 ) -> list[Price]:
     per = _per(node.get("unit"))
     if per is None:
@@ -449,7 +336,7 @@ def _direction_lines(
     for item in listing(node.get("overrides")):
         if not isinstance(item, Mapping):
             continue
-        when = _override_when(item)
+        when = _override_when(item, prefix, problems)
         if when is None:
             continue
         line = _price(what, item.get("price"), per, when)
@@ -460,130 +347,90 @@ def _direction_lines(
 
 
 def _factor_map(factor: Any) -> dict[str, Decimal]:
+    def rate(value: Any) -> Decimal | None:
+        found = number(value)
+        return found if found is not None and found >= 0 else None
+
     text_keys = ("input", "output", "cache_read", "cache_write")
-    audio_keys = (
-        "audio_input",
-        "audio_output",
-        "audio_input_cache_read",
-        "audio_input_cache_write",
+    groups: tuple[tuple[str, tuple[str, ...]], ...] = (
+        ("text", text_keys),
+        (
+            "audio",
+            ("audio_input", "audio_output", "audio_input_cache_read", "audio_input_cache_write"),
+        ),
+        ("image", ("image_input", "image_output")),
     )
-    image_keys = ("image_input", "image_output")
-    direct = number(factor)
+    direct = rate(factor)
     if direct is not None:
-        return {key: direct for key in text_keys}
+        return dict.fromkeys(text_keys, direct)
     if not isinstance(factor, Mapping):
         return {}
     found: dict[str, Decimal] = {}
-
-    def put(key: str, value: Any) -> None:
-        parsed = number(value)
-        if parsed is not None and parsed >= 0:
-            found[key] = parsed
-
-    def branch(name: str, keys: tuple[str, ...]) -> None:
-        if name not in factor:
-            return
-        value = factor[name]
-        if isinstance(value, Mapping):
-            if "price" in value:
-                put(keys[0], value["price"])
-            if "input" in value:
-                inner = value["input"]
-                if isinstance(inner, Mapping):
-                    if "price" in inner:
-                        put(keys[0], inner["price"])
-                    cache = inner.get("cache")
-                    if isinstance(cache, Mapping) and len(keys) > 3:
-                        put(keys[2], cache.get("read"))
-                        put(keys[3], cache.get("write"))
-                else:
-                    put(keys[0], inner)
-            if "output" in value and len(keys) > 1:
-                inner = value["output"]
-                if isinstance(inner, Mapping):
-                    if "price" in inner:
-                        put(keys[1], inner["price"])
-                    cache = inner.get("cache")
-                    if isinstance(cache, Mapping) and len(keys) > 3:
-                        put(keys[2], cache.get("read"))
-                        put(keys[3], cache.get("write"))
-                else:
-                    put(keys[1], inner)
-            if "cache" in value and isinstance(value["cache"], Mapping) and len(keys) > 3:
-                put(keys[2], value["cache"].get("read"))
-                put(keys[3], value["cache"].get("write"))
-        else:
-            parsed = number(value)
-            if parsed is not None and parsed >= 0:
-                for key in keys:
-                    found[key] = parsed
-
-    branch("text", text_keys)
-    branch("audio", audio_keys)
-    branch("image", image_keys)
-    for key in (*text_keys, *audio_keys, *image_keys):
-        if key in factor:
-            put(key, factor[key])
+    for name, keys in groups:
+        value = factor.get(name)
+        if value is None:
+            continue
+        flat = rate(value)
+        if flat is not None:
+            found.update(dict.fromkeys(keys, flat))
+            continue
+        if not isinstance(value, Mapping):
+            continue
+        for direction, index in (("input", 0), ("output", 1)):
+            node = value.get(direction)
+            if node is None:
+                continue
+            usd = rate(node if not isinstance(node, Mapping) else node.get("price"))
+            if usd is not None:
+                found[keys[index]] = usd
+            if isinstance(node, Mapping) and isinstance(node.get("cache"), Mapping):
+                usd = rate(node["cache"].get("read"))
+                if usd is not None:
+                    found[keys[2]] = usd
     return found
 
 
 def _cost_lines(cost: Mapping[str, Any], problems: set[str]) -> tuple[Price, ...]:
     lines: list[Price] = []
     for base in ("text", "audio", "image", "video"):
-        raw_group = cost.get(base)
-        if not isinstance(raw_group, Mapping):
+        group = cost.get(base)
+        if not isinstance(group, Mapping):
             continue
         for direction in ("input", "output"):
-            raw_node = raw_group.get(direction)
-            if isinstance(raw_node, Mapping):
+            node = group.get(direction)
+            if isinstance(node, Mapping):
                 lines.extend(
-                    _direction_lines(
-                        base, direction, raw_node, f"cost.{base}.{direction}", problems
-                    )
+                    _direction_lines(base, direction, node, f"cost.{base}.{direction}", problems)
                 )
     base_lines = list(lines)
     for multiplier in listing(cost.get("multipliers")):
         if not isinstance(multiplier, Mapping):
             continue
-        condition = _multiplier_when(multiplier.get("when") or {})
-        if condition is None:
-            continue
+        condition = _multiplier_when(multiplier.get("when") or {}, problems)
         factors = _factor_map(multiplier.get("factor"))
-        if not factors:
+        if condition is None or not factors:
             continue
         for price in base_lines:
             factor = factors.get(price.what)
             if factor is None or factor == 1:
                 continue
             applicable = merge_when(price.when, condition)
-            if applicable is None:
-                continue
-            lines.append(
-                Price(
-                    what=price.what,
-                    usd=price.usd * factor,
-                    per=price.per,
-                    when=applicable,
+            if applicable is not None:
+                lines.append(
+                    Price(
+                        what=price.what,
+                        usd=price.usd * factor,
+                        per=price.per,
+                        when=applicable,
+                    )
                 )
-            )
-    seen: set[tuple[str, str, When]] = set()
-    unique: list[Price] = []
-    for price in lines:
-        key = (price.what, price.per, price.when)
-        if key not in seen:
-            seen.add(key)
-            unique.append(price)
-    return tuple(unique)
+    return dedupe_prices(lines)
 
 
 def _doors(api: Any) -> tuple[Door, ...]:
-    if not isinstance(api, Mapping):
-        return ()
     found: list[Door] = []
-    for protocol, node in api.items():
-        if not isinstance(node, Mapping):
-            continue
-        address = node.get("base_url")
+    for protocol, node in mapping(api).items():
+        address = node.get("base_url") if isinstance(node, Mapping) else None
         fmt = word(str(protocol).replace("-", "_"))
         if (
             fmt is not None
@@ -626,37 +473,17 @@ def _caching(cache: Any) -> Literal["automatic", "asked_for", "both", "none"] | 
         return "automatic" if cache else "none"
     if not isinstance(cache, Mapping):
         return None
-    implicit = bool(cache.get("implicit"))
-    explicit = bool(cache.get("explicit"))
+    implicit, explicit = bool(cache.get("implicit")), bool(cache.get("explicit"))
     if implicit and explicit:
         return "both"
-    if implicit:
-        return "automatic"
-    if explicit:
-        return "asked_for"
-    return None
-
-
-def _maker(entry: Mapping[str, Any]) -> str | None:
-    canonical = entry.get("canonical_id")
-    if isinstance(canonical, str) and "/" in canonical:
-        return word(canonical.split("/", 1)[0])
-    return word(entry.get("owned_by"))
+    return "automatic" if implicit else "asked_for" if explicit else None
 
 
 def _one(entry: Mapping[str, Any], connection: str, read_at: datetime) -> Offer:
-    raw_id = entry.get("id")
-    if not isinstance(raw_id, str) or not raw_id.strip():
-        raise Skip("<unknown>", "missing id")
-    model_id = raw_id.strip()
-    raw_name = entry.get("name")
-    if not isinstance(raw_name, str) or not raw_name.strip():
-        raise Skip(model_id, "missing name")
+    item_id, name = identity(entry)
     raw_type = entry.get("type")
     if not isinstance(raw_type, str) or not raw_type.strip():
-        raise Skip(model_id, "missing kind")
-    kind = _KINDS.get(raw_type.strip().lower(), "other")
-
+        raise Skip(item_id, "missing kind")
     capabilities = mapping(entry.get("capabilities"))
     raw_reasoning = capabilities.get("reasoning")
     reasoning = raw_reasoning if isinstance(raw_reasoning, Mapping) else None
@@ -665,14 +492,8 @@ def _one(entry: Mapping[str, Any], connection: str, read_at: datetime) -> Offer:
     settings = tuple(
         name for name in ("temperature", "top_p", "top_k") if capabilities.get(name) is True
     )
-    structures = capabilities.get("structured_output")
-    batches = capabilities.get("batch")
-    limit = mapping(entry.get("limit"))
     modalities = mapping(entry.get("modalities"))
-    canonical = entry.get("canonical_id")
-    status = entry.get("status")
-    stage: Stage | None = _STAGES.get(status.lower()) if isinstance(status, str) else None
-
+    reads, writes = read_modalities(entry, modalities)
     problems: set[str] = set()
     prices = _cost_lines(mapping(entry.get("cost")), problems)
 
@@ -686,13 +507,13 @@ def _one(entry: Mapping[str, Any], connection: str, read_at: datetime) -> Offer:
         go = mapping(entry.get("go"))
         monthly = go.get("monthly_usage")
         if isinstance(monthly, Mapping):
-            lines: list[Allowance] = []
-            for plan_name, amount in monthly.items():
-                plan = word(plan_name)
-                usd = number(amount)
-                if plan is not None and usd is not None and usd >= 0:
-                    lines.append(Allowance(plan=plan, amount=usd, unit="usd", every="month"))
-            allowances = tuple(lines)
+            allowances = tuple(
+                Allowance(plan=plan, amount=usd, unit="usd", every="month")
+                for plan_name, amount in monthly.items()
+                if (plan := word(plan_name)) is not None
+                and (usd := number(amount)) is not None
+                and usd >= 0
+            )
         if isinstance(go.get("training"), bool):
             trains = "all" if go["training"] else "none"
         if isinstance(go.get("zdr"), bool):
@@ -700,31 +521,24 @@ def _one(entry: Mapping[str, Any], connection: str, read_at: datetime) -> Offer:
         if go.get("limited_regions") is True:
             regions = ("limited",)
 
-    unknown = set(unread_fields(entry, READ, IGNORED)) | problems
+    structures = capabilities.get("structured_output")
+    batches = capabilities.get("batch")
     return Offer(
         connection=connection,
-        id=model_id,
-        name=raw_name.strip(),
-        kind=kind,
+        id=item_id,
+        name=name,
+        kind=KINDS.get(raw_type.strip().lower(), "other"),
         read_at=read_at,
-        maker=_maker(entry),
+        maker=maker(entry.get("canonical_id"), entry.get("owned_by")),
         family=word(entry.get("family")),
-        canonical_id=(
-            canonical.strip() if isinstance(canonical, str) and canonical.strip() else None
-        ),
-        open_weights=entry.get("open_weights")
-        if isinstance(entry.get("open_weights"), bool)
-        else None,
-        stage=stage,
+        canonical_id=text(entry.get("canonical_id")),
+        open_weights=flag(entry.get("open_weights")),
+        stage=stage(entry.get("status")),
         released=day(entry.get("release_date")) or unix_day(entry.get("created")),
         knowledge_until=day(entry.get("knowledge")),
-        reads=media(listing(modalities.get("input"))),
-        writes=media(listing(modalities.get("output"))),
-        limits=Limits(
-            context=positive(limit.get("context")),
-            input=positive(limit.get("input")),
-            output=positive(limit.get("output"), filler_one=True),
-        ),
+        reads=reads,
+        writes=writes,
+        limits=read_limits(mapping(entry.get("limit"))),
         can=Abilities(
             tools=tools if isinstance(tools, bool) else None,
             structured_output=structures if isinstance(structures, bool) else None,
@@ -741,28 +555,12 @@ def _one(entry: Mapping[str, Any], connection: str, read_at: datetime) -> Offer:
         paid_by=paid_by,
         prices=prices,
         allowances=allowances,
-        not_understood=tuple(sorted(unknown)),
+        not_understood=tuple(sorted(set(unknown_paths(entry, READ, IGNORED)) | problems)),
     )
 
 
 def _read(data: Mapping[str, Any], read_at: datetime, connection: str) -> Reading:
-    entries = data.get("data")
-    if not isinstance(entries, list):
-        return Reading((), (("<unknown>", "data is not a list"),))
-    envelope = {key: value for key, value in data.items() if key != "data"}
-    envelope_unknown = unread_fields(envelope, READ, IGNORED)
-    reading = read_entries(entries, lambda entry: _one(entry, connection, read_at))
-    if not envelope_unknown:
-        return reading
-    offers = tuple(
-        offer.model_copy(
-            update={
-                "not_understood": tuple(sorted(set(offer.not_understood) | set(envelope_unknown)))
-            }
-        )
-        for offer in reading.offers
-    )
-    return Reading(offers, reading.skipped)
+    return read_envelope(data, lambda entry: _one(entry, connection, read_at), READ, IGNORED)
 
 
 def read_go(data: Mapping[str, Any], read_at: datetime) -> Reading:

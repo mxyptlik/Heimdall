@@ -13,24 +13,52 @@ from typing import Any, Literal
 
 from pydantic import ValidationError
 
-from ..offer import Media, Offer, Price, When
+from ..offer import Effort, Kind, Limits, Media, Offer, Price, When
 
-Json = Mapping[str, Any]
-Millions = Decimal
 DayName = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 Stage = Literal["preview", "active", "deprecated", "retired"]
 MILLION = Decimal(1_000_000)
 WORD = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
+KINDS: dict[str, Kind] = {
+    "chat": "chat",
+    "decision": "decision",
+    "embedding": "embedding",
+    "reranking": "reranking",
+    "image": "image",
+    "video": "video",
+    "speech": "speech",
+    "transcription": "transcription",
+    "realtime": "realtime",
+}
+STAGES: dict[str, Stage] = {
+    "active": "active",
+    "beta": "preview",
+    "preview": "preview",
+    "deprecated": "deprecated",
+    "retired": "retired",
+}
+_SHORT_DAYS: tuple[DayName, ...] = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_FULL_DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+DAYS: dict[str, DayName] = {
+    **{s: s for s in _SHORT_DAYS},
+    **{f: s for f, s in zip(_FULL_DAYS, _SHORT_DAYS, strict=True)},
+}
 
 
 def mapping(value: Any) -> Mapping[str, Any]:
-    """A JSON object, or an empty one when the value is absent or another type."""
     return value if isinstance(value, Mapping) else {}
 
 
 def listing(value: Any) -> list[Any]:
-    """A JSON array, or an empty one when the value is absent or another type."""
     return value if isinstance(value, list) else []
+
+
+def text(value: Any) -> str | None:
+    return value.strip() or None if isinstance(value, str) else None
+
+
+def flag(value: Any) -> bool | None:
+    return value if isinstance(value, bool) else None
 
 
 @dataclass(frozen=True)
@@ -48,57 +76,51 @@ class Skip(Exception):
         self.reason = reason
 
 
+def model_id(entry: Mapping[str, Any]) -> str:
+    raw = entry.get("id")
+    if not isinstance(raw, str) or not raw.strip():
+        raise Skip("<unknown>", "missing id")
+    return raw.strip()
+
+
+def identity(entry: Mapping[str, Any], name_key: str = "name") -> tuple[str, str]:
+    item_id = model_id(entry)
+    raw = entry.get(name_key)
+    if not isinstance(raw, str) or not raw.strip():
+        raise Skip(item_id, f"missing {name_key}")
+    return item_id, raw.strip()
+
+
 def unknown_paths(
-    data: Any,
-    known: Iterable[str],
-    ignored: Mapping[str, str],
-    prefix: str = "",
+    data: Any, known: Iterable[str], ignored: Mapping[str, str], prefix: str = ""
 ) -> tuple[str, ...]:
-    """Paths in `data` that are neither known nor deliberately ignored."""
     accepted = set(known)
-    known_all = accepted | set(ignored)
+    names = accepted | set(ignored)
     found: list[str] = []
 
-    def understood_below(path: str) -> bool:
+    def under(path: str) -> bool:
         if not path:
-            return bool(known_all)
-        return any(
-            item.startswith(f"{path}.") or item.startswith(f"{path}[]") for item in known_all
-        )
+            return True
+        return any(item.startswith(f"{path}.") or item.startswith(f"{path}[]") for item in names)
 
     def walk(node: Any, path: str) -> None:
-        if path in ignored:
-            return
-        if path in accepted:
+        if path in ignored or path in accepted:
             return
         if isinstance(node, dict):
-            if not node:
-                if path not in ignored and path not in accepted and not understood_below(path):
-                    found.append(path)
-                return
-            if not understood_below(path):
+            if not under(path):
                 found.append(path)
                 return
             for key, value in node.items():
-                child = f"{path}.{key}" if path else str(key)
-                walk(value, child)
+                walk(value, f"{path}.{key}" if path else str(key))
             return
         if isinstance(node, list):
-            if not node:
-                if (
-                    path not in ignored
-                    and path not in accepted
-                    and not understood_below(f"{path}[]")
-                ):
-                    found.append(path)
-                return
-            if not understood_below(f"{path}[]"):
+            if not under(f"{path}[]"):
                 found.append(path)
                 return
             for item in node:
                 walk(item, f"{path}[]")
             return
-        if node is None and understood_below(path):
+        if node is None and under(path):
             return
         found.append(path)
 
@@ -107,29 +129,22 @@ def unknown_paths(
 
 
 def number(value: Any) -> Decimal | None:
-    """A decimal from a JSON string, integer or Decimal. A float is only a fallback for callers
-    that parsed JSON without parse_float=Decimal."""
-    if value is None or isinstance(value, bool):
-        return None
+    """A finite decimal from a JSON string, integer or Decimal. Floats are not accepted."""
     if isinstance(value, Decimal):
-        return value
-    if isinstance(value, int):
-        return Decimal(value)
-    if isinstance(value, str):
-        text = value.strip()
-        if not text:
-            return None
+        found = value
+    elif isinstance(value, int) and not isinstance(value, bool):
+        found = Decimal(value)
+    elif isinstance(value, str):
         try:
-            return Decimal(text)
+            found = Decimal(value.strip())
         except InvalidOperation:
             return None
-    if isinstance(value, float):
-        return Decimal(str(value))
-    return None
+    else:
+        return None
+    return found if found.is_finite() else None
 
 
 def money(value: Any, *, per_token: bool = False) -> Decimal | None:
-    """Dollars, or dollars per million tokens. Negative prices mean unknown (OpenRouter uses -1)."""
     found = number(value)
     if found is None or found < 0:
         return None
@@ -137,15 +152,12 @@ def money(value: Any, *, per_token: bool = False) -> Decimal | None:
 
 
 def positive(value: Any, *, filler_one: bool = False) -> int | None:
-    """A whole number above zero; some providers use 0 or 1 to mean they do not say."""
     if isinstance(value, bool) or not isinstance(value, int):
         return None
-    least = 2 if filler_one else 1
-    return value if value >= least else None
+    return value if value >= (2 if filler_one else 1) else None
 
 
 def unix_day(value: Any, *, milliseconds: bool = False) -> str | None:
-    """A date from a Unix timestamp, without the 1970 placeholder."""
     if isinstance(value, bool) or not isinstance(value, (int, Decimal)):
         return None
     seconds = int(value / 1000) if milliseconds else int(value)
@@ -159,78 +171,128 @@ def unix_day(value: Any, *, milliseconds: bool = False) -> str | None:
 
 
 def day(value: Any) -> str | None:
-    """A date exactly as given: 2026, 2026-12, 2026-12-14, or the date of an RFC 3339 time."""
     if not isinstance(value, str):
         return None
-    text = value.strip()
-    if not text:
+    raw = value.strip().split("T", 1)[0]
+    if not raw or not (len(raw) in (4, 7, 10) and raw.replace("-", "").isdigit()):
         return None
-    if "T" in text:
-        text = text.split("T", 1)[0]
-    if not (len(text) in (4, 7, 10) and text.replace("-", "").isdigit()):
-        return None
-    if text.startswith("1970"):
-        return None
-    return text
+    return None if raw.startswith("1970") else raw
 
 
 def word(value: Any) -> str | None:
-    """A lower-case word that fits `offer.Word`, or None."""
     if not isinstance(value, str):
         return None
-    text = value.strip().lower().replace(" ", "_").replace(":", "_")
-    cleaned = "".join(c if c.isalnum() or c in "_.-" else "_" for c in text)
-    cleaned = cleaned.lstrip("_.-")[:64]
+    raw = value.strip().lower().replace(" ", "_").replace(":", "_")
+    cleaned = "".join(c if c.isalnum() or c in "_.-" else "_" for c in raw).lstrip("_.-")[:64]
     return cleaned if cleaned and WORD.fullmatch(cleaned) else None
 
 
 def media(values: Iterable[Any]) -> frozenset[Media]:
-    """The media kinds in a provider's list, such as text, image/png or application/pdf."""
     found: set[Media] = set()
     for item in values:
         if not isinstance(item, str):
             continue
-        text = item.strip().lower()
-        if text == "text":
+        raw = item.strip().lower()
+        if raw == "text":
             found.add("text")
-        elif text.startswith("image"):
+        elif raw.startswith("image"):
             found.add("image")
-        elif text.startswith("audio"):
+        elif raw.startswith("audio"):
             found.add("audio")
-        elif text.startswith("video"):
+        elif raw.startswith("video"):
             found.add("video")
-        elif text in {"file", "pdf", "document", "application/pdf"}:
+        elif raw in {"file", "pdf", "document", "application/pdf"}:
             found.add("file")
     return frozenset(found)
 
 
+def read_modalities(
+    entry: Mapping[str, Any],
+    node: Mapping[str, Any],
+    input_key: str = "input",
+    output_key: str = "output",
+) -> tuple[frozenset[Media], frozenset[Media]]:
+    inputs = listing(node.get(input_key))
+    if entry.get("attachment") is True:
+        inputs = [*inputs, "file"]
+    return media(inputs), media(listing(node.get(output_key)))
+
+
+def read_limits(node: Mapping[str, Any]) -> Limits:
+    return Limits(
+        context=positive(node.get("context")),
+        input=positive(node.get("input")),
+        output=positive(node.get("output"), filler_one=True),
+    )
+
+
+def stage(value: Any) -> Stage | None:
+    return STAGES.get(value.strip().lower()) if isinstance(value, str) else None
+
+
+def maker(canonical: Any, fallback: Any) -> str | None:
+    if isinstance(canonical, str) and "/" in canonical:
+        return word(canonical.split("/", 1)[0])
+    return word(fallback)
+
+
 def merge_when(first: When, second: When) -> When | None:
-    """Both conditions together, or None when they cannot be written as one When."""
     values: dict[str, Any] = {}
-    for name in (
-        "above_tokens",
-        "tier",
-        "batch",
-        "region",
-        "kept_minutes",
-        "detail",
-    ):
+    for name in ("above_tokens", "tier", "batch", "region", "kept_minutes", "detail"):
         a, b = getattr(first, name), getattr(second, name)
         if a is not None and b is not None and a != b:
             return None
         values[name] = a if a is not None else b
-    hours = first.hours or second.hours
     if first.hours and second.hours and first.hours != second.hours:
         return None
-    values["hours"] = hours
+    values["hours"] = first.hours or second.hours
     try:
         return When(**values)
     except ValidationError:
         return None
 
 
-def with_price(price: Price, when: When) -> Price:
-    return Price(what=price.what, usd=price.usd, per=price.per, when=when)
+def dedupe_prices(lines: Iterable[Price]) -> tuple[Price, ...]:
+    seen: set[tuple[str, str, When]] = set()
+    unique: list[Price] = []
+    for price in lines:
+        key = (price.what, price.per, price.when)
+        if key not in seen:
+            seen.add(key)
+            unique.append(price)
+    return tuple(unique)
+
+
+def effort_from_options(options: Any) -> Effort | None:
+    if not isinstance(options, list) or not options:
+        return None
+    levels: list[str] = []
+    least: int | None = None
+    most: int | None = None
+    toggle = False
+    for option in options:
+        if not isinstance(option, Mapping):
+            continue
+        kind = option.get("type")
+        if kind == "effort":
+            for value in listing(option.get("values")):
+                cleaned = word(value)
+                if cleaned is not None and cleaned not in levels:
+                    levels.append(cleaned)
+        elif kind == "toggle":
+            toggle = True
+        elif kind == "budget_tokens":
+            low, high = option.get("min"), option.get("max")
+            if isinstance(low, int) and not isinstance(low, bool) and low >= 0:
+                least = low if least is None else min(least, low)
+            if isinstance(high, int) and not isinstance(high, bool) and high > 0:
+                most = high if most is None else max(most, high)
+    return Effort(
+        levels=tuple(levels),
+        can_turn_off=True if toggle else ("none" in levels if levels else None),
+        least_tokens=least,
+        most_tokens=most,
+    )
 
 
 def read_entries(entries: Sequence[Any], make: Callable[[Mapping[str, Any]], Offer]) -> Reading:
@@ -253,13 +315,30 @@ def read_entries(entries: Sequence[Any], make: Callable[[Mapping[str, Any]], Off
     return Reading(tuple(offers), tuple(skipped))
 
 
-def unread_fields(
-    entry: Mapping[str, Any],
+def add_not_understood(offer: Offer, paths: Iterable[str]) -> Offer:
+    extra = set(paths)
+    if not extra:
+        return offer
+    names = tuple(sorted(set(offer.not_understood) | extra))
+    return offer.model_copy(update={"not_understood": names})
+
+
+def read_envelope(
+    data: Mapping[str, Any],
+    make: Callable[[Mapping[str, Any]], Offer],
     known: Iterable[str],
     ignored: Mapping[str, str],
-    envelope: Mapping[str, Any] | None = None,
-) -> tuple[str, ...]:
-    found = list(unknown_paths(entry, known, ignored))
-    if envelope:
-        found.extend(unknown_paths(envelope, known, ignored))
-    return tuple(sorted(set(found)))
+) -> Reading:
+    """Read a reply shaped as {"data": [entries], ...}, reporting unknown envelope fields too."""
+    entries = data.get("data")
+    if not isinstance(entries, list):
+        return Reading((), (("<unknown>", "data is not a list"),))
+    envelope = {key: value for key, value in data.items() if key != "data"}
+    envelope_unknown = unknown_paths(envelope, known, ignored)
+    reading = read_entries(entries, make)
+    if not envelope_unknown:
+        return reading
+    return Reading(
+        tuple(add_not_understood(offer, envelope_unknown) for offer in reading.offers),
+        reading.skipped,
+    )

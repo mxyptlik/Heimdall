@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any
 
-from .offer import Offer, Price
+from .offer import Hours, Offer, Price
 
 _MILLION = Decimal(1_000_000)
 _CORE = frozenset({"input", "output", "cache_read", "cache_write", "cache_write_1h"})
@@ -57,14 +57,16 @@ def _hhmm(minutes: int) -> int:
     return hour * 100 + minute
 
 
-def _time_keys(hours: tuple[Any, ...]) -> dict[str, Any]:
-    if len(hours) != 1:
-        return {}
-    only = hours[0]
-    keys: dict[str, Any] = {"utc_start": _hhmm(only.start), "utc_end": _hhmm(only.end)}
-    if only.days:
-        keys["utc_days"] = [_FULL_DAYS[day] for day in only.days]
+def _time_keys(hours: Hours) -> dict[str, Any]:
+    keys: dict[str, Any] = {"utc_start": _hhmm(hours.start), "utc_end": _hhmm(hours.end)}
+    if hours.days:
+        keys["utc_days"] = [_FULL_DAYS[day] for day in hours.days]
     return keys
+
+
+def _keep_dearest(entry: dict[str, Any], name: str, value: float) -> None:
+    current = entry.get(name)
+    entry[name] = value if current is None else max(current, value)
 
 
 def _prices(offer: Offer) -> dict[str, Any]:
@@ -75,28 +77,29 @@ def _prices(offer: Offer) -> dict[str, Any]:
         "cache_write": None,
     }
     others: dict[str, float] = {}
-    by_time: dict[tuple[Any, ...], dict[str, Any]] = {}
-    long_prompt: dict[tuple[Any, ...], dict[str, Any]] = {}
+    by_time: dict[Hours, dict[str, Any]] = {}
+    long_prompt: dict[int, dict[str, Any]] = {}
     for price in offer.prices:
         if _left_out(price):
             continue
         name = _card_name(price)
-        when = price.when
         value = float(price.usd) if name in _CORE else _for_others(price)
+        when = price.when
         if when.above_tokens is not None:
-            long_key = (when.above_tokens, when.hours)
-            entry = long_prompt.setdefault(long_key, {"above_tokens": when.above_tokens})
-            entry[name] = value
+            entry = long_prompt.setdefault(when.above_tokens, {"above_tokens": when.above_tokens})
+            _keep_dearest(entry, name, value)
         elif when.hours:
-            time_key = (when.hours,)
-            entry = by_time.setdefault(time_key, {})
-            entry[name] = value
+            for hours in when.hours:
+                entry = by_time.setdefault(hours, {})
+                _keep_dearest(entry, name, value)
         elif name in _CORE:
             base[name] = value
         else:
             others[name] = value
-    for (hours,), entry in by_time.items():
+    timed = []
+    for hours, entry in by_time.items():
         entry.update(_time_keys(hours))
+        timed.append(entry)
     result: dict[str, Any] = {
         "input": base["input"],
         "output": base["output"],
@@ -105,10 +108,8 @@ def _prices(offer: Offer) -> dict[str, Any]:
     }
     if "cache_write_1h" in base:
         result["cache_write_1h"] = base["cache_write_1h"]
-    elif any(name == "cache_write_1h" for name in base):
-        result["cache_write_1h"] = base["cache_write_1h"]
-    result["long_prompt"] = sorted(long_prompt.values(), key=lambda item: item["above_tokens"])
-    result["by_time"] = list(by_time.values())
+    result["long_prompt"] = [long_prompt[key] for key in sorted(long_prompt)]
+    result["by_time"] = timed
     result["other_usd_per_unit"] = others
     return result
 
