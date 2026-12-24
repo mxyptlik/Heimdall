@@ -3,7 +3,7 @@
 It is not a provider connection and is not in the refresh sources: it cannot serve a request.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any, NamedTuple
 
@@ -268,6 +268,17 @@ def _missing(value: Any) -> bool:
     return value is None or value == "" or value == () or value == frozenset() or value == {}
 
 
+def _price_key(price: Price) -> tuple[str, str, When]:
+    return (price.what, price.per, price.when)
+
+
+def _prices_disagree(ours: Sequence[Price], theirs: Sequence[Price]) -> bool:
+    """Whether a shared price line costs different amounts; extra lines are not a clash."""
+    mine = {_price_key(price): price.usd for price in ours}
+    other = {_price_key(price): price.usd for price in theirs}
+    return any(key in other and other[key] != usd for key, usd in mine.items())
+
+
 _FILL_FIELDS = (
     "maker",
     "family",
@@ -350,7 +361,7 @@ def fill_gaps(offer: Offer, models_dev_entry: Mapping[str, Any]) -> Filled:
         if not offer.prices:
             updates["prices"] = theirs
             sources["prices"] = "models.dev"
-        elif tuple(offer.prices) != tuple(theirs):
+        elif _prices_disagree(offer.prices, theirs):
             disagreements.append(("prices", offer.prices, theirs))
 
     if updates or sources != offer.sources:

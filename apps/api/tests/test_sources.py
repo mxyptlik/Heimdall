@@ -1067,6 +1067,28 @@ def test_fill_gaps_keeps_the_providers_word_and_reports_every_disagreement() -> 
     assert "can.structured_output" in filled.offer.sources
 
 
+def test_fill_gaps_does_not_call_extra_or_reordered_price_lines_a_disagreement() -> None:
+    entry = MODELS_DEV["anthropic"]["models"]["claude-haiku-5-5"]
+    extra = (
+        Price(what="cache_write", usd=Decimal("8"), when=When(kept_minutes=60)),
+        Price(what="cache_read", usd=Decimal("0.01")),
+        Price(what="input", usd=Decimal("0.1")),
+        Price(what="output", usd=Decimal("0.5")),
+        Price(what="web_search", usd=Decimal("0.01"), per="request"),
+    )
+    offer = Offer(
+        connection="openrouter",
+        id="anthropic/claude-haiku-5-5",
+        name="Claude",
+        kind="chat",
+        read_at=READ_AT,
+        prices=extra,
+    )
+    filled = models_dev.fill_gaps(offer, entry)
+    assert not any(item[0] == "prices" for item in filled.disagreements)
+    assert filled.offer.prices == extra
+
+
 def test_anthropic_reads_the_documented_example() -> None:
     reading = anthropic.read_models(ANTHROPIC, READ_AT)
     assert len(reading.offers) == 1
