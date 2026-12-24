@@ -152,6 +152,36 @@ Not tried yet: Claude Code, Codex, Pi, longer work, and any paid model.
 
 **Phase 3 status, 2026-12-24: built; tried on free models only.** `auto` runs the gates, ranking and value rule on live requests, with each customer's own model list, and still chooses with the reader off or broken. The tests run against a stand-in provider. `routing.py` and the `pool.json` table were kept, not replaced: the evaluation lab uses them through `HEIMDALL_POOL_FILE`. Open: only one decision model is set at a time, so tasks go unread while it is busy; the pass mark, closeness and tokens per effort level are guesses, and there is no page for choosing models.
 
+**Phase 4 status, 2026-12-24: built and tested on real failures. It misses most of them.** The request after an answer shows what became of it, so each answer is judged by the next request (`signs.py`, migration 0009, meanings in the [API guide](../apps/api/README.md#receipts)). Checked so far:
+
+- Made-up conversations in all three formats: every kind of trouble is seen, and good work, progress, dead services and reading code about errors are left alone.
+- Real recordings: 32 steps of OpenCode on free models, with no false alarm. They held no real trouble.
+- Complaints, with pplx-flash on 192 made-up messages: all 15 clear ones seen, 3 false alarms among 169 others. The rule that a fault reported as new work is not a complaint was added after seeing these, and removed 9 of 12 false alarms. 8 messages were too unclear to count.
+
+**On real failures:** 3,149 recorded runs from the 9 agents whose steps we have, from the public [Terminal-Bench 2.0 recordings](https://huggingface.co/datasets/yoonholee/terminalbench-trajectories), where a test says whether each job was solved. `stuck` or `repeating` was seen in 5% of the 1,777 failed runs and in 3% of the 1,372 solved ones. So about 95 of 100 failures show no such sign: the agent believes it is done and is wrong. Runs with a sign failed 66% of the time, against 56% without, so a sign is weak evidence.
+
+- `repeating` now needs four times instead of three, and waiting on a silent terminal no longer counts. At three, solved runs were caught almost as often as failed ones. This was chosen on half of the jobs and checked on the other half; there it was seen in 14 of 1,895 runs, 13 of them failed. It is rare.
+- Stricter ways to compare errors, and counting errors in a row, were tried and were no better.
+- These recordings cannot test `bad_call`, `cut_off`, `empty` or `complaint`.
+
+**Proposed fix, tested 2026-12-24, not built: let the decision model judge the finished work.** It gets the job and the last 12 steps with their outputs (about 2,300 tokens), and answers four questions: would a strict test pass, how well was the result proven, is a problem still open, did the agent give up. The four shares are averaged. The cut-off was set on half of the jobs and checked on the other half, with free models on the same recordings:
+
+| Way of noticing                                 | Failures noticed | Good runs wrongly flagged |
+| ----------------------------------------------- | ---------------- | ------------------------- |
+| Signs, as built                                 | 5%               | 3%                        |
+| Judge (pplx), unseen jobs, 297 runs             | 64% (53% to 74%) | 8%                        |
+| Judge (pplx-flash), unseen jobs, 299 runs       | 56% (47% to 65%) | 7%                        |
+| Judge (pplx), stopped halfway, unseen, 172 runs | 39% (27% to 50%) | 14%                       |
+
+- Eleven simple measures (length, errors at the end, admitting words, checks) scored 0.45 to 0.63, where 0.50 is a coin toss. The judge scored 0.90 on unseen jobs.
+- Results differ by agent: 24 of 30 failures for mini-swe-agent, 12 of 28 for openhands, 1 of 6 for deepagent-harbor.
+- Runs whose last steps had text missing in the recordings were left out. This is terminal work only, and a public benchmark that the judge may know. Published tests found judges weak on customer-service work ([arXiv 2606.09863](https://arxiv.org/abs/2606.09863)), so other kinds of work need their own check.
+- **Earlier results redone with these rates**, with models chosen on half of the jobs and judged on the rest, and false alarms paid for: a cheaper model first and another on failure gave the same result as the one best model at 41 against 53 cents (mini-swe-agent), 43% against 41% at 54 against 69 cents (openhands), and no gain (terminus-2). This is stricter than the table under Checkpoint A, which picked the pair on the data it was judged on.
+- Learning the best model per job from the judge's results solved 64%, 45% and 52% (terminus-2, mini-swe-agent, openhands), against 71%, 51% and 59% from real test results, and 39%, 31% and 32% from the signs. The one best model, known from real tests, solved 64%, 42% and 52%. So real results stay the best source, and the judge fills in where there are none.
+- It would need tool output to be sent to the decision model, which is left out today.
+
+**What follows:** `no_trouble_seen` really must never count as success, and learning cannot rest on these signs. It needs results from tests, users or a judge. **Still open:** OpenTelemetry's evaluation event as a way to report them.
+
 **Red team, 2026-12-24: one wide round done, serious breaks fixed.** What broke and what was left is in [brain.md](../brain.md). It ran against stand-ins, so it says nothing yet about real providers.
 
 Phases 1 and 2 do not depend on each other. Phase 4 comes before 5 because moving a stuck agent needs to know it is stuck.
@@ -175,6 +205,37 @@ It is finished when a new person signs up, makes two teams and invites someone t
 **Early warning from phase 1.** On 49 public tests with at least 8 models, the model that was strongest on everything else also came first in 31. So the gain from routing is more likely to be **the same quality for less money** than better answers. This is a rough count on public tests, not a verdict.
 
 First free, on public results: for each task, could a perfect chooser beat the best single model, and by how much? Then a small paid test, priced and approved first.
+
+**Free half, run 2026-12-24: there is room to gain, but public scores alone do not prove that Heimdall takes it.** `python -m lab gain` hides each of 18 public tests in turn, lets every way choose without it, then looks at the hidden scores. "Behind the best" is in units of the usual spread between models, so lower is better. Cost is against the strong model, in the middle test, at list prices.
+
+| Way of choosing      | Behind the best, test hidden | Cost | Behind the best, test visible | Cost |
+| -------------------- | ---------------------------- | ---- | ----------------------------- | ---- |
+| One strong model     | 0.50                         | 100% | 0.49                          | 100% |
+| One good-value model | 0.76                         | 44%  | 0.75                          | 44%  |
+| Heimdall, best       | 0.42                         | 100% | 0.05                          | 100% |
+| Heimdall, balanced   | 0.93                         | 56%  | 0.37                          | 44%  |
+| Heimdall, save       | 0.91                         | 44%  | 0.53                          | 25%  |
+| Perfect chooser      | 0.00                         | 100% | 0.00                          | 100% |
+
+- Hidden is too harsh, because Heimdall does see these scores in use. Visible is too kind, because the same scores choose and judge. The truth is between, and that range runs from "worse than one good-value model" to "clearly better at the same price".
+- With every test by the same people hidden, all ways but the perfect ones did about the same.
+- For kinds of work without a public test of their own, choosing by task has shown no gain. One good-value model is as good there.
+- Few tests, wide ranges, and 14 of the 18 come from one site where people vote on designs and apps. "One strong model" is the strongest that took each test, so it is not always the same one.
+- **So:** the gain has to be shown on real work and has to come from our own results. The paid test must include one good-value model as a rival, not only the strongest.
+
+**On real jobs, run 2026-12-24 on the same recordings:** 89 terminal jobs, about 5 tries per model, compared only within one agent. Prices are what the runs were recorded to cost.
+
+| Agent          | Models | One best model solves | Best model per job, known from earlier tries | Gain      |
+| -------------- | ------ | --------------------- | -------------------------------------------- | --------- |
+| mini-swe-agent | 13     | 41%                   | 51%                                          | +9 points |
+| terminus-2     | 32     | 64%                   | 70%                                          | +6 points |
+| codex          | 8      | 62%                   | 67%                                          | +5 points |
+
+- **There is something to gain.** Choices were made on some tries and judged on the others, so this is not luck within one try. It is what results on the very same job can give, so a real chooser will get less.
+- **Our kinds of work do not capture it here.** The free decision model gave each job a kind, and the job being chosen for was hidden. Choosing the best model for the kind changed the share solved by -1 (codex), -5 (mini-swe-agent) and -5 points (terminus-2). Choosing the cheapest good model for the kind looked much better once (mini-swe-agent, 43% against 30% at the same price), but at most other settings, and for the other agents, made-up kinds did as well. 39 of the 89 jobs were all "write code", so the kinds may be too broad, or there may be too few jobs.
+- **Moving after a failure could pay, if the failure is noticed.** On terminus-2, DeepSeek V3.2 first and Claude Opus 4.6 when it fails would solve 69% for 40 cents a job, against 63% for 50 cents with Opus alone. With only about 6% of failures noticed, the gain is gone on all three agents tried. The pair was picked on the same data and the second model starts afresh, so this is the most it could give.
+- One benchmark, terminal work only, and older models. It says nothing yet about other kinds of work.
+- **So:** knowing whether the work succeeded is worth more than finer choosing up front. Phase 6 depends on it.
 
 - **If yes:** go on.
 - **If only for some tasks:** route those, and use one model for the rest.
