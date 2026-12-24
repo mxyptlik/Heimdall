@@ -88,11 +88,13 @@ class Answers:
             chosen = await store.get(key.workspace)
         return narrowed(chosen, key)
 
-    async def preferences_and_balance(self, key: Key) -> tuple[Preferences, Balance]:
+    async def preferences_and_balance(
+        self, key: Key, sessions: Sequence[bytes] = ()
+    ) -> tuple[Preferences, Balance, tuple[Pin, bytes] | None]:
         async with ledger_errors():
             store: PreferenceStore = self._preferences
-            chosen, balance = await store.with_balance(key)
-        return narrowed(chosen, key), balance
+            chosen, balance, saved = await store.with_balance(key, sessions)
+        return narrowed(chosen, key), balance, saved
 
     async def _read_task(
         self, live: LiveRouter, key: Key, ask: Ask, wishes: Preferences, before: str | None
@@ -136,15 +138,13 @@ class Answers:
             return ask, shown
         return replace(ask, task=task), {**shown, "task_from": "reader"}
 
-    async def answer(
-        self, fmt: Format, request: Request, api_key: Key, key: str | None
-    ) -> Response:
+    async def answer(self, fmt: Format, request: Request, secret: str, key: str | None) -> Response:
         live, table, models = self._live, self._table, self._models
-        workspace_id = api_key.workspace
         if key is not None and not _KEY.fullmatch(key):
             raise invalid("Idempotency-Key must be 1-200 characters.")
         async with ledger_errors():
-            await self._access.admit(api_key)
+            api_key = await self._access.admit_key(secret)
+        workspace_id = api_key.workspace
         task = request.headers.get("heimdall-task")
         if task is not None and not _TASK.fullmatch(task):
             raise invalid("Heimdall-Task must be lower-case letters, digits and hyphens.")
@@ -179,21 +179,18 @@ class Answers:
         keys = session_keys(own, named, turns) if ask.model == AUTO else []
         pin = before = None
         # An answer before the first message is a greeting, not a conversation to go on with.
-        if turns.first_reply or (own is not None and turns.assistant_turns):
-            async with ledger_errors():
-                row = await ledger.session(workspace_id, *keys) if keys else None
-            if row is not None:
-                saved = dict(row)
-                under = saved.pop("key")
-                pin = Pin(**saved)
-                before = pin if under == keys[0] else None
+        looks = turns.first_reply or (own is not None and turns.assistant_turns)
+        asking_about = keys if looks else []
         reading: Json = {}
-        wishes, balance = await self.preferences_and_balance(api_key)
+        wishes, balance, saved = await self.preferences_and_balance(api_key, asking_about)
+        if saved is not None:
+            pin, under = saved
+            before = pin if under == keys[0] else None
         if live is not None:
             before_task = pin.task if pin else None
             ask, reading = await self._read_task(live, api_key, ask, wishes, before_task)
             if reading.get("reader"):  # Reading took a while, and the rules may have changed.
-                wishes, balance = await self.preferences_and_balance(api_key)
+                wishes, balance, _ = await self.preferences_and_balance(api_key)
             left, held = balance.left_nanos, balance.held_nanos
             try:
                 chosen = live.decide(ask, pin, wishes, setting, left, held)

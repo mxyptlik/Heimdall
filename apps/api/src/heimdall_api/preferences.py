@@ -16,6 +16,7 @@ from .db import Database
 from .errors import ApiError, invalid
 from .gates import Needs, Rules, State, company, customer_refuses, how_far_back, reasons
 from .ledger import Balance
+from .routing import Pin
 from .value import DEFAULT, Setting
 
 if TYPE_CHECKING:
@@ -28,6 +29,28 @@ MOST_ENTRIES = 200
 FEWEST_MODELS = 2
 SAME_PRICE = 1.5
 """If the dearest model costs at most this many times the cheapest, there is little to save."""
+
+_WITH_BALANCE = (
+    "SELECT w.cap_nanos, w.held_nanos, w.spent_nanos,"
+    " p.setting, p.models, p.blocked, p.no_training, p.updated_at,"
+    " k.limit_nanos, k.held_nanos AS key_held,"
+    " CASE WHEN k.period_start < core.period_start(k.limit_period)"
+    "  THEN 0 ELSE k.spent_nanos END AS key_spent,"
+    " s.key AS session_key, s.model AS session_model,"
+    " s.effort AS session_effort, s.task AS session_task,"
+    " s.task_id AS session_task_id, s.idle_seconds AS session_idle_seconds"
+    " FROM core.workspaces w LEFT JOIN core.preferences p ON p.workspace_id = w.id"
+    " LEFT JOIN core.api_keys k ON k.id = $2"
+    " LEFT JOIN LATERAL ("
+    "SELECT key, model, effort, task, task_id,"
+    " extract(epoch FROM now() - used_at)::float8 AS idle_seconds"
+    " FROM core.sessions WHERE workspace_id = $1 AND cardinality($3::bytea[]) > 0"
+    " AND key = ANY($3::bytea[])"
+    " ORDER BY array_position($3::bytea[], key) LIMIT 1"
+    ") s ON true"
+    " WHERE w.id = $1"
+)
+"""The one question that reads a workspace's choices, its balance and its saved conversation."""
 
 
 @dataclass(frozen=True)
@@ -90,22 +113,16 @@ class PreferenceStore:
         )
         return Preferences() if row is None else _read(row)
 
-    async def with_balance(self, key: Key) -> tuple[Preferences, Balance]:
+    async def with_balance(
+        self, key: Key, sessions: Sequence[bytes] = ()
+    ) -> tuple[Preferences, Balance, tuple[Pin, bytes] | None]:
         """Everything a choice of model needs, in one question to the database.
 
-        The balance is the workspace's or the key's own, whichever has less left.
+        The balance is the workspace's or the key's own, whichever has less left. `sessions`
+        are the keys of the conversation to look for, in order; an empty list scans no
+        sessions. The saved conversation, if found, comes with the key it was found under.
         """
-        row = await self._pool.fetchrow(
-            "SELECT w.cap_nanos, w.held_nanos, w.spent_nanos,"
-            " p.setting, p.models, p.blocked, p.no_training, p.updated_at,"
-            " k.limit_nanos, k.held_nanos AS key_held,"
-            " CASE WHEN k.period_start < core.period_start(k.limit_period)"
-            "  THEN 0 ELSE k.spent_nanos END AS key_spent"
-            " FROM core.workspaces w LEFT JOIN core.preferences p ON p.workspace_id = w.id"
-            " LEFT JOIN core.api_keys k ON k.id = $2 WHERE w.id = $1",
-            key.workspace,
-            key.id,
-        )
+        row = await self._pool.fetchrow(_WITH_BALANCE, key.workspace, key.id, list(sessions))
         if row is None:
             raise missing("workspace")
         chosen = Preferences() if row["setting"] is None else _read(row)
@@ -113,7 +130,19 @@ class PreferenceStore:
         if row["limit_nanos"] is not None:
             own = Balance(row["limit_nanos"], row["key_held"], row["key_spent"], True)
             balance = min(balance, own, key=lambda b: b.left_nanos)
-        return chosen, balance
+        saved: tuple[Pin, bytes] | None = None
+        if row["session_key"] is not None:
+            saved = (
+                Pin(
+                    row["session_model"],
+                    row["session_effort"],
+                    row["session_task"],
+                    row["session_idle_seconds"],
+                    row["session_task_id"],
+                ),
+                row["session_key"],
+            )
+        return chosen, balance, saved
 
     @asynccontextmanager
     async def changing(self, workspace: str) -> AsyncIterator[asyncpg.pool.PoolConnectionProxy]:

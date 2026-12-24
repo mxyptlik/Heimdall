@@ -169,27 +169,37 @@ class Access:
             row["requests_per_minute"],
         )
 
-    async def admit(self, key: Key) -> None:
-        """Count one model request against the limits for this clock minute."""
-        if key.requests_per_minute is not None:
-            await self._count("core.api_keys", key.id)
-        await self._count("core.workspaces", key.workspace)
+    async def admit_key(self, api_key: str) -> Key:
+        """Find a key that may call models and count this request, all in one statement.
 
-    async def _count(self, table: Literal["core.api_keys", "core.workspaces"], id_: Any) -> None:
-        admitted = await self._pool.fetchval(
-            f"UPDATE {table} SET"  # noqa: S608 - one of two fixed names
-            " minute_requests = CASE WHEN minute_start < date_trunc('minute', now())"
-            "   THEN 1 ELSE minute_requests + 1 END,"
-            " minute_start = greatest(minute_start, date_trunc('minute', now()))"
-            " WHERE id = $1 AND (minute_start < date_trunc('minute', now())"
-            "   OR coalesce(minute_requests < requests_per_minute, true)) RETURNING 1",
-            id_,
-        )
-        if admitted is None:
-            wait = await self._pool.fetchval("SELECT 60 - floor(extract(second FROM now()))::int")
+        The workspace's row is locked before the key's. Both per-minute counts happen only
+        when both limits allow it, so a refusal leaves neither count changed.
+        """
+        if mistyped(api_key):
+            raise unauthenticated()
+        row = await self._pool.fetchrow("SELECT * FROM core.admit_key($1)", digest(api_key))
+        if row is None:
+            raise unauthenticated()
+        if row["status"] != "active":
+            raise suspended()
+        if row["paused"]:
+            raise ApiError(403, "KEY_PAUSED", "This key is paused.")
+        if row["access"] == "read":
+            raise ApiError(403, "KEY_ONLY_READS", "This key can only read the log of requests.")
+        if not row["admitted"]:
             raise ApiError(
-                429, "TOO_MANY_REQUESTS", "Too many requests this minute.", retry_after=wait
+                429,
+                "TOO_MANY_REQUESTS",
+                "Too many requests this minute.",
+                retry_after=row["wait"],
             )
+        return Key(
+            row["id"],
+            str(row["workspace_id"]),
+            row["access"],
+            frozenset(row["models"]),
+            row["requests_per_minute"],
+        )
 
     # --- People ----------------------------------------------------------------------------
 

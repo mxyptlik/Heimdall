@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from heimdall_api import db
-from heimdall_api.access import Access, Key, Limits
+from heimdall_api.access import Access, Key, Limits, digest
 from heimdall_api.errors import ApiError
 from heimdall_api.ledger import Ending, Hold, KeyRevoked, Ledger, Lookup, OverKeyLimit, Usage
 from heimdall_api.preferences import Preferences, narrowed
@@ -290,3 +290,262 @@ async def test_a_paused_key_cannot_hold_money(pool: db.Database) -> None:
     await pool.execute("UPDATE core.api_keys SET paused_at = now() WHERE id = $1", key)
     with pytest.raises(KeyRevoked):
         await hold(ledger, name, key, 1)
+
+
+# --- Admission in one statement -------------------------------------------------------------
+
+
+async def admitted_workspace(
+    pool: db.Database,
+    *,
+    workspace_limit: int = 1000,
+    key_limit: int | None = None,
+    keys: int = 2,
+) -> tuple[Access, str, list[tuple[str, uuid.UUID]]]:
+    name = f"w-{uuid.uuid4().hex[:8]}"
+    access = Access(pool)
+    first = make_secret()
+    await access.set_environment(name, Limits(10**9, workspace_limit, 1000), first)
+    secrets = [first]
+    for n in range(1, keys):
+        secret = make_secret()
+        await pool.execute(
+            "INSERT INTO core.api_keys (workspace_id, name, digest, ending)"
+            " VALUES ($1, $2, $3, $4)",
+            name,
+            f"k{n}",
+            digest(secret),
+            secret[-4:],
+        )
+        secrets.append(secret)
+    if key_limit is not None:
+        await pool.execute(
+            "UPDATE core.api_keys SET requests_per_minute = $2 WHERE workspace_id = $1",
+            name,
+            key_limit,
+        )
+    rows = await pool.fetch("SELECT id, digest FROM core.api_keys WHERE workspace_id = $1", name)
+    by_digest = {r["digest"]: r["id"] for r in rows}
+    return access, name, [(secret, by_digest[digest(secret)]) for secret in secrets]
+
+
+async def counts(pool: db.Database, workspace: str) -> tuple[int, list[int]]:
+    whole = await pool.fetchval(
+        "SELECT minute_requests FROM core.workspaces WHERE id = $1", workspace
+    )
+    rows = await pool.fetch(
+        "SELECT minute_requests FROM core.api_keys WHERE workspace_id = $1 ORDER BY created_at, id",
+        workspace,
+    )
+    return int(whole), [r["minute_requests"] for r in rows]
+
+
+async def test_40_requests_at_once_on_two_keys_take_exactly_ten(pool: db.Database) -> None:
+    access, name, keys = await admitted_workspace(pool, workspace_limit=10, key_limit=100)
+    tries = [access.admit_key(keys[n % 2][0]) for n in range(40)]
+    found = await asyncio.gather(*tries, return_exceptions=True)
+    assert all(isinstance(f, Key | ApiError) for f in found)
+    admitted = [f for f in found if isinstance(f, Key)]
+    refused = [f for f in found if isinstance(f, ApiError)]
+    assert len(admitted) == 10 and len(refused) == 30
+    assert all((r.status, r.code) == (429, "TOO_MANY_REQUESTS") for r in refused)
+    assert all(1 <= (r.retry_after or 0) <= 60 for r in refused)
+    whole, each = await counts(pool, name)
+    assert whole == 10 and sum(each) == 10
+
+
+async def test_a_workspace_refusal_does_not_count_against_the_key(pool: db.Database) -> None:
+    access, name, keys = await admitted_workspace(pool, workspace_limit=10, key_limit=10)
+    await pool.execute(
+        "UPDATE core.workspaces SET minute_start = date_trunc('minute', now()),"
+        " minute_requests = requests_per_minute WHERE id = $1",
+        name,
+    )
+    with pytest.raises(ApiError) as refused:
+        await access.admit_key(keys[0][0])
+    assert (refused.value.status, refused.value.code) == (429, "TOO_MANY_REQUESTS")
+    assert await counts(pool, name) == (10, [0, 0])
+    await pool.execute(
+        "UPDATE core.workspaces SET minute_start = date_trunc('minute', now()),"
+        " minute_requests = 9 WHERE id = $1",
+        name,
+    )
+    found = await asyncio.gather(
+        *(access.admit_key(keys[n % 2][0]) for n in range(40)), return_exceptions=True
+    )
+    assert sum(isinstance(f, Key) for f in found) == 1
+    whole, each = await counts(pool, name)
+    assert whole == 10 and sum(each) == 1
+
+
+async def test_a_key_refusal_does_not_count_against_the_workspace(pool: db.Database) -> None:
+    access, name, keys = await admitted_workspace(pool, workspace_limit=1000, key_limit=10)
+    found = await asyncio.gather(
+        *(access.admit_key(keys[n % 2][0]) for n in range(40)), return_exceptions=True
+    )
+    assert sum(isinstance(f, Key) for f in found) == 20
+    whole, each = await counts(pool, name)
+    assert whole == 20 and each == [10, 10]
+
+
+async def test_a_keys_own_limit_of_ten_lets_exactly_ten_of_40_in(pool: db.Database) -> None:
+    access, name, keys = await admitted_workspace(pool, workspace_limit=1000, key_limit=10, keys=1)
+    secret, _ = keys[0]
+    found = await asyncio.gather(
+        *(access.admit_key(secret) for _ in range(40)), return_exceptions=True
+    )
+    assert all(isinstance(f, Key | ApiError) for f in found)
+    admitted = [f for f in found if isinstance(f, Key)]
+    refused = [f for f in found if isinstance(f, ApiError)]
+    assert len(admitted) == 10 and len(refused) == 30
+    assert all((r.status, r.code) == (429, "TOO_MANY_REQUESTS") for r in refused)
+    assert await counts(pool, name) == (10, [10])
+
+
+async def test_a_key_revoked_while_requests_arrive_refuses_every_one_after(
+    pool: db.Database,
+) -> None:
+    access, name, keys = await admitted_workspace(pool, workspace_limit=1000, key_limit=100, keys=1)
+    secret, key_id = keys[0]
+    arriving_count = 5
+    async with pool.acquire(timeout=10) as conn, conn.transaction():
+        await conn.fetchval("SELECT 1 FROM core.workspaces WHERE id = $1 FOR NO KEY UPDATE", name)
+        arriving = [asyncio.create_task(access.admit_key(secret)) for _ in range(arriving_count)]
+        blocked = 0
+        for _ in range(500):
+            blocked = int(
+                await pool.fetchval(
+                    "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+                    " AND wait_event_type = 'Lock' AND query LIKE '%admit_key%'"
+                )
+            )
+            if blocked >= arriving_count:
+                break
+            await asyncio.sleep(0.01)
+        assert blocked >= arriving_count
+        await conn.execute("UPDATE core.api_keys SET revoked_at = now() WHERE id = $1", key_id)
+    found = await asyncio.gather(*arriving, return_exceptions=True)
+    assert all(isinstance(f, ApiError) for f in found)
+    refused = [f for f in found if isinstance(f, ApiError)]
+    assert len(refused) == arriving_count
+    assert all((r.status, r.code) == (401, "UNAUTHENTICATED") for r in refused)
+    for _ in range(10):
+        with pytest.raises(ApiError) as caught:
+            await access.admit_key(secret)
+        assert (caught.value.status, caught.value.code) == (401, "UNAUTHENTICATED")
+    assert await counts(pool, name) == (0, [0])
+
+
+async def test_a_wrong_key_takes_one_trip_and_counts_nothing(
+    pool: db.Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    access, name, _ = await admitted_workspace(pool, workspace_limit=10, key_limit=10, keys=1)
+    trips = 0
+    real = pool.fetchrow
+
+    async def counted(sql: str, *args: Any) -> Any:
+        nonlocal trips
+        trips += 1
+        return await real(sql, *args)
+
+    monkeypatch.setattr(pool, "fetchrow", counted)
+    with pytest.raises(ApiError) as caught:
+        await access.admit_key(make_secret())
+    assert (caught.value.status, caught.value.code) == (401, "UNAUTHENTICATED")
+    assert trips == 1
+    assert await counts(pool, name) == (0, [0])
+    assert (
+        await pool.fetchval("SELECT last_used_at FROM core.api_keys WHERE workspace_id = $1", name)
+        is None
+    )
+
+
+async def test_refused_keys_do_not_count_and_keep_the_key_errors_first(pool: db.Database) -> None:
+    access, name, keys = await admitted_workspace(pool, workspace_limit=10, key_limit=10, keys=1)
+    secret, key_id = keys[0]
+    bad = secret[:-1] + ("a" if secret[-1] != "a" else "b")
+    with pytest.raises(ApiError) as caught:
+        await access.admit_key(bad)
+    assert (caught.value.status, caught.value.code) == (401, "UNAUTHENTICATED")
+    await pool.execute("UPDATE core.api_keys SET access = 'read' WHERE id = $1", key_id)
+    with pytest.raises(ApiError) as caught:
+        await access.admit_key(secret)
+    assert (caught.value.status, caught.value.code) == (403, "KEY_ONLY_READS")
+    await pool.execute(
+        "UPDATE core.api_keys SET access = 'call', paused_at = now() WHERE id = $1", key_id
+    )
+    with pytest.raises(ApiError) as caught:
+        await access.admit_key(secret)
+    assert (caught.value.status, caught.value.code) == (403, "KEY_PAUSED")
+    await pool.execute("UPDATE core.api_keys SET paused_at = NULL WHERE id = $1", key_id)
+    await pool.execute("UPDATE core.workspaces SET status = 'suspended' WHERE id = $1", name)
+    with pytest.raises(ApiError) as caught:
+        await access.admit_key(secret)
+    assert (caught.value.status, caught.value.code) == (403, "WORKSPACE_SUSPENDED")
+    await pool.execute("UPDATE core.api_keys SET paused_at = now() WHERE id = $1", key_id)
+    with pytest.raises(ApiError) as caught:
+        await access.admit_key(secret)
+    assert (caught.value.status, caught.value.code) == (403, "WORKSPACE_SUSPENDED")
+    await pool.execute("UPDATE core.api_keys SET paused_at = NULL WHERE id = $1", key_id)
+    await pool.execute("UPDATE core.workspaces SET status = 'active' WHERE id = $1", name)
+    await pool.execute("UPDATE core.api_keys SET revoked_at = now() WHERE id = $1", key_id)
+    with pytest.raises(ApiError) as caught:
+        await access.admit_key(secret)
+    assert (caught.value.status, caught.value.code) == (401, "UNAUTHENTICATED")
+    assert await counts(pool, name) == (0, [0])
+
+
+async def test_a_key_and_a_limit_change_at_once(pool: db.Database) -> None:
+    access, name, keys = await admitted_workspace(pool, workspace_limit=1000, key_limit=10, keys=1)
+    secret, key_id = keys[0]
+    assert (await access.admit_key(secret)).id == key_id
+    await pool.execute("UPDATE core.api_keys SET requests_per_minute = 1 WHERE id = $1", key_id)
+    with pytest.raises(ApiError) as caught:
+        await access.admit_key(secret)
+    assert (caught.value.status, caught.value.code) == (429, "TOO_MANY_REQUESTS")
+    assert await counts(pool, name) == (1, [1])
+    await pool.execute("UPDATE core.api_keys SET requests_per_minute = 10 WHERE id = $1", key_id)
+    await pool.execute("UPDATE core.workspaces SET requests_per_minute = 1 WHERE id = $1", name)
+    with pytest.raises(ApiError) as caught:
+        await access.admit_key(secret)
+    assert (caught.value.status, caught.value.code) == (429, "TOO_MANY_REQUESTS")
+    assert await counts(pool, name) == (1, [1])
+    await pool.execute("UPDATE core.api_keys SET revoked_at = now() WHERE id = $1", key_id)
+    with pytest.raises(ApiError) as caught:
+        await access.admit_key(secret)
+    assert (caught.value.status, caught.value.code) == (401, "UNAUTHENTICATED")
+
+
+async def test_last_used_is_written_at_most_once_a_minute(pool: db.Database) -> None:
+    access, name, keys = await admitted_workspace(pool, workspace_limit=1000, keys=1)
+    secret, key_id = keys[0]
+    long_ago = await pool.fetchval("SELECT now() - interval '2 minutes'")
+    await pool.execute("UPDATE core.api_keys SET last_used_at = $2 WHERE id = $1", key_id, long_ago)
+    await access.admit_key(secret)
+    first = await pool.fetchval("SELECT last_used_at FROM core.api_keys WHERE id = $1", key_id)
+    assert first > long_ago
+    await access.admit_key(secret)
+    again = await pool.fetchval("SELECT last_used_at FROM core.api_keys WHERE id = $1", key_id)
+    assert again == first
+    recent = await pool.fetchval("SELECT now() - interval '30 seconds'")
+    await pool.execute("UPDATE core.api_keys SET last_used_at = $2 WHERE id = $1", key_id, recent)
+    await access.admit_key(secret)
+    kept = await pool.fetchval("SELECT last_used_at FROM core.api_keys WHERE id = $1", key_id)
+    assert kept == recent
+
+
+async def test_a_malformed_idempotency_key_is_not_counted(
+    gateway: Gateway, upstream: Upstream, home: tuple[Browser, str]
+) -> None:
+    owner, workspace = home
+    made = await make(owner, workspace, requests_per_minute=2)
+    headers = {"Authorization": f"Bearer {made['key']}"}
+    bad = await gateway.client.post(
+        "/v1/chat/completions", json=CHAT, headers={**headers, "Idempotency-Key": "a b"}
+    )
+    assert code_of(bad) == (400, "INVALID_REQUEST")
+    for _ in range(2):
+        sent = await gateway.client.post("/v1/chat/completions", json=CHAT, headers=headers)
+        assert sent.status_code == 200, sent.text
+    limited = await gateway.client.post("/v1/chat/completions", json=CHAT, headers=headers)
+    assert code_of(limited) == (429, "TOO_MANY_REQUESTS")

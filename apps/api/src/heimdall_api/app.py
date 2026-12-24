@@ -156,6 +156,14 @@ def create_app(settings: Settings) -> FastAPI:
 
     KeyUsed = Annotated[Key, Depends(key_used)]
 
+    async def key_secret(
+        authorization: Annotated[str, Header()] = "", x_api_key: Annotated[str, Header()] = ""
+    ) -> str:
+        """The key itself, for model requests, which check and count it after the header check."""
+        return x_api_key or caller.bearer(authorization)
+
+    KeySecret = Annotated[str, Depends(key_secret)]
+
     async def calling_key(key: KeyUsed) -> Key:
         if key.access == "read":
             raise ApiError(403, "KEY_ONLY_READS", "This key can only read the log of requests.")
@@ -242,7 +250,7 @@ def create_app(settings: Settings) -> FastAPI:
         @app.post(f"/v1{fmt.path}", name=fmt.name)
         async def endpoint(
             request: Request,
-            api_key: CallingKey,
+            api_key: KeySecret,
             idempotency_key: Annotated[str | None, Header()] = None,
         ) -> Response:
             answers: Answers = app.state.answers

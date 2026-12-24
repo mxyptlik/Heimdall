@@ -12,12 +12,13 @@ from fastapi import FastAPI, Header, Request
 from fastapi.responses import JSONResponse
 
 from heimdall_api import db
-from heimdall_api.access import Access, Limits, Person
+from heimdall_api.access import Access, Key, Limits, Person, digest
 from heimdall_api.books import DB_ERRORS
 from heimdall_api.errors import ApiError
 from heimdall_api.gates import Rules
 from heimdall_api.people import Wishes
 from heimdall_api.preferences import (
+    _WITH_BALANCE,
     Preferences,
     PreferenceStore,
     check,
@@ -301,6 +302,74 @@ async def test_an_outage_is_a_clean_503(world: World) -> None:
 
 
 # --- Refusals and warnings -------------------------------------------------------------------
+
+
+async def test_with_balance_fetches_the_saved_conversation_too(world: World) -> None:
+    workspace = await world.workspace()
+    pool = world.access._pool
+    chosen = Preferences(setting="save", models=frozenset({"acme/big", "acme/small"}))
+    await world.store.save(workspace, chosen)
+    key_id = await pool.fetchval(
+        "INSERT INTO core.api_keys (workspace_id, name, digest, ending)"
+        " VALUES ($1, 'app', $2, 'xxxx') RETURNING id",
+        workspace,
+        digest("a-key"),
+    )
+    key = Key(key_id, workspace)
+    older, newer, task_id = b"o" * 32, b"n" * 32, uuid.uuid4()
+    await pool.execute(
+        "INSERT INTO core.tasks (id, workspace_id, conversation, number, messages)"
+        " VALUES ($1, $2, $3, 1, 0)",
+        task_id,
+        workspace,
+        uuid.uuid4(),
+    )
+    await pool.execute(
+        "INSERT INTO core.sessions"
+        " (workspace_id, key, model, effort, task, task_id, used_at)"
+        " VALUES ($1, $2, 'acme/big', 'high', 'write-code', $3, now() - interval '5 seconds')",
+        workspace,
+        older,
+        task_id,
+    )
+    await pool.execute(
+        "INSERT INTO core.sessions (workspace_id, key, model, effort, task, task_id)"
+        " VALUES ($1, $2, 'acme/small', 'low', 'chat', $3)",
+        workspace,
+        newer,
+        task_id,
+    )
+    got, balance, saved = await world.store.with_balance(key, [newer, older])
+    assert got == chosen and balance.cap_nanos == 1 and balance.left_nanos == 1
+    assert saved is not None
+    pin, under = saved
+    assert (under, pin.model, pin.effort, pin.task) == (newer, "acme/small", "low", "chat")
+    assert pin.task_id == task_id and pin.idle_seconds >= 0
+    _, _, again = await world.store.with_balance(key, [older, newer])
+    assert again is not None and (again[1], again[0].model) == (older, "acme/big")
+    _, _, none = await world.store.with_balance(key, [b"x" * 32])
+    assert none is None
+
+
+async def test_with_balance_without_a_conversation_does_not_scan_the_sessions(
+    world: World,
+) -> None:
+    workspace = await world.workspace()
+    pool = world.access._pool
+    key_id = await pool.fetchval(
+        "INSERT INTO core.api_keys (workspace_id, name, digest, ending)"
+        " VALUES ($1, 'app', $2, 'xxxx') RETURNING id",
+        workspace,
+        digest("another-key"),
+    )
+    key = Key(key_id, workspace)
+    got, balance, saved = await world.store.with_balance(key)
+    assert got == Preferences() and balance.cap_nanos == 1 and saved is None
+    _, _, empty = await world.store.with_balance(key, [])
+    assert empty is None
+    plan = await pool.fetch("EXPLAIN (ANALYZE, COSTS OFF) " + _WITH_BALANCE, workspace, key_id, [])
+    lines = [row[0] for row in plan]
+    assert not [line for line in lines if "sessions" in line and "never executed" not in line]
 
 
 @pytest.mark.parametrize(
