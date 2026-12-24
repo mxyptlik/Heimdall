@@ -25,7 +25,8 @@ USAGE = """usage: python -m lab <command>
   scorecard
            fill the card of every model OpenRouter lists. Free, but needs OPENROUTER_API_KEY
   which <task>
-           say which models suit a kind of work, and why. Without a task, list the tasks
+           say which models suit a kind of work, why, and what each setting picks.
+           Without a task, list the tasks
   check-ranking
            hide real scores, rank without them, and show how far off it was
   ask <model> <limit in dollars> [how many questions]

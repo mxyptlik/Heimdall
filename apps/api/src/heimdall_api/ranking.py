@@ -19,6 +19,8 @@ from math import sqrt
 from pathlib import Path
 from typing import Any, Literal
 
+from .effort import LOWEST_UNTESTED, loss, step
+
 TASKS = Path(__file__).parent / "tasks.json"
 ROUNDS = 30
 MIN_MODELS = 5
@@ -181,7 +183,9 @@ class Ranker:
         if not marks:
             kind: Evidence = "family" if family in self._kin else "none"
             return Estimate(wider, ERROR[kind], kind, ())
-        average, count = self._overall[model]
+        # The same results, as they would likely be at this effort.
+        marks = [_Mark(m.area, m.effort, m.place - loss(m.effort, who.effort)) for m in marks]
+        average, count = self._average(marks)
         overall = (average * count + wider * FAMILY_WEIGHT) / (count + FAMILY_WEIGHT)
         total = weight = direct = 0.0
         for mark in marks:
@@ -199,6 +203,38 @@ class Ranker:
             share = min(1.0, direct)
             error = share * error + (1 - share) * ERROR["overall"]
         return Estimate(strength, error, kind, tuple(sorted(used)))
+
+
+class EffortRanker(Ranker):
+    """A ranking that offers each model at the efforts it accepts, and remembers its answers."""
+
+    def __init__(self, inner: Ranker, accepts: Mapping[str, frozenset[str]]) -> None:
+        self._inner = inner
+        self._offered = {model: self._offer(model, efforts) for model, efforts in accepts.items()}
+        self._seen: dict[tuple[Candidate, str], Estimate] = {}
+
+    def _offer(self, model: str, accepts: frozenset[str]) -> list[Candidate]:
+        """The efforts it was tested at, and those below, down to low. Never more than tested."""
+        tested = {c.effort for c in self._inner.candidates(model)}
+        steps = {step(e) for e in tested}
+        found = {e for e in tested if e is None or e in accepts}
+        found |= {
+            e
+            for e in accepts
+            if LOWEST_UNTESTED <= step(e) <= max(steps)
+            # Not twice: once as its default and once by name.
+            and not (None in tested and step(e) == step(None))
+        }
+        return [Candidate(model, e) for e in sorted(found or {None}, key=str)]
+
+    def candidates(self, model: str) -> list[Candidate]:
+        return self._offered[model]
+
+    def estimate(self, who: Candidate, task: Task) -> Estimate:
+        key = (who, task.id)
+        if key not in self._seen:
+            self._seen[key] = self._inner.estimate(who, task)
+        return self._seen[key]
 
 
 def _plain(model_id: str) -> str:
