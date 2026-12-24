@@ -13,7 +13,12 @@ _LOCK = 7_203_114_902
 
 
 ACQUIRE_S = 5
-_CONNECTION_LOST = (ConnectionError, asyncpg.PostgresConnectionError, asyncpg.InterfaceError)
+_CONNECTION_LOST = (
+    ConnectionError,
+    asyncpg.PostgresConnectionError,
+    asyncpg.InterfaceError,
+    asyncpg.InternalClientError,  # raised when a connection dies between two steps
+)
 
 
 class Database:

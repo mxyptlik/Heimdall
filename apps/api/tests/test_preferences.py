@@ -6,7 +6,6 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Annotated, Any
 
-import asyncpg
 import httpx
 import pytest
 from fastapi import FastAPI, Header, Request
@@ -14,6 +13,7 @@ from fastapi.responses import JSONResponse
 
 from heimdall_api import db
 from heimdall_api.access import Access, Limits, Person
+from heimdall_api.books import DB_ERRORS
 from heimdall_api.errors import ApiError
 from heimdall_api.gates import Rules
 from heimdall_api.people import Wishes
@@ -294,7 +294,7 @@ async def test_an_outage_is_a_clean_503(world: World) -> None:
             await world.client.put(path, json={}, headers=OPERATOR),
         ):
             assert (reply.status_code, reply.json()["code"]) == (503, "DATABASE_UNAVAILABLE")
-        with pytest.raises((OSError, asyncpg.PostgresError, asyncpg.InterfaceError)):
+        with pytest.raises(DB_ERRORS):
             await world.store.get(workspace)
     finally:
         await world.database.restore()
