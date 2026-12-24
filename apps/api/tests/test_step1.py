@@ -13,8 +13,9 @@ async def test_200_at_once_never_pass_the_cap(start: Start, upstream: Upstream) 
     upstream.delay, upstream.cost = 1.5, HOLD
     gateway = await start(cap=f"0.{HOLD_NANOS * 10:09d}")  # exactly ten worst-case calls
     replies = await asyncio.gather(*(gateway.chat() for _ in range(200)))
+    others = {r.text for r in replies if r.status_code not in (200, 402)}
     codes = [r.status_code for r in replies]
-    assert (codes.count(200), codes.count(402)) == (10, 190)
+    assert (codes.count(200), codes.count(402)) == (10, 190), others
     assert len(upstream.calls) == 10
     usage = await gateway.usage()
     assert usage["spent"] == usage["cap"] == f"0.{HOLD_NANOS * 10:09d}"

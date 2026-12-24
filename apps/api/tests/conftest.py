@@ -490,6 +490,19 @@ async def shared_gateways() -> AsyncIterator[dict[str, Gateway]]:
         gateway.kill()
 
 
+async def wipe(database: Database) -> None:
+    (made,) = await database.rows("SELECT to_regclass('core.tasks') IS NOT NULL AS ready")
+    if not made["ready"]:  # No server has set this database up yet.
+        return
+    await database.rows(
+        "WITH a AS (DELETE FROM core.attempts),"
+        " o AS (DELETE FROM core.outcomes), s AS (DELETE FROM core.sessions),"
+        " r AS (DELETE FROM core.requests), t AS (DELETE FROM core.tasks)"
+        " UPDATE core.workspaces SET held_nanos = 0, spent_nanos = 0,"
+        " status = 'active' WHERE id = 'shared'"
+    )
+
+
 @pytest.fixture
 async def start(
     request: pytest.FixtureRequest,
@@ -502,6 +515,8 @@ async def start(
     own = request.node.get_closest_marker("own_database") is not None
     workspace = f"ws-{uuid.uuid4().hex[:8]}"
     running: list[Gateway] = []
+    if not own:
+        await wipe(database)  # Tests that start their own server leave their rows behind.
 
     async def begin(cap: str | None = None, timeout: str | None = None) -> Gateway:
         chosen = {"HEIMDALL_CAP_USD": cap, "HEIMDALL_PROVIDER_TIMEOUT_S": timeout}
@@ -525,10 +540,4 @@ async def start(
             used = shared_gateways.pop("usual")
             await used.client.aclose()
             used.kill()
-        await database.rows(
-            "WITH a AS (DELETE FROM core.attempts),"
-            " o AS (DELETE FROM core.outcomes), s AS (DELETE FROM core.sessions),"
-            " r AS (DELETE FROM core.requests), t AS (DELETE FROM core.tasks)"
-            " UPDATE core.workspaces SET held_nanos = 0, spent_nanos = 0,"
-            " status = 'active' WHERE id = 'shared'"
-        )
+        await wipe(database)

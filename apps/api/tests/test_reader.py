@@ -129,7 +129,10 @@ async def bench(database: Database) -> AsyncIterator[Bench]:
     yield found
     if found.work:
         await asyncio.wait(found.work, timeout=10)
-    await asyncio.wait_for(pool.close(), 5)
+    try:
+        await asyncio.wait_for(pool.close(), 5)
+    except TimeoutError:  # A connection that was cut on purpose may never say goodbye.
+        pool.terminate()
 
 
 # --- Answers ------------------------------------------------------------------------------
