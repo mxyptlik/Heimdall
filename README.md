@@ -1,51 +1,43 @@
 # Heimdall
 
-Hosted and self-hostable model gateway, currently a pre-release TypeScript build. See `CONTEXT.md`,
-`docs/system-design.md`, `docs/implementation-plan.md`, and `brain.md`.
+Heimdall sits between an AI agent and the models it uses. It looks at the work the agent is doing, picks the best value model for it, and stays on that model until the work changes. It works with any agent that can use the OpenAI or Anthropic format.
 
-`deepseek-harness/` is an upstream reference checkout, not a Heimdall workspace.
-It stays out of workspace globs, compilation, formatting, and publication.
+**This is an early version. It is not hosted anywhere, and we have not yet shown that it saves money or gives better answers.** What has been tested, and how, is in the [build plan](docs/build-plan.md).
 
-## Pinned tooling (T001)
+## What works
 
-| Tool                   | Pinned version                    | Source                                                     |
-| ---------------------- | --------------------------------- | ---------------------------------------------------------- |
-| Node                   | 24.11.1 (engines `>=24.11.1 <25`) | verified `node --version` on dev host                      |
-| pnpm                   | 11.19.0 (`packageManager`)        | verified `pnpm.cmd --version` on dev host                  |
-| TypeScript             | 5.9.3                             | last stable 5.x; avoids TS 6/7 breaks while DSH uses 6.0.3 |
-| Vitest                 | 4.1.8                             | matches proven upstream checkout tooling on this host      |
-| Prettier               | 3.6.2                             | formatting/lint baseline                                   |
-| Fastify                | 5.12.5                            | gateway HTTP adapter baseline (`@heimdall/gateway`)        |
-| Ajv                    | 8.20.0                            | contract schema compilation baseline                       |
-| PostgreSQL driver `pg` | 8.23.0                            | storage adapter baseline (real DB work lands in T020+)     |
-| `@types/node`          | 24.11.1                           | matches runtime                                            |
+- **Any agent can connect**, with streaming, tools and images, through OpenAI Chat, OpenAI Responses or Anthropic Messages.
+- **It chooses a model for the kind of work**, keeps it for the whole task, and moves to another if that one is down.
+- **You decide which models it may use**, and whether to aim for best, balanced or cheapest.
+- **Spending caps that hold** with many requests at once, and a receipt for every request saying what was chosen, why and what it cost.
+- **Teams** with their own keys, limits and members.
 
-## Local setup (Windows PowerShell; `pnpm.cmd` avoids the `.ps1` execution-policy block)
+## What does not work yet
 
-```powershell
-pnpm.cmd install --frozen-lockfile
-pnpm.cmd boundaries
-pnpm.cmd typecheck
-pnpm.cmd test
+- Most console and admin pages still use the old TypeScript gateway. Only the workspace pages use the new server.
+- It notices few failures by itself, does not move stuck work to another model, and does not learn from results yet.
+- One server on a small two-core computer chooses about 10 times a second. When far more arrive at once, it answers slowly or says it is busy (503), and picks without reading the kind of work.
+
+## Run it
+
+You need [uv](https://docs.astral.sh/uv/), PostgreSQL 16 and an [OpenRouter](https://openrouter.ai) key. Set the [required settings](apps/api/README.md#settings), then:
+
+```bash
+cd apps/api
+uv sync
+uv run python -m heimdall_api
 ```
 
-Copy `.env.example` to `.env` for local secrets. Never commit `.env` or values.
+Then [connect your agent](apps/api/README.md#connect-an-agent). The full guide is the [API guide](apps/api/README.md).
 
-For Docker/PostgreSQL, frontend, authentication, SDK testing and package distribution
-from Windows Git Bash, follow [the startup guide](docs/local-development-git-bash.md).
-Configuration meanings, defaults and implementation limitations are in the
-[environment-variable reference](docs/environment-variables.md).
+## What is where
 
-The completed local frontend redesign, preview limitations, verification and remaining
-activation gates are documented in the [redesign handoff](docs/frontend/redesign-handoff-2026-09-27.md).
+| Folder                            | What it is                                                                                   |
+| --------------------------------- | -------------------------------------------------------------------------------------------- |
+| [apps/api](apps/api)              | The Heimdall server, in Python with FastAPI. Work happens here                               |
+| [apps/web](apps/web)              | The website and console, in TypeScript                                                       |
+| [apps/gateway](apps/gateway)      | The old TypeScript gateway. Kept because the console still uses it, and no longer extended   |
+| `packages`, `sdk`, `integrations` | Shared contracts, client libraries and connectors made for the old gateway                   |
+| [docs](docs)                      | [Design](docs/redesign.md), [plan](docs/build-plan.md), [checks and releases](docs/ci-cd.md) |
 
-## Layout and boundaries
-
-- `apps/gateway/src/main.ts` is the sole composition root; `src/modules/*/public.ts`
-  are the only cross-module import targets.
-- `packages/contracts` is the shared schema leaf; it imports nothing internal.
-- `sdk/typescript` imports contracts only, never server internals.
-- `integrations/deepseek-harness` imports the SDK plus supported public DSH
-  packages only, never private agent-loop files or server internals.
-- `scripts/check-boundaries.mjs` (`pnpm boundaries`) enforces the above plus
-  workspace/`.gitignore` exclusion of `deepseek-harness/` and `.pnpm-store/`.
+To work on the website or the old gateway, use Node 24 and pnpm: `pnpm install --frozen-lockfile`, then `pnpm typecheck` and `pnpm test`. On Windows, see the [startup guide](docs/local-development-git-bash.md). Copy `.env.example` to `.env` for your own keys, and never commit it.

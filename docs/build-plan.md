@@ -146,7 +146,21 @@ So the first message is no longer sent, and the remembered task is. It is one wo
 
 Two more changes came out of this: up to three backups are tried instead of one, and up to ten for a customer who refuses training, because which models have a private host is only found by asking.
 
-Not tried yet: Claude Code, Codex, Pi, longer work, and any paid model.
+**Three real agents, 2026-12-24, with a stand-in for the model, nothing spent.** Claude Code 2.1.353, Codex 0.179.0 and OpenCode 1.3.4 each connected with only the address, key and model name changed. Each changed a file with its own tools, ran a check and finished, and stayed on one model. Claude Code used the Messages format, Codex Responses and OpenCode Chat. Codex did the work in 5 seconds, but its program did not close afterwards on Windows, and its own Windows sandbox had to be off. This shows that they connect, not how well a real model does.
+
+**A crowd, 2026-12-24, with a stand-in for the models, nothing spent** (`tests/test_crowd.py`). Each person holds a six-turn conversation with tools, in one of the three formats, and the two most used models go down part way. All start in the same moment, on one two-core computer that also runs the database, the stand-in and the crowd:
+
+| People | Answers | Half within | 95% within | Chosen without the kind of work | Told to try again |
+| ------ | ------- | ----------- | ---------- | ------------------------------- | ----------------- |
+| 30     | 170     | 2.1 s       | 3.4 s      | 0                               | 0                 |
+| 200    | 1,175   | 13.7 s      | 28.3 s     | 406                             | 314               |
+
+- Every answer had its own receipt, no team could read another's, and each team's bill matched its answers exactly. One team had a small cap and never passed it.
+- Nobody was moved inside a task except when their model was down.
+- With 200, 34 readings were cut off and counted at their most, since they may have been billed. So a bill can be a little too high under great load, never too low.
+- The limit is computing: one choice takes about 33 ms, so one server makes about 10 a second here. With little load, Heimdall adds about 0.03 s for a named model and 0.1 s for `auto` with the reader. When the kind of work is not read, the strong default is used, which costs more. More server processes, or a faster choice, would raise this.
+
+Not tried yet: Claude Code and Codex with real models, Pi, longer work, and any paid model.
 
 **Phase 1 status, 2026-12-23: built, passes its test.** 36 tasks, all of the scorecard's 770 models, a full order for every task, also with 80% of scores and 30% of prices and facts removed. It is not connected to live requests; that is phase 3. How close to the best counts as "close" is a setting that has not been tuned.
 

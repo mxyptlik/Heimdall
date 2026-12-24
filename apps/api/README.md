@@ -1,6 +1,6 @@
 # Heimdall API
 
-The Python gateway. Plan: [architecture v2](../../docs/architecture-v2.md). **Steps 1 to 4 of 9 are built:** a hard spending cap, safe retries, live streaming, cancelling, tool calls, routing by fixed rules with a receipt for each call, and access: workspaces, keys, Google sign-in and request limits. No decision model is connected yet: the caller says what kind of task it is.
+The Python gateway. Plan: [architecture v2](../../docs/architecture-v2.md). It has a hard spending cap, safe retries, live streaming, tool calls, a choice of model for each kind of work with a receipt, and workspaces with keys, Google sign-in and limits. What is still missing is at [the end](#not-built-yet).
 
 ## Formats
 
@@ -19,6 +19,53 @@ Requests and replies pass through unchanged, so tool-call ids and thinking block
 **Not supported yet:** sound and video, tools run by the provider (web search, or Anthropic's own bash and text editor), conversations stored by the provider (`previous_response_id`), files uploaded earlier and sent by id, and `/v1/messages/count_tokens`. Provider tools are left out if the request has other tools, and refused if not. `document` blocks work only with Claude models. No image or file has been sent to a real provider yet, and the official Open Responses test suite has not been run.
 
 Closing a stream stops the provider call. Closing a non-streamed call does not: it finishes and its cost is recorded. A stream the provider cuts off ends with an error event, so it never looks complete.
+
+## Connect an agent
+
+Give the agent Heimdall's address, a workspace key, and the model name `auto`. Tested on 2026-12-24 on Windows; replace the address with your own.
+
+**Claude Code** (2.1.353), as environment variables:
+
+```bash
+export ANTHROPIC_BASE_URL=http://127.0.0.1:8080
+export ANTHROPIC_AUTH_TOKEN=your-heimdall-key
+export ANTHROPIC_MODEL=auto
+export ANTHROPIC_DEFAULT_HAIKU_MODEL=auto:save
+claude
+```
+
+It says that it does not recognise the model `auto`, and works. Anthropic does not support Claude Code with other makers' models, so use [a model list](#choosing-the-models-yourself) with only Claude models if something breaks.
+
+**Codex** (0.179.0), in `~/.codex/config.toml`, with the key in `HEIMDALL_KEY`:
+
+```toml
+model = "auto"
+model_provider = "heimdall"
+
+[model_providers.heimdall]
+name = "Heimdall"
+base_url = "http://127.0.0.1:8080/v1"
+env_key = "HEIMDALL_KEY"
+wire_api = "responses"
+```
+
+**OpenCode** (1.3.4), in `opencode.json`:
+
+```json
+{
+  "model": "heimdall/auto",
+  "small_model": "heimdall/auto:save",
+  "provider": {
+    "heimdall": {
+      "npm": "@ai-sdk/openai-compatible",
+      "options": { "baseURL": "http://127.0.0.1:8080/v1", "apiKey": "your-heimdall-key" },
+      "models": { "auto": { "tool_call": true }, "auto:save": {} }
+    }
+  }
+}
+```
+
+In these tests each agent changed a file, ran a check and finished, but the model was a stand-in. Only OpenCode has also worked with real models, free ones.
 
 ## How a model is chosen
 
