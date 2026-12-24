@@ -21,7 +21,7 @@ The current visual preview is **http://127.0.0.1:3100/**. It uses an isolated `.
 
 Native captures and measured-scroll atlases are in `apps/web/.impeccable/review`. `desktop-viewport.png`, `home-mobile.png` and `user-1024.png` are actual viewport captures. The atlases are disclosed reconstructions; retained original scroll frames are authoritative. Browser viewport overrides were reset.
 
-For a real local account journey, follow [the Git Bash startup guide](../local-development-git-bash.md) and [environment reference](../environment-variables.md). Use the real gateway URL at **build time and start time**; Next rewrites are baked into the build. Do not reuse the review/refinement build directories for real account testing because they point to the fixture.
+For a real local account journey, follow [the Git Bash startup guide](../history/local-development-git-bash.md) and [environment reference](../history/environment-variables.md). Use the real gateway URL at **build time and start time**; Next rewrites are baked into the build. Do not reuse the review/refinement build directories for real account testing because they point to the fixture.
 
 With your real local gateway already configured/running on 8080, these Git Bash frontend commands build a separate ordinary production preview:
 

@@ -1,140 +1,50 @@
 ---
 title: Recipes
-description: Coding-agent, chat and RAG patterns, plus retries, cancellation and outcome submission.
+description: Connect a coding agent, say what kind of work a request is, retry safely, and report how it went.
 slug: guides/recipes
 tags:
   - guide
   - python
   - patterns
 version: v1
-updated: 2026-09-28
+updated: 2026-12-24
 order: 22
 ---
 
 # Integration recipes
 
-Heimdall owns model routing and optional tool selection. Your application owns its messages,
-retrieval, agent loop and tool execution. Start from the [Python](/docs/guides/quickstart-python)
-or [TypeScript](/docs/guides/quickstart-typescript) quickstart before adapting these patterns.
+Heimdall chooses the model. Your application keeps its messages, its tools and its agent loop. Start with the [Python](/docs/guides/quickstart-python) or [TypeScript](/docs/guides/quickstart-typescript) quickstart.
 
-## Coding agents and selected tools
+## Coding agents
 
-Supply the actual tools visible to your agent. Enabled selection requires a catalog, even when
-that catalog is empty. A route decision returns selectedToolIds; an invocation result is a
-different envelope and does not promise selectedToolIds on its final event.
+Any agent that lets you set a server address works: give it your Heimdall address, a workspace key and the model name `auto`. Claude Code uses the Anthropic format at `/v1/messages`. Codex uses `/v1/responses`. OpenCode and most others use `/v1/chat/completions`. The exact settings for these three are in the [API guide](https://github.com/mxyptlik/Heimdall/blob/master/apps/api/README.md#connect-an-agent).
 
-```python
-import os
-from heimdall_sdk import HeimdallClient
+A conversation stays on its model while the work stays the same, so nothing is lost between messages.
 
-client = HeimdallClient(base_url=os.environ["HEIMDALL_BASE_URL"], api_key=os.environ["HEIMDALL_API_KEY"])
-response = client.route({
-    "applicationProfile": "coding-agent",
-    "policyRef": os.environ["HEIMDALL_POLICY_REF"],
-    "messages": [{"role": "user", "content": [{"type": "text", "text": "Explain this repository."}]}],
-    "toolSelection": {"enabled": True, "catalog": []},
-})
-if not response.ok:
-    raise RuntimeError(f"{response.code}: {response.message}")
-print(response.value["selectedToolIds"])
-print(response.value["routingState"])
-```
+## Say what you want
 
-```typescript
-import { createHeimdallClient } from '@heimdall/sdk';
+Three model names change how Heimdall weighs price against quality: `auto` follows your workspace's choice, and the others are listed at `GET /v1/models`. Two optional headers help it choose:
 
-const client = createHeimdallClient({
-  baseUrl: process.env.HEIMDALL_BASE_URL!,
-  apiKey: process.env.HEIMDALL_API_KEY!,
-});
-
-const response = await client.route({
-  applicationProfile: 'coding-agent',
-  policyRef: process.env.HEIMDALL_POLICY_REF!,
-  messages: [{ role: 'user', content: [{ type: 'text', text: 'Explain this repository.' }] }],
-  toolSelection: { enabled: true, catalog: [] },
-});
-
-if (!response.ok) {
-  throw new Error(`${response.error.code}: ${response.error.message}`);
-}
-console.log(response.value.selectedToolIds);
-console.log(response.value.routingState);
-```
-
-The empty catalog intentionally exposes no tools. Replace it with complete tool definitions from
-your executor, following the API schema. Execute only allowed calls in your application.
-Carry forward the returned routingState unchanged when continuing the same work. Do not create
-a priorState.continuity field: that is not part of the canonical request.
-
-## DeepSeek Harness
-
-Use the repository's integrations/deepseek-harness connector and its runbook. Configure baseUrl,
-apiKey and policyRef, and register routing before competing model-selection hooks.
-The connector prepares the visible model and tool set before the harness records its request;
-the harness remains the executor. Its supported first slice is text/native tools. Consult the
-connector runbook for current driver boot commands and its explicit attachment and auxiliary-call limits.
+- `Heimdall-Task` names the kind of work, such as `sql-hard`.
+- `Heimdall-Session` names the conversation, so that Heimdall recognises it for certain.
 
 ## Chat and RAG
 
-Choose the chat or rag application profile and omit toolSelection if tools are unnecessary.
-For RAG, perform retrieval in your application, then send the assembled messages. Heimdall does not
-fetch documents or run your retrieval pipeline. Your policy still constrains where the assembled
-request may go and which models have sufficient context capacity.
-
-## Existing OpenAI-compatible applications
-
-Point an application that supports a custom server base URL at the gateway's OpenAI-compatible
-endpoint and supply a Heimdall key. Configure its model/policy mapping using the gateway's
-compatibility configuration. Support depends on the client's available custom-provider settings;
-this does not imply a shipped connector for every application. Use the native API for routing reasons,
-tool selection and caller-carried routing state.
+Send the messages you have put together, including any text you retrieved. Heimdall does not fetch documents. Models that cannot hold the whole request are left out.
 
 ## Retry safely
 
-Reuse the same idempotency key for the same invocation. A key with a changed payload is a conflict.
-Check retryable and certainty on an error; do not blindly resubmit an uncertain or interrupted call.
-Bounded pre-content fallback is different from restarting an answer after visible output.
+Send an `Idempotency-Key` header. Sending the same key with the same request again returns the first answer and is not charged twice. The same key with a different request is refused.
 
-## Submit an outcome
+## Report how it went
 
-Record an observation using an actual accepted label. Supply decision_id only when you have the
-real decision identifier. Consent is explicit, and observations are not automatically trusted evaluations.
+The reply's `Heimdall-Request-Id` header names the request. Tell Heimdall how it turned out:
 
-```python
-import os
-from heimdall_sdk import HeimdallClient
-
-client = HeimdallClient(base_url=os.environ["HEIMDALL_BASE_URL"], api_key=os.environ["HEIMDALL_API_KEY"])
-response = client.record_outcome(
-    event_key="coding-observation-1",
-    label="tests_passed",
-    payload={"test_command": "project test command", "exit_code": 0},
-    consent=True,
-)
-if not response.ok:
-    raise RuntimeError(f"{response.code}: {response.message}")
+```bash
+curl "$HEIMDALL_BASE_URL/v1/requests/$REQUEST_ID/outcome" \
+  -H "Authorization: Bearer $HEIMDALL_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"source": "tests", "result": "success"}'
 ```
 
-```typescript
-import { createHeimdallClient } from '@heimdall/sdk';
-
-const client = createHeimdallClient({
-  baseUrl: process.env.HEIMDALL_BASE_URL!,
-  apiKey: process.env.HEIMDALL_API_KEY!,
-});
-
-const response = await client.recordOutcome({
-  eventKey: 'coding-observation-1',
-  label: 'tests_passed',
-  payload: { test_command: 'project test command', exit_code: 0 },
-  consent: true,
-});
-
-if (!response.ok) {
-  throw new Error(`${response.error.code}: ${response.error.message}`);
-}
-```
-
-See [activity and cost](/docs/concepts/activity-and-cost) and the
-[API reference](/docs/reference) for the exact envelopes.
+`GET /v1/requests/$REQUEST_ID` shows which models were considered, why this one was chosen and what it cost.

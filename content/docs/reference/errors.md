@@ -1,47 +1,47 @@
 ---
 title: Error reference
-description: The typed error vocabulary and what each failure means for your application.
+description: What each error code means and whether to try again.
 slug: reference/errors
 tags:
   - reference
   - errors
 version: v1
-updated: 2026-09-25
+updated: 2026-12-24
 order: 30
 ---
 
 # Error reference
 
-Every failure returns a uniform envelope with a code, a message, a `requestId` and a `retryable`
-flag. The `requestId` is the fastest way to correlate a failure with your activity view.
+Every error has a code and a message, in the shape your client expects.
 
-| Code                         | HTTP | Meaning                                              | Safe to retry?                            |
-| ---------------------------- | ---- | ---------------------------------------------------- | ----------------------------------------- |
-| `INVALID_REQUEST`            | 400  | The request did not satisfy its schema.              | No — fix the request.                     |
-| `UNSUPPORTED_OPTION`         | 400  | An option is outside the supported subset.           | No.                                       |
-| `POLICY_DENIED`              | 403  | A policy, pin or egress rule refused dispatch.       | No — adjust the policy or request.        |
-| `NO_ELIGIBLE_MODEL`          | 422  | No candidate satisfied the hard gates.               | No — change the policy or inputs.         |
-| `INSUFFICIENT_EVIDENCE`      | 422  | A required measurement is missing or stale.          | No — publish evidence.                    |
-| `ESSENTIAL_TOOLS_DO_NOT_FIT` | 422  | Essential tools exceed the token budget.             | No — raise the budget or drop essentials. |
-| `CONTEXT_OVERFLOW`           | 413  | The request is larger than the accepted bound.       | No.                                       |
-| `BUDGET_EXCEEDED`            | 429  | The request would exceed a hard cap.                 | After the cap changes.                    |
-| `DEADLINE_EXCEEDED`          | 504  | The total deadline elapsed.                          | Possibly, as a new request.               |
-| `PROVIDER_UNAVAILABLE`       | 502  | The provider failed or was unreachable.              | Possibly.                                 |
-| `PROVIDER_PROTOCOL_ERROR`    | 502  | The provider's response did not match the protocol.  | No without investigation.                 |
-| `STREAM_INTERRUPTED`         | 502  | The stream ended before a terminal event.            | See below.                                |
-| `STALE_PREPARED_ROUTE`       | 410  | The prepared decision no longer matches the request. | No — prepare again.                       |
-| `IDEMPOTENCY_CONFLICT`       | 409  | The same key was reused with a different payload.    | No — use a new key.                       |
-| `CATALOG_STALE`              | 503  | No active catalog snapshot is available.             | After publication.                        |
-| `CANCELLED`                  | 499  | The caller cancelled.                                | Only by explicit user action.             |
+| Code                     | Status | Meaning                                                                  | Try again?                                |
+| ------------------------ | ------ | ------------------------------------------------------------------------ | ----------------------------------------- |
+| `INVALID_REQUEST`        | 400    | Something in the request is wrong. The message says what.                | No. Fix it                                |
+| `NO_SUITABLE_MODEL`      | 400    | No allowed model can take this request.                                  | No. Change the request or your rules      |
+| `MODEL_CANNOT_READ_THIS` | 400    | The model you named cannot take this request.                            | No. Name another or use `auto`            |
+| `NO_PRIVATE_HOST`        | 403    | The model has no computer that promises not to train on your data.       | No. Name another or use `auto`            |
+| `PROVIDER_REJECTED`      | 400    | The model's provider refused the request.                                | No. Fix it                                |
+| `UNAUTHENTICATED`        | 401    | The key is missing, wrong, expired or revoked.                           | No. Check the key                         |
+| `BUDGET_EXCEEDED`        | 402    | It could pass the workspace's spending cap.                              | After the cap is raised                   |
+| `KEY_LIMIT_EXCEEDED`     | 402    | It could pass this key's own limit.                                      | After the limit is raised or starts again |
+| `KEY_PAUSED`             | 403    | The key is paused.                                                       | After it is turned on again               |
+| `KEY_ONLY_READS`         | 403    | The key may only read the log.                                           | No. Use another key                       |
+| `KEY_HAS_NO_MODEL`       | 403    | None of the key's models may be used in this workspace.                  | No. Change the key's list                 |
+| `MODEL_NOT_ALLOWED`      | 403    | Your rules do not allow the model you named.                             | No                                        |
+| `WORKSPACE_SUSPENDED`    | 403    | The workspace is suspended.                                              | No. Ask whoever runs the server           |
+| `MODEL_NOT_FOUND`        | 404    | There is no such model.                                                  | No                                        |
+| `REQUEST_TOO_SLOW`       | 408    | The request took too long to arrive.                                     | Yes                                       |
+| `REQUEST_IN_PROGRESS`    | 409    | The first request with that `Idempotency-Key` is still running.          | Yes, shortly                              |
+| `OUTCOME_UNKNOWN`        | 409    | The first request with that key may have been charged but has no answer. | Your choice, with a new key               |
+| `RESPONSE_EXPIRED`       | 409    | That request worked, but its answer is no longer kept.                   | With a new key, and it is charged again   |
+| `REQUEST_TOO_LARGE`      | 413    | The request is too big.                                                  | No                                        |
+| `IDEMPOTENCY_KEY_REUSED` | 422    | That `Idempotency-Key` was used for a different request.                 | Yes, with a new key                       |
+| `BUDGET_BUSY`            | 429    | Other running requests are holding the rest of the budget.               | Yes, shortly                              |
+| `TOO_MANY_REQUESTS`      | 429    | Too many requests this minute.                                           | Yes, after `Retry-After`                  |
+| `TOO_MANY_RUNNING`       | 429    | Too many requests are running at once.                                   | Yes, after `Retry-After`                  |
+| `PROVIDER_BUSY`          | 429    | The model's provider is busy.                                            | Yes, shortly                              |
+| `PROVIDER_REFUSED`       | 502    | The provider did not accept the request.                                 | Yes                                       |
+| `PROVIDER_FAILED`        | 502    | The call broke off. It may have been charged.                            | Your choice: it could be charged twice    |
+| `LEDGER_UNAVAILABLE`     | 503    | Spending could not be checked, so nothing was sent.                      | Yes                                       |
 
-## Interruptions are not retries
-
-An `interrupted` result (or a `STREAM_INTERRUPTED` attempt) carries the content that was already
-delivered. Do **not** silently retry it onto another model: that would duplicate or splice output.
-Surface the interruption, preserve what was shown, and let the caller decide.
-
-## Duplicate requests
-
-Send an idempotency key. A repeat with the same payload replays the prior result; the same key with a
-different payload is a conflict. Do not restart a committed or uncertain answer automatically. The gateway can use bounded eligible
-fallbacks before content is committed; that is distinct from replaying the same idempotency key.
+See [safe retries](/docs/concepts/idempotency-and-streaming) before you repeat a request that may have been charged.

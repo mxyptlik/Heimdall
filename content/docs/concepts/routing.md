@@ -1,38 +1,43 @@
 ---
-title: How a request is routed
-description: Eligibility, hard policy gates, ranking and retention — and how expected cost is ranked after hard requirements.
+title: How a model is chosen
+description: The four steps that pick a model, and when a conversation moves to another one.
 slug: concepts/routing
 tags:
   - concepts
   - routing
 version: v1
-updated: 2026-09-25
+updated: 2026-12-24
 order: 10
 ---
 
-# How a request is routed
+# How a model is chosen
 
-1. **Authenticate and snapshot.** The gateway resolves your tenant from the key and reads one
-   immutable policy snapshot and one catalog snapshot. Nothing is re-read mid-decision.
-2. **Understand the request.** A bounded classifier derives continuity, intent, risk and tool-need
-   features. If the classifier is unavailable, routing degrades safely rather than guessing.
-3. **Apply hard gates.** Candidates that fail a quality floor, a latency/reliability bound, an egress
-   rule, an allow/deny/pin, a capability requirement or a freshness requirement are removed.
-4. **Rank the rest.** Remaining eligible candidates are ranked by expected total cost using available
-   price and workload evidence. Cost never overrides a hard requirement.
-5. **Return the decision.** The result names the selected candidate, the exact tools to expose, the
-   ranked fallbacks, the reason codes and the dependency versions.
+Ask for the model `auto` and Heimdall chooses, using published test scores and prices:
 
-## Retention
+1. **Remove** every model that cannot take the request: not on your list, no tool or image support, too small for the text, or too costly for what is left to spend.
+2. **Drop weak models**, below a pass mark for this kind of work.
+3. **Keep the ones close to the best** of what is left.
+4. **Take the cheapest** of those.
 
-Coding-agent requests retain the selected model across a continuing task by default. A caller may
-request reevaluation; this is the only case where an authorized switch happens mid-task. Chat and
-RAG generally select per invocation.
+If none reaches the pass mark, the strongest model allowed is used. A request is refused only when no allowed model can take it, and the error says why.
 
-## What the decision does not do
+## How close is close enough
 
-It does not execute tools, it does not change your conversation history, and it does not "upgrade"
-to a different model after output has been delivered. A committed answer is interrupted, never
-spliced onto a second model's text.
+| Model name      | What it accepts                            |
+| --------------- | ------------------------------------------ |
+| `auto`          | What your workspace chose, or balanced     |
+| `auto:best`     | The strongest                              |
+| `auto:balanced` | Close to the strongest                     |
+| `auto:save`     | Further off, but still above the pass mark |
 
-Continue with [policies](/docs/concepts/policies) or the [error reference](/docs/reference/errors).
+You can also name a model yourself. A model you name is never swapped for another.
+
+## Staying on one model
+
+A conversation keeps its model, so nothing is lost between messages. It moves only for a reason: the model is failing or no longer allowed, it is clearly too weak for a new task, or moving would save a lot.
+
+## What it does not do
+
+It does not run your tools or change your messages. The scores are estimates, and they do not update themselves.
+
+Continue with [the rules you set](/docs/concepts/policies) or [cost and the log](/docs/concepts/activity-and-cost).

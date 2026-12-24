@@ -49,10 +49,10 @@ export function HomeSections() {
           <article className="border-t border-border pt-6">
             <h3 className="text-[1.4rem] font-bold">Coding agents</h3>
             <p className="text-muted">
-              Choose the model and narrow visible tools while your harness owns the loop and
-              execution. Start with the DeepSeek Harness connector.
+              Heimdall chooses the model while your agent keeps its loop and its tools. Works with
+              Claude Code, Codex, OpenCode and any agent that lets you set a server address.
             </p>
-            <Link href="/docs/guides/recipes#deepseek-harness">Connect a coding agent</Link>
+            <Link href="/docs/guides/recipes#coding-agents">Connect a coding agent</Link>
           </article>
           <article className="border-t border-border pt-6">
             <h3 className="text-[1.4rem] font-bold">Chat applications</h3>
@@ -81,14 +81,10 @@ export function HomeSections() {
             Make your first call.
           </h2>
           <p>
-            Use Python or TypeScript from your server, or connect an OpenAI-compatible client. Your
-            API key stays in your environment.
+            Use the official OpenAI or Anthropic client, or your coding agent. Your API key stays on
+            your server.
           </p>
           <Link href="/setup">Installation and integration guides</Link>
-          <p className="mt-5 text-[0.75rem] text-muted">
-            SDKs are available from source; registry publication is pending. Use your actual policy
-            reference.
-          </p>
         </div>
         <CodeBlock language="python" code={loadExample('python-first-request.py')} />
       </section>
@@ -105,16 +101,14 @@ export function HomeSections() {
         <details className="border-t border-border py-4 min-[901px]:col-start-2 max-[901px]:col-auto">
           <summary className="min-h-11 py-2 font-semibold">Does Heimdall run my tools?</summary>
           <p className="mt-4 text-muted">
-            It selects the allowed tool set. Your application executes tool calls and controls side
-            effects.
+            No. It only chooses the model. Your application runs its own tools.
           </p>
         </details>
         <details className="border-t border-border py-4 min-[901px]:col-start-2 max-[901px]:col-auto">
           <summary className="min-h-11 py-2 font-semibold">Can I bring my own provider?</summary>
           <p className="mt-4 text-muted">
-            BYOK is the default. Add a provider connection in your workspace. Platform-funded
-            inference needs a separate entitlement; a failed customer connection does not silently
-            switch funding sources.
+            Not yet. All calls go through the OpenRouter account of whoever runs the server, up to
+            the cap set for your workspace.
           </p>
         </details>
         <details className="border-t border-border py-4 min-[901px]:col-start-2 max-[901px]:col-auto">
@@ -122,38 +116,36 @@ export function HomeSections() {
             Where does model evidence come from?
           </summary>
           <p className="mt-4 text-muted">
-            Profiles combine provider catalog metadata, official capability documentation and
-            reviewed workload evaluations. Fixture profiles remain labeled, and public benchmarks
-            alone do not establish eligibility.
+            From public tests and papers, with prices and abilities from OpenRouter. These are
+            estimates, and nothing is measured on your own work yet.
           </p>
           <Link href="/models">Understand model profiles</Link>
         </details>
         <details className="border-t border-border py-4 min-[901px]:col-start-2 max-[901px]:col-auto">
           <summary className="min-h-11 py-2 font-semibold">Can I self-host?</summary>
           <p className="mt-4 text-muted">
-            Build the gateway from the repository with PostgreSQL. Published images and packages
-            require release approval.
+            Yes, from the source code. You need PostgreSQL and an OpenRouter key.
           </p>
           <Link href="/self-host">Self-hosting requirements</Link>
         </details>
         <details className="border-t border-border py-4 min-[901px]:col-start-2 max-[901px]:col-auto">
           <summary className="min-h-11 py-2 font-semibold">What is the pricing?</summary>
           <p className="mt-4 text-muted">
-            No commercial pricing is published. Billing screens currently demonstrate payment flows
-            without a payment gateway. Demo balances cannot fund inference.
+            There is none. Heimdall is not sold or hosted; you pay the provider for the models you
+            use.
           </p>
         </details>
       </section>
       <section className={band}>
         <h2 className={displayHeading}>Give every request a considered route.</h2>
         <div className="mt-7 flex flex-wrap items-center gap-3">
-          <Link className="heimdall-button" href="/signup">
+          <Link className="heimdall-button" href="/docs/getting-started">
             Start building
           </Link>
           <Link href="/docs">Explore the documentation</Link>
         </div>
         <p className="mt-8 text-[0.875rem] text-muted">
-          Route by policy, not by guesswork. Bring your own provider keys and ship in minutes.
+          An early version. It has not yet been shown to save money on real work.
         </p>
       </section>
       <footer className="flex flex-wrap items-start justify-between gap-8 py-12">

@@ -101,7 +101,7 @@ export function HomeHero({ children }: { children?: ReactNode }) {
             Self-host
           </Link>
         </nav>
-        <Link className={`${navLink} min-[901px]:left-[79.2%]`} href="/signin">
+        <Link className={`${navLink} min-[901px]:left-[79.2%]`} href="/workspaces">
           Sign in
         </Link>
         <Link

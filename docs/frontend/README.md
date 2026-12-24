@@ -10,7 +10,7 @@ The resources below retain the original 2026-09-24 planning baseline and later a
 
 Approved choices: React + TypeScript + Next.js; email/password and Google OIDC authentication; founder-approved optical-bench identity; billing/payments/limits/usage with mock payments and no payment gateway. Exact commercial prices remain undecided. Current implementation and live limitations are documented in the handoff and account/API map.
 
-Keep frontend progress in the FE cards and [brain.md](../../brain.md). Existing T tasks remain governed by the [backend implementation plan](../implementation-plan.md). Complete the current TypeScript backend before its separately planned Python/FastAPI migration. Do not move domain logic into Next.js server actions or infer backend completion from a polished interface.
+Keep frontend progress in the FE cards and [brain.md](../../brain.md). Existing T tasks remain governed by the [backend implementation plan](../history/implementation-plan.md). Complete the current TypeScript backend before its separately planned Python/FastAPI migration. Do not move domain logic into Next.js server actions or infer backend completion from a polished interface.
 
 Continue from the current card statuses rather than restarting completed FE001–FE004 work. Vendor or release decisions block only affected work. Existing approved stack choices do not need reconfirmation. Live inference, publication and deployment require their own concrete release evidence and applicable authorization.
 

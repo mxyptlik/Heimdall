@@ -1,18 +1,19 @@
 # Heimdall execution memory
 
-Last updated: 2026-12-22. This file records verified progress and the reasons decisions change. It is not a claim that planned software exists.
+Last updated: 2026-12-24. This file records verified progress and the reasons decisions change. It is not a claim that planned software exists.
 
 ## Read first
 
-1. [Implementation plan](docs/implementation-plan.md): executable task cards, current status, prerequisites and acceptance criteria.
-2. [System design](docs/system-design.md): modules, interfaces, invariants, diagrams and failure behavior.
-3. [CONTEXT.md](CONTEXT.md): domain language and product boundary.
-4. [Decision answers](docs/decision-answers.md): founder choices; [V2 backlog](docs/v2-backlog.md): preserved exclusions.
+1. [Implementation plan](docs/history/implementation-plan.md): executable task cards, current status, prerequisites and acceptance criteria.
+2. [System design](docs/history/system-design.md): modules, interfaces, invariants, diagrams and failure behavior.
+3. [CONTEXT.md](docs/history/CONTEXT.md): domain language and product boundary.
+4. [Decision answers](docs/history/decision-answers.md): founder choices; [V2 backlog](docs/history/v2-backlog.md): preserved exclusions.
 
 The latest explicit user decision wins over an older recommendation. Do not silently change a decision to make an implementation easier. The plan is the current task-status source; this file is its execution/evidence history. Update both after a task changes state.
 
 ## Current checkpoint
 
+- PY-CLEAN-20261224-01 — **Old TypeScript removed, keys given limits, a log of requests, and choosing made about 100 times faster.** The owner asked for the old TypeScript to go, except the console and frontend: `apps/gateway`, its packages, connector, evaluations, container files, and also the Python client for its API (`sdk/python`) are deleted and kept at the git tag `old-typescript`; its documents are in `docs/history`. **The `/console`, `/admin`, `/signin` and `/signup` pages have no server now**; `/workspaces` pages work. Public guides, examples and the setup, home, product, models and self-host pages now describe `apps/api`; trust, support, status, changelog and legal pages still describe the old product. The Python examples are run by a test. Keys: migration 0010, `keys.py`, `secret.py`, `logs.py`. Choosing took 33 ms and now takes about 0.3 ms, with the same decisions on 2,600 random requests. `app.py` and `formats.py` were split without changing what they do. Dependabot PR 3 passed all 514 local tests, run on this branch before the split; PR 2 (the image's uv version) can only be checked on GitHub. Details in [docs/build-plan.md](docs/build-plan.md).
 - PY-SIGNS-20261224-01 — **Phase 4 built, and the free half of checkpoint A run.** Each answer is now judged by the request that follows it: stuck, repeating, broken calls, cut off, or a complaint (`signs.py`, migration 0009), with a `result` and `source` on every receipt. Tested on made-up conversations, 32 real OpenCode steps, and 3,149 recorded runs from 9 agents: only 5% of failed runs show being stuck or repeating, and 3% of solved ones do too, so learning needs real results and not these signs. **Checkpoint A, free half:** with each public test hidden, choosing by task did not beat one good-value model; with it visible, it clearly did. So public scores alone do not prove the idea, and the paid test must include one good-value model. On 89 real terminal jobs, the best model per job beat the one best model by 5 to 9 points, but choosing by our kinds of work did not capture that. Starting cheap and moving up on failure could pay only if failures are noticed. Details in [docs/build-plan.md](docs/build-plan.md).
 - PY-JUDGE-20261224-01 — **Tested, not built: the decision model as judge of finished work.** On unseen terminal jobs it noticed 64% of failures and wrongly flagged 8% of good runs, against 5% and 3% for the signs. Halfway through a run it is weaker (39% and 14%). It needs tool output to be sent to the decision model, which waits for the owner's decision. Details in [docs/build-plan.md](docs/build-plan.md).
 - PY-CROWD-20261224-01 — **Phase 4 merged to master (PR 8), then tested with a crowd and three real agents.** 30 and 200 people at once: bills, caps, receipts and privacy between teams all exact. One server chooses about 10 times a second on a two-core computer, and beyond that it skips reading the kind of work or says it is busy. Claude Code, Codex and OpenCode connect and finish a small job, with a stand-in model. The owner decided on 2026-12-24 not to build the judge yet. Details in [docs/build-plan.md](docs/build-plan.md).
@@ -1664,7 +1665,7 @@ Next READY tasks:
 
 ## Handoff summary
 
-Reusable implementation instruction: [BUILD_PROMPT.md](BUILD_PROMPT.md). Execution clarifications: [build handoff](docs/build-handoff.md). Added 2026-09-22 after reviewing the existing plan, design, domain context and research. These clarify document authority, superseded research examples, portable setup and external completion gates; they do not alter product scope or start implementation.
+Reusable implementation instruction: [BUILD_PROMPT.md](docs/history/BUILD_PROMPT.md). Execution clarifications: [build handoff](docs/history/build-handoff.md). Added 2026-09-22 after reviewing the existing plan, design, domain context and research. These clarify document authority, superseded research examples, portable setup and external completion gates; they do not alter product scope or start implementation.
 
 The next implementation agent should begin T002 (contract primitives and error vocabulary) on top of commit `09c151b`, then follow the plan's dependency order. Use task acceptance criteria as the completion test. Update this file and the task checkbox together. This planning request does not authorize claiming any application task complete or publishing packages/services.
 

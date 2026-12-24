@@ -1,37 +1,29 @@
 ---
-title: Activity and cost
-description: Requests, decisions, attempts, and why estimated, reserved, confirmed and uncertain amounts are separate.
+title: Cost and the log
+description: How spending is held and counted, and what the log of requests shows.
 slug: concepts/activity-and-cost
 tags:
   - concepts
   - usage
 version: v1
-updated: 2026-09-25
+updated: 2026-12-24
 order: 12
 ---
 
-# Activity and cost
+# Cost and the log
 
-The console shows **requests**, not managed tasks. Each request links to its decision and its
-attempts. An attempt commits when the first content arrives, so a failure after commit is shown as an
-interruption with the delivered prefix preserved, never as a success and never retried onto another
-model invisibly.
+## How spending works
 
-## Four kinds of money
+1. Heimdall works out the most a request could cost.
+2. It holds that amount. If that would pass a cap, the request is refused and nothing is sent.
+3. When the answer is done, the hold is replaced by the real cost.
 
-Keeping these separate is a product guarantee, not a formatting choice:
+A call that never started costs nothing. If the real cost is not known, for example after a crash, the whole hold counts as spent until the real cost is found.
 
-- **estimated** — what routing predicted before dispatch.
-- **reserved** — what was held against your cap for an in-flight attempt.
-- **confirmed** — what the provider reported.
-- **uncertain** — an attempt that possibly started but whose outcome is unknown (for example a crash
-  or a disconnect). It stays uncertain rather than becoming zero.
+## The log
 
-Classifier and retry cost is attributed too. If a price is unknown, the amount stays unknown; it is
-never coerced to zero.
+Each request that reached a model has a line: when, which key, which model, how it ended, the tokens and the cost. Open one to see which models were considered, why others were left out and why this one was chosen.
 
-## Budgets and limits
+The log never holds what was asked or answered. Requests refused before a model was chosen are not in it.
 
-Enforced caps are hard: admission is refused when a request would exceed them. Mock billing is a
-demo ledger and **never** changes real caps or entitlement. Continue with
-[policies](/docs/concepts/policies).
+You can set the limits on [each key](/docs/concepts/policies).

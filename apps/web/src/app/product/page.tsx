@@ -21,21 +21,21 @@ const RESPONSIBILITIES: readonly { concern: string; app: string; heimdall: strin
     app: 'Owns it',
     heimdall: 'Receives the messages for the request only',
   },
-  { concern: 'Tool execution', app: 'Executes tools', heimdall: 'Selects which tools to expose' },
+  { concern: 'Tool execution', app: 'Executes tools', heimdall: 'Never runs them' },
   {
     concern: 'Model choice',
-    app: 'States the workload and policy',
-    heimdall: 'Selects and records the candidate',
+    app: 'Sets the rules',
+    heimdall: 'Chooses, and records why',
   },
   {
     concern: 'Provider credentials',
-    app: 'Supplies its own (BYOK)',
-    heimdall: 'Stores wrapped, never returns',
+    app: 'Never sees them',
+    heimdall: 'Uses the server owner’s OpenRouter key',
   },
   {
     concern: 'Spend authority',
-    app: 'Sets limits in policy',
-    heimdall: 'Enforces them before dispatch',
+    app: 'Sets a limit for each key',
+    heimdall: 'Refuses a call before it can pass a cap',
   },
 ];
 
@@ -46,14 +46,12 @@ export default function ProductPage() {
       <PageHero>
         <PageTitle>More capable routing. Less guesswork.</PageTitle>
         <Lede>
-          A routing gateway between your application and model providers. It decides which model to
-          use and which tools to expose, under a policy you control, and returns the decision with
-          its reasons.
+          Heimdall sits between your agent and the models. It picks the best value model for the
+          work, inside your rules, and tells you why.
         </Lede>
         <div className="mt-6">
           <Notice role="note">
-            Bring your own provider keys. Live routing activates as soon as a connection and a
-            published policy exist.
+            An early version. It has not yet been shown to save money on real work.
           </Notice>
         </div>
         <Actions>
@@ -113,36 +111,21 @@ export default function ProductPage() {
         </div>
       </PageSection>
 
-      <PageSection labelledBy="policy">
-        <SectionTitle id="policy">Set the standard. Control the spend.</SectionTitle>
-        <p className="max-w-[72ch]">
-          A platform baseline sets the outer bounds. A workspace policy can only <em>narrow</em> it
-          — a tighter quality floor, a smaller budget, fewer egress regions. An attempt to widen it
-          is refused with a reason rather than silently accepted.
-        </p>
-        <ul className="mt-4 max-w-[72ch] list-disc space-y-2 pl-6">
-          <li>Quality: a floor the candidate must meet, checked against measured evidence.</li>
-          <li>Latency and reliability: ceilings and minimums the candidate must satisfy.</li>
-          <li>Egress: which regions and providers may see the request.</li>
-          <li>Budget: a hard cap enforced before dispatch, not after the fact.</li>
+      <PageSection labelledBy="rules">
+        <SectionTitle id="rules">Set the rules. Control the spend.</SectionTitle>
+        <ul className="max-w-[72ch] list-disc space-y-2 pl-6">
+          <li>Choose which models may be used, and which never.</li>
+          <li>Aim for best, balanced or cheapest.</li>
+          <li>Give each key its own limit, models and expiry.</li>
+          <li>A call that could pass a spending cap is refused before it is sent.</li>
         </ul>
-      </PageSection>
-
-      <PageSection labelledBy="evidence">
-        <SectionTitle id="evidence">Evidence, not invented scores</SectionTitle>
-        <p className="max-w-[72ch]">
-          Every model field carries provenance. A declared value from a provider catalog is labelled
-          declared; a measured value comes from a held-out evaluation with a recorded sample size; a
-          fixture is labelled as a fixture. Unknown stays unknown — it never defaults to zero, and a
-          capability is never inferred from a model name.
-        </p>
       </PageSection>
 
       <PageSection labelledBy="next">
         <SectionTitle id="next">Next</SectionTitle>
         <p>
           <Link href="/setup">Set up your first request</Link>, read the{' '}
-          <Link href="/docs/concepts/routing">routing concept</Link>, or see the{' '}
+          <Link href="/docs/concepts/routing">how a model is chosen</Link>, or see the{' '}
           <Link href="/trust">trust page</Link> for the full data-boundary statement.
         </p>
       </PageSection>

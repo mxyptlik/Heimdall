@@ -3,15 +3,14 @@
 > Model-routing gateway for coding-agent, chat and RAG workloads. Tools are selected, never executed.
 
 ## Guides
-- [Getting started](https://heimdall.local/docs/getting-started): What Heimdall is, how a request is routed, and how to make a first verified request.
-- [How a request is routed](https://heimdall.local/docs/concepts/routing): Eligibility, hard policy gates, ranking and retention — and how expected cost is ranked after hard requirements.
-- [Policies](https://heimdall.local/docs/concepts/policies): Immutable, restrictive-only policy versions — quality floors, latency, egress and budget.
-- [Activity and cost](https://heimdall.local/docs/concepts/activity-and-cost): Requests, decisions, attempts, and why estimated, reserved, confirmed and uncertain amounts are separate.
-- [Idempotency, prepared routes and streaming](https://heimdall.local/docs/concepts/idempotency-and-streaming): How a retried request stays one attempt, how a prepared route is claimed, and how streaming differs from aggregated JSON.
-- [Model profiles and evidence](https://heimdall.local/docs/concepts/model-profiles): Understand what the catalog knows, where its data comes from, and why metadata alone cannot qualify a model.
-- [Mock billing isolation](https://heimdall.local/docs/concepts/mock-billing): Why the demonstration billing domain can never touch real spend, and how to tell it apart from a real payment path.
-- [Python quickstart](https://heimdall.local/docs/guides/quickstart-python): Make a first authorized request with the Heimdall Python SDK, and read the result, interruption and cost correctly.
-- [TypeScript quickstart](https://heimdall.local/docs/guides/quickstart-typescript): Install the Heimdall TypeScript SDK, invoke a route, and consume a stream safely.
-- [Recipes](https://heimdall.local/docs/guides/recipes): Coding-agent, chat and RAG patterns, plus retries, cancellation and outcome submission.
-- [Troubleshooting](https://heimdall.local/docs/guides/troubleshooting): What each failure means, what to check first, and what information support needs.
-- [Error reference](https://heimdall.local/docs/reference/errors): The typed error vocabulary and what each failure means for your application.
+- [Getting started](https://heimdall.local/docs/getting-started): What Heimdall is, and how to send a first request.
+- [How a model is chosen](https://heimdall.local/docs/concepts/routing): The four steps that pick a model, and when a conversation moves to another one.
+- [The rules you set](https://heimdall.local/docs/concepts/policies): Which models may be used, what each key may do, and how much may be spent.
+- [Cost and the log](https://heimdall.local/docs/concepts/activity-and-cost): How spending is held and counted, and what the log of requests shows.
+- [Safe retries and streaming](https://heimdall.local/docs/concepts/idempotency-and-streaming): How a repeated request is charged once, and how to tell a finished stream from a broken one.
+- [Model profiles and evidence](https://heimdall.local/docs/concepts/model-profiles): What Heimdall knows about each model, where it comes from, and what it cannot tell you.
+- [Python quickstart](https://heimdall.local/docs/guides/quickstart-python): Send a first request with the official OpenAI client, see which model answered, and stream the reply.
+- [TypeScript quickstart](https://heimdall.local/docs/guides/quickstart-typescript): Send a first request with the official OpenAI client and see which model answered.
+- [Recipes](https://heimdall.local/docs/guides/recipes): Connect a coding agent, say what kind of work a request is, retry safely, and report how it went.
+- [Troubleshooting](https://heimdall.local/docs/guides/troubleshooting): What to check first when a request fails, costs too much or uses the wrong model.
+- [Error reference](https://heimdall.local/docs/reference/errors): What each error code means and whether to try again.

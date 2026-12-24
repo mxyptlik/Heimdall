@@ -1,5 +1,7 @@
 # @heimdall/web — public site, docs and console (FE009 scaffold)
 
+> The gateway described here was removed on 2026-12-24. Pages under `/console` and `/admin` have no server until they are connected to `apps/api`. Pages under `/workspaces` use it already.
+
 React + TypeScript + Next.js (App Router). This package is the browser/presentation surface. It is
 **not** a second business backend: it consumes versioned gateway APIs (`/v1`, `/console/v1`) and
 must never import gateway internals. Session-authenticated server routes, when they arrive, are
@@ -21,7 +23,7 @@ From the repo root, `pnpm test:web` runs all three in sequence and is part of `p
 - Only `NEXT_PUBLIC_*` variables reach the browser. Never put gateway/provider credentials,
   database URLs or session secrets behind a public prefix.
 - `test/boundaries.test.ts` fails if a server-secret name is referenced with a public prefix, or if
-  web source imports `@heimdall/gateway`, `apps/gateway` or `deepseek-harness`.
+  web source imports `apps/api` or `deepseek-harness`.
 - The app builds and runs without any provider key; live inference is a gateway concern.
 
 ## Routes in this scaffold

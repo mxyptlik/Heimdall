@@ -4,7 +4,6 @@ import { DocsSearch } from '@/components/docs-search';
 import { CodePanes } from '@/components/code-panes';
 import { groupDocs, loadDocs, searchIndex } from '@/lib/docs';
 import { loadExample } from '@/lib/examples';
-import { PLACEHOLDER_SDK_DOCS_URL } from '@/lib/site-links';
 
 export const metadata = { title: 'Documentation', alternates: { canonical: '/docs' } };
 
@@ -14,7 +13,7 @@ export const metadata = { title: 'Documentation', alternates: { canonical: '/doc
  * Composition follows the approved reference: a strong left explanation with the
  * first-success action, and a real code sample in an editor-like frame on the
  * right. What it deliberately does not do is simulate product activity — the
- * samples are the authored examples the setup guide and SDKs actually use, and the
+ * samples are the authored examples that the server's own tests run, and the
  * status line reports a verifiable fact rather than invented agent activity.
  *
  * The entrance is a single `motion-safe:` rise. Under reduced motion, and without
@@ -46,8 +45,8 @@ export default function DocsPage() {
             </Link>
           </div>
           <p className="mt-6 text-xs text-muted">
-            Two SDKs, one request shape. Prefer raw HTTP? The{' '}
-            <a href={PLACEHOLDER_SDK_DOCS_URL}>full reference</a> covers the wire format.
+            Use the official OpenAI or Anthropic client you already have. The{' '}
+            <Link href="/docs/reference">reference</Link> lists what Heimdall accepts.
           </p>
         </section>
 
@@ -59,10 +58,7 @@ export default function DocsPage() {
             A first request
           </h2>
           {docs.length === 0 ? (
-            <p role="status">
-              No documentation content was found in this build. The gateway reference is still
-              served at <code>/openapi.json</code>.
-            </p>
+            <p role="status">No documentation content was found in this build.</p>
           ) : (
             <CodePanes
               samples={[

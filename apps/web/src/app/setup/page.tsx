@@ -17,10 +17,9 @@ import { SDK_INSTALL } from '@/lib/site-links';
 export const metadata = { title: 'Integration setup', alternates: { canonical: '/setup' } };
 
 const PREREQUISITES: readonly string[] = [
-  'Create a workspace and an application. The application pins the workload profile.',
-  'Publish a policy version. A workspace policy can only narrow the platform baseline.',
-  'Issue a scoped key. The secret is shown once; store it server-side.',
-  'Add a provider connection (BYOK). Until one exists, readiness reports not ready.',
+  'Sign in on the workspaces page with the Google account that was invited.',
+  'Create an API key. Set its spending limit and expiry, and save it on your server: it is shown once.',
+  'Choose which models may be used, or allow them all.',
 ];
 
 export default function SetupPage() {
@@ -29,11 +28,11 @@ export default function SetupPage() {
       <PageHero>
         <PageTitle>Ship your first routed request.</PageTitle>
         <Lede>
-          One request shape across Python, TypeScript and raw HTTP. Heimdall returns the model it
-          chose, the tools to expose and the reasons — your application keeps execution.
+          Keep the client you already use. Point it at Heimdall, ask for the model auto, and the
+          reply tells you which model answered.
         </Lede>
         <Actions>
-          <ButtonLink href="/console">Open the console</ButtonLink>
+          <ButtonLink href="/workspaces">Open your workspace</ButtonLink>
           <ButtonLink href="/docs/getting-started" variant="secondary">
             Getting started
           </ButtonLink>
@@ -49,9 +48,8 @@ export default function SetupPage() {
         </ol>
         <div className="mt-6">
           <Notice role="note">
-            Set <code>HEIMDALL_BASE_URL</code>, <code>HEIMDALL_API_KEY</code> and{' '}
-            <code>HEIMDALL_POLICY_REF</code> in your application environment. Use a new idempotency
-            key for new work; reuse that key only when retrying the same request.
+            Set <code>HEIMDALL_BASE_URL</code> and <code>HEIMDALL_API_KEY</code> on your server. Use
+            a new idempotency key for each new request, and the same one only to retry it.
           </Notice>
         </div>
       </PageSection>
@@ -69,11 +67,9 @@ export default function SetupPage() {
         </div>
       </PageSection>
 
-      <PageSection labelledBy="sdk-examples">
-        <SectionTitle id="sdk-examples">Make your first request</SectionTitle>
-        <p className="mb-4">
-          Python and TypeScript share one request shape and one result envelope.
-        </p>
+      <PageSection labelledBy="examples">
+        <SectionTitle id="examples">Make your first request</SectionTitle>
+        <p className="mb-4">These use the official OpenAI client, unchanged.</p>
         <CodePanes
           samples={[
             { language: 'python', code: loadExample('python-first-request.py') },
@@ -87,13 +83,11 @@ export default function SetupPage() {
         </Actions>
       </PageSection>
 
-      <PageSection labelledBy="compat">
-        <SectionTitle id="compat">Existing OpenAI clients</SectionTitle>
+      <PageSection labelledBy="agents">
+        <SectionTitle id="agents">Coding agents</SectionTitle>
         <p className="max-w-[72ch]">
-          Point a server-side client at Heimdall&apos;s compatibility base URL and use a Heimdall
-          API key. The application still needs a valid policy and a provider connection.
-          Compatibility does not expose the native routing decision — use the native API when you
-          need selected tools, reasons or prepared routes.
+          Claude Code, Codex, OpenCode and other agents that let you set a server address need no
+          code at all. See the <Link href="/docs/guides/recipes#coding-agents">recipes</Link>.
         </p>
       </PageSection>
     </SiteChrome>

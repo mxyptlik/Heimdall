@@ -1,7 +1,0 @@
-{
-  "gateFile": "launch-gates.v1.json",
-  "measurementFile": "measurement-failing.v1.json",
-  "outDir": ".",
-  "reportBaseName": "gate-report-failing",
-  "fixedNow": "2026-09-24T00:00:00.000Z"
-}
