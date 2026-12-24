@@ -3,6 +3,7 @@ import os
 import sys
 from decimal import Decimal, InvalidOperation
 
+from heimdall_api.catalog import load_catalog
 from heimdall_api.gates import Needs, Rules
 from heimdall_api.money import nanos_to_usd, usd_to_nanos
 from heimdall_api.ranking import load_tasks, read_scores
@@ -13,6 +14,7 @@ from .check_ranking import check
 from .code_tasks import TASKS
 from .compare import compare
 from .container import grade
+from .gain import gain
 from .replay import replay
 from .report import render, render_decisions
 
@@ -29,6 +31,7 @@ USAGE = """usage: python -m lab <command>
            Without a task, list the tasks
   check-ranking
            hide real scores, rank without them, and show how far off it was
+  gain     hide each public test, choose without it, and show what choosing by task gains
   ask <model> <limit in dollars> [how many questions]
            put the questions to a decision model. THIS SPENDS MONEY, never above the limit.
            Needs OPENROUTER_API_KEY. Run it again to continue where it stopped.
@@ -94,6 +97,11 @@ def main(arguments: list[str]) -> int:
             cards = which.load_cards()
             found = check(read_scores(cards), which.families(cards), list(load_tasks().values()))
             print(found.render())
+        case ["gain"]:
+            cards, usable = which.load_cards(), load_catalog()
+            for hide in ("test", "source", "nothing"):
+                print(f"\nHidden from the choice: {hide}\n")
+                print(gain(read_scores(cards), which.families(cards), usable, hide).render())
         case ["ask", model, limit]:
             return put_questions(model, limit)
         case ["ask", model, limit, count]:
