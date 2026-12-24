@@ -15,6 +15,12 @@ _TRACE = re.compile(r"[0-9a-f]{2}-(?!0{32})([0-9a-f]{32})-(?!0{16})[0-9a-f]{16}-
 _PRODUCT = re.compile(r"[\w!#$%&'*+.^`|~-]{1,60}(/[\w!#$%&'*+.^`|~-]{1,40})?")
 
 
+def bearer(header: str) -> str:
+    """The key in an Authorization header. The scheme's name may be in capitals or not."""
+    scheme, _, key = header.partition(" ")
+    return key.strip() if scheme.lower() == "bearer" else header
+
+
 def baggage(header: str) -> dict[str, str]:
     """The W3C `baggage` header as names and values. Anything malformed is skipped."""
     found: dict[str, str] = {}
@@ -32,12 +38,16 @@ def _clean(value: str) -> str:
     return "".join(c for c in value if c.isprintable())[:MAX_VALUE].strip()
 
 
+def own_name(headers: Mapping[str, str]) -> str | None:
+    """A name for exactly this conversation, in the header made for it."""
+    return _clean(headers.get("heimdall-session", "")) or None
+
+
 def conversation(headers: Mapping[str, str]) -> str | None:
-    """The caller's name for this conversation, if a header gives one."""
+    """A name for this conversation that its subagents may share, if a header gives one."""
     carried = baggage(headers.get("baggage", ""))
-    for name in ("heimdall-session", "x-session-id"):
-        if value := _clean(headers.get(name, "")):
-            return value
+    if value := _clean(headers.get("x-session-id", "")):
+        return value
     return carried.get("gen_ai.conversation.id") or carried.get("session.id")
 
 

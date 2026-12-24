@@ -297,7 +297,8 @@ async def test_a_conversation_keeps_its_model_and_a_new_one_does_not(
     models = [c["model"] for c in upstream.calls]
     assert models == [PLAIN, PLAIN, MODEL, MODEL]
     stored = await database.rows("SELECT * FROM core.sessions")
-    assert len(stored) == 2 and all(b"label" not in r["key"] for r in stored)
+    # The first conversation is kept by its opening, and then also by its first answer.
+    assert len(stored) == 3 and all(b"label" not in r["key"] for r in stored)
 
 
 async def test_long_risky_work_reaches_the_strong_choice(start: Start, upstream: Upstream) -> None:

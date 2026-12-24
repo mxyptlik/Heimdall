@@ -34,6 +34,15 @@ class Mailer:
 
     async def invite(self, to: str, workspace: str, role: str, inviter: str | None) -> bool:
         """Whether the mail service accepted the message. Never raises: the invitation stands."""
+        try:
+            await asyncio.to_thread(self._send, self._write(to, workspace, role, inviter), to)
+        except (OSError, smtplib.SMTPException, ValueError, LookupError, AttributeError) as exc:
+            # The address is personal data, so it is not logged.
+            log.warning("an invitation email was not sent: %s", type(exc).__name__)
+            return False
+        return True
+
+    def _write(self, to: str, workspace: str, role: str, inviter: str | None) -> EmailMessage:
         who = f"{inviter} has invited you" if inviter else "You have been invited"
         message = EmailMessage()
         message["Subject"] = "You have been invited to a Heimdall workspace"
@@ -47,15 +56,9 @@ class Mailer:
             f"To accept, sign in with Google as {to}:\n{self._site}/workspaces\n\n"
             "The invitation lasts 7 days. If you did not expect it, you can ignore it.\n"
         )
-        try:
-            await asyncio.to_thread(self._send, message)
-        except (OSError, smtplib.SMTPException) as exc:
-            # The address is personal data, so it is not logged.
-            log.warning("an invitation email was not sent: %s", type(exc).__name__)
-            return False
-        return True
+        return message
 
-    def _send(self, message: EmailMessage) -> None:
+    def _send(self, message: EmailMessage, to: str) -> None:
         ours = self._settings
         secure = ssl.create_default_context()
         if ours.port == 465:
@@ -69,4 +72,4 @@ class Mailer:
                 server.starttls(context=secure)  # raises rather than send in the clear
             if ours.username:
                 server.login(ours.username, ours.password)
-            server.send_message(message)
+            server.send_message(message, to_addrs=[to])  # whatever the header may decode to

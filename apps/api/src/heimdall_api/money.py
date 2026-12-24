@@ -29,3 +29,6 @@ def token_cost_ceiling(tokens: int, nanos_per_million: int) -> int:
     if tokens < 0 or nanos_per_million < 0:
         raise ValueError("tokens and price must not be negative")
     return -(-tokens * nanos_per_million // 1_000_000)
+
+
+MAX_CAP_NANOS = usd_to_nanos("1000000")

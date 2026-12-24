@@ -3,17 +3,27 @@
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .catalog import Catalog, load_catalog
 from .mail import LOCAL, MailSettings
-from .money import usd_to_nanos
-from .pool import DEFAULT_POOL, Pool, PoolError, load_pool
+from .money import MAX_CAP_NANOS, usd_to_nanos
+from .pool import Model, Pool, PoolError, load_pool
 from .signin import GOOGLE, SignInSettings, is_loopback
 
 
 class ConfigError(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class ReaderSettings:
+    """The decision model that recognises the task of a request."""
+
+    model: str
+    input_usd_per_million: Decimal
 
 
 @dataclass(frozen=True)
@@ -29,13 +39,35 @@ class Settings:
     cap_nanos: int
     requests_per_minute: int
     concurrent_requests: int
-    pool: Pool
+    pool: Pool | None
+    """A table written by hand, which replaces the choice from published evidence."""
+    catalog: Catalog | None
+    reader: ReaderSettings | None
     allow_data_collection: bool
     provider_url: str
     provider_timeout_s: float
     provider_idle_s: float
     host: str
     port: int
+
+    @property
+    def models(self) -> Mapping[str, Model]:
+        source = self.pool or self.catalog
+        return {} if source is None else source.models
+
+
+def _reader(env: Mapping[str, str]) -> ReaderSettings | None:
+    names = ("HEIMDALL_TASK_READER", "HEIMDALL_TASK_READER_USD_PER_MILLION")
+    model, price = (env.get(name, "").strip() for name in names)
+    if not (model or price):
+        return None
+    try:
+        usd = Decimal(price)
+    except InvalidOperation as exc:
+        raise ConfigError(f"the task reader needs both of {', '.join(names)}") from exc
+    if not model or not usd.is_finite() or not 0 <= usd <= 100:
+        raise ConfigError("the task reader needs a model and a price from 0 to 100")
+    return ReaderSettings(model, usd)
 
 
 def _sign_in(env: Mapping[str, str]) -> SignInSettings | None:
@@ -76,6 +108,28 @@ def _mail(env: Mapping[str, str], sign_in: SignInSettings | None) -> MailSetting
     return MailSettings(host, port, username, password, sender)
 
 
+def _database(url: str) -> str:
+    """Checked here because the driver's own complaint can quote part of the password."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        parts = urlsplit("")
+    odd = parts.fragment or "@" in parts.path or "@" in parts.query
+    if parts.scheme not in ("postgresql", "postgres") or odd:
+        raise ConfigError(
+            "HEIMDALL_DATABASE_URL must be a postgresql:// address. In its password, write"
+            " characters such as / # ? @ in their %-encoded form"
+        )
+    return url
+
+
+def _provider_url(env: Mapping[str, str]) -> str:
+    url = env.get("HEIMDALL_PROVIDER_URL", "https://openrouter.ai/api/v1").rstrip("/")
+    if not url.startswith("https://") and not is_loopback(url):
+        raise ConfigError("HEIMDALL_PROVIDER_URL must start with https:// or be this computer")
+    return url
+
+
 def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
     def need(name: str) -> str:
         value = env.get(name, "").strip()
@@ -95,6 +149,8 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         at_once = int(env.get("HEIMDALL_CONCURRENT_REQUESTS", "50"))
     except ValueError as exc:
         raise ConfigError("cap, limits, timeouts and port must be valid numbers") from exc
+    if not 0 <= cap <= MAX_CAP_NANOS:
+        raise ConfigError("HEIMDALL_CAP_USD must be between 0 and 1000000")
     if not 0 < timeout <= 7200 or not 0 < idle <= 7200:
         raise ConfigError("provider timeouts must be between 0 and 7200 seconds")
     if not 1 <= per_minute <= 100_000 or not 1 <= at_once <= 10_000:
@@ -104,28 +160,35 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         raise ConfigError(
             "HEIMDALL_OPERATOR_KEY must be at least 24 characters and not the API key"
         )
+    provider_key = need("OPENROUTER_API_KEY")
+    if provider_key in (api_key, operator_key):
+        raise ConfigError("OPENROUTER_API_KEY must not be used as another key")
     sign_in = _sign_in(env)
     collection = env.get("HEIMDALL_DATA_COLLECTION", "deny")
     if collection not in ("allow", "deny"):
         raise ConfigError("HEIMDALL_DATA_COLLECTION must be 'allow' or 'deny'")
     try:
-        pool = load_pool(Path(env.get("HEIMDALL_POOL_FILE") or DEFAULT_POOL))
+        table = env.get("HEIMDALL_POOL_FILE", "").strip()
+        pool = load_pool(Path(table)) if table else None
+        catalog = None if pool else load_catalog()
     except PoolError as exc:
         raise ConfigError(str(exc)) from exc
     return Settings(
-        database_url=need("HEIMDALL_DATABASE_URL"),
+        database_url=_database(need("HEIMDALL_DATABASE_URL")),
         api_key=api_key,
         operator_key=operator_key,
         sign_in=sign_in,
         mail=_mail(env, sign_in),
         requests_per_minute=per_minute,
         concurrent_requests=at_once,
-        provider_key=need("OPENROUTER_API_KEY"),
+        provider_key=provider_key,
         workspace_id=need("HEIMDALL_WORKSPACE_ID"),
         cap_nanos=cap,
         pool=pool,
+        catalog=catalog,
+        reader=None if pool else _reader(env),
         allow_data_collection=collection == "allow",
-        provider_url=env.get("HEIMDALL_PROVIDER_URL", "https://openrouter.ai/api/v1").rstrip("/"),
+        provider_url=_provider_url(env),
         provider_timeout_s=timeout,
         provider_idle_s=idle,
         host=env.get("HEIMDALL_HOST", "127.0.0.1"),

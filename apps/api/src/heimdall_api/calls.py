@@ -7,9 +7,11 @@ provider or is cancelled by the caller.
 import asyncio
 import json
 import logging
-from collections.abc import Coroutine
+import re
+import uuid
+from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any, Protocol
 
@@ -20,12 +22,25 @@ from starlette.types import Receive, Scope, Send
 from .books import DB_ERRORS, book
 from .errors import ApiError
 from .formats import Format, Outcome
-from .ledger import Ending, FinalState, Hold, Ledger, OverCap, Session, Suspended, TooManyRunning
+from .ledger import (
+    Ending,
+    FinalState,
+    Hold,
+    KeyRevoked,
+    Ledger,
+    OverCap,
+    Session,
+    Suspended,
+    TooManyRunning,
+)
 from .provider import OpenRouter, ProviderRefused, ProviderUncertain, Upstream, read_all
-from .routing import Router
 from .sse import EventTooLarge, Splitter, data_of
 
 log = logging.getLogger("heimdall")
+
+
+class Rests(Protocol):
+    def rest(self, model: str) -> None: ...
 
 
 class Spawn(Protocol):
@@ -52,6 +67,8 @@ class Call:
     backup: Plan | None
     keep_reply: bool
     ignored: tuple[str, ...] = ()
+    allowed: Callable[[str], Awaitable[bool]] | None = None
+    """Whether the workspace still allows a model, asked before a backup is used."""
 
     @property
     def headers(self) -> dict[str, str]:
@@ -76,7 +93,13 @@ def _refused(exc: ProviderRefused) -> ApiError:
 
 _FAILED = "The provider failed part-way."
 # Unreachable, not offered, or too busy: another model may still be able to answer.
-_UNAVAILABLE = (None, 404, 429)
+_UNAVAILABLE = (None, 404, 429, 502, 503)
+# Only the model knows how many tokens a text has, so a guess can turn out too low.
+_TOO_LONG = re.compile(
+    r"context[ _](length|window)|prompt is too long|too many (input )?tokens", re.IGNORECASE
+)
+LAST_WORDS_S = 5
+"""How long to try to tell a caller, who may have stopped reading, that a stream failed."""
 
 
 async def _caller_gone(request: Request) -> None:
@@ -89,7 +112,7 @@ class Calls:
         self,
         ledger: Ledger,
         provider: OpenRouter,
-        router: Router,
+        router: Rests,
         timeout_s: float,
         spawn: Spawn,
     ) -> None:
@@ -118,9 +141,17 @@ class Calls:
             backup = await self._fall_back(call, exc)
             if backup is not None:
                 return await self._whole(backup)
-            await self._release(call, exc)
+            log.warning("provider refused a call: status %s", exc.status)
+            await self._release(call, "PROVIDER_REFUSED")
             raise _refused(exc) from exc
-        except (ProviderUncertain, TimeoutError, ValueError, RecursionError) as exc:
+        except (
+            ProviderUncertain,
+            TimeoutError,
+            ValueError,
+            ArithmeticError,
+            RecursionError,
+        ) as exc:
+            await self._note_id(call, getattr(exc, "generation_id", None))
             await self._finish(call, outcome, "unknown", "PROVIDER_FAILED", None)
             raise ApiError(502, "PROVIDER_FAILED", _FAILED, billed="maybe") from exc
         if outcome.failed or not outcome.finished:
@@ -141,7 +172,10 @@ class Calls:
         return _Relay(self, call, upstream, gone)
 
     async def _open_stream(self, call: Call, gone: asyncio.Task[None]) -> tuple[Call, Upstream]:
-        opening = asyncio.create_task(self._provider.open(call.fmt, call.plan.payload, stream=True))
+        sent = asyncio.Event()
+        opening = asyncio.create_task(
+            self._provider.open(call.fmt, call.plan.payload, stream=True, sent=sent)
+        )
         await asyncio.wait(
             {opening, gone}, timeout=self._timeout, return_when=asyncio.FIRST_COMPLETED
         )
@@ -153,6 +187,9 @@ class Calls:
                 await late.reply.aclose()
             state: FinalState = "cancelled" if left else "unknown"
             code = "CANCELLED" if left else "PROVIDER_FAILED"
+            if not sent.is_set():
+                await self._release(call, code)
+                raise ApiError(499 if left else 502, code, "The call was stopped.")
             await self._finish(call, Outcome(), state, code, None)
             raise ApiError(499 if left else 502, code, "The call was stopped.", billed="maybe")
         try:
@@ -161,9 +198,11 @@ class Calls:
             backup = None if gone.done() else await self._fall_back(call, exc)
             if backup is not None:
                 return await self._open_stream(backup, gone)
-            await self._release(call, exc)
+            log.warning("provider refused a call: status %s", exc.status)
+            await self._release(call, "PROVIDER_REFUSED")
             raise _refused(exc) from exc
         except ProviderUncertain as exc:
+            await self._note_id(call, exc.generation_id)
             await self._finish(call, Outcome(), "unknown", "PROVIDER_FAILED", None)
             raise ApiError(502, "PROVIDER_FAILED", _FAILED, billed="maybe") from exc
         self._note(call, upstream)
@@ -195,24 +234,38 @@ class Calls:
             await self._finish(call, outcome, "cancelled", "CANCELLED", None)
         else:
             await self._finish(call, outcome, "unknown", "PROVIDER_FAILED", None)
-        with suppress(OSError):
-            await send({"type": "http.response.body", "body": b"", "more_body": False})
+        with suppress(OSError):  # which includes running out of time
+            async with asyncio.timeout(LAST_WORDS_S):
+                await send({"type": "http.response.body", "body": b"", "more_body": False})
 
     async def _pump(
         self, call: Call, upstream: Upstream, outcome: Outcome, kept: bytearray, send: Send
     ) -> None:
         splitter = Splitter()
+
+        async def relay(event: bytes) -> None:
+            data = data_of(event)
+            if data is not None:
+                call.fmt.read_event(data, outcome)
+            if call.keep_reply:
+                kept.extend(event)
+            await send({"type": "http.response.body", "body": event, "more_body": True})
+
         try:
             async with asyncio.timeout(self._timeout):
                 async for chunk in upstream.reply.aiter_bytes():
                     for event in splitter.feed(chunk):
-                        data = data_of(event)
-                        if data is not None:
-                            call.fmt.read_event(data, outcome)
-                        if call.keep_reply:
-                            kept += event
-                        await send({"type": "http.response.body", "body": event, "more_body": True})
-        except (httpx.HTTPError, TimeoutError, EventTooLarge, ValueError, RecursionError) as exc:
+                        await relay(event)
+                for event in splitter.rest():
+                    await relay(event)
+        except (
+            httpx.HTTPError,
+            TimeoutError,
+            EventTooLarge,
+            ValueError,
+            ArithmeticError,
+            RecursionError,
+        ) as exc:
             log.warning("stream ended early: %s", type(exc).__name__)
         except OSError:
             return  # the caller's connection broke while writing
@@ -220,37 +273,42 @@ class Calls:
             # The provider vanished: say so, rather than let a cut answer look complete.
             event = call.fmt.error_event("PROVIDER_FAILED", _FAILED)
             with suppress(OSError):
-                await send({"type": "http.response.body", "body": event, "more_body": True})
+                async with asyncio.timeout(LAST_WORDS_S):
+                    await send({"type": "http.response.body", "body": event, "more_body": True})
 
     def _note(self, call: Call, upstream: Upstream) -> None:
-        async def note(generation_id: str) -> None:
-            with suppress(*DB_ERRORS):
-                await self._ledger.accepted(call.hold, generation_id)
+        self._spawn(self._note_id(call, upstream.generation_id))
 
-        if upstream.generation_id is not None:
-            self._spawn(note(upstream.generation_id))
+    async def _note_id(self, call: Call, generation_id: str | None) -> None:
+        if generation_id is not None:
+            await book(lambda: self._ledger.accepted(call.hold, generation_id))
 
     async def _fall_back(self, call: Call, exc: ProviderRefused) -> Call | None:
         """After an outage that certainly cost nothing, hold and prepare the backup model."""
-        if exc.status not in _UNAVAILABLE:
+        if exc.status in _UNAVAILABLE:
+            self._router.rest(call.plan.model)
+        elif not (exc.status in (400, 413) and _TOO_LONG.search(exc.reason or "")):
             return None
-        self._router.rest(call.plan.model)
         plan = call.backup
-        if plan is None:
+        if plan is None or not (call.allowed is None or await call.allowed(plan.model)):
             return None
         decision = {**plan.decision, "instead_of": call.plan.model}
+        fresh = replace(call.hold, attempt_id=uuid.uuid4())
         try:
-            hold = await self._ledger.replace(
-                call.hold, plan.model, plan.held_nanos, decision, plan.session
+            await self._ledger.replace(
+                call.hold, plan.model, plan.held_nanos, decision, plan.session, fresh=fresh
             )
-        except (OverCap, Suspended, TooManyRunning, LookupError, *DB_ERRORS):
+        except (OverCap, Suspended, KeyRevoked, TooManyRunning, LookupError):
+            return None
+        except DB_ERRORS:
+            # It may have been saved all the same, and will not be sent.
+            await book(lambda: self._ledger.undo(fresh, plan.session))
             return None
         log.warning("%s unavailable (status %s); using backup", call.plan.model, exc.status)
-        return Call(call.fmt, hold, plan, None, call.keep_reply)
+        return replace(call, hold=fresh, plan=plan, backup=None)
 
-    async def _release(self, call: Call, exc: ProviderRefused) -> None:
-        log.warning("provider refused a call: status %s", exc.status)
-        await book(lambda: self._ledger.release(call.hold, "PROVIDER_REFUSED"))
+    async def _release(self, call: Call, code: str) -> None:
+        await book(lambda: self._ledger.release(call.hold, code, call.plan.session))
 
     async def _finish(
         self,
@@ -262,6 +320,8 @@ class Calls:
     ) -> None:
         ending = Ending(state, error_code, reply)
         usage = call.fmt.usage(outcome)
+        if usage is not None and usage.cost_nanos == 0 and not outcome.finished:
+            usage = None  # An early zero is not the bill of a call that was cut short.
         if usage is None:
             await book(lambda: self._ledger.settle_unknown(call.hold, ending))
             return

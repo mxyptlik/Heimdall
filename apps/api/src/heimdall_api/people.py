@@ -3,28 +3,45 @@
 import hmac
 import re
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
+import asyncpg
 from fastapi import APIRouter, Cookie, Depends, Header, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .access import LOGIN_HOURS, Access, Limits, Person, Role
 from .books import DB_ERRORS
+from .caller import bearer
 from .config import Settings
 from .errors import ApiError, invalid
 from .mail import Mailer
-from .money import nanos_to_usd, usd_to_nanos
+from .money import MAX_CAP_NANOS, nanos_to_usd, usd_to_nanos
+from .preferences import PreferenceStore, operator_preference_routes, preference_routes
 from .signin import SignIn, SignInSettings
 
-MAX_CAP_NANOS = usd_to_nanos("1000000")
-_EMAIL = re.compile(r"[^@\s\x00-\x1f]{1,64}@[^@\s\x00-\x1f]{1,255}")
+# Plain addresses only. Lists, comments, quotes and encoded words could hide further addresses.
+_EMAIL = re.compile(
+    r"[a-z0-9!#$%&'*+/^_`{|}~-]+(\.[a-z0-9!#$%&'*+/^_`{|}~-]+)*"
+    r"@[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*"
+)
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 PerMinute = Annotated[int, Field(ge=1, le=100_000)]
 AtOnce = Annotated[int, Field(ge=1, le=10_000)]
+
+
+@dataclass(frozen=True)
+class Wishes:
+    """What the routes for choosing models need."""
+
+    store: Callable[[], PreferenceStore]
+    cards: Sequence[Mapping[str, Any]]
+    others: frozenset[str] = frozenset()
+    """Further models that can be blocked."""
 
 
 class Body(BaseModel):
@@ -62,7 +79,8 @@ class WorkspaceChange(Body):
 
 def _email(given: str) -> str:
     found = given.strip().lower()
-    if not _EMAIL.fullmatch(found):
+    name, _, host = found.rpartition("@")
+    if len(name) > 64 or len(host) > 255 or not _EMAIL.fullmatch(found):
         raise invalid("That is not an email address.")
     return found
 
@@ -95,6 +113,8 @@ def _show(row: dict[str, Any]) -> dict[str, Any]:
 async def database() -> AsyncIterator[None]:
     try:
         yield
+    except asyncpg.DataError as exc:
+        raise invalid("The request has text that cannot be stored.") from exc
     except DB_ERRORS as exc:
         raise ApiError(503, "DATABASE_UNAVAILABLE", "Please try again soon.") from exc
 
@@ -108,6 +128,7 @@ def sign_in_routes(
     access: Callable[[], Access],
     sign_in: Callable[[], SignIn],
     mailer: Mailer | None,
+    wishes: Wishes | None,
 ) -> APIRouter:
     routes = APIRouter(dependencies=[Depends(_private)])
     secure = ours.public_url.startswith("https://")
@@ -238,14 +259,19 @@ def sign_in_routes(
         async with database():
             await access().cancel_invitation(me, workspace, _email(email))
 
+    if wishes is not None:
+        routes.include_router(preference_routes(signed_in, access, wishes))
     return routes
 
 
 def operator_routes(
-    settings: Settings, access: Callable[[], Access], mailer: Mailer | None
+    settings: Settings,
+    access: Callable[[], Access],
+    mailer: Mailer | None,
+    wishes: Wishes | None,
 ) -> APIRouter:
     async def operator(authorization: Annotated[str, Header()] = "") -> None:
-        given = authorization.removeprefix("Bearer ").encode()
+        given = bearer(authorization).encode()
         if not hmac.compare_digest(given, settings.operator_key.encode()):
             raise ApiError(401, "UNAUTHENTICATED", "The operator key is required.")
 
@@ -281,4 +307,9 @@ def operator_routes(
         async with database():
             await access().change_workspace(workspace, body.status, *limits)
 
-    return routes
+    every_route = APIRouter()
+    every_route.include_router(routes)
+    if wishes is not None:
+        more = operator_preference_routes(operator, wishes)
+        every_route.include_router(more)
+    return every_route

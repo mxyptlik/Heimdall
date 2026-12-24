@@ -8,9 +8,10 @@ have never heard of, so an unknown one is left out and named in the reply, not r
 is refused only when leaving something out would change what was asked for.
 """
 
+import hashlib
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, ClassVar, NoReturn
@@ -34,20 +35,28 @@ class Outcome:
 
 @dataclass(frozen=True)
 class Turns:
-    """The shape of a conversation. Only `first_user_text` holds content, for its hash."""
+    """The shape of a conversation. Only the two texts hold content, and neither is stored."""
 
     first_user_text: str
+    """For telling conversations apart, as a hash."""
     assistant_turns: int
     tool_results: int
     tool_errors: int
     tool_result_last: bool
+    """The model has not answered since a tool result. A reminder or picture may follow it."""
     tools: int
     json_schema: bool
     needs: frozenset[str] = frozenset()
     """What a model must be able to read besides text: `image`, `file` or `document`."""
     images: int = 0
     media_bytes: int = 0
-    """Images sent inside the request. They are not billed by length."""
+    """Images and files sent inside the request. They are not billed by length."""
+    last_user_text: str = ""
+    """For recognising the task."""
+    first_user_media: str = ""
+    """A hash of the images and files in the first message, for telling conversations apart."""
+    first_reply: str = ""
+    """A hash of the first answer to that message, for the same purpose."""
 
 
 @dataclass
@@ -56,8 +65,16 @@ class Media:
     images: int = 0
     sent_bytes: int = 0
 
+    def file(self, data: Any) -> None:
+        """A file inside the request. Only a text file is billed by its length."""
+        self.needs.add("file")
+        if isinstance(data, str) and data.startswith("data:") and not data.startswith("data:text/"):
+            self.sent_bytes += len(data)
+
     def image(self, url: Any, where: str) -> None:
-        if not isinstance(url, str) or not url.startswith(("https://", "http://", "data:image/")):
+        if not isinstance(url, str) or not url[:12].lower().startswith(
+            ("https://", "http://", "data:image/")
+        ):
             raise invalid(f"{where}: an image must be a web address or a data:image/ address")
         self.needs.add("image")
         self.images += 1
@@ -106,6 +123,34 @@ def _plain(content: Any) -> str:
     return "\n".join(b["text"] for b in blocks if isinstance(b.get("text"), str))
 
 
+def _media_mark(messages: list[Json]) -> str:
+    """A hash of what the first of these messages holds besides text, or nothing."""
+    content = messages[0].get("content") if messages else None
+    kinds = ("image_url", "file", "image", "document", "input_image", "input_file")
+    found = [
+        {k: v for k, v in b.items() if k != "cache_control"}
+        for b in (content if isinstance(content, list) else [])
+        if b.get("type") in kinds
+    ]
+    return hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest() if found else ""
+
+
+def _reply_mark(items: list[Json], ids: Callable[[Json], list[Any]]) -> str:
+    """A hash of the first answer after the first user message, or nothing.
+
+    Only its text and the ids of its tool calls count. Agents may drop the rest later on.
+    """
+    asked = False
+    for item in items:
+        if item.get("role") == "user":
+            asked = True
+        elif asked:
+            said = [_plain(item.get("content")).strip(), *ids(item)]
+            if any(said):
+                return hashlib.sha256(json.dumps(said).encode()).hexdigest()
+    return ""
+
+
 def _items(value: Any, where: str) -> list[Json]:
     if not isinstance(value, list) or not all(isinstance(v, dict) for v in value):
         raise invalid(f"{where} must be a list of objects")
@@ -123,22 +168,29 @@ def _blocks(value: Any, allowed: tuple[str, ...], where: str) -> list[Json]:
     return blocks
 
 
-def _text(value: Any) -> str | None:
-    # PostgreSQL text cannot hold a NUL character.
-    return value[:300].replace("\x00", "") if isinstance(value, str) else None
+def clean_text(value: Any) -> str | None:
+    """Text that PostgreSQL can hold: no NUL, and no half characters."""
+    if not isinstance(value, str):
+        return None
+    return value[:300].replace("\x00", "").encode("utf-8", "replace").decode()
 
 
 def _count(value: Any) -> int | None:
     return value if type(value) is int and 0 <= value < 2**62 else None
 
 
+MAX_COST_NANOS = usd_to_nanos("1000000")
+"""No single call costs this much, so a higher bill is a mistake and is not believed."""
+
+
 def cost_nanos(value: Any) -> int | None:
     if type(value) not in (int, Decimal):
         return None
     try:
-        return usd_to_nanos(value, round_up=True)
-    except ValueError:
+        nanos = usd_to_nanos(value, round_up=True)
+    except (ValueError, ArithmeticError):
         return None
+    return nanos if nanos <= MAX_COST_NANOS else None
 
 
 class Format:
@@ -166,6 +218,8 @@ class Format:
         _keep(body, known, "body", ignored)
         if not isinstance(body.get("model"), str):
             raise invalid("model is required")
+        if body.get("stream") is None:
+            body.pop("stream", None)
         if not isinstance(body.get("stream", False), bool):
             raise invalid("stream must be true or false")
         if body.get("service_tier") not in (None, "default"):
@@ -219,12 +273,23 @@ class Format:
     def turns(self, body: Json) -> Turns:
         raise NotImplementedError
 
+    def effort(self, body: Json) -> str | None:
+        """The effort the caller asked for by name."""
+        return _effort_name((body.get("reasoning") or {}).get("effort"))
+
     def has_effort(self, body: Json) -> bool:
-        """Whether the caller already said how hard the model should think."""
-        return body.get("reasoning") is not None
+        """Whether the caller already said how hard the model should think, in any way."""
+        asked = body.get("reasoning") or {}
+        return any(asked.get(name) is not None for name in ("effort", "max_tokens", "enabled"))
 
     def set_effort(self, body: Json, effort: str) -> None:
-        body["reasoning"] = {"effort": effort}
+        body["reasoning"] = {**(body.get("reasoning") or {}), "effort": effort}
+
+    def fit_thinking(self, body: Json, limit: int) -> None:
+        """Keep a thinking budget under the output limit, as every maker requires."""
+        asked = body.get("reasoning") or {}
+        if (fitted := _fitted(asked.get("max_tokens"), limit)) is not None:
+            body["reasoning"] = {**asked, "max_tokens": fitted}
 
     def session_id(self, body: Json) -> str | None:
         """The caller's own name for the conversation, if it sent one."""
@@ -276,6 +341,18 @@ class Format:
         raise NotImplementedError
 
 
+def _effort_name(value: Any) -> str | None:
+    """Only a plain word, because it is stored. Anything else is the provider's to refuse."""
+    return value if isinstance(value, str) and re.fullmatch(r"[a-z]{1,20}", value) else None
+
+
+def _fitted(budget: Any, limit: int) -> int | None:
+    """A smaller budget that leaves room for an answer, or None if this one is fine."""
+    if type(budget) is not int or budget < limit:
+        return None
+    return limit - 1000 if limit > 2100 else max(1, limit - 1)
+
+
 def _dump(event: Json) -> bytes:
     return json.dumps(event, separators=(",", ":")).encode()
 
@@ -293,6 +370,12 @@ class Chat(Format):
     )
     tool_kinds = ("function",)
 
+    def _check_tools(self, body: Json, ignored: list[str]) -> None:
+        # The agent would run this itself and expects it to be called, so do not just drop it.
+        if any(t.get("type") == "custom" for t in _items(body.get("tools") or [], "tools")):
+            raise invalid("tools: 'custom' tools work in /v1/responses; here, send functions")
+        super()._check_tools(body, ignored)
+
     def check_tool(self, tool: Json, ignored: list[str]) -> None:
         _keep(tool, ("type", "function", "cache_control"), "tools", ignored)
         inner = ("name", "description", "parameters", "strict")
@@ -307,6 +390,9 @@ class Chat(Format):
             if role not in ("system", "developer", "user", "assistant", "tool"):
                 raise invalid("messages: unknown role")
             _blocks(message.get("content"), ("text", "refusal", "image_url", "file"), "messages")
+            # Notes from an earlier reply. They can carry whole files, and no model needs them.
+            if message.pop("annotations", None):
+                ignored.append("messages.annotations")
             for name in ("audio", "images", "function_call"):
                 if message.get(name) is not None:
                     raise invalid(f"messages: '{name}' is not supported")
@@ -330,27 +416,44 @@ class Chat(Format):
                     found.image(image.get("url") if isinstance(image, dict) else None, "messages")
                 elif block["type"] == "file":
                     _file(block.get("file"), "file_data", "messages")
-                    found.needs.add("file")
+                    found.file(block["file"].get("file_data"))
         return found
 
     def turns(self, body: Json) -> Turns:
         messages = body["messages"]
         media = self.media(body)
-        users = [_plain(m.get("content")) for m in messages if m["role"] == "user"]
+        asked = [m for m in messages if m["role"] == "user"]
+        users = [_plain(m.get("content")) for m in asked]
         results = sum(m["role"] == "tool" for m in messages)
         shape = body.get("response_format")
         return Turns(
             first_user_text=users[0] if users else "",
+            first_user_media=_media_mark(asked),
+            last_user_text=next((t for t in reversed(users) if t.strip()), ""),
             assistant_turns=sum(m["role"] == "assistant" for m in messages),
             tool_results=results,
             tool_errors=0,  # this format does not mark them
-            tool_result_last=messages[-1]["role"] == "tool",
+            tool_result_last=next(
+                (
+                    m["role"] == "tool"
+                    for m in reversed(messages)
+                    if m["role"] not in ("user", "system", "developer")
+                ),
+                False,
+            ),
+            first_reply=_reply_mark(
+                [m for m in messages if m["role"] in ("user", "assistant")],
+                lambda m: [c.get("id") for c in m.get("tool_calls") or []],
+            ),
             tools=len(body.get("tools") or []),
             json_schema=isinstance(shape, dict) and shape.get("type") == "json_schema",
             needs=frozenset(media.needs),
             images=media.images,
             media_bytes=media.sent_bytes,
         )
+
+    def effort(self, body: Json) -> str | None:
+        return _effort_name(body.get("reasoning_effort")) or super().effort(body)
 
     def has_effort(self, body: Json) -> bool:
         return super().has_effort(body) or body.get("reasoning_effort") is not None
@@ -373,7 +476,7 @@ class Chat(Format):
         if not isinstance(data, dict):
             outcome.failed = True
             return
-        outcome.served_model = _text(data.get("model")) or outcome.served_model
+        outcome.served_model = clean_text(data.get("model")) or outcome.served_model
         if isinstance(data.get("usage"), dict):
             outcome.usage = data["usage"]
         choices = data.get("choices")
@@ -432,7 +535,7 @@ class Messages(Format):
         messages = _items(body.get("messages"), "messages")
         if not messages:
             raise invalid("messages must not be empty")
-        media = ("text", "image", "document")
+        media = ("text", "image", "document", "search_result")
         kinds = (*media, "thinking", "redacted_thinking", "tool_use", "tool_result")
         for message in messages:
             if message.get("role") not in ("user", "assistant", "system"):
@@ -469,6 +572,9 @@ class Messages(Format):
                     waiting += block["content"]
                 if block["type"] in ("image", "document"):
                     self._source(block, found)
+                elif block["type"] == "search_result":
+                    _blocks(block.get("content"), ("text",), "messages.search_result")
+                    found.needs.add("document")  # only Claude takes these
         return found
 
     @staticmethod
@@ -481,6 +587,8 @@ class Messages(Format):
         if block["type"] == "document":
             if kind != "text":  # plain text is billed by length, like any other text
                 found.needs.add("document")
+                data = source.get("data")
+                found.sent_bytes += len(data) if isinstance(data, str) else 0
         elif kind == "url":
             found.image(source.get("url"), where)
         else:
@@ -493,7 +601,8 @@ class Messages(Format):
     def turns(self, body: Json) -> Turns:
         messages = body["messages"]
         media = self.media(body)
-        users = [_plain(m.get("content")) for m in messages if m["role"] == "user"]
+        asked = [m for m in messages if m["role"] == "user"]
+        users = [_plain(m.get("content")) for m in asked]
         blocks = [
             [b for b in m["content"] if b["type"] == "tool_result"]
             if isinstance(m.get("content"), list)
@@ -501,13 +610,24 @@ class Messages(Format):
             for m in messages
         ]
         results = [b for found in blocks for b in found]
+        last = max((i for i, m in enumerate(messages) if m["role"] == "assistant"), default=-1)
         config = body.get("output_config") or {}
         return Turns(
             first_user_text=users[0] if users else "",
+            first_user_media=_media_mark(asked),
+            last_user_text=next((t for t in reversed(users) if t.strip()), ""),
             assistant_turns=sum(m["role"] == "assistant" for m in messages),
             tool_results=len(results),
             tool_errors=sum(b.get("is_error") is True for b in results),
-            tool_result_last=bool(blocks[-1]),
+            tool_result_last=any(blocks[last + 1 :]),
+            first_reply=_reply_mark(
+                [m for m in messages if m["role"] in ("user", "assistant")],
+                lambda m: [
+                    b.get("id")
+                    for b in (m["content"] if isinstance(m.get("content"), list) else [])
+                    if b["type"] == "tool_use"
+                ],
+            ),
             tools=len(body.get("tools") or []),
             json_schema=config.get("format") is not None,
             needs=frozenset(media.needs),
@@ -516,8 +636,19 @@ class Messages(Format):
         )
 
     def has_effort(self, body: Json) -> bool:
-        config = body.get("output_config") or {}
-        return body.get("thinking") is not None or config.get("effort") is not None
+        thinking = body.get("thinking")
+        # "adaptive" lets the model decide within an effort, so it still needs one.
+        decided = isinstance(thinking, dict) and thinking.get("type") != "adaptive"
+        return decided or self.effort(body) is not None
+
+    def effort(self, body: Json) -> str | None:
+        return _effort_name((body.get("output_config") or {}).get("effort"))
+
+    def fit_thinking(self, body: Json, limit: int) -> None:
+        thinking = body.get("thinking")
+        budget = thinking.get("budget_tokens") if isinstance(thinking, dict) else None
+        if (fitted := _fitted(budget, limit)) is not None:
+            body["thinking"] = {**body["thinking"], "budget_tokens": fitted}
 
     def set_effort(self, body: Json, effort: str) -> None:
         body["output_config"] = {**(body.get("output_config") or {}), "effort": effort}
@@ -551,7 +682,7 @@ class Messages(Format):
             return
         source = data.get("message") if kind == "message_start" else data
         if isinstance(source, dict):
-            outcome.served_model = _text(source.get("model")) or outcome.served_model
+            outcome.served_model = clean_text(source.get("model")) or outcome.served_model
             if isinstance(source.get("usage"), dict):
                 found = {k: v for k, v in source["usage"].items() if v is not None}
                 outcome.usage = {**outcome.usage, **found}
@@ -636,26 +767,44 @@ class Responses(Format):
                         found.image(block.get("image_url"), "input")
                     elif block.get("type") == "input_file":
                         _file(block, "file_url" if block.get("file_url") else "file_data", "input")
-                        found.needs.add("file")
+                        found.file(block.get("file_data"))
         return found
 
     def turns(self, body: Json) -> Turns:
         given = body["input"]
         items = [{"role": "user", "content": given}] if isinstance(given, str) else given
-        users = [_plain(i.get("content")) for i in items if i.get("role") == "user"]
         kinds = [i.get("type", "message") for i in items]
+        asked = [i for i in items if i.get("type", "message") == "message"]
+        asked = [i for i in asked if i.get("role") == "user"]
+        users = [_plain(i.get("content")) for i in asked]
         outputs = ("function_call_output", "custom_tool_call_output")
-        made = ("function_call", "custom_tool_call", "reasoning")
+        calls = ("function_call", "custom_tool_call")
+        made = (*calls, "reasoning")
+        talk = ("user", "assistant")
+        pairs = list(zip(kinds, items, strict=True))
         shape = (body.get("text") or {}).get("format") or {}
         media = self.media(body)
         return Turns(
             first_user_text=users[0] if users else "",
+            first_user_media=_media_mark(asked),
+            last_user_text=next((t for t in reversed(users) if t.strip()), ""),
             assistant_turns=sum(
                 k in made or i.get("role") == "assistant" for k, i in zip(kinds, items, strict=True)
             ),
             tool_results=sum(k in outputs for k in kinds),
             tool_errors=0,  # this format does not mark them
-            tool_result_last=kinds[-1] in outputs,
+            tool_result_last=next(
+                (
+                    k in outputs
+                    for k, i in reversed(pairs)
+                    if k != "message" or i.get("role") == "assistant"
+                ),
+                False,
+            ),
+            first_reply=_reply_mark(
+                [i for k, i in pairs if k in calls or (k == "message" and i.get("role") in talk)],
+                lambda i: [i.get("call_id")] if i.get("type") in calls else [],
+            ),
             tools=len(body.get("tools") or []),
             json_schema=shape.get("type") == "json_schema",
             needs=frozenset(media.needs),
@@ -676,7 +825,7 @@ class Responses(Format):
         whole = data.get("object") == "response"
         reply = data if whole else data.get("response")
         if isinstance(reply, dict):
-            outcome.served_model = _text(reply.get("model")) or outcome.served_model
+            outcome.served_model = clean_text(reply.get("model")) or outcome.served_model
             if isinstance(reply.get("usage"), dict):
                 outcome.usage = reply["usage"]
         status = data.get("status") if whole else None
