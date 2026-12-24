@@ -50,6 +50,7 @@ class Settings:
     provider_idle_s: float
     host: str
     port: int
+    workers: int
 
     @property
     def models(self) -> Mapping[str, Model]:
@@ -165,6 +166,12 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         at_once = int(env.get("HEIMDALL_CONCURRENT_REQUESTS", "50"))
     except ValueError as exc:
         raise ConfigError("cap, limits, timeouts and port must be valid numbers") from exc
+    try:
+        workers = int(env.get("HEIMDALL_WORKERS", "1"))
+    except ValueError as exc:
+        raise ConfigError("HEIMDALL_WORKERS must be a whole number from 1 to 64") from exc
+    if not 1 <= workers <= 64:
+        raise ConfigError("HEIMDALL_WORKERS must be a whole number from 1 to 64")
     if not 0 <= cap <= MAX_CAP_NANOS:
         raise ConfigError("HEIMDALL_CAP_USD must be between 0 and 1000000")
     if not 0 < timeout <= 7200 or not 0 < idle <= 7200:
@@ -206,4 +213,5 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         provider_idle_s=idle,
         host=env.get("HEIMDALL_HOST", "127.0.0.1"),
         port=port,
+        workers=workers,
     )
