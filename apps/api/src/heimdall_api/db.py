@@ -1,7 +1,9 @@
 """Database pool and forward-only migrations, kept apart from the TypeScript tables."""
 
 import hashlib
+from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Any
 
 import asyncpg
 
@@ -10,11 +12,61 @@ _SOURCE = Path(__file__).parents[2] / "migrations"
 _LOCK = 7_203_114_902
 
 
-async def connect(url: str) -> asyncpg.Pool:
-    return await asyncpg.create_pool(url, min_size=1, max_size=10, timeout=5, command_timeout=10)
+ACQUIRE_S = 5
+_CONNECTION_LOST = (ConnectionError, asyncpg.PostgresConnectionError, asyncpg.InterfaceError)
 
 
-async def migrate(pool: asyncpg.Pool) -> None:
+class Database:
+    """A pool that never waits without limit.
+
+    The pool's own shortcuts wait for ever to tidy up a connection that has gone silent. Acquiring
+    with a time limit also limits the tidying up.
+    """
+
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self._pool = pool
+
+    def acquire(self, *, timeout: float = ACQUIRE_S) -> asyncpg.pool.PoolAcquireContext:
+        return self._pool.acquire(timeout=timeout)
+
+    async def _run[T](self, work: Callable[[asyncpg.pool.PoolConnectionProxy], Awaitable[T]]) -> T:
+        """Tries again if a pooled connection was already dead, as after a database restart.
+
+        Use it only for statements that may safely run twice.
+        """
+        try:
+            async with self.acquire() as conn:
+                return await work(conn)
+        except _CONNECTION_LOST:
+            async with self.acquire() as conn:
+                return await work(conn)
+
+    async def fetch(self, sql: str, *args: Any) -> list[asyncpg.Record]:
+        return await self._run(lambda conn: conn.fetch(sql, *args))
+
+    async def fetchrow(self, sql: str, *args: Any) -> asyncpg.Record | None:
+        return await self._run(lambda conn: conn.fetchrow(sql, *args))
+
+    async def fetchval(self, sql: str, *args: Any) -> Any:
+        return await self._run(lambda conn: conn.fetchval(sql, *args))
+
+    async def execute(self, sql: str, *args: Any) -> str:
+        return str(await self._run(lambda conn: conn.execute(sql, *args)))
+
+    def terminate(self) -> None:
+        self._pool.terminate()
+
+    async def close(self) -> None:
+        await self._pool.close()
+
+
+async def connect(url: str) -> Database:
+    return Database(
+        await asyncpg.create_pool(url, min_size=1, max_size=10, timeout=5, command_timeout=10)
+    )
+
+
+async def migrate(pool: Database) -> None:
     directory = _PACKAGED if _PACKAGED.is_dir() else _SOURCE
     files = sorted(directory.glob("*.sql"))
     if not files:

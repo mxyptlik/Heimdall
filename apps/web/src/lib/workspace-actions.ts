@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import type { ActionState } from './console-actions';
-import { api } from './workspace-api';
+import { api, type Routing } from './workspace-api';
 
 /** Changes made on the `/workspaces` pages. Each passes one request to the API. */
 
@@ -95,6 +95,25 @@ export async function removePerson(_: ActionState | null, form: FormData): Promi
         keys.length === 0
           ? 'Removed. They had no working keys.'
           : `Removed. These keys no longer work: ${keys.join(', ')}.`,
+    }),
+  );
+}
+
+export async function setTraining(_: ActionState | null, form: FormData): Promise<ActionState> {
+  const refuse = form.get('no_training') === 'on';
+  // Saving replaces every choice, so the others are read first and sent back unchanged.
+  const now = await api<Routing>(`${base(form)}/routing`);
+  if (!now.ok) return { ok: false, message: now.message };
+  const { setting, models, blocked, version } = now.value;
+  return change(
+    form,
+    '/routing',
+    'PUT',
+    { setting, models, blocked, no_training: refuse, version },
+    () => ({
+      message: refuse
+        ? 'Saved. Companies that store prompts or train on them no longer answer your requests.'
+        : 'Saved. Every company may be used, including those that train on prompts.',
     }),
   );
 }

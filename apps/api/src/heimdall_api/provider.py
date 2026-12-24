@@ -1,5 +1,6 @@
 """OpenRouter calls. Every failure says whether the call could have been billed."""
 
+import asyncio
 import json
 import re
 from dataclasses import dataclass
@@ -8,15 +9,19 @@ from typing import Any
 
 import httpx
 
-from .formats import Format, cost_nanos
+from .formats import Format, clean_text, cost_nanos
 from .ledger import Usage
 from .money import NANOS
 from .pool import Model
 
 # Refused before any model ran, so nothing was generated or billed.
-REFUSED = {400, 401, 402, 403, 404, 413, 422, 429}
+# OpenRouter answers with an error status only if the model never started:
+# https://openrouter.ai/docs/api_reference/errors-and-debugging
+REFUSED = {400, 401, 402, 403, 404, 413, 422, 429, 503}
 # The caller can act on these, so they see the provider's own explanation.
 _EXPLAINED = {400, 413, 422}
+# How OpenRouter says that no host of a model fits the privacy rule.
+_PRIVACY = re.compile(r"\bdata policy\b", re.IGNORECASE)
 _GENERATION = re.compile(r"gen-[0-9A-Za-z-]{1,120}")
 MAX_REPLY_BYTES = 64 * 1024 * 1024
 
@@ -24,14 +29,22 @@ MAX_REPLY_BYTES = 64 * 1024 * 1024
 class ProviderRefused(Exception):
     """Certainly not billed."""
 
-    def __init__(self, status: int | None, reason: str | None = None) -> None:
+    def __init__(
+        self, status: int | None, reason: str | None = None, *, privacy: bool = False
+    ) -> None:
         super().__init__("provider refused the call")
         self.status = status
         self.reason = reason
+        self.privacy = privacy
+        """Whether the privacy rule left the model without a host."""
 
 
 class ProviderUncertain(Exception):
-    """May have been billed."""
+    """May have been billed. With an id, the real cost can be asked for later."""
+
+    def __init__(self, generation_id: str | None = None) -> None:
+        super().__init__("the provider's answer is unclear")
+        self.generation_id = generation_id
 
 
 @dataclass(frozen=True)
@@ -46,23 +59,36 @@ def _price(nanos: int) -> float:
     return float(Decimal(nanos) / NANOS)
 
 
+def _own_error(content: bytes, status: int) -> bool:
+    """Whether OpenRouter itself wrote this error, rather than something in front of it."""
+    try:
+        return bool(json.loads(content)["error"]["code"] == status)
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return False
+
+
 def reason_given(content: bytes) -> str | None:
     try:
         message = json.loads(content)["error"]["message"]
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, RecursionError):
         return None
     return message[:500] if isinstance(message, str) else None
 
 
-def host_rules(model: Model, *, allow_data_collection: bool) -> dict[str, Any]:
-    """Refuse any host dearer than the hold allows for, or that keeps customers' data."""
+def data_rule(no_training: bool) -> str:
+    """OpenRouter's name for the customer's choice about hosts that store or train on prompts."""
+    return "deny" if no_training else "allow"
+
+
+def host_rules(model: Model, *, no_training: bool) -> dict[str, Any]:
+    """Refuse any host dearer than the hold allows for, or that the customer does not want."""
     return {
         "max_price": {
             "prompt": _price(model.prices[0].input),
             "completion": _price(model.prices[0].output),
             "request": 0,
         },
-        "data_collection": "allow" if allow_data_collection else "deny",
+        "data_collection": data_rule(no_training),
     }
 
 
@@ -75,8 +101,19 @@ class OpenRouter:
         self._headers = {"Authorization": f"Bearer {key}"}
         self._idle = idle_timeout_s
 
-    async def open(self, fmt: Format, body: bytes, *, stream: bool) -> Upstream:
-        """Send a call and wait until the provider accepts or refuses it."""
+    async def open(
+        self, fmt: Format, body: bytes, *, stream: bool, sent: asyncio.Event | None = None
+    ) -> Upstream:
+        """Send a call and wait until the provider accepts or refuses it.
+
+        `sent` is set just before the first byte goes out. Until then nothing can be billed.
+        """
+        started = sent or asyncio.Event()
+
+        async def watch(step: str, _: dict[str, Any]) -> None:
+            if step.endswith("send_request_headers.started"):
+                started.set()
+
         # Without streaming nothing arrives until the end, so only the overall limit applies.
         timeout = httpx.Timeout(self._idle if stream else None, connect=10, pool=30)
         request = self._client.build_request(
@@ -89,25 +126,32 @@ class OpenRouter:
                 "Accept-Encoding": "identity",
             },
             timeout=timeout,
+            extensions={"trace": watch},
         )
         try:
             reply = await self._client.send(request, stream=True)
         except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as exc:
             raise ProviderRefused(None) from exc
         except httpx.HTTPError as exc:
-            raise ProviderUncertain from exc
-        if reply.status_code == 200:
-            found = reply.headers.get("x-generation-id", "")
-            return Upstream(reply, found if _GENERATION.fullmatch(found) else None)
+            raise (ProviderUncertain() if started.is_set() else ProviderRefused(None)) from exc
+        found = reply.headers.get("x-generation-id", "")
+        generation = found if _GENERATION.fullmatch(found) else None
+        status = reply.status_code
+        if status == 200:
+            return Upstream(reply, generation)
         try:
-            content = await read_all(reply) if reply.status_code in _EXPLAINED else b""
+            content = await read_all(reply) if status in {*_EXPLAINED, 404, 502} else b""
         except ProviderUncertain:
             content = b""
         finally:
             await reply.aclose()
-        if reply.status_code in REFUSED:
-            raise ProviderRefused(reply.status_code, reason_given(content))
-        raise ProviderUncertain
+        never_ran = status in REFUSED or (status == 502 and _own_error(content, status))
+        if never_ran and (status < 500 or generation is None):
+            reason = reason_given(content)
+            if status == 404:
+                raise ProviderRefused(404, privacy=bool(_PRIVACY.search(reason or "")))
+            raise ProviderRefused(status, reason if status in _EXPLAINED else None)
+        raise ProviderUncertain(generation)
 
     async def look_up(self, generation_id: str) -> Usage | None:
         """Ask what a finished call really cost. None means not known yet."""
@@ -120,7 +164,7 @@ class OpenRouter:
             )
             data = json.loads(reply.content, parse_float=Decimal)["data"]
             cost = cost_nanos(data["total_cost"])
-        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, RecursionError):
             return None
         if reply.status_code != 200 or cost is None:
             return None
@@ -132,7 +176,7 @@ class OpenRouter:
         model = data.get("model")
         return Usage(
             cost_nanos=cost,
-            served_model=model[:300].replace("\x00", "") if isinstance(model, str) else None,
+            served_model=clean_text(model),
             input_tokens=count("native_tokens_prompt"),
             output_tokens=count("native_tokens_completion"),
             cache_read_tokens=count("native_tokens_cached"),

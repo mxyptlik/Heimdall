@@ -35,14 +35,12 @@ def test_settings_fail_closed(tmp_path: Path) -> None:
         "HEIMDALL_CAP_USD": "1",
     }
     settings = load_settings(good)
-    assert settings.allow_data_collection is False
     assert "provider-secret" not in repr(settings)
     for name in good:
         with pytest.raises(ConfigError):
             load_settings({k: v for k, v in good.items() if k != name})
-    for name, bad in [("HEIMDALL_CAP_USD", "-1"), ("HEIMDALL_DATA_COLLECTION", "maybe")]:
-        with pytest.raises(ConfigError):
-            load_settings({**good, name: bad})
+    with pytest.raises(ConfigError):
+        load_settings({**good, "HEIMDALL_CAP_USD": "-1"})
     google = {
         "HEIMDALL_GOOGLE_CLIENT_ID": "id",
         "HEIMDALL_GOOGLE_CLIENT_SECRET": "google-secret",

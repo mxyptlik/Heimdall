@@ -13,8 +13,9 @@ async def test_200_at_once_never_pass_the_cap(start: Start, upstream: Upstream) 
     upstream.delay, upstream.cost = 1.5, HOLD
     gateway = await start(cap=f"0.{HOLD_NANOS * 10:09d}")  # exactly ten worst-case calls
     replies = await asyncio.gather(*(gateway.chat() for _ in range(200)))
+    others = {r.text for r in replies if r.status_code not in (200, 402)}
     codes = [r.status_code for r in replies]
-    assert (codes.count(200), codes.count(402)) == (10, 190)
+    assert (codes.count(200), codes.count(402)) == (10, 190), others
     assert len(upstream.calls) == 10
     usage = await gateway.usage()
     assert usage["spent"] == usage["cap"] == f"0.{HOLD_NANOS * 10:09d}"
@@ -117,11 +118,20 @@ async def test_client_leaving_does_not_lose_the_cost(start: Start, upstream: Ups
     assert (usage["held"], usage["spent"]) == ("0.000000000", "0.000100000")
 
 
+# What OpenRouter really sent on 2026-12-24.
+NO_HOST = (
+    b'{"error":{"message":"No endpoints found matching your data policy (Free model training).'
+    b' Configure: https://openrouter.ai/settings/privacy","code":404}}'
+)
+
+
 @pytest.mark.parametrize(
     ("change", "status", "code", "billed", "spent"),
     [
         ({"status": 429}, 429, "PROVIDER_BUSY", "no", "0.000000000"),
         ({"status": 402}, 502, "PROVIDER_REFUSED", "no", "0.000000000"),
+        ({"status": 404}, 502, "PROVIDER_REFUSED", "no", "0.000000000"),
+        ({"status": 404, "raw": NO_HOST}, 403, "NO_PRIVATE_HOST", "no", "0.000000000"),
         ({"status": 500}, 502, "PROVIDER_FAILED", "maybe", HOLD),
         ({"raw": b"not json"}, 502, "PROVIDER_FAILED", "maybe", HOLD),
         ({"raw": b'{"error": {"code": 502}}'}, 502, "PROVIDER_FAILED", "maybe", HOLD),

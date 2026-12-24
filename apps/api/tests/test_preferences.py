@@ -1,0 +1,358 @@
+"""Choosing which models the router may use, against real PostgreSQL."""
+
+import asyncio
+import uuid
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from typing import Annotated, Any
+
+import asyncpg
+import httpx
+import pytest
+from fastapi import FastAPI, Header, Request
+from fastapi.responses import JSONResponse
+
+from heimdall_api import db
+from heimdall_api.access import Access, Limits, Person
+from heimdall_api.errors import ApiError
+from heimdall_api.gates import Rules
+from heimdall_api.people import Wishes
+from heimdall_api.preferences import (
+    Preferences,
+    PreferenceStore,
+    check,
+    operator_preference_routes,
+    preference_routes,
+)
+
+from .conftest import Database, new_database
+
+Json = dict[str, Any]
+OPERATOR = {"operator": "yes"}
+
+
+def card(model_id: str, price: float | None = 1.0, **extra: Any) -> Json:
+    return {
+        "model_id": model_id,
+        "provider": model_id.split("/")[0],
+        "variant": None,
+        "is_router": False,
+        "released": "2026-01-01",
+        "read_on": "2026-12-22",
+        "retires": extra.get("retires"),
+        "open_weight": False,
+        "limits": {"context_window": 100_000, "max_output": 8000},
+        "modality": {"input": extra.get("reads", ["text", "image", "file"]), "output": ["text"]},
+        "supports": {"tools": extra.get("tools", True), "structured_output": True},
+        "price_usd_per_million": {"input": price, "output": price, "long_prompt": []},
+        "hosts": [],
+    }
+
+
+CARDS = [
+    card("acme/big", 10),
+    card("acme/small", 1),
+    card("bolt/fast", 1.5),
+    card("bolt/plain", 9, reads=["text"], tools=False),
+    card("cube/plain", 1, reads=["text"], tools=False),
+    card("dust/retired", 1, retires="2026-01-02"),
+    card("dust/unpriced", None),
+]
+
+
+@dataclass
+class World:
+    database: Database
+    access: Access
+    store: PreferenceStore
+    client: httpx.AsyncClient
+    cards: list[Json]
+    people: dict[str, Person] = field(default_factory=dict)
+
+    async def workspace(self) -> str:
+        """A new workspace with one person in each role, signed in by the role's name."""
+        made = await self.access.create_workspace("Acme", "owner@a.example", Limits(1, 1, 1))
+        for role in ("owner", "admin", "developer", "viewer"):
+            await self.join(made, role, f"{role}-{made}")
+        return made
+
+    async def join(self, workspace: str, role: str, name: str) -> None:
+        pool = self.access._pool
+        account = await pool.fetchval(
+            "INSERT INTO core.accounts (issuer, subject, email) VALUES ('test', $1, 'x')"
+            " RETURNING id",
+            name,
+        )
+        await pool.execute(
+            "INSERT INTO core.members (workspace_id, account_id, role) VALUES ($1, $2, $3)",
+            workspace,
+            account,
+            role,
+        )
+        self.people[name] = Person(account, "x")
+
+    async def get(self, workspace: str, who: str = "owner") -> httpx.Response:
+        return await self.client.get(
+            f"/v1/workspaces/{workspace}/routing", headers={"who": self.name(workspace, who)}
+        )
+
+    async def put(self, workspace: str, body: Json, who: str = "owner") -> httpx.Response:
+        return await self.client.put(
+            f"/v1/workspaces/{workspace}/routing",
+            json=body,
+            headers={"who": self.name(workspace, who)},
+        )
+
+    def name(self, workspace: str, who: str) -> str:
+        return who if who in self.people else f"{who}-{workspace}"
+
+
+@pytest.fixture(scope="module")
+async def world() -> AsyncIterator[World]:
+    async with new_database() as database:
+        pool: db.Database = await db.connect(database.url)
+        await db.migrate(pool)
+        app, access, store, cards = FastAPI(), Access(pool), PreferenceStore(pool), list(CARDS)
+
+        @app.exception_handler(ApiError)
+        async def on_api_error(_: Request, exc: ApiError) -> JSONResponse:
+            return JSONResponse({"code": exc.code, "message": exc.message}, exc.status)
+
+        async def me(who: Annotated[str, Header()] = "") -> Person:
+            if who not in found.people:
+                raise ApiError(401, "UNAUTHENTICATED", "Please sign in.")
+            return found.people[who]
+
+        async def operator(operator: Annotated[str, Header()] = "") -> None:
+            if operator != "yes":
+                raise ApiError(401, "UNAUTHENTICATED", "The operator key is required.")
+
+        wishes = Wishes(lambda: store, cards)
+        app.include_router(preference_routes(me, lambda: access, wishes))
+        app.include_router(operator_preference_routes(operator, wishes))
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            found = World(database, access, store, client, cards)
+            yield found
+        pool.terminate()
+
+
+def codes(warnings: list[dict[str, str]]) -> set[str]:
+    return {w["code"] for w in warnings}
+
+
+def chosen(**sets: set[str]) -> Preferences:
+    return Preferences(**{name: frozenset(found) for name, found in sets.items()})  # type: ignore[arg-type]
+
+
+# --- Routes and storage ----------------------------------------------------------------------
+
+
+async def test_the_default_is_any_model_and_balanced(world: World) -> None:
+    workspace = await world.workspace()
+    assert await world.store.get(workspace) == Preferences()
+    reply = await world.get(workspace)
+    assert reply.headers["cache-control"] == "no-store"
+    assert reply.json() == {
+        "setting": "balanced",
+        "models": [],
+        "blocked": [],
+        "no_training": False,
+        "version": None,
+        "models_left": 5,
+        "warnings": [],
+        "no_longer_available": [],
+    }
+
+
+async def test_a_put_replaces_everything(world: World) -> None:
+    workspace = await world.workspace()
+    body = {
+        "setting": "save",
+        "models": ["bolt/fast", "bolt/fast", "acme/big", "acme/small"],
+        "blocked": ["cube/plain"],
+        "no_training": True,
+    }
+    reply = await world.put(workspace, body)
+    assert reply.status_code == 200, reply.text
+    assert reply.headers["cache-control"] == "no-store"
+    saved = reply.json()
+    assert saved["models"] == ["acme/big", "acme/small", "bolt/fast"]
+    assert (saved["setting"], saved["models_left"], saved["warnings"]) == ("save", 3, [])
+    assert (await world.get(workspace)).json() == saved
+    found = await world.store.get(workspace)
+    assert found.rules == Rules(
+        models=frozenset({"bolt/fast", "acme/big", "acme/small"}),
+        blocked=frozenset({"cube/plain"}),
+        no_training=True,
+    )
+    [row] = await world.database.rows(
+        f"SELECT updated_by FROM core.preferences WHERE workspace_id = '{workspace}'"
+    )
+    assert row["updated_by"] == world.people[f"owner-{workspace}"].account_id
+
+    assert (await world.put(workspace, {"blocked": ["acme/big"]})).status_code == 200
+    assert await world.store.get(workspace) == chosen(blocked={"acme/big"})
+    assert (await world.put(workspace, {})).status_code == 200
+    assert await world.store.get(workspace) == Preferences()
+
+
+async def test_every_member_reads_but_only_owners_and_admins_change(world: World) -> None:
+    workspace = await world.workspace()
+    for who, status in (("owner", 200), ("admin", 200), ("developer", 403), ("viewer", 403)):
+        assert (await world.get(workspace, who)).status_code == 200
+        assert (await world.put(workspace, {"setting": "best"}, who)).status_code == status
+    assert (await world.get(workspace, "nobody")).status_code == 401
+
+
+async def test_workspaces_are_kept_apart(world: World) -> None:
+    ours, theirs = await world.workspace(), await world.workspace()
+    stranger = f"owner-{theirs}"
+    assert (await world.put(ours, {"models": ["acme/big", "acme/small"]})).status_code == 200
+    unknown = await world.get("ws_none", stranger)
+    for reply in (
+        await world.get(ours, stranger),
+        await world.put(ours, {"setting": "save"}, stranger),
+        await world.put(ours, {"models": ["no/such"]}, stranger),
+    ):
+        assert (reply.status_code, reply.json()) == (404, unknown.json())
+    assert await world.store.get(ours) == chosen(models={"acme/big", "acme/small"})
+    assert await world.store.get(theirs) == Preferences()
+
+
+async def test_a_refused_change_leaves_the_old_one(world: World) -> None:
+    workspace = await world.workspace()
+    await world.put(workspace, {"models": ["acme/big", "acme/small"]})
+    refused = await world.put(workspace, {"models": ["no/such"]})
+    assert (refused.status_code, refused.json()["code"]) == (400, "INVALID_REQUEST")
+    for body in ({"setting": "cheap"}, {"colour": "red"}, {"models": "acme/big"}):
+        assert (await world.put(workspace, body)).status_code == 422  # app.py makes this a 400
+    assert await world.store.get(workspace) == chosen(models={"acme/big", "acme/small"})
+
+
+async def test_a_model_that_left_the_catalog_can_still_be_shown(world: World) -> None:
+    workspace = await world.workspace()
+    await world.put(workspace, {"models": ["acme/big", "acme/small"], "blocked": ["cube/plain"]})
+    try:
+        world.cards[:] = [c for c in CARDS if c["model_id"] not in ("acme/big", "cube/plain")]
+        reply = (await world.get(workspace)).json()
+        assert reply["models"] == ["acme/big", "acme/small"]
+        assert reply["no_longer_available"] == ["acme/big", "cube/plain"]
+        assert reply["models_left"] == 1
+        assert "TOO_FEW_MODELS" in codes(reply["warnings"])
+        world.cards.clear()
+        reply = (await world.get(workspace)).json()
+        assert (reply["models_left"], codes(reply["warnings"])) == (0, {"TOO_FEW_MODELS"})
+    finally:
+        world.cards[:] = CARDS
+
+
+async def test_changes_at_once_leave_one_whole_version(world: World) -> None:
+    workspace = await world.workspace()
+    versions: list[Json] = [
+        {"setting": "best", "models": ["acme/big", "acme/small"], "blocked": ["cube/plain"]},
+        {"setting": "save", "models": ["acme/big", "bolt/fast"], "blocked": []},
+        {"setting": "balanced", "models": [], "blocked": ["acme/big"]},
+    ]
+    replies = await asyncio.gather(*(world.put(workspace, v) for v in versions * 5))
+    assert {r.status_code for r in replies} == {200}
+    left = (await world.get(workspace)).json()
+    assert {name: left[name] for name in versions[0]} in versions
+
+
+async def test_the_operator_can_read_and_change_any_workspace(world: World) -> None:
+    workspace = await world.workspace()
+    path = f"/v1/operator/workspaces/{workspace}/routing"
+    assert (await world.client.get(path)).status_code == 401
+    assert (await world.client.put(path, json={})).status_code == 401
+    body = {"setting": "best", "models": ["acme/big", "acme/small"]}
+    put = await world.client.put(path, json=body, headers=OPERATOR)
+    assert put.status_code == 200, put.text
+    assert put.headers["cache-control"] == "no-store"
+    assert (await world.client.get(path, headers=OPERATOR)).json() == put.json()
+    assert (await world.get(workspace)).json() == put.json()
+    refused = await world.client.put(path, json={"models": ["no/such"]}, headers=OPERATOR)
+    assert refused.status_code == 400
+
+    nowhere = "/v1/operator/workspaces/ws_none/routing"
+    assert (await world.client.get(nowhere, headers=OPERATOR)).status_code == 404
+    assert (await world.client.put(nowhere, json={}, headers=OPERATOR)).status_code == 404
+    with pytest.raises(ApiError) as missing:
+        await world.store.save("ws_none", Preferences())
+    assert missing.value.status == 404
+
+
+async def test_an_outage_is_a_clean_503(world: World) -> None:
+    workspace = await world.workspace()
+    path = f"/v1/operator/workspaces/{workspace}/routing"
+    await world.database.cut()
+    try:
+        for reply in (
+            await world.get(workspace),
+            await world.put(workspace, {}),
+            await world.client.get(path, headers=OPERATOR),
+            await world.client.put(path, json={}, headers=OPERATOR),
+        ):
+            assert (reply.status_code, reply.json()["code"]) == (503, "DATABASE_UNAVAILABLE")
+        with pytest.raises((OSError, asyncpg.PostgresError, asyncpg.InterfaceError)):
+            await world.store.get(workspace)
+    finally:
+        await world.database.restore()
+
+
+# --- Refusals and warnings -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("choice", "message"),
+    [
+        (chosen(models={"z/4", "z/3", "z/2", "z/1"}), "models .*: z/1, z/2, z/3 and 1 more"),
+        (chosen(models={"acme"}), "models are not in the catalog: acme"),
+        # Choices are by model only, so a company's name is not one.
+        (chosen(blocked={"acme"}), "models are not in the catalog: acme"),
+        (chosen(models={str(uuid.uuid4()) for _ in range(201)}), "models can have at most 200"),
+        (chosen(blocked={str(n) for n in range(201)}), "blocked can have at most 200"),
+        (chosen(models={"acme/big"}), "leave 1 usable model\\."),
+        (
+            chosen(blocked={"acme/big", "acme/small", "bolt/fast", "bolt/plain"}),
+            "leave 1 usable model\\.",
+        ),
+        # Retired and unpriced models do not count, because the router would refuse them.
+        (chosen(models={"dust/retired", "dust/unpriced"}), "leave 0 usable models"),
+        (chosen(models={"acme/big"}, blocked={"acme/big"}), "leave 0 usable models"),
+    ],
+)
+def test_a_choice_that_cannot_work_is_refused(choice: Preferences, message: str) -> None:
+    with pytest.raises(ApiError, match=message) as refused:
+        check(choice, CARDS)
+    assert refused.value.status == 400
+
+
+@pytest.mark.parametrize(
+    ("choice", "expected"),
+    [
+        (chosen(blocked={"cube/plain"}), set()),
+        (chosen(models={"bolt/fast", "acme/big", "acme/small"}), set()),
+        (chosen(models={"acme/big", "acme/small"}), {"ONE_COMPANY"}),
+        (chosen(models={"acme/small", "bolt/fast"}), {"SIMILAR_PRICES"}),
+        (chosen(models={"bolt/plain", "cube/plain"}), {"NO_IMAGES", "NO_FILES", "NO_TOOLS"}),
+        (
+            chosen(models={"acme/big", "acme/small", "cube/plain"}, blocked={"cube/plain"}),
+            {"LISTED_AND_BLOCKED", "ONE_COMPANY"},
+        ),
+    ],
+)
+def test_a_choice_with_a_catch_gets_a_warning(choice: Preferences, expected: set[str]) -> None:
+    found = check(choice, CARDS)
+    assert codes(found) == expected
+    assert all(w["message"].endswith(".") for w in found)
+
+
+def test_nothing_chosen_means_nothing_to_warn_about() -> None:
+    plain = [card("cube/plain", reads=["text"], tools=False)]
+    assert check(Preferences("save"), plain) == []
+
+
+def test_free_models_count_as_the_same_price() -> None:
+    free = [card("acme/a", 0), card("bolt/b", 0)]
+    assert codes(check(chosen(models={"acme/a", "bolt/b"}), free)) == {"SIMILAR_PRICES"}

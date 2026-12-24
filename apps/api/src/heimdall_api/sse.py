@@ -2,7 +2,7 @@
 
 import re
 
-_END = re.compile(rb"\r?\n\r?\n")
+_END = re.compile(rb"\r?\n\r?\n|\r\r")
 MAX_EVENT_BYTES = 32 * 1024 * 1024
 
 
@@ -29,6 +29,12 @@ class Splitter:
         if len(self._buffer) > MAX_EVENT_BYTES:
             raise EventTooLarge
         return events
+
+    def rest(self) -> list[bytes]:
+        """What is left when the stream ends: an event whose closing blank line never came."""
+        left = bytes(self._buffer)
+        self._buffer.clear()
+        return [left] if left.strip() else []
 
 
 def data_of(event: bytes) -> bytes | None:

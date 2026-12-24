@@ -17,7 +17,13 @@ vi.mock('next/headers', () => ({
   headers: async () => new Headers({ origin: 'https://heimdall.example' }),
 }));
 
-import { createKey, invite, removePerson, signOut } from '../src/lib/workspace-actions';
+import {
+  createKey,
+  invite,
+  removePerson,
+  setTraining,
+  signOut,
+} from '../src/lib/workspace-actions';
 import { dollars } from '../src/lib/workspace-api';
 
 function form(values: Record<string, string>): FormData {
@@ -66,6 +72,18 @@ describe('workspace pages', () => {
     answer(200, { keys_revoked: ['app', 'nightly'] });
     const removed = await removePerson(null, form({ member: 'm' }));
     expect(removed.message).toBe('Removed. These keys no longer work: app, nightly.');
+  });
+
+  it('changes only the choice about training', async () => {
+    const saved = { setting: 'save', models: ['a/b'], blocked: ['c/d'], version: 'v1' };
+    const fetcher = answer(200, { ...saved, no_training: false, models_left: 4 });
+    const result = await setTraining(null, form({ no_training: 'on' }));
+    expect(result.ok).toBe(true);
+    const [, init] = fetcher.mock.calls[1]!;
+    expect(init.method).toBe('PUT');
+    expect(JSON.parse(String(init.body))).toEqual({ ...saved, no_training: true });
+    await setTraining(null, form({}));
+    expect(JSON.parse(String(fetcher.mock.calls[3]![1].body)).no_training).toBe(false);
   });
 
   it('does not claim a sign-out the server did not confirm', async () => {

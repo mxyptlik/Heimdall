@@ -41,7 +41,7 @@ CHAT: dict[str, Any] = {
 # Exactly what the provider should receive for CHAT.
 SENT = (
     '{"model":"test/model","messages":[{"role":"user","content":"hi"}],"max_tokens":1000,'
-    '"provider":{"max_price":{"prompt":1.0,"completion":2.0,"request":0},"data_collection":"deny"}}'
+    '"provider":{"max_price":{"prompt":1.0,"completion":2.0,"request":0},"data_collection":"allow"}}'
 )
 # One token per byte plus 2048 at $1 per million, and 1000 output tokens at $2 per million.
 HOLD_NANOS = (len(SENT) + 2048) * 1000 + 1000 * 2000
@@ -110,6 +110,8 @@ class Upstream:
     headers: dict[str, str] = field(default_factory=dict)
     script: Callable[[str, dict[str, Any]], Sequence[bytes | str | asyncio.Event]] | None = None
     """Given the path and request, the stream to send. An Event pauses until it is set."""
+    decide: Callable[[str], dict[str, Any]] | None = None
+    """The answers of a decision model, given the text it was shown."""
     lookups: dict[str, Any] = field(default_factory=dict)
     looked_up: list[str] = field(default_factory=list)
     calls: list[dict[str, Any]] = field(default_factory=list)
@@ -170,6 +172,11 @@ class Upstream:
         if request["model"] in self.down:
             status = self.down[request["model"]]
             await self._reply(send, status, b'{"error": {"message": "unavailable"}}')
+            return
+        if self.decide is not None and "questions" in request:
+            said = {"model": "maker/decider-1", "answers": self.decide(request["state"])}
+            said["usage"] = {"cost": 0, "input_tokens": 9}
+            await self._reply(send, 200, json.dumps(said).encode())
             return
         if self.script is None or self.status != 200:
             await self._reply(send, self.status, self.answer())
@@ -483,6 +490,19 @@ async def shared_gateways() -> AsyncIterator[dict[str, Gateway]]:
         gateway.kill()
 
 
+async def wipe(database: Database) -> None:
+    (made,) = await database.rows("SELECT to_regclass('core.tasks') IS NOT NULL AS ready")
+    if not made["ready"]:  # No server has set this database up yet.
+        return
+    await database.rows(
+        "WITH a AS (DELETE FROM core.attempts),"
+        " o AS (DELETE FROM core.outcomes), s AS (DELETE FROM core.sessions),"
+        " r AS (DELETE FROM core.requests), t AS (DELETE FROM core.tasks)"
+        " UPDATE core.workspaces SET held_nanos = 0, spent_nanos = 0,"
+        " status = 'active' WHERE id = 'shared'"
+    )
+
+
 @pytest.fixture
 async def start(
     request: pytest.FixtureRequest,
@@ -495,6 +515,8 @@ async def start(
     own = request.node.get_closest_marker("own_database") is not None
     workspace = f"ws-{uuid.uuid4().hex[:8]}"
     running: list[Gateway] = []
+    if not own:
+        await wipe(database)  # Tests that start their own server leave their rows behind.
 
     async def begin(cap: str | None = None, timeout: str | None = None) -> Gateway:
         chosen = {"HEIMDALL_CAP_USD": cap, "HEIMDALL_PROVIDER_TIMEOUT_S": timeout}
@@ -518,10 +540,4 @@ async def start(
             used = shared_gateways.pop("usual")
             await used.client.aclose()
             used.kill()
-        await database.rows(
-            "WITH a AS (DELETE FROM core.attempts),"
-            " o AS (DELETE FROM core.outcomes), s AS (DELETE FROM core.sessions),"
-            " r AS (DELETE FROM core.requests)"
-            " UPDATE core.workspaces SET held_nanos = 0, spent_nanos = 0,"
-            " status = 'active' WHERE id = 'shared'"
-        )
+        await wipe(database)

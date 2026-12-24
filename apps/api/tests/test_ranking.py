@@ -37,6 +37,7 @@ def card(name: str, **changes: Any) -> Json:
         "variant": None,
         "is_router": False,
         "released": "2026-06-01",
+        "read_on": "2026-12-22",
         "retires": None,
         "open_weight": False,
         "limits": {"context_window": 100_000, "max_output": 10_000},
@@ -57,7 +58,7 @@ def order(cards: list[Json], task: Task, needs: Needs = EASY, rules: Rules | Non
 
 def complete(found: Shortlist, cards: list[Json]) -> None:
     """Every model is either placed or ruled out by name, and there is a choice."""
-    assert found.order and found.close
+    assert found.order
     placed = {p.who.model for p in found.order}
     assert placed.isdisjoint(found.out) and placed | set(found.out) == {
         c["model_id"] for c in cards
@@ -164,8 +165,7 @@ def test_an_empty_ranker_answers() -> None:
     ("changes", "needs", "rules", "expected"),
     [
         ({}, {}, {"models": {"x/y"}}, "not_on_the_customers_list"),
-        ({}, {}, {"providers": {"x"}}, "provider_not_allowed"),
-        ({}, {}, {"blocked": {"a"}}, "blocked_by_the_customer"),
+        ({}, {}, {"blocked": {"a/b"}}, "blocked_by_the_customer"),
         ({}, {}, {"open_weights_only": True}, "not_open_weights"),
         ({}, {}, {"left_to_spend_usd": 0.000001}, "over_the_spending_limit"),
         ({"modality": {"input": ["text"], "output": ["image"]}}, {}, {}, "does_not_answer_in_text"),
@@ -201,10 +201,10 @@ def test_softer_reasons_only_move_a_model_back() -> None:
 
 
 def test_only_the_customers_own_rules_can_leave_nothing_and_they_are_named() -> None:
-    found = order(CARDS, TASKS["write"], rules=Rules(providers=frozenset({"nobody"})))
+    found = order(CARDS, TASKS["write"], rules=Rules(models=frozenset({"nobody/nothing"})))
     assert found.order == ()
-    assert found.rules_to_blame()[0] == "provider_not_allowed"
-    assert "provider_not_allowed" in render(TASKS["write"], EASY, found)
+    assert found.rules_to_blame()[0] == "not_on_the_customers_list"
+    assert "not_on_the_customers_list" in render(TASKS["write"], EASY, found)
 
 
 def test_newer_versions_are_recognised_within_one_line_only() -> None:

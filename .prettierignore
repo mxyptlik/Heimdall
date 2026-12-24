@@ -47,4 +47,4 @@ apps/web/public/sitemap.xml
 apps/web/public/generated/
 
 # Written by `python -m lab scorecard`, which would undo hand formatting.
-apps/api/lab/scorecard.json
+apps/api/src/heimdall_api/scorecard.json

@@ -2,16 +2,18 @@
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 
 import asyncpg
 
-from .access import Access, suspended
+from .access import Access, suspended, unauthenticated
 from .errors import ApiError
 from .ledger import (
     KeyReused,
+    KeyRevoked,
     Ledger,
+    Lookup,
     OutcomeUnknown,
     OverCap,
     ResponseExpired,
@@ -31,6 +33,7 @@ DB_ERRORS = (
     asyncpg.InternalClientError,  # raised when a connection dies between two steps
 )
 KEEP_BOOKS_SECONDS = 3
+LOOKUP_S = 30
 # A provider may briefly report zero before a cancelled call's bill is final.
 ZERO_COST_TRUSTED_AFTER_S = 600
 
@@ -48,6 +51,8 @@ async def ledger_errors() -> AsyncIterator[None]:
         raise ApiError(402, "BUDGET_EXCEEDED", "This request could pass the spending cap.") from exc
     except Suspended as exc:
         raise suspended() from exc
+    except KeyRevoked as exc:
+        raise unauthenticated() from exc
     except TooManyRunning as exc:
         raise ApiError(
             429, "TOO_MANY_RUNNING", "Too many requests are running at once.", retry_after=5
@@ -79,16 +84,45 @@ async def ledger_errors() -> AsyncIterator[None]:
         raise ledger_down() from exc
 
 
-async def book(action: Callable[[], Awaitable[None]]) -> None:
-    """Record the outcome of a finished call. If this fails, the hold stays counted."""
-    for delay in (0.0, 0.2, 1.0):
+_later: set[asyncio.Task[bool]] = set()
+
+
+async def _try(action: Callable[[], Awaitable[None]], delays: Iterable[float]) -> bool:
+    for delay in delays:
         await asyncio.sleep(delay)
         try:
             await action()
-            return
+            return True
         except DB_ERRORS as exc:
             log.warning("ledger write failed: %s", type(exc).__name__)
     log.error("outcome not recorded; the full hold stays counted against the cap")
+    return False
+
+
+async def book(action: Callable[[], Awaitable[None]]) -> None:
+    """Record the outcome of a finished call. Until this works, the hold stays counted.
+
+    The caller waits for the first tries only. The rest go on for an hour in the background.
+    """
+    if not await _try(action, (0.0, 0.2, 1.0)):
+        task = asyncio.create_task(_try(action, (2, 5, 10, 20, *[30] * 120)))
+        _later.add(task)
+        task.add_done_callback(_later.discard)
+
+
+async def _look_up(ledger: Ledger, provider: OpenRouter, lookup: Lookup) -> None:
+    try:
+        async with asyncio.timeout(LOOKUP_S):
+            usage = await provider.look_up(lookup.generation_id)
+        final = usage is not None and (
+            usage.cost_nanos > 0 or lookup.age_seconds > ZERO_COST_TRUSTED_AFTER_S
+        )
+        if usage is not None and final:
+            await ledger.correct(lookup, usage)
+            return
+    except Exception as exc:  # One odd reply must not stop the others from being asked for.
+        log.warning("a cost lookup failed: %s", type(exc).__name__)
+    await ledger.postpone(lookup)
 
 
 async def keep_books(ledger: Ledger, access: Access, provider: OpenRouter) -> None:
@@ -100,14 +134,7 @@ async def keep_books(ledger: Ledger, access: Access, provider: OpenRouter) -> No
             if swept:
                 log.warning("counted %d abandoned calls as spent", swept)
             for lookup in await ledger.due_lookups():
-                usage = await provider.look_up(lookup.generation_id)
-                final = usage is not None and (
-                    usage.cost_nanos > 0 or lookup.age_seconds > ZERO_COST_TRUSTED_AFTER_S
-                )
-                if usage is not None and final:
-                    await ledger.correct(lookup, usage)
-                else:
-                    await ledger.postpone(lookup)
+                await _look_up(ledger, provider, lookup)
         except DB_ERRORS as exc:
             log.warning("bookkeeping failed: %s", type(exc).__name__)
         except Exception:

@@ -56,6 +56,8 @@ def check(scores: Sequence[Score], family: Mapping[str, str], tasks: Sequence[Ta
     places = {
         (model, mark.area): mark.place for model, marks in full._marks.items() for mark in marks
     }
+    # Guess at the effort the hidden score was made with.
+    tested = {(s.who.model, s.area): s.who.effort for s in sorted(scores, key=str)}
     guesses: dict[tuple[str, str], dict[str, float]] = {}
     misses: dict[str, list[float]] = defaultdict(list)
     nothing = Task("none", "", frozenset(), frozenset())
@@ -65,7 +67,7 @@ def check(scores: Sequence[Score], family: Mapping[str, str], tasks: Sequence[Ta
         hide = set(cells[fold::FOLDS])
         ranker = Ranker([s for s in scores if (s.who.model, s.area) not in hide], family)
         for model, area in hide:
-            who = Candidate(model, None)
+            who = Candidate(model, tested[model, area])
             with_task = ranker.estimate(who, by_area.get(area, nothing))
             overall = ranker.estimate(who, nothing)
             guesses[model, area] = {

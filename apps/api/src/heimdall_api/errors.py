@@ -15,6 +15,8 @@ class ApiError(Exception):
         billed: Billed = "no",
         retry_after: int | None = None,
     ) -> None:
+        # It may quote the caller, and half a character cannot be sent.
+        message = message.encode("utf-8", "replace").decode()
         super().__init__(message)
         self.status = status
         self.code = code

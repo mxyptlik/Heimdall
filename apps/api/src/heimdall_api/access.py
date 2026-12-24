@@ -7,11 +7,14 @@ anything outside it is reported as missing, so one workspace cannot probe anothe
 import hashlib
 import secrets
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, Literal
 
 import asyncpg
 
+from .db import Database
 from .errors import ApiError
 
 Role = Literal["owner", "admin", "developer", "viewer"]
@@ -40,6 +43,14 @@ class Identity:
 
 
 @dataclass(frozen=True)
+class Key:
+    """A working API key."""
+
+    id: uuid.UUID
+    workspace: str
+
+
+@dataclass(frozen=True)
 class Limits:
     cap_nanos: int
     requests_per_minute: int
@@ -62,8 +73,12 @@ def suspended() -> ApiError:
     return ApiError(403, "WORKSPACE_SUSPENDED", "This workspace is suspended.")
 
 
+def unauthenticated() -> ApiError:
+    return ApiError(401, "UNAUTHENTICATED", "A valid API key is required.")
+
+
 class Access:
-    def __init__(self, pool: asyncpg.Pool) -> None:
+    def __init__(self, pool: Database) -> None:
         self._pool = pool
 
     # --- Programs, by API key --------------------------------------------------------------
@@ -102,6 +117,9 @@ class Access:
                 raise RuntimeError("HEIMDALL_API_KEY already belongs to another workspace")
 
     async def workspace_for(self, api_key: str) -> str:
+        return (await self.key_for(api_key)).workspace
+
+    async def key_for(self, api_key: str) -> Key:
         row = await self._pool.fetchrow(
             "SELECT k.id, k.workspace_id, w.status,"
             " coalesce(k.last_used_at < now() - interval '1 minute', true) AS stale"
@@ -111,14 +129,14 @@ class Access:
             digest(api_key),
         )
         if row is None:
-            raise ApiError(401, "UNAUTHENTICATED", "A valid API key is required.")
+            raise unauthenticated()
         if row["status"] != "active":
             raise suspended()
         if row["stale"]:
             await self._pool.execute(
                 "UPDATE core.api_keys SET last_used_at = now() WHERE id = $1", row["id"]
             )
-        return str(row["workspace_id"])
+        return Key(row["id"], str(row["workspace_id"]))
 
     async def admit(self, workspace: str) -> None:
         """Count one model request against the workspace's limit for this clock minute."""
@@ -159,6 +177,13 @@ class Access:
                     "DELETE FROM core.invitations WHERE email = $1 AND expires_at > now()"
                     " RETURNING workspace_id, role",
                     who.email,
+                )
+            if account is None and not invited:
+                # The same person may have finished signing in elsewhere while this waited.
+                account = await conn.fetchval(
+                    "SELECT id FROM core.accounts WHERE issuer = $1 AND subject = $2",
+                    who.issuer,
+                    who.subject,
                 )
             if account is None:
                 if not invited:
@@ -243,6 +268,15 @@ class Access:
         if grants and status != "active":
             raise suspended()
         return str(role)
+
+    @asynccontextmanager
+    async def as_member(
+        self, person: Person, workspace: str, allowed: tuple[str, ...] | None = None
+    ) -> AsyncIterator[asyncpg.pool.PoolConnectionProxy]:
+        """A transaction in which the person holds one of these roles and cannot lose it."""
+        async with self._pool.acquire(timeout=10) as conn, conn.transaction():
+            await self._role(conn, person, workspace, allowed)
+            yield conn
 
     async def workspace(self, person: Person, workspace: str) -> dict[str, Any]:
         row = await self._pool.fetchrow(
@@ -428,17 +462,24 @@ class Access:
             )
             if role not in MANAGES_PEOPLE:
                 await self._withdraw(conn, workspace, target)
+            elif role != "owner":  # An owner they invited could make them an owner again.
+                await self._withdraw(conn, workspace, target, only="owner")
 
     @staticmethod
     async def _withdraw(
-        conn: asyncpg.pool.PoolConnectionProxy, workspace: str, target: uuid.UUID
+        conn: asyncpg.pool.PoolConnectionProxy,
+        workspace: str,
+        target: uuid.UUID,
+        only: Role | None = None,
     ) -> None:
         """Cancel invitations sent by or to someone, which could undo the change just made."""
         await conn.execute(
             "DELETE FROM core.invitations WHERE workspace_id = $1 AND (invited_by = $2"
-            " OR email = (SELECT email FROM core.accounts WHERE id = $2))",
+            " OR email = (SELECT email FROM core.accounts WHERE id = $2))"
+            " AND ($3::text IS NULL OR role = $3)",
             workspace,
             target,
+            only,
         )
 
     async def remove(self, person: Person, workspace: str, target: uuid.UUID) -> list[str]:

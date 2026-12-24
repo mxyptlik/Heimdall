@@ -4,15 +4,12 @@ There is always an answer while the customer's rules allow any model at all.
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
+from .effort import likely_output
 from .gates import Needs, Reason, Rules, State, how_far_back, most_it_could_cost, reasons
 from .ranking import Candidate, Estimate, Ranker, Task
-
-CLOSE = 0.5
-"""How far below the best a model may be and still count as good at the task. A setting, not yet
-tuned: it needs recorded work."""
 
 
 @dataclass(frozen=True)
@@ -20,9 +17,8 @@ class Place:
     who: Candidate
     estimate: Estimate
     against: tuple[Reason, ...]
-    most_usd: float | None
-    close: bool = False
-    """Good enough for the best-value rule to choose from."""
+    likely_usd: float | None
+    """For one such request at this effort, at the dearest price that could apply."""
 
 
 @dataclass(frozen=True)
@@ -30,10 +26,6 @@ class Shortlist:
     order: tuple[Place, ...]
     out: Mapping[str, tuple[Reason, ...]]
     """Models that may not be used, and every reason why."""
-
-    @property
-    def close(self) -> tuple[Place, ...]:
-        return tuple(p for p in self.order if p.close)
 
     def rules_to_blame(self) -> list[str]:
         """If nothing is left: the reasons that ruled models out, most common first."""
@@ -52,7 +44,9 @@ def shortlist(
     state: State,
     cards: Sequence[Mapping[str, Any]],
     ranker: Ranker,
+    limit: int | None = None,
 ) -> Shortlist:
+    """`limit` is the most output the caller allows, thinking included."""
     places: list[tuple[int, Place]] = []
     out: dict[str, tuple[Reason, ...]] = {}
     for card in cards:
@@ -61,22 +55,11 @@ def shortlist(
         if back is None:
             out[card["model_id"]] = found
             continue
-        cost = most_it_could_cost(card, needs)
+        thinks = card["supports"].get("reasoning") is True
         for who in ranker.candidates(card["model_id"]):
+            output = likely_output(needs.output_tokens, who.effort, thinks=thinks, limit=limit)
+            cost = most_it_could_cost(card, replace(needs, output_tokens=output))
             places.append((back, Place(who, ranker.estimate(who, task), found, cost)))
     # The name comes last, so that a tie always falls the same way.
     places.sort(key=lambda p: (p[0], -p[1].estimate.cautious, str(p[1].who)))
-    if not places:
-        return Shortlist((), out)
-    front, best = places[0][0], places[0][1].estimate.cautious
-    order = tuple(
-        Place(
-            p.who,
-            p.estimate,
-            p.against,
-            p.most_usd,
-            close=back == front and p.estimate.cautious >= best - CLOSE,
-        )
-        for back, p in places
-    )
-    return Shortlist(order, out)
+    return Shortlist(tuple(p for _, p in places), out)

@@ -8,7 +8,6 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
-import asyncpg
 import httpx
 import jwt
 import pytest
@@ -486,7 +485,7 @@ async def test_only_the_operator_key_opens_operator_routes(
 
 
 @pytest.fixture
-async def pool() -> AsyncIterator[asyncpg.Pool]:
+async def pool() -> AsyncIterator[db.Database]:
     from .conftest import new_database
 
     async with new_database() as found:
@@ -496,7 +495,7 @@ async def pool() -> AsyncIterator[asyncpg.Pool]:
         await pool.close()
 
 
-async def test_a_restart_replaces_the_key_but_keeps_a_suspension(pool: asyncpg.Pool) -> None:
+async def test_a_restart_replaces_the_key_but_keeps_a_suspension(pool: db.Database) -> None:
     access = Access(pool)
     limits = Limits(10, 5, 5)
     await access.set_environment("w", limits, "old" * 10)

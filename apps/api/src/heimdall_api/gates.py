@@ -8,13 +8,19 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
+from functools import cache
 from typing import Any, Literal
 
 Strength = Literal["never", "not_now", "rather_not"]
 MARGIN = 0.9
 """Token counts are guesses, so leave a tenth of the context window free."""
 WORST_UPTIME = 90.0
-_VERSION = re.compile(r"v?\d+(\.\d+)*[a-z]?|\d{4,8}")
+HEALTH_LASTS_DAYS = 2
+"""After this, one day's uptime says nothing about today."""
+# Not 27b or 9b: that is a size, and a smaller model does not replace a larger one.
+_VERSION = re.compile(r"v?\d+(\.\d+)*[ac-z]?|\d{4,8}")
+_SAME_COMPANY = {"meta-llama": "meta", "bytedance-seed": "bytedance"}
+"""Companies the catalog lists under two names."""
 _TRIAL = {"preview", "beta", "alpha", "exp", "experimental"}
 
 
@@ -40,11 +46,26 @@ class Rules:
     """What the customer allows. Empty means anything."""
 
     models: frozenset[str] = frozenset()
-    providers: frozenset[str] = frozenset()
     blocked: frozenset[str] = frozenset()
-    """Models or providers."""
     open_weights_only: bool = False
     left_to_spend_usd: float | None = None
+    no_training: bool = False
+    """Only hosts that do not store prompts or train on them."""
+
+
+def company(provider: str) -> str:
+    return _SAME_COMPANY.get(provider, provider)
+
+
+def customer_refuses(model: str, rules: Rules) -> str | None:
+    """Which of the customer's lists rules this model out, if one does."""
+    base = model.split(":")[0]
+    # Blocking a model blocks it however it is sold. Listing one lists only that one.
+    if base in rules.blocked or model in rules.blocked:
+        return "blocked_by_the_customer"
+    if rules.models and model not in rules.models:
+        return "not_on_the_customers_list"
+    return None
 
 
 @dataclass(frozen=True)
@@ -81,6 +102,7 @@ def find_replaced(cards: Iterable[Mapping[str, Any]]) -> dict[str, str]:
     }
 
 
+@cache
 def is_trial(model_id: str) -> bool:
     return bool(_TRIAL & set(re.split(r"[-:/]", model_id.lower())))
 
@@ -104,12 +126,11 @@ def reasons(card: Mapping[str, Any], needs: Needs, rules: Rules, state: State) -
         if bad:
             found.append(Reason(name, strength))
 
-    model, provider = card["model_id"], card["provider"]
+    model = card["model_id"]
     limits, able, modality = card["limits"], card["supports"], card["modality"]
 
-    add(bool(rules.models) and model not in rules.models, "not_on_the_customers_list")
-    add(bool(rules.providers) and provider not in rules.providers, "provider_not_allowed")
-    add(model in rules.blocked or provider in rules.blocked, "blocked_by_the_customer")
+    refused = customer_refuses(model, rules)
+    add(refused is not None, refused or "")
     add(rules.open_weights_only and not card["open_weight"], "not_open_weights")
 
     add(modality["output"] != ["text"], "does_not_answer_in_text")
@@ -137,10 +158,14 @@ def reasons(card: Mapping[str, Any], needs: Needs, rules: Rules, state: State) -
 
     known = [h["uptime_1d"] for h in card["hosts"] or [] if h["uptime_1d"] is not None]
     add(model in state.resting, "failed_a_moment_ago", "not_now")
-    add(bool(known) and max(known) < WORST_UPTIME, "unreliable_today", "not_now")
-    add(not known, "health_unknown", "rather_not")
-    add(model in state.replaced, "newer_version_exists", "rather_not")
-    add(is_trial(model), "preview_release", "rather_not")
+    fresh = (state.today - date.fromisoformat(card["read_on"])).days <= HEALTH_LASTS_DAYS
+    add(fresh and bool(known) and max(known) < WORST_UPTIME, "unreliable_today", "not_now")
+    add(fresh and not known, "health_unknown", "rather_not")
+    # Someone who lists a model by name wants that one, old or unfinished as it may be.
+    chosen, newer = model in rules.models, state.replaced.get(model)
+    better = newer is not None and customer_refuses(newer, rules) is None
+    add(better and not chosen, "newer_version_exists", "rather_not")
+    add(is_trial(model) and not chosen, "preview_release", "rather_not")
     add(card["variant"] == "free", "free_tier_limits", "rather_not")
     return found
 

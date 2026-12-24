@@ -43,6 +43,14 @@ export interface Key {
   readonly last_used_at: string | null;
   readonly revoked_at: string | null;
 }
+/** What the workspace chose for routing. `version` guards against two people saving at once. */
+export interface Routing {
+  readonly setting: string;
+  readonly models: readonly string[];
+  readonly blocked: readonly string[];
+  readonly no_training: boolean;
+  readonly version: string | null;
+}
 export interface People {
   readonly members: readonly { readonly id: string; readonly email: string; readonly role: Role }[];
   readonly invited: readonly {

@@ -1,4 +1,7 @@
-"""Choose a model and record why.
+"""Choose a model from a table written by hand, and record why.
+
+Used when HEIMDALL_POOL_FILE names such a table, as the evaluation lab does. Otherwise `live.py`
+chooses from published evidence.
 
 Ordinary code decides, by fixed rules, so nothing written in a prompt can relax them:
 
@@ -16,6 +19,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
+from uuid import UUID
 
 from .errors import ApiError
 from .formats import Turns
@@ -42,6 +46,8 @@ class Pin:
     effort: str | None
     task: str | None
     idle_seconds: float
+    task_id: UUID | None = None
+    """Its place in the log of tasks."""
 
 
 @dataclass(frozen=True)
@@ -55,12 +61,31 @@ class Ask:
     """Without the images, whose cost does not depend on their length."""
     output_limit: int | None
     turns: Turns
+    hour_cache: bool = False
+    """It asks for its prompt to be kept for an hour, which can cost more."""
+    effort: str | None = None
+    """How hard the caller wants the model to think, if it said."""
 
     @property
     def input_tokens(self) -> int:
         """A rough guess at the size of the prompt."""
         files = FILE_TOKENS if self.turns.needs & {"file", "document"} else 0
         return self.input_bytes // BYTES_PER_TOKEN + self.turns.images * IMAGE_TOKENS + files
+
+    def features(self) -> dict[str, Any]:
+        """The shape of the request, for the record. No prompt text."""
+        turns = self.turns
+        return {
+            "input_bytes": self.input_bytes,
+            "output_limit": self.output_limit,
+            "images": turns.images,
+            "needs": sorted(turns.needs),
+            "tools": turns.tools,
+            "assistant_turns": turns.assistant_turns,
+            "tool_results": turns.tool_results,
+            "tool_errors": turns.tool_errors,
+            "tool_result_last": turns.tool_result_last,
+        }
 
 
 @dataclass(frozen=True)
@@ -72,13 +97,25 @@ class Decision:
     record: dict[str, Any] = field(default_factory=dict)
 
 
-def session_key(ask_id: str | None, turns: Turns) -> bytes:
-    """Same first message, same conversation.
+def _key(*about: str | None) -> bytes:
+    return hashlib.sha256(json.dumps(about).encode()).digest()
 
-    A subagent or a compacted conversation starts with a different first message, so it is
-    treated as new, which is exactly when changing model is cheap.
+
+def session_keys(own: str | None, ask_id: str | None, turns: Turns) -> list[bytes]:
+    """What a conversation is remembered by. The first is the one to save it under.
+
+    `own` is a name given for exactly this conversation, so nothing else is needed. Any other
+    name may be shared by subagents, so the first message counts too: a subagent or a compacted
+    conversation starts with a different one and is treated as new, which is exactly when
+    changing model is cheap. The first answer then tells apart those that open the same way.
     """
-    return hashlib.sha256(json.dumps([ask_id, turns.first_user_text]).encode()).digest()
+    if own is not None:
+        return [_key("own", own)]
+    media = [turns.first_user_media] if turns.first_user_media else []
+    opening = [ask_id, turns.first_user_text, *media]
+    # The answer is not known yet when the first request is saved, so look under both.
+    answered = [_key("answered", *opening, turns.first_reply)] if turns.first_reply else []
+    return [*answered, _key(*opening)]
 
 
 class Router:
@@ -87,8 +124,10 @@ class Router:
         self._clock = clock
         self._resting: dict[str, float] = {}
 
-    def rest(self, model: str) -> None:
+    def rest(self, model: str, *, not_private: bool = False) -> None:
         """Avoid a model for a short while after it was unavailable."""
+        if not_private:
+            return  # It still works for customers who chose otherwise.
         self._resting[model] = self._clock() + COOLDOWN_S
 
     def _blocked(self, model: Model, ask: Ask) -> str | None:
@@ -239,15 +278,5 @@ class Router:
             "pool": self._pool.version,
             # Fixed rules, so the choice was certain. Later experiments will record less.
             "selection_probability": 1,
-            "features": {
-                "input_bytes": ask.input_bytes,
-                "output_limit": ask.output_limit,
-                "images": ask.turns.images,
-                "needs": sorted(ask.turns.needs),
-                "tools": ask.turns.tools,
-                "assistant_turns": ask.turns.assistant_turns,
-                "tool_results": ask.turns.tool_results,
-                "tool_errors": ask.turns.tool_errors,
-                "tool_result_last": ask.turns.tool_result_last,
-            },
+            "features": ask.features(),
         }

@@ -84,9 +84,10 @@ class SignIn:
             ticket = json.loads(base64.urlsafe_b64decode(cookie))
             expected, nonce = str(ticket["state"]), str(ticket["nonce"])
             verifier, return_to = str(ticket["verifier"]), str(ticket["return_to"])
-        except (ValueError, KeyError, TypeError) as exc:
+            same = hmac.compare_digest(expected.encode(), state.encode())
+        except (ValueError, KeyError, TypeError, RecursionError) as exc:
             raise invalid("This sign-in has expired. Start again.") from exc
-        if not hmac.compare_digest(expected.encode(), state.encode()):
+        if not same:
             raise invalid("This sign-in was started in another browser. Start again.")
         endpoints = await self._discover()
         reply = await self._ask(

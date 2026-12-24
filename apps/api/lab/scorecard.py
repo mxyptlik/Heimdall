@@ -17,7 +17,7 @@ from typing import Any
 
 import httpx
 
-FILE = Path(__file__).parent / "scorecard.json"
+FILE = Path(__file__).parents[1] / "src" / "heimdall_api" / "scorecard.json"
 PUBLISHED = Path(__file__).parent / "published.json"
 API = "https://openrouter.ai/api/v1"
 AT_ONCE = 8

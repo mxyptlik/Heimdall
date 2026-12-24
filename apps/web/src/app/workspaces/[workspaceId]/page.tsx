@@ -9,6 +9,7 @@ import {
   invite,
   removePerson,
   revokeKey,
+  setTraining,
 } from '@/lib/workspace-actions';
 import {
   api,
@@ -18,6 +19,7 @@ import {
   type Me,
   type People,
   type Role,
+  type Routing,
   type Workspace,
 } from '@/lib/workspace-api';
 
@@ -86,9 +88,10 @@ export default async function WorkspacePage({
   const managesKeys = role !== 'viewer';
   const managesPeople = role === 'owner' || role === 'admin';
   const active = workspace.status === 'active';
-  const [keys, people] = await Promise.all([
+  const [keys, people, routing] = await Promise.all([
     managesKeys ? api<{ keys: readonly Key[] }>(`${path}/keys`) : null,
     api<People>(`${path}/members`),
+    api<Routing>(`${path}/routing`),
   ]);
   const grantable = role === 'owner' ? ROLES : ROLES.filter((each) => each !== 'owner');
   const members = people.ok ? people.value.members : [];
@@ -194,6 +197,38 @@ export default async function WorkspacePage({
           ) : null}
         </section>
       )}
+
+      <section aria-labelledby="training">
+        <h2 id="training">Your data</h2>
+        <p>
+          Some companies that run models, mostly the free ones, store what you send or train on it.
+          Refusing them leaves fewer models, and few or no free ones. This is about the models that
+          answer you. Heimdall may also use a model of its own to see what kind of work a request
+          is. Whoever runs this server chooses that one.
+        </p>
+        {!routing.ok ? (
+          <p role="alert">{routing.message}</p>
+        ) : managesPeople ? (
+          <ActionForm action={setTraining} fields={fields} submitLabel="Save">
+            <label htmlFor="no-training">
+              <input
+                id="no-training"
+                key={String(routing.value.no_training)}
+                type="checkbox"
+                name="no_training"
+                defaultChecked={routing.value.no_training}
+              />{' '}
+              Never let companies that store or train on our data answer our requests
+            </label>
+          </ActionForm>
+        ) : (
+          <p>
+            {routing.value.no_training
+              ? 'This workspace refuses those companies.'
+              : 'This workspace allows those companies.'}
+          </p>
+        )}
+      </section>
 
       <section aria-labelledby="people">
         <h2 id="people">People</h2>

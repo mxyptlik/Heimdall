@@ -95,8 +95,8 @@ async def test_a_question_is_asked_and_read() -> None:
         "state": "May a landlord — keep it?",
         "questions": QUESTIONS,
         "provider": {
-            "max_price": {"prompt": "0.05", "completion": "0"},
-            "data_collection": "deny",
+            "max_price": {"prompt": "0.05", "completion": "0", "request": "0"},
+            "data_collection": "allow",
         },
     }
 
