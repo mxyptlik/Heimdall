@@ -152,6 +152,9 @@ async def person(gateway: Gateway, upstream: Upstream, team: Team, fmt: str, see
             else:
                 why = "it was down" if before[1] in upstream.down else decision["reason"]
                 seen.moved[why] += 1
+                # A team nearly out of money goes to a cheaper model before it is refused.
+                poor = why == "over_the_spending_limit" and team.cap < 1
+                assert why == "it was down" or poor, (why, team.cap)
         before = (task, model)
         said.append({"role": "assistant", "content": "hello"})
 
@@ -266,7 +269,7 @@ async def test_a_crowd_gets_the_right_answers_bills_and_receipts(
         assert seen.stayed > 0
         assert seen.unread <= answered // 10 or TEAMS * PEOPLE > 50
         assert seen.backups > 0
-        assert set(seen.moved) <= {"it was down"}, seen.moved
+        assert seen.moved["it was down"] > 0
     finally:
         await gateway.client.aclose()
         gateway.kill()

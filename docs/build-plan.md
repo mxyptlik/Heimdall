@@ -156,7 +156,7 @@ Two more changes came out of this: up to three backups are tried instead of one,
 | 200    | 1,175   | 13.7 s      | 28.3 s     | 406                             | 314               |
 
 - Every answer had its own receipt, no team could read another's, and each team's bill matched its answers exactly. One team had a small cap and never passed it.
-- Nobody was moved inside a task except when their model was down.
+- Nobody was moved inside a task except when their model was down. In a later run on GitHub, the team with the small cap was also moved once to a cheaper model when its money ran low, as intended.
 - With 200, 34 readings were cut off and counted at their most, since they may have been billed. So a bill can be a little too high under great load, never too low.
 - The limit is computing: one choice takes about 33 ms, so one server makes about 10 a second here. With little load, Heimdall adds about 0.03 s for a named model and 0.1 s for `auto` with the reader. When the kind of work is not read, the strong default is used, which costs more. More server processes, or a faster choice, would raise this.
 
