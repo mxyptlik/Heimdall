@@ -245,6 +245,7 @@ Optional, for people and limits:
 | `HEIMDALL_OPERATOR_KEY`                                      | At least 24 characters, and not the API key                                                         |
 | `HEIMDALL_REQUESTS_PER_MINUTE`                               | 600 unless set                                                                                      |
 | `HEIMDALL_CONCURRENT_REQUESTS`                               | 50 unless set                                                                                       |
+| `HEIMDALL_WORKERS`                                           | Whole number from 1 to 64. 1 unless set; more starts that many processes on the same port           |
 
 To email invitations, use any SMTP service:
 
@@ -260,7 +261,9 @@ The workspace named in the settings takes its key, cap and limits from them at e
 
 `HEIMDALL_POOL_FILE` replaces the choice from published scores with a table written by hand, in the form of `pool.json`. The evaluation lab uses it. The server will not start with one while any workspace has its own model list, because the table would ignore it.
 
-`HEIMDALL_HOST`, `HEIMDALL_PORT`, `HEIMDALL_PROVIDER_URL`, `HEIMDALL_PROVIDER_TIMEOUT_S` and `HEIMDALL_PROVIDER_IDLE_S` are optional. The server does not read `.env` files.
+`HEIMDALL_HOST`, `HEIMDALL_PORT`, `HEIMDALL_WORKERS`, `HEIMDALL_PROVIDER_URL`, `HEIMDALL_PROVIDER_TIMEOUT_S` and `HEIMDALL_PROVIDER_IDLE_S` are optional. The server does not read `.env` files.
+
+With `HEIMDALL_WORKERS` above 1, each worker process runs its own copy of the server on the same port, so every processor core can be used. Each process opens up to 10 database connections. Each process also keeps its own memory of recent work, such as which models are resting after a refusal, and each runs the bookkeeping loop.
 
 Without a limit from the caller, a reply may use up to 32,000 tokens.
 

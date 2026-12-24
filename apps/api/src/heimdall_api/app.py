@@ -17,7 +17,7 @@ from . import caller, db
 from .access import Access, Key, Limits
 from .books import DB_ERRORS, keep_books, ledger_down, ledger_errors
 from .calls import Calls
-from .config import ConfigError, Settings
+from .config import ConfigError, Settings, load_settings
 from .errors import ApiError, invalid
 from .formats import FORMATS, Format
 from .generate import Answers
@@ -25,6 +25,7 @@ from .guard import Guard
 from .keys import key_usage
 from .ledger import Ledger
 from .live import AUTO_NAMES, LiveRouter
+from .log_setup import configure_logging
 from .logs import key_log_route
 from .mail import Mailer
 from .model_list import model_list_route
@@ -39,6 +40,16 @@ from .signin import SignIn
 from .usage import key_usage_route
 
 log = logging.getLogger("heimdall")
+
+
+def from_environment() -> FastAPI:
+    """Build a worker's app, reading the settings again from the environment."""
+    configure_logging()
+    try:
+        settings = load_settings()
+    except ConfigError as exc:
+        raise SystemExit(f"configuration error: {exc}") from exc
+    return create_app(settings)
 
 
 class OutcomeReport(BaseModel):
