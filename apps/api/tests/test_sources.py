@@ -928,7 +928,7 @@ def test_models_dev_reads_tiers_context_modes_and_provider_metadata() -> None:
     assert reading.skipped == ()
     assert all(offer.not_understood == () for offer in reading.offers)
 
-    haiku = by_id(reading, "claude-haiku-5-5")
+    haiku = by_id(reading, "anthropic/claude-haiku-5-5")
     assert haiku.maker == "anthropic"
     assert haiku.family == "claude-haiku"
     assert haiku.canonical_id == "anthropic/claude-haiku-5-5"
@@ -950,13 +950,13 @@ def test_models_dev_reads_tiers_context_modes_and_provider_metadata() -> None:
     assert price_at(haiku, "input").usd == Decimal("0.1")
     assert price_at(haiku, "input", When(above_tokens=100_000)).usd == Decimal("0.5")
 
-    opus = by_id(reading, "claude-opus-4-5")
+    opus = by_id(reading, "anthropic/claude-opus-4-5")
     assert opus.stage == "deprecated"
     assert opus.can.effort is not None
     assert opus.can.effort.least_tokens == 1024
     assert opus.can.settings == ("temperature",)
 
-    gpt54 = by_id(reading, "gpt-5.4-pro")
+    gpt54 = by_id(reading, "openai/gpt-5.4-pro")
     assert gpt54.maker == "openai"
     assert (gpt54.limits.context, gpt54.limits.input, gpt54.limits.output) == (
         1_050_000,
@@ -967,17 +967,31 @@ def test_models_dev_reads_tiers_context_modes_and_provider_metadata() -> None:
     assert price_at(gpt54, "input", When(above_tokens=200_000)).usd == Decimal("60")
     assert price_at(gpt54, "input", When(above_tokens=272_000)).usd == Decimal("60")
 
-    gpt6 = by_id(reading, "gpt-6-sol")
+    gpt6 = by_id(reading, "openai/gpt-6-sol")
     assert price_at(gpt6, "input").usd == Decimal("2")
     assert price_at(gpt6, "input", When(tier="fast")).usd == Decimal("4")
     assert price_at(gpt6, "input", When(tier="flex")).usd == Decimal("1")
     assert price_at(gpt6, "input", When(above_tokens=200_000)).usd == Decimal("4")
 
-    minimax = by_id(reading, "minimax-m3.1-flash")
+    minimax = by_id(reading, "opencode-go/minimax-m3.1-flash")
     assert minimax.maker == "minimax"
     assert minimax.family == "minimax-m-flash"
     assert minimax.can.effort is not None
     assert minimax.can.effort.levels == ("low", "medium", "high", "xhigh", "max")
+
+
+def test_models_dev_keeps_one_model_id_from_two_providers_apart() -> None:
+    one = copy.deepcopy(MODELS_DEV["anthropic"]["models"]["claude-haiku-5-5"])
+    two = copy.deepcopy(one)
+    data = {
+        "anthropic": {"models": {"claude-haiku-5-5": one}},
+        "opencode-go": {"models": {"claude-haiku-5-5": two}},
+    }
+    reading = models_dev.read_models(data, READ_AT)
+    assert [(offer.id, offer.name) for offer in reading.offers] == [
+        ("anthropic/claude-haiku-5-5", "Claude Haiku 5.5"),
+        ("opencode-go/claude-haiku-5-5", "Claude Haiku 5.5"),
+    ]
 
 
 def test_fill_gaps_fills_only_empty_fields_and_names_each_in_sources() -> None:

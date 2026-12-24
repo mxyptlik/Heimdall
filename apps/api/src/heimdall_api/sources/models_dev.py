@@ -205,7 +205,9 @@ def _one(provider_id: str, entry: Mapping[str, Any], read_at: datetime) -> Offer
     reads, writes = read_modalities(entry, modalities)
     return Offer(
         connection=CONNECTION,
-        id=item_id,
+        # models.dev lists every provider under one reply, and two providers may sell the same
+        # model id. The provider prefix keeps the offer keys unique inside this connection.
+        id=f"{provider_id}/{item_id}",
         name=name,
         kind=kind,
         read_at=read_at,

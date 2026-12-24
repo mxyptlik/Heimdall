@@ -261,7 +261,7 @@ def test_opencode_multiplier_prices_all_arrive_in_by_time() -> None:
 
 
 def test_models_dev_tier_prices_are_left_out_and_context_prices_kept() -> None:
-    offer = by_id(models_dev.read_models(MODELS_DEV, READ_AT), "gpt-6-sol")
+    offer = by_id(models_dev.read_models(MODELS_DEV, READ_AT), "openai/gpt-6-sol")
     prices = as_card(offer, None)["price_usd_per_million"]
     assert prices["input"] == 2.0
     assert [entry["above_tokens"] for entry in prices["long_prompt"]] == [200_000, 272_000]

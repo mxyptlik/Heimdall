@@ -15,7 +15,7 @@ import httpx
 
 from .db import Database
 from .offer_store import OfferStore, RefreshResult
-from .sources._common import Reading
+from .sources._common import Reading as Reading
 
 log = logging.getLogger("heimdall")
 
