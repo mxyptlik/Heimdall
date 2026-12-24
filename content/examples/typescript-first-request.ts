@@ -1,31 +1,15 @@
-import { HeimdallClient } from '@heimdall/sdk';
+import OpenAI from 'openai';
 
-const client = new HeimdallClient({
-  baseUrl: process.env.HEIMDALL_BASE_URL!,
-  apiKey: process.env.HEIMDALL_API_KEY!,
+const client = new OpenAI({
+  baseURL: `${process.env.HEIMDALL_BASE_URL}/v1`,
+  apiKey: process.env.HEIMDALL_API_KEY,
 });
-const response = await client.invoke(
-  {
-    applicationProfile: 'coding-agent',
-    policyRef: process.env.HEIMDALL_POLICY_REF!,
-    messages: [{ role: 'user', content: [{ type: 'text', text: 'Explain this stack trace.' }] }],
-  },
-  { stream: false, idempotencyKey: crypto.randomUUID() },
-);
-if (!('ok' in response)) throw new Error('Expected an aggregated response.');
-if (!response.ok) throw new Error(`${response.error.code}: ${response.error.message}`);
-
-const result = response.value;
-console.log(result.status, result.candidateId);
-for (const event of result.events) {
-  if (event.kind === 'text') process.stdout.write(event.delta);
-}
-if (result.status !== 'completed') {
-  console.error('The response was interrupted. Check request activity before retrying.');
-} else if (
-  !result.events.some((event) => event.kind === 'finish' && event.reason === 'completed')
-) {
-  console.error(
-    'The output is incomplete or truncated. Inspect the finish reason before continuing.',
-  );
-}
+const { data, response } = await client.chat.completions
+  .create(
+    { model: 'auto', messages: [{ role: 'user', content: 'Explain this stack trace.' }] },
+    // Send the same key again only to retry this same request.
+    { headers: { 'Idempotency-Key': crypto.randomUUID() } },
+  )
+  .withResponse();
+console.log('Answered by', response.headers.get('heimdall-model'));
+console.log(data.choices[0]?.message.content);

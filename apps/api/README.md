@@ -133,7 +133,9 @@ Choices are by model only. A company cannot be chosen or blocked as a whole, so 
 
 Off unless `HEIMDALL_TASK_READER` names a decision model on OpenRouter, with its input price in `HEIMDALL_TASK_READER_USD_PER_MILLION`. It then reads the user's latest message, with the latest few before it and the task the conversation had until now for context, up to 6,000 characters in all, and answers four questions in one call: does new work start here, does it use what was just made, does the user say the last result is wrong, and what kind of work is it? A few fixed examples go with the first question. The conversation keeps its task unless new work starts. The receipt shows `new_task`, `task_before` and `uses_earlier_work`; the last is only recorded. Tool output is left out. A model that charges a fee for each request is refused. **Each reading is a paid call**, held and charged to the workspace like any other, and it sends those words to one more company; whether that company stores them depends on the model you choose here. It is skipped for tool results and when the caller names a task. If it is slow, unsure or broken, routing goes on without it.
 
-## Receipts
+## The log and receipts
+
+`GET /v1/requests` lists requests, newest first: which key, which model, why, how it ended, tokens and cost. Filter with `key`, `state`, `model`, `since`, `before` and `limit`. People see the same log on the workspace's page. It never holds what was asked or answered. Requests refused before a model was chosen are not in it. A key sees only its own requests unless its access is `read` or `full`.
 
 `GET /v1/requests/{id}` shows the models considered, why any were left out, the reason for the choice, the expected and real cost, and token counts. The id is in the `Heimdall-Request-Id` reply header. Calls refused before a model is contacted have no receipt. If the caller sends a W3C `traceparent`, an OpenTelemetry `gen_ai.agent.name` or a `User-Agent`, the receipt shows the trace, agent and client. They are only labels and never change the choice.
 
@@ -157,15 +159,26 @@ The receipt also says how the request turned out, as `result` and `source`: `wor
 
 ## Who can do what
 
-**Programs** use an API key. It belongs to one workspace, is shown once, and only a hash is stored. It can make model calls and read that workspace's usage and receipts. It cannot manage people or keys.
+**Programs** use an API key. It belongs to one workspace, is shown once, and only a hash is stored. It can never manage people or keys. A key starts with `hdk_` and ends with a check, so a mistyped one is refused without looking it up. Each key has its own limits:
+
+| Setting               | Choices                                                                | Unless set          |
+| --------------------- | ---------------------------------------------------------------------- | ------------------- |
+| `access`              | `call` models, `read` the log, or `full` for both                      | `call`              |
+| `models`              | Models it may use, on top of the workspace's own list                  | All the workspace's |
+| `limit_usd`           | The most it may spend, held before each call like the workspace's cap  | None                |
+| `limit_period`        | The limit starts again every `day`, `week` (Monday) or `month`, in UTC | Never               |
+| `requests_per_minute` | On top of the workspace's limit                                        | None                |
+| `expires_in_days`     | 1 to 365, or `null` for never                                          | 90                  |
+
+A key can be paused, revoked, or replaced. Replacing gives a new secret with the same limits, spending and log, and the old secret can keep working for some hours. Every change is kept in the key's history. Keys made before this have `full` access. There is no limit by internet address yet.
 
 **People** sign in with Google and manage keys and people on the web app's `/workspaces` page. There is no password login and no open registration. An account is made only for someone invited, once Google confirms they control the address. Google confirms that only for Gmail and Google Workspace addresses, so others are refused. A sign-in lasts 12 hours.
 
 | Role        | Can                                                        |
 | ----------- | ---------------------------------------------------------- |
 | `viewer`    | See the workspace, its spending and its members            |
-| `developer` | Also create and revoke keys                                |
-| `admin`     | Also invite, change and remove people, except owners       |
+| `developer` | Also create keys, and manage their own                     |
+| `admin`     | Also manage every key, and people except owners            |
 | `owner`     | Everything in the workspace. There is always at least one. |
 
 **The operator** pays the provider, so only the operator can create workspaces, set caps and limits, or suspend a workspace. This uses `HEIMDALL_OPERATOR_KEY` at `/v1/operator/workspaces`. Without that setting the routes do not exist.
@@ -175,7 +188,10 @@ The receipt also says how the request turned out, as `result` and `source`: `wor
 | `GET /auth/me`                                                  | Who is signed in, and their workspaces      |
 | `POST /auth/sign-out`                                           | Add `?everywhere=true` to end every sign-in |
 | `GET /v1/workspaces/{id}`                                       | Cap, spending and limits                    |
-| `GET`, `POST /v1/workspaces/{id}/keys`, `DELETE …/keys/{key}`   | List, create and revoke keys                |
+| `GET`, `POST /v1/workspaces/{id}/keys`                          | List and create keys                        |
+| `PATCH`, `DELETE …/keys/{key}`, `POST …/keys/{key}/replace`     | Change or pause, revoke, or replace a key   |
+| `GET /v1/workspaces/{id}/key-events`                            | Every change to a key. Owners and admins    |
+| `GET /v1/workspaces/{id}/requests`, `…/requests/{request}`      | The log, and one request                    |
 | `GET /v1/workspaces/{id}/members`, `PATCH`, `DELETE …/{member}` | List, change and remove people              |
 | `POST /v1/workspaces/{id}/invitations`, `DELETE …/{email}`      | Invite, by email if set up, or cancel       |
 | `GET`, `PUT /v1/workspaces/{id}/routing`                        | Read or replace the model choices           |
@@ -284,6 +300,6 @@ The decision models are listed in [`lab/ask.py`](lab/ask.py); adding another is 
 
 ## Not built yet
 
-The task reader has met real decision models only in a small test on 2026-12-24, so how well it names tasks is not known yet. Before customers use it, it needs secrets removed from the text. There is no web page yet for choosing models.
+The task reader has met real decision models only in a small test on 2026-12-24, so how well it names tasks is not known yet. Before customers use it, it needs secrets removed from the text.
 
-`anthropic-beta` headers are not passed on. Uninvited sign-up is not offered. Web pages for receipts, routing and the operator are part of step 9. Answers are stored for 24 hours only when the caller sends an `Idempotency-Key`.
+`anthropic-beta` headers are not passed on. Uninvited sign-up is not offered. Web pages for the operator are part of step 9. Answers are stored for 24 hours only when the caller sends an `Idempotency-Key`.

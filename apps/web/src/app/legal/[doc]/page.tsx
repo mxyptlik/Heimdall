@@ -1,7 +1,13 @@
 import { notFound } from 'next/navigation';
 import { SiteChrome } from '@/components/site-chrome';
-import { Lede, PageHero, PageSection, PageTitle, SectionTitle } from '@/components/page-primitives';
-import { PLACEHOLDER_SUPPORT_EMAIL } from '@/lib/site-links';
+import {
+  Lede,
+  Notice,
+  PageHero,
+  PageSection,
+  PageTitle,
+  SectionTitle,
+} from '@/components/page-primitives';
 
 const LEGAL: Record<
   string,
@@ -9,41 +15,45 @@ const LEGAL: Record<
 > = {
   privacy: {
     title: 'Privacy',
-    lede: 'What we collect, why, and what we never collect.',
+    lede: 'What a Heimdall server keeps about you, and who else sees it.',
     sections: [
       {
-        heading: 'What we store',
-        body: 'The account, workspace and routing metadata needed to run the service: your identity link, the profile fields you enter, your memberships and applications, and per-request routing metadata such as the selected model, timing and cost certainty.',
+        heading: 'Who holds your data',
+        body: 'Whoever runs the Heimdall server you use. The project itself does not receive it.',
       },
       {
-        heading: 'What we never store',
-        body: 'Passwords — verification, reset and 2FA belong to our identity provider. Provider keys in readable form — your connection secret is sealed with authenticated encryption and never returned by any API. API-key secrets — only a hash is kept. Prompt or completion content in the activity record.',
+        heading: 'What is kept',
+        body: 'Your Google email address and permanent Google id, your workspaces and roles, a fingerprint of each API key and its settings, and a record of each request: the key, the models considered, the one that answered, the kind of work, time, tokens and cost.',
       },
       {
-        heading: 'Retention and deletion',
-        body: 'Activity and audit retention windows are configurable per workspace and enforced on every read. A deletion request removes workspace data rather than hiding it.',
+        heading: 'Your messages',
+        body: 'They are passed to OpenRouter and to the company that runs the chosen model, under their own terms. If the server has a task reader, a second model also sees the latest messages. Heimdall does not put messages or answers in its log. If your program sends an Idempotency-Key, the answer is kept for 24 hours and then deleted.',
       },
       {
-        heading: 'Contact',
-        body: 'Questions about this notice or a data request: the address below.',
+        heading: 'How long it is kept',
+        body: 'Conversation fingerprints are deleted 30 days after the last use. Accounts and request records have no end date yet. To have yours deleted, ask the person who runs the server.',
+      },
+      {
+        heading: 'Cookies',
+        body: 'One cookie keeps you signed in, and a short-lived one protects the sign-in itself. Your browser also remembers your light or dark theme and code language. There is no tracking and no advertising.',
       },
     ],
   },
   terms: {
     title: 'Terms',
-    lede: 'The agreement between you and Heimdall.',
+    lede: 'What to expect when you use Heimdall.',
     sections: [
       {
         heading: 'What Heimdall is',
-        body: 'A model-routing gateway. It selects a model and the tools to expose for each request under the policy you configure, and returns the decision with its reasons. Your application keeps control of execution and conversation history.',
+        body: 'Software that picks an AI model for each request and passes the request on. It is an early version, offered as it is, without a promise that it works, saves money or gives good answers.',
       },
       {
-        heading: 'Your responsibilities',
-        body: 'You keep ownership of your prompts, your provider credentials and your application. You are responsible for the requests you send and for holding the rights to the content you route through the service.',
+        heading: 'What you are responsible for',
+        body: 'The requests you send, your right to send what is in them, keeping your keys secret, and checking the answers before you rely on them.',
       },
       {
-        heading: 'Availability and changes',
-        body: 'Current availability is described on the status page. Either party may end the agreement with notice.',
+        heading: 'Other companies',
+        body: 'Models are run by other companies through OpenRouter. Their terms apply to what they receive.',
       },
     ],
   },
@@ -57,7 +67,7 @@ export async function generateMetadata({ params }: { params: Promise<{ doc: stri
   const { doc } = await params;
   const entry = LEGAL[doc];
   return entry
-    ? { title: entry.title, alternates: { canonical: `/legal/${doc}` } }
+    ? { title: entry.title, description: entry.lede, alternates: { canonical: `/legal/${doc}` } }
     : { title: 'Not found' };
 }
 
@@ -70,20 +80,15 @@ export default async function LegalPage({ params }: { params: Promise<{ doc: str
       <PageHero>
         <PageTitle>{entry.title}</PageTitle>
         <Lede>{entry.lede}</Lede>
+        <div className="mt-6">
+          <Notice role="note">A draft. No lawyer has checked it.</Notice>
+        </div>
       </PageHero>
 
-      {entry.sections.map((section) => (
-        <PageSection key={section.heading} labelledBy={section.heading}>
-          <SectionTitle id={section.heading}>{section.heading}</SectionTitle>
-          <p className="max-w-[72ch]">
-            {section.body}
-            {section.heading === 'Contact' ? (
-              <>
-                {' '}
-                <a href={`mailto:${PLACEHOLDER_SUPPORT_EMAIL}`}>{PLACEHOLDER_SUPPORT_EMAIL}</a>.
-              </>
-            ) : null}
-          </p>
+      {entry.sections.map((section, index) => (
+        <PageSection key={section.heading} labelledBy={`part-${index + 1}`}>
+          <SectionTitle id={`part-${index + 1}`}>{section.heading}</SectionTitle>
+          <p className="max-w-[72ch]">{section.body}</p>
         </PageSection>
       ))}
     </SiteChrome>

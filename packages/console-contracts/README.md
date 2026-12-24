@@ -1,5 +1,7 @@
 # @heimdall/console-contracts — `/console/v1` management contracts (FE010)
 
+> The gateway described here was removed on 2026-12-24. Pages under `/console` and `/admin` have no server until they are connected to `apps/api`. Pages under `/workspaces` use it already.
+
 Versioned management/control-plane contracts used by the browser console and the gateway's
 management API. This is the **presentation boundary** over the gateway modular monolith: sessions
 and scoped keys, never a second business backend. Inference request/result DTOs stay in
@@ -29,7 +31,7 @@ pnpm --filter @heimdall/console-contracts test
 - **No business logic.** It validates and types; the gateway owns authorization, persistence and
   accounting.
 - **No server internals.** The boundary checker forbids importing `@heimdall/gateway`,
-  `@heimdall/testkit` or `deepseek-harness`.
+  `deepseek-harness`.
 - **No secret redefinition of inference DTOs.** `policyRule` is a pass-through; the authoritative
   rule schema is `@heimdall/contracts#policyRule`, validated server-side.
 - **Safe projections only.** `sessionContext`, `modelView`, `connection`, `apiKey` and

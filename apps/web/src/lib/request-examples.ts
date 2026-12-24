@@ -1,100 +1,54 @@
 export interface ExampleRequest {
-  applicationProfile: string;
-  policyRef: string;
   prompt: string;
 }
 
-export function routePayload(request: ExampleRequest) {
-  return {
-    applicationProfile: request.applicationProfile,
-    policyRef: request.policyRef,
-    messages: [{ role: 'user', content: [{ type: 'text', text: request.prompt }] }],
-  };
+export function chatPayload(request: ExampleRequest) {
+  return { model: 'auto', messages: [{ role: 'user', content: request.prompt }] };
 }
 
 /** POSIX/Git Bash quoting preserves apostrophes, command substitutions and newlines as data. */
-export function routeCurl(request: ExampleRequest): string {
-  const body = JSON.stringify(routePayload(request), null, 2).replaceAll("'", "'\"'\"'");
-  return `curl "$HEIMDALL_BASE_URL/v1/routes" \\\n  -H "Authorization: Bearer $HEIMDALL_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '${body}'`;
+export function chatCurl(request: ExampleRequest): string {
+  const body = JSON.stringify(chatPayload(request), null, 2).replaceAll("'", "'\"'\"'");
+  return `curl "$HEIMDALL_BASE_URL/v1/chat/completions" \\\n  -H "Authorization: Bearer $HEIMDALL_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '${body}'`;
 }
 
-/** Only non-secret request fields are accepted. Credentials always come from environment variables. */
-export function sdkExamples(request: ExampleRequest, mode: 'route' | 'json' | 'stream') {
-  const json = JSON.stringify(routePayload(request), null, 2);
-  const tsCall =
-    mode === 'route'
-      ? 'await client.route(request)'
-      : `await client.invoke(request, { stream: ${mode === 'stream'}, idempotencyKey: crypto.randomUUID() })`;
-  const pyCall =
-    mode === 'route'
-      ? 'client.route(request)'
-      : `client.invoke(request, ${mode === 'stream' ? 'stream=True, ' : ''}idempotency_key=str(uuid.uuid4()))`;
-  const typescript = `import { HeimdallClient, type RouteRequest } from '@heimdall/sdk';
+/** The request in the official OpenAI clients. Credentials always come from the environment. */
+export function sdkExamples(request: ExampleRequest, stream: boolean) {
+  const prompt = JSON.stringify(request.prompt);
+  const typescript = `import OpenAI from 'openai';
 
-const client = new HeimdallClient({ baseUrl: process.env.HEIMDALL_BASE_URL!, apiKey: process.env.HEIMDALL_API_KEY! });
-const request = ${json} satisfies RouteRequest;
-const response = ${tsCall};
+const client = new OpenAI({
+  baseURL: \`\${process.env.HEIMDALL_BASE_URL}/v1\`,
+  apiKey: process.env.HEIMDALL_API_KEY,
+});
+const reply = await client.chat.completions.create({
+  model: 'auto',
+  messages: [{ role: 'user', content: ${prompt} }],${stream ? '\n  stream: true,' : ''}
+});
 ${
-  mode === 'stream'
-    ? `if ('ok' in response) throw new Error('Expected a stream.');
-let completed = false;
-try {
-  for await (const { event } of response) {
-    if (event.kind === 'text') process.stdout.write(event.delta);
-    if (event.kind === 'error') throw new Error(event.error.message);
-    if (event.kind === 'finish') completed = event.reason === 'completed';
-  }
-} finally { await response.cancel(); }
-if (!completed) console.error('Incomplete response. Check request activity before retrying.');`
-    : `if (!('ok' in response)) throw new Error('Expected a JSON response.');
-if (!response.ok) throw new Error(response.error.message);
-${
-  mode === 'route'
-    ? 'console.log(response.value);'
-    : `const result = response.value;
-for (const event of result.events) if (event.kind === 'text') process.stdout.write(event.delta);
-const complete = result.status === 'completed' && result.events.some(event => event.kind === 'finish' && event.reason === 'completed');
-if (!complete) console.error('Incomplete response. Check request activity before retrying.');`
-}`
+  stream
+    ? "for await (const chunk of reply) process.stdout.write(chunk.choices[0]?.delta.content ?? '');"
+    : 'console.log(reply.choices[0]?.message.content);'
 }
 `;
-  const python = `import json
-import os
-import uuid
-from heimdall_sdk import HeimdallClient
+  const python = `import os
 
-client = HeimdallClient(base_url=os.environ["HEIMDALL_BASE_URL"], api_key=os.environ["HEIMDALL_API_KEY"])
-request = json.loads(${JSON.stringify(json)})
-response = ${pyCall}
+from openai import OpenAI
+
+client = OpenAI(
+    base_url=os.environ["HEIMDALL_BASE_URL"] + "/v1",
+    api_key=os.environ["HEIMDALL_API_KEY"],
+)
+reply = client.chat.completions.create(
+    model="auto",
+    messages=[{"role": "user", "content": ${prompt}}],${stream ? '\n    stream=True,' : ''}
+)
 ${
-  mode === 'stream'
-    ? `completed = False
-try:
-    for chunk in response:
-        event = chunk.event
-        if event.get("kind") == "text":
-            print(event.get("delta", ""), end="")
-        if event.get("kind") == "error" or event.get("interrupted"):
-            raise RuntimeError("Incomplete response. Check request activity before retrying.")
-        if event.get("kind") == "finish":
-            completed = event.get("reason") == "completed"
-finally:
-    response.cancel()
-if not completed:
-    print("\\nIncomplete response. Check request activity before retrying.")`
-    : `if not response.ok:
-    raise RuntimeError(f"{response.code}: {response.message}")
-${
-  mode === 'route'
-    ? 'print(response.value)'
-    : `result = response.value
-for event in result["events"]:
-    if event["kind"] == "text":
-        print(event.get("delta", ""), end="")
-complete = result["status"] == "completed" and any(event.get("kind") == "finish" and event.get("reason") == "completed" for event in result["events"])
-if not complete:
-    print("\\nIncomplete response. Check request activity before retrying.")`
-}`
+  stream
+    ? `for chunk in reply:
+    if chunk.choices:
+        print(chunk.choices[0].delta.content or "", end="")`
+    : 'print(reply.choices[0].message.content)'
 }
 `;
   return [

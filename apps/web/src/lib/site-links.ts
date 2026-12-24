@@ -1,35 +1,11 @@
-/**
- * Outbound links used by the public surface and the documentation.
- *
- * `PLACEHOLDER_*` values are deliberate stand-ins for destinations that will be
- * confirmed later. Every one of them is collected here so they can be replaced in
- * a single file rather than hunted across pages; search for `PLACEHOLDER_` to find
- * them all.
- */
+/** Where this website lives. Search engines and link previews need the full address. */
+export const SITE_URL = new URL(process.env['HEIMDALL_SITE_URL'] ?? 'http://localhost:3000').origin;
 
-/** Marketing/pricing entry point. */
-export const PLACEHOLDER_PRICING_URL = 'https://heimdall.example.com/pricing';
+export const REPO_URL = 'https://github.com/mxyptlik/Heimdall';
+export const ISSUES_URL = `${REPO_URL}/issues`;
 
-/** SDK documentation landing on the published docs site. */
-export const PLACEHOLDER_SDK_DOCS_URL = 'https://heimdall.example.com/docs/sdk';
-
-/** Python package page. */
-export const PLACEHOLDER_PYPI_URL = 'https://pypi.org/project/heimdall-sdk/';
-
-/** TypeScript package page. */
-export const PLACEHOLDER_NPM_URL = 'https://www.npmjs.com/package/@heimdall/sdk';
-
-/** Status page for the hosted service. */
-export const PLACEHOLDER_STATUS_URL = 'https://status.heimdall.example.com';
-
-/** Support inbox for account-level help. */
-export const PLACEHOLDER_SUPPORT_EMAIL = 'support@heimdall.example.com';
-
-/** Install commands as published. */
+/** The official clients Heimdall is used with. */
 export const SDK_INSTALL = {
-  python: 'pip install heimdall-sdk',
-  typescript: 'npm install @heimdall/sdk',
+  python: 'pip install openai',
+  typescript: 'npm install openai',
 } as const;
-
-/** The product version shown in the footer. */
-export const APP_VERSION = 'v1.4.0';

@@ -13,7 +13,12 @@ _LOCK = 7_203_114_902
 
 
 ACQUIRE_S = 5
-_CONNECTION_LOST = (ConnectionError, asyncpg.PostgresConnectionError, asyncpg.InterfaceError)
+_CONNECTION_LOST = (
+    ConnectionError,
+    asyncpg.PostgresConnectionError,
+    asyncpg.InterfaceError,
+    asyncpg.InternalClientError,  # raised when a connection dies between two steps
+)
 
 
 class Database:
@@ -60,9 +65,18 @@ class Database:
         await self._pool.close()
 
 
+async def _nothing(_: object) -> None:
+    """Nothing here changes a connection's settings, so there is nothing to put back.
+
+    The usual reset is one more message for every statement. An open transaction is still undone.
+    """
+
+
 async def connect(url: str) -> Database:
     return Database(
-        await asyncpg.create_pool(url, min_size=1, max_size=10, timeout=5, command_timeout=10)
+        await asyncpg.create_pool(
+            url, min_size=1, max_size=10, timeout=5, command_timeout=10, reset=_nothing
+        )
     )
 
 

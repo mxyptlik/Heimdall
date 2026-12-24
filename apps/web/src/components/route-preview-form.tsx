@@ -2,25 +2,11 @@
 
 import { useActionState, useState } from 'react';
 import { previewRouteAction, type RoutePreviewResult } from '@/lib/console-actions';
-import { routeCurl } from '@/lib/request-examples';
+import { chatCurl } from '@/lib/request-examples';
 import { CodeBlock } from './code-block';
 import { RequestExport } from './request-export';
 import { RequestFields } from './request-fields';
 import type { RequestSetup } from '@/lib/request-setup';
-
-/**
- * Build a copyable snippet from exactly what the user asked for. The key is never
- * inlined: the snippet reads it from an environment variable, the same rule the
- * FE048 hub follows.
- */
-function snippetFor(form: {
-  applicationProfile: string;
-  policyRef: string;
-  prompt: string;
-  stream: boolean;
-}): string {
-  return routeCurl(form);
-}
 
 /**
  * Route preview form (FE041). The gateway API key is a normal password-style
@@ -72,7 +58,7 @@ export function RoutePreviewForm({ setup }: { setup?: RequestSetup }) {
           {pending ? 'Preparing…' : 'Prepare route (dry run)'}
         </button>
       </form>
-      <RequestExport request={request} mode="route" />
+      <RequestExport prompt={request.prompt} />
       {state ? (
         <div role={state.ok ? 'status' : 'alert'}>
           <p>{state.message}</p>
@@ -146,10 +132,10 @@ export function RoutePreviewForm({ setup }: { setup?: RequestSetup }) {
             <>
               <h3>Reproduce this call</h3>
               <p>
-                The snippet reads the key from an environment variable; no secret is embedded. It is
-                the same request that produced this preview.
+                This sends the same prompt and lets Heimdall choose. It reads the key from an
+                environment variable; no secret is embedded.
               </p>
-              <CodeBlock code={snippetFor(state.request)} language="bash" />
+              <CodeBlock code={chatCurl(state.request)} language="bash" />
             </>
           ) : null}
         </div>

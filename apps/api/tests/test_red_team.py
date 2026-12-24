@@ -24,6 +24,7 @@ from heimdall_api.ledger import Hold, KeyRevoked, Ledger, Session
 from heimdall_api.live import LiveRouter
 from heimdall_api.preferences import Preferences, check
 from heimdall_api.routing import Pin, session_keys
+from heimdall_api.secret import make_secret
 from heimdall_api.sse import Splitter
 
 from .conftest import CHAT, Database, Gateway, Start, Upstream, launch, new_database
@@ -335,6 +336,37 @@ async def test_a_named_conversation_stays_when_its_first_message_changes(
     first = await ask(live, [user("Now: 10:01. Build it")], **web)
     later = await ask(live, [user("Now: 10:02. Build it"), CALL, RESULT], Heimdall_Session=name)
     assert first.headers["heimdall-model"] == later.headers["heimdall-model"]
+
+
+async def test_a_key_is_kept_to_its_own_models_and_limit(
+    live: Gateway, upstream: Upstream, shared_database: Database
+) -> None:
+    free = (await ask(live, [user("Hello")])).headers["heimdall-model"]
+    names = [m["id"] for m in (await live.client.get("/v1/models")).json()["data"]]
+    only = next(n for n in names if "/" in n and n != free and ":" not in n)
+    secret = make_secret()
+    own = live.client.headers["authorization"].removeprefix("Bearer ")
+    made = await shared_database.rows(
+        "INSERT INTO core.api_keys (workspace_id, name, digest, ending, models)"  # noqa: S608
+        f" SELECT workspace_id, 'narrow', sha256('{secret}'), 'xxxx', ARRAY['{only}']"
+        f" FROM core.api_keys WHERE digest = sha256('{own}') RETURNING id"
+    )
+    assert len(made) == 1
+    mine = {"Authorization": f"Bearer {secret}"}
+
+    async def send(model: str) -> httpx.Response:
+        body = {"model": model, "messages": [user("Hello")]}
+        return await live.client.post("/v1/chat/completions", json=body, headers=mine)
+
+    first = await send("auto")
+    assert first.status_code == 200, (only, first.text)
+    assert first.headers["heimdall-model"] == only
+    assert (await send(free)).status_code == 403
+    shown = (await live.client.get("/v1/models", headers=mine)).json()["data"]
+    assert [m["id"] for m in shown if "/" in m["id"]] == [only]
+    await shared_database.rows("UPDATE core.api_keys SET limit_nanos = 0 WHERE name = 'narrow'")
+    refused = await send("auto")
+    assert (refused.status_code, refused.json()["error"]["code"]) == (402, "KEY_LIMIT_EXCEEDED")
 
 
 @pytest.mark.parametrize("status", [404, 429, 502, 503])

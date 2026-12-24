@@ -35,9 +35,9 @@ describe('public shell', () => {
     for (const label of ['Documentation', 'Support', 'Status', 'Changelog', 'Privacy', 'Terms']) {
       expect(within(footer).getByRole('link', { name: label })).not.toBeNull();
     }
-    expect(screen.getByRole('link', { name: 'Sign in' }).getAttribute('href')).toBe('/signin');
+    expect(screen.getByRole('link', { name: 'Sign in' }).getAttribute('href')).toBe('/workspaces');
     expect(screen.getByRole('link', { name: 'Start building' }).getAttribute('href')).toBe(
-      '/signup',
+      '/docs/getting-started',
     );
   });
 

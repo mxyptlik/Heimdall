@@ -48,7 +48,7 @@ export function ActionForm({
         <div className="heimdall-one-time-secret">
           <p role="alert">
             <strong>{secretLabel ?? 'One-time secret:'}</strong> copy it now. It cannot be shown
-            again. Heimdall stores a verifier rather than this raw API-key secret.
+            again, because Heimdall keeps only a fingerprint of it.
           </p>
           <output aria-label={secretLabel ?? 'One-time secret'}>{state.secret}</output>
           <CopyButton text={state.secret} label="Copy secret" />

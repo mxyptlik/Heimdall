@@ -32,12 +32,13 @@ export function HomeSections() {
         aria-label="Application control"
       >
         <p className="text-[1.35rem] max-w-[48ch]">
-          Move model choice out of your application code. Set quality, capability, latency and spend
-          requirements once, then let Heimdall evaluate the eligible routes for each request.
+          Strong models cost a lot, and much of the work does not need them. Heimdall sits between
+          your agent and about 300 models, and picks one that is good enough for the work and costs
+          the least.
         </p>
         <div className="self-end">
-          <p>Your credentials. Your policy. Your execution.</p>
-          <Link href="/product">See how the gateway works</Link>
+          <p>Your models. Your limits. A reason for every choice.</p>
+          <Link href="/product">See how it works</Link>
         </div>
       </section>
       <RoutingStory sectionClassName={band} headingClassName={displayHeading} />
@@ -49,26 +50,26 @@ export function HomeSections() {
           <article className="border-t border-border pt-6">
             <h3 className="text-[1.4rem] font-bold">Coding agents</h3>
             <p className="text-muted">
-              Choose the model and narrow visible tools while your harness owns the loop and
-              execution. Start with the DeepSeek Harness connector.
+              Heimdall chooses the model while your agent keeps its loop and its tools. Works with
+              Claude Code, Codex, OpenCode and any agent that lets you set a server address.
             </p>
-            <Link href="/docs/guides/recipes#deepseek-harness">Connect a coding agent</Link>
+            <Link href="/docs/guides/recipes#coding-agents">Connect a coding agent</Link>
           </article>
           <article className="border-t border-border pt-6">
-            <h3 className="text-[1.4rem] font-bold">Chat applications</h3>
+            <h3 className="text-[1.4rem] font-bold">Chat apps</h3>
             <p className="text-muted">
-              Route each model invocation under your application&apos;s quality and latency
-              requirements. Conversation history stays in your application.
+              A conversation stays on one model until there is a good reason to move. The history
+              stays in your application.
             </p>
-            <Link href="/docs/guides/recipes#chat-and-rag">Build a chat integration</Link>
+            <Link href="/docs/guides/recipes#chat-and-rag">Connect a chat app</Link>
           </article>
           <article className="border-t border-border pt-6">
-            <h3 className="text-[1.4rem] font-bold">RAG applications</h3>
+            <h3 className="text-[1.4rem] font-bold">Apps that search documents</h3>
             <p className="text-muted">
-              Bring the retrieved context. Heimdall considers the assembled request&apos;s capacity
-              and routing constraints.
+              Send the documents you found with the question. Heimdall leaves out models too small
+              to read them.
             </p>
-            <Link href="/docs/guides/recipes#chat-and-rag">Route a RAG request</Link>
+            <Link href="/docs/guides/recipes#chat-and-rag">Send documents with a question</Link>
           </article>
         </div>
       </section>
@@ -81,14 +82,10 @@ export function HomeSections() {
             Make your first call.
           </h2>
           <p>
-            Use Python or TypeScript from your server, or connect an OpenAI-compatible client. Your
-            API key stays in your environment.
+            Use the official OpenAI or Anthropic client, or your coding agent. Your API key stays on
+            your server.
           </p>
           <Link href="/setup">Installation and integration guides</Link>
-          <p className="mt-5 text-[0.75rem] text-muted">
-            SDKs are available from source; registry publication is pending. Use your actual policy
-            reference.
-          </p>
         </div>
         <CodeBlock language="python" code={loadExample('python-first-request.py')} />
       </section>
@@ -105,55 +102,51 @@ export function HomeSections() {
         <details className="border-t border-border py-4 min-[901px]:col-start-2 max-[901px]:col-auto">
           <summary className="min-h-11 py-2 font-semibold">Does Heimdall run my tools?</summary>
           <p className="mt-4 text-muted">
-            It selects the allowed tool set. Your application executes tool calls and controls side
-            effects.
+            No. It only chooses the model. Your application runs its own tools.
           </p>
         </details>
         <details className="border-t border-border py-4 min-[901px]:col-start-2 max-[901px]:col-auto">
           <summary className="min-h-11 py-2 font-semibold">Can I bring my own provider?</summary>
           <p className="mt-4 text-muted">
-            BYOK is the default. Add a provider connection in your workspace. Platform-funded
-            inference needs a separate entitlement; a failed customer connection does not silently
-            switch funding sources.
+            Not yet. All calls go through the OpenRouter account of whoever runs the server, up to
+            the cap set for your workspace.
           </p>
         </details>
         <details className="border-t border-border py-4 min-[901px]:col-start-2 max-[901px]:col-auto">
           <summary className="min-h-11 py-2 font-semibold">
-            Where does model evidence come from?
+            How does it know which model is good?
           </summary>
           <p className="mt-4 text-muted">
-            Profiles combine provider catalog metadata, official capability documentation and
-            reviewed workload evaluations. Fixture profiles remain labeled, and public benchmarks
-            alone do not establish eligibility.
+            From public tests and papers, with prices and abilities from OpenRouter. These are
+            estimates, and nothing is measured on your own work yet.
           </p>
-          <Link href="/models">Understand model profiles</Link>
+          <Link href="/models">What Heimdall knows about models</Link>
         </details>
         <details className="border-t border-border py-4 min-[901px]:col-start-2 max-[901px]:col-auto">
           <summary className="min-h-11 py-2 font-semibold">Can I self-host?</summary>
           <p className="mt-4 text-muted">
-            Build the gateway from the repository with PostgreSQL. Published images and packages
-            require release approval.
+            Yes, from the source code. You need PostgreSQL and an OpenRouter key.
           </p>
           <Link href="/self-host">Self-hosting requirements</Link>
         </details>
         <details className="border-t border-border py-4 min-[901px]:col-start-2 max-[901px]:col-auto">
           <summary className="min-h-11 py-2 font-semibold">What is the pricing?</summary>
           <p className="mt-4 text-muted">
-            No commercial pricing is published. Billing screens currently demonstrate payment flows
-            without a payment gateway. Demo balances cannot fund inference.
+            There is none. Heimdall is not sold or hosted. Whoever runs the server pays OpenRouter
+            for the models used.
           </p>
         </details>
       </section>
       <section className={band}>
-        <h2 className={displayHeading}>Give every request a considered route.</h2>
+        <h2 className={displayHeading}>Try it on your own work.</h2>
         <div className="mt-7 flex flex-wrap items-center gap-3">
-          <Link className="heimdall-button" href="/signup">
+          <Link className="heimdall-button" href="/docs/getting-started">
             Start building
           </Link>
-          <Link href="/docs">Explore the documentation</Link>
+          <Link href="/docs">Read the guides</Link>
         </div>
         <p className="mt-8 text-[0.875rem] text-muted">
-          Route by policy, not by guesswork. Bring your own provider keys and ship in minutes.
+          An early version. It has not yet been shown to save money on real work.
         </p>
       </section>
       <footer className="flex flex-wrap items-start justify-between gap-8 py-12">
@@ -164,25 +157,46 @@ export function HomeSections() {
           Heimdall
         </Link>
         <nav className="flex max-w-[700px] flex-wrap gap-x-8 gap-y-4" aria-label="Footer">
-          <Link className="text-[0.8125rem] text-muted no-underline" href="/docs">
+          <Link
+            className="inline-flex min-h-6 items-center text-[0.8125rem] text-muted no-underline"
+            href="/docs"
+          >
             Documentation
           </Link>
-          <Link className="text-[0.8125rem] text-muted no-underline" href="/trust">
+          <Link
+            className="inline-flex min-h-6 items-center text-[0.8125rem] text-muted no-underline"
+            href="/trust"
+          >
             Trust
           </Link>
-          <Link className="text-[0.8125rem] text-muted no-underline" href="/support">
+          <Link
+            className="inline-flex min-h-6 items-center text-[0.8125rem] text-muted no-underline"
+            href="/support"
+          >
             Support
           </Link>
-          <Link className="text-[0.8125rem] text-muted no-underline" href="/status">
+          <Link
+            className="inline-flex min-h-6 items-center text-[0.8125rem] text-muted no-underline"
+            href="/status"
+          >
             Status
           </Link>
-          <Link className="text-[0.8125rem] text-muted no-underline" href="/changelog">
+          <Link
+            className="inline-flex min-h-6 items-center text-[0.8125rem] text-muted no-underline"
+            href="/changelog"
+          >
             Changelog
           </Link>
-          <Link className="text-[0.8125rem] text-muted no-underline" href="/legal/privacy">
+          <Link
+            className="inline-flex min-h-6 items-center text-[0.8125rem] text-muted no-underline"
+            href="/legal/privacy"
+          >
             Privacy
           </Link>
-          <Link className="text-[0.8125rem] text-muted no-underline" href="/legal/terms">
+          <Link
+            className="inline-flex min-h-6 items-center text-[0.8125rem] text-muted no-underline"
+            href="/legal/terms"
+          >
             Terms
           </Link>
         </nav>

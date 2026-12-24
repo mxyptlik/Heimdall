@@ -13,9 +13,7 @@ import {
   checkLinks,
   extractHeadings,
   parseFrontmatter,
-  renderApiReference,
   renderLlmsTxt,
-  renderSitemap,
   toFrontmatter,
   validateFrontmatter,
 } from '../dist/index.js';
@@ -25,7 +23,6 @@ const PKG = join(HERE, '..');
 const ROOT = join(PKG, '..', '..');
 const CONTENT = join(ROOT, 'content', 'docs');
 const PUBLIC = join(ROOT, 'apps', 'web', 'public');
-const SITE_URL = 'https://heimdall.local';
 
 function walk(dir, out = []) {
   for (const entry of readdirSync(dir)) {
@@ -64,16 +61,10 @@ function loadDocs() {
 }
 
 function generatedOutputs(docs) {
-  const operationsPath = join(ROOT, 'packages', 'console-contracts', 'openapi', 'operations.json');
-  const operations = existsSync(operationsPath)
-    ? JSON.parse(readFileSync(operationsPath, 'utf8')).paths
-    : {};
   const search = buildSearchIndex(docs, 'docs.v1');
   return [
     [join(PUBLIC, 'docs-search.json'), `${JSON.stringify(search, null, 2)}\n`],
-    [join(PUBLIC, 'llms.txt'), renderLlmsTxt(docs, SITE_URL)],
-    [join(PUBLIC, 'sitemap.xml'), renderSitemap(docs, SITE_URL)],
-    [join(PUBLIC, 'generated', 'api-reference.md'), renderApiReference(operations)],
+    [join(PUBLIC, 'llms.txt'), renderLlmsTxt(docs)],
   ];
 }
 

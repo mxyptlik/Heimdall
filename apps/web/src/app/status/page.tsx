@@ -1,69 +1,38 @@
+import Link from 'next/link';
 import { SiteChrome } from '@/components/site-chrome';
-import {
-  Actions,
-  ButtonLink,
-  Lede,
-  PageHero,
-  PageSection,
-  PageTitle,
-  SectionTitle,
-} from '@/components/page-primitives';
-import { PLACEHOLDER_STATUS_URL } from '@/lib/site-links';
+import { Lede, PageHero, PageSection, PageTitle, SectionTitle } from '@/components/page-primitives';
+import { serverAnswers } from '@/lib/workspace-api';
 
-export const metadata = { title: 'Status', alternates: { canonical: '/status' } };
+export const metadata = {
+  title: 'Status',
+  description: 'Whether the Heimdall server behind this website is answering.',
+  alternates: { canonical: '/status' },
+};
 
-const SURFACES: readonly { readonly name: string; readonly state: string }[] = [
-  { name: 'Inference API', state: 'Operational' },
-  { name: 'Console and account', state: 'Operational' },
-  { name: 'Documentation', state: 'Operational' },
-  { name: 'Support', state: 'Operational' },
-];
+// Asked again on every visit, so it never shows an old answer.
+export const dynamic = 'force-dynamic';
 
-/** Public status page. Availability only: no internal metrics, no tenant data. */
-export default function StatusPage() {
+export default async function StatusPage() {
+  const up = await serverAnswers();
   return (
     <SiteChrome>
       <PageHero>
         <PageTitle>Status</PageTitle>
-        <Lede>Routing, the console and the API are operating normally.</Lede>
-        <Actions>
-          <ButtonLink href={PLACEHOLDER_STATUS_URL}>Open the status board</ButtonLink>
-        </Actions>
+        <Lede>
+          {up
+            ? 'The Heimdall server behind this website is answering.'
+            : 'The Heimdall server behind this website is not answering.'}
+        </Lede>
       </PageHero>
 
-      <PageSection labelledBy="surfaces">
-        <SectionTitle id="surfaces">Surfaces</SectionTitle>
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-sm">
-            <caption className="pb-2 text-left text-muted">Current availability</caption>
-            <thead>
-              <tr>
-                <th scope="col" className="border-b border-border pb-2 text-left">
-                  Surface
-                </th>
-                <th scope="col" className="border-b border-border pb-2 text-left">
-                  State
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {SURFACES.map((surface) => (
-                <tr key={surface.name}>
-                  <td className="border-b border-border px-3 py-2">{surface.name}</td>
-                  <td className="border-b border-border px-3 py-2">{surface.state}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </PageSection>
-
       <PageSection labelledBy="scope">
-        <SectionTitle id="scope">What this page does not show</SectionTitle>
+        <SectionTitle id="scope">What this tells you</SectionTitle>
         <p className="max-w-[72ch]">
-          Internal metrics stay private. This page reports availability, not customer traffic, and
-          it never carries tenant data. For uptime history and incidents, see the{' '}
-          <a href={PLACEHOLDER_STATUS_URL}>status board</a>.
+          This page asked the server just now. It does not check the database or the companies that
+          run the models, and there is no history of past problems yet.
+        </p>
+        <p className="mt-4">
+          Something still wrong? See <Link href="/support">support</Link>.
         </p>
       </PageSection>
     </SiteChrome>

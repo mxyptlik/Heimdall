@@ -1,89 +1,36 @@
 ---
 title: Troubleshooting
-description: What each failure means, what to check first, and what information support needs.
+description: What to check first when a request fails, costs too much or uses the wrong model.
 slug: guides/troubleshooting
 tags:
   - guide
   - errors
   - support
 version: v1
-updated: 2026-09-26
+updated: 2026-12-24
 order: 23
 ---
 
 # Troubleshooting
 
-Start with the request id. Every error envelope carries one, and it is the only
-correlation identifier support can use. Add a brief description and the affected operation;
-never send provider keys, API keys or sensitive prompts.
+Every reply that reached a model carries a `Heimdall-Request-Id` header. Use it to find the request in the log. Never send anyone your key or a private prompt.
 
-## The request never reached a model
+## The key is refused
 
-Work through these in order; the console readiness page shows the same state.
+It may be mistyped, expired, revoked or paused. The workspace page shows each key's state. A key that may only read the log cannot call models.
 
-1. **Is there a provider connection?** Without one, inference is correctly reported
-   as not ready. Add a connection under Connections.
-2. **Is a policy version published?** A request names a policy reference; an
-   unpublished reference is refused.
-3. **Is the key valid and scoped to this application?** A key belongs to one
-   application in one workspace.
-4. **Does the policy admit the request?** A quality floor, latency ceiling, egress
-   list or budget cap can each refuse it. The refusal names the gate.
+## The spending limit is reached
 
-## `401 Unauthenticated`
+`BUDGET_EXCEEDED` is the workspace's cap and `KEY_LIMIT_EXCEEDED` is the key's own limit. Heimdall holds the most a request could cost, so a request can be refused while a little is left. Ask for a shorter answer, or raise the limit.
 
-The key is missing, revoked, expired, or from another tenant. Revocation is
-immediate: a revoked key fails on the next request, not at the end of a window.
+## No model can take the request
 
-## A policy or eligibility refusal
+The message says what ruled the models out, such as images, length, or your own list. Allow another model or change the request.
 
-The request was understood and refused. The code names which rule fired:
+## It chose a model you did not expect
 
-- a **quality floor** was not met by any eligible candidate;
-- a **latency** or **reliability** bound excluded every candidate;
-- the **egress** rule excluded every candidate for the requested region or provider;
-- the **budget** hard cap would be exceeded.
+Open the request in the log. It shows the models considered and the reason. Add the ones you never want to **Never use**.
 
-Inspect the typed code as well as HTTP status: policy refusal can be `403`, no eligible model or
-insufficient evidence `422`, and a budget refusal `429`. These do not all use the same status.
-Do not retry blindly;
-change the policy deliberately or relax the request.
+## The stream stopped early
 
-## `409 Conflict`
-
-Usually a state transition that is not allowed, such as moving a support ticket
-from `resolved` back to `waiting_on_customer`. The current state is the truth; read
-it back rather than assuming.
-
-## `428 Precondition Required`
-
-A destructive action needs a fresh re-authentication — workspace deletion is the
-common case. This is deliberate: an old session must not be able to delete data.
-
-## The result says `interrupted`
-
-The answer was cut short. The delivered prefix is preserved and must not be shown
-as a complete answer. Nothing is retried automatically, and a second model is
-never spliced onto a committed prefix.
-
-## The result says `uncertain`
-
-The attempt may have been charged but the outcome is unknown. No automatic retry
-is offered, because a retry could pay twice. Check the activity record for the
-certainty and the recorded cost.
-
-## The cost looks wrong
-
-Cost certainty is labelled `estimated`, `reserved`, `confirmed` or `uncertain`.
-Only `confirmed` is what was charged. Compare against the activity entry rather
-than the estimate shown before the call.
-
-## The stream stops without finishing
-
-A proxy can close a connection cleanly. If no terminal frame arrived, treat the
-output as incomplete. The console playground labels this state explicitly.
-
-## Still stuck
-
-Raise a ticket from the console support page and include the request id. Do not
-include secrets. A support response is not a request for your provider credentials.
+If it did not end normally, treat the answer as incomplete. It may have been charged.

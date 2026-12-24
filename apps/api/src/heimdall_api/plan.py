@@ -1,0 +1,154 @@
+"""Turning a request and a chosen model into the exact call to send, and what to record."""
+
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from .calls import Plan
+from .effort import that_fits
+from .errors import invalid
+from .formats import Format, Json, Media
+from .guard import refuse_too_many_parts
+from .ledger import Session, Work
+from .live import DEFAULT_OUTPUT_TOKENS
+from .money import nanos_to_usd
+from .pool import Choice, Model
+from .provider import data_rule, host_rules
+from .routing import EXPECTED_OUTPUT_TOKENS, Ask, Pin
+from .signs import COMPLAINT, signs
+
+# Room for the template and tool instructions a provider wraps around the request.
+OVERHEAD_TOKENS = 2048
+
+
+def _no_constants(name: str) -> None:
+    raise ValueError(f"{name} is not valid JSON")
+
+
+def parse(raw: bytes, fmt: Format) -> tuple[Json, list[str]]:
+    """The request, and the names of any fields left out of it."""
+    refuse_too_many_parts(raw)
+    try:
+        body = json.loads(raw, parse_constant=_no_constants)
+    except (ValueError, RecursionError) as exc:
+        raise invalid("The body is not valid JSON.") from exc
+    if not isinstance(body, dict):
+        raise invalid("The body must be a JSON object.")
+    return body, fmt.check(body)
+
+
+def serialise(body: Json) -> bytes:
+    try:
+        # Numbers such as 1e999 are read as infinity, which JSON cannot hold.
+        text = json.dumps(body, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        return text.encode()
+    except (ValueError, RecursionError) as exc:
+        raise invalid("The body has text or numbers that cannot be sent on.") from exc
+
+
+@dataclass(frozen=True)
+class PlanRules:
+    models: Mapping[str, Model]
+    no_training: bool
+    """The customer's choice about hosts that store prompts or train on them."""
+    record: dict[str, Any]
+    session_key: bytes | None
+    before: Pin | None
+    """What is saved under that key now."""
+    task: str | None
+    quick_answers: bool
+    """Whether to think less when the answer must be short."""
+    media: Media
+    input_tokens: int
+    """A rough guess."""
+    work: Work | None
+
+
+def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules: PlanRules) -> Plan:
+    """The exact call to send for one choice of model, and the most it could cost."""
+    model = rules.models[choice.model]
+    limit = min(asked or DEFAULT_OUTPUT_TOKENS, model.max_output_tokens)
+    # The prompt and the answer share one window. The size is a guess, so never squeeze to nothing.
+    room = model.context_tokens - int(rules.input_tokens * 1.1)
+    limit = max(min(limit, room), min(limit, EXPECTED_OUTPUT_TOKENS))
+    sent = {
+        **body,
+        fmt.limit_field: limit,
+        "model": model.id,
+        "provider": host_rules(model, no_training=rules.no_training),
+    }
+    callers_effort = fmt.has_effort(body)
+    effort = fmt.effort(body) if callers_effort else choice.effort
+    if not callers_effort:
+        if rules.quick_answers:
+            effort = that_fits(effort, limit, model.efforts)
+        if effort is not None:
+            fmt.set_effort(sent, effort)
+    fmt.fit_thinking(sent, limit)
+    media = rules.media
+    fmt.prepare(sent, media)
+    payload = serialise(sent)
+    most = model.most_tokens(
+        len(payload) - media.sent_bytes + OVERHEAD_TOKENS,
+        media.images,
+        files=bool(media.needs - {"image"}),
+    )
+    held = model.worst_case(most, limit, hour_cache=b'"1h"' in payload)
+    decision = {
+        **rules.record,
+        "model": model.id,
+        "effort": effort,
+        "effort_set_by": "caller" if callers_effort else "heimdall" if effort else "provider",
+        "data_collection": data_rule(rules.no_training),
+        "held": nanos_to_usd(held),
+    }
+    session = None
+    if rules.session_key is not None:
+        was = rules.before
+        # The effort as chosen, so that one short answer does not lower the ones after it.
+        session = Session(
+            rules.session_key,
+            model.id,
+            choice.effort,
+            rules.task,
+            None if was is None else (was.model, was.effort, was.task),
+            rules.work,
+        )
+    return Plan(model.id, effort, payload, held, decision, session)
+
+
+def work_of(ask: Ask, pin: Pin | None, reading: Json) -> Work:
+    """What this request adds to the log of tasks."""
+    known = pin.task if pin else None
+    current = pin.task_id if pin else None
+    new = reading.get("new_task")
+    changed = known is not None and ask.task is not None and ask.task != known
+    starts = current is None or new is True or (new is None and changed)
+    started_as = None
+    if current is None:
+        started_as = "first"
+    elif starts and (uses := reading.get("uses_earlier_work")) is not None:
+        started_as = "next" if uses else "unrelated"
+    # Work goes on under its first kind. If that was not recognised, it may be later.
+    kind = ask.task if starts or known is None else None
+    by_reader = kind is not None and reading.get("task_from") == "reader"
+    return Work(
+        current=current,
+        starts=starts,
+        kind=kind,
+        started_as=started_as,
+        sure=reading["reader"]["share"] if by_reader else None,
+        said=not ask.turns.tool_result_last,
+        signs=_signs(ask, reading),
+        turns=ask.turns.assistant_turns,
+    )
+
+
+def _signs(ask: Ask, reading: Json) -> tuple[str, ...] | None:
+    """What this request shows about the answer before it."""
+    if not ask.turns.assistant_turns:
+        return None
+    # A fault reported as new work, such as "now fix the login page", is not about that answer.
+    complains = reading.get("complaint") and reading.get("new_task") is not True
+    return (*signs(ask.turns.steps), *([COMPLAINT] if complains else []))

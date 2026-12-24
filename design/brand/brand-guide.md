@@ -18,7 +18,7 @@ Public pages use editorial type, open sections and one sculptural focal sequence
 
 ## Sculpture and motion
 
-The shipping native-alpha sculpture is apps/web/assets/plates/routing-plate.png; the served mirror is apps/web/public/illustrations/redesign/routing-plate.png. Size: 2193 × 717. Its exact native generation prompt is retained beside the asset; composition/image-generation history remains in .impeccable. It is conceptual artwork, not a routing result, measured latency, benchmark or provider endorsement. Keep HTML headlines/actions separate. Use empty alt when adjacent text already supplies its meaning.
+The shipping native-alpha sculpture is apps/web/assets/plates/routing-plate.png; the served mirror is apps/web/public/illustrations/redesign/routing-plate.png. Size: 2193 × 717. Its exact native generation prompt is retained beside the asset; older drafts are in git history. It is conceptual artwork, not a routing result, measured latency, benchmark or provider endorsement. Keep HTML headlines/actions separate. Use empty alt when adjacent text already supplies its meaning.
 
 Public motion follows the request through the optical path: bounded sculpture movement and scroll-linked tracing. Core content stays visible without JavaScript or scroll-animation support. Narrow screens stack the narrative and show the complete path without a sticky scene; reduced motion removes spatial travel and retains state feedback. Docs/console avoid entrance choreography.
 

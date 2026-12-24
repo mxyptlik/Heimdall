@@ -3,12 +3,12 @@
  *
  * Four labels, and only these four:
  *
- * - `python`       — the Python SDK
+ * - `python`       — the official OpenAI client for Python
  * - `python-async` — a **variant** of Python, not a separate language
- * - `typescript`   — the TypeScript SDK
+ * - `typescript`   — the official OpenAI client for TypeScript
  * - `api`          — raw HTTP/cURL, explicitly **not** an SDK
  *
- * There is no Go, Java, Ruby or C# SDK, and no separate JavaScript package. The
+ * There are no tested examples for Go, Java, Ruby or C#. The
  * switcher must never offer one, because a tab that cannot show real code is a
  * fabricated capability.
  */
@@ -39,9 +39,9 @@ export const CODE_LANGUAGE_LABELS: Record<CodeLanguage, string> = {
 
 /** Install command per language. The API has nothing to install. */
 export const CODE_LANGUAGE_INSTALL: Record<CodeLanguage, string> = {
-  python: 'pip install heimdall-sdk',
-  'python-async': 'pip install heimdall-sdk',
-  typescript: 'npm install @heimdall/sdk',
+  python: 'pip install openai',
+  'python-async': 'pip install openai',
+  typescript: 'npm install openai',
   api: 'curl — no install required',
 };
 

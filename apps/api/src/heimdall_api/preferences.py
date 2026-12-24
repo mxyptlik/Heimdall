@@ -11,10 +11,11 @@ import asyncpg
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
 
-from .access import MANAGES_PEOPLE, Access, Person, missing
+from .access import MANAGES_PEOPLE, Access, Key, Person, missing
 from .db import Database
 from .errors import ApiError, invalid
 from .gates import Needs, Rules, State, company, customer_refuses, how_far_back, reasons
+from .ledger import Balance
 from .value import DEFAULT, Setting
 
 if TYPE_CHECKING:
@@ -50,6 +51,27 @@ class Preferences:
         return Rules(self.models, self.blocked, no_training=self.no_training)
 
 
+def narrowed(chosen: Preferences, key: Key) -> Preferences:
+    """What the workspace allows, kept to the models this key may use."""
+    if not key.models:
+        return chosen
+    both = key.models & chosen.models if chosen.models else key.models
+    if not both:  # An empty list would mean any model.
+        message = "This key's models are not on the workspace's list, so it can use none."
+        raise ApiError(403, "KEY_HAS_NO_MODEL", message)
+    return replace(chosen, models=both)
+
+
+def _read(row: asyncpg.Record) -> Preferences:
+    return Preferences(
+        row["setting"],
+        frozenset(row["models"]),
+        frozenset(row["blocked"]),
+        row["no_training"],
+        row["updated_at"].isoformat(),
+    )
+
+
 class PreferenceStore:
     def __init__(self, pool: Database) -> None:
         self._pool = pool
@@ -66,15 +88,32 @@ class PreferenceStore:
             " FROM core.preferences WHERE workspace_id = $1",
             workspace,
         )
-        if row is None:
-            return Preferences()
-        return Preferences(
-            row["setting"],
-            frozenset(row["models"]),
-            frozenset(row["blocked"]),
-            row["no_training"],
-            row["updated_at"].isoformat(),
+        return Preferences() if row is None else _read(row)
+
+    async def with_balance(self, key: Key) -> tuple[Preferences, Balance]:
+        """Everything a choice of model needs, in one question to the database.
+
+        The balance is the workspace's or the key's own, whichever has less left.
+        """
+        row = await self._pool.fetchrow(
+            "SELECT w.cap_nanos, w.held_nanos, w.spent_nanos,"
+            " p.setting, p.models, p.blocked, p.no_training, p.updated_at,"
+            " k.limit_nanos, k.held_nanos AS key_held,"
+            " CASE WHEN k.period_start < core.period_start(k.limit_period)"
+            "  THEN 0 ELSE k.spent_nanos END AS key_spent"
+            " FROM core.workspaces w LEFT JOIN core.preferences p ON p.workspace_id = w.id"
+            " LEFT JOIN core.api_keys k ON k.id = $2 WHERE w.id = $1",
+            key.workspace,
+            key.id,
         )
+        if row is None:
+            raise missing("workspace")
+        chosen = Preferences() if row["setting"] is None else _read(row)
+        balance = Balance(row["cap_nanos"], row["held_nanos"], row["spent_nanos"])
+        if row["limit_nanos"] is not None:
+            own = Balance(row["limit_nanos"], row["key_held"], row["key_spent"], True)
+            balance = min(balance, own, key=lambda b: b.left_nanos)
+        return chosen, balance
 
     @asynccontextmanager
     async def changing(self, workspace: str) -> AsyncIterator[asyncpg.pool.PoolConnectionProxy]:
@@ -317,7 +356,7 @@ def preference_routes(
     @routes.put("")
     async def save(workspace: str, body: Choice, me: Me) -> dict[str, Any]:
         chosen = body.preferences
-        async with database(), access().as_member(me, workspace, MANAGES_PEOPLE) as conn:
+        async with database(), access().as_member(me, workspace, MANAGES_PEOPLE) as (conn, _):
             saved = await store().get(workspace, conn)
             body.refuse_if_stale(saved)
             check(chosen, cards, others, saved)

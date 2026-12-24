@@ -211,7 +211,7 @@ export function PlaygroundComposer({
           Stop
         </button>
       </form>
-      <RequestExport request={{ applicationProfile, policyRef, prompt }} mode={mode} />
+      <RequestExport prompt={prompt} stream={mode === 'stream'} />
 
       <p role={phase === 'error' ? 'alert' : 'status'} aria-live="polite">
         {phase === 'idle'

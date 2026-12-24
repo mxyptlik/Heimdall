@@ -37,8 +37,8 @@ describe('docs code languages (W08)', () => {
   });
 
   it('states a published install command per language', () => {
-    expect(CODE_LANGUAGE_INSTALL['python']).toBe('pip install heimdall-sdk');
-    expect(CODE_LANGUAGE_INSTALL['typescript']).toBe('npm install @heimdall/sdk');
+    expect(CODE_LANGUAGE_INSTALL['python']).toBe('pip install openai');
+    expect(CODE_LANGUAGE_INSTALL['typescript']).toBe('npm install openai');
     // The API option has nothing to install, and says so rather than showing a
     // package name that does not exist.
     expect(CODE_LANGUAGE_INSTALL['api']).toContain('no install');

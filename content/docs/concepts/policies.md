@@ -1,35 +1,48 @@
 ---
-title: Policies
-description: Immutable, restrictive-only policy versions — quality floors, latency, egress and budget.
+title: The rules you set
+description: Which models may be used, what each key may do, and how much may be spent.
 slug: concepts/policies
 tags:
   - concepts
   - policy
 version: v1
-updated: 2026-09-25
+updated: 2026-12-24
 order: 11
 ---
 
-# Policies
+# The rules you set
 
-A policy version is **immutable** and **restrictive-only**: a workspace may narrow the platform
-baseline, never widen it. Publishing a new version never mutates an old one, and every decision
-records the version it used.
+Heimdall chooses only inside your rules.
 
-## What a policy controls
+## For the workspace
 
-- **Quality floor** — a maximum tolerated regression against a baseline.
-- **Latency and reliability** — p95/p99 and success-rate bounds.
-- **Risk minimum** — for elevated-risk requests.
-- **Egress** — permitted regions and providers for completion and for the semantic classifier.
-- **Budgets** — a hard cap and per-request bounds.
-- **Allow / deny / pin** — explicit candidate constraints.
+- **My models:** the models to choose from. Empty means any.
+- **Never use:** models that are always left out.
+- **Setting:** best, balanced or save.
+- **Never train on our data:** use only computers that neither keep nor train on what you send.
+- **Spending cap:** set by the person who runs the server. A request that could pass it is refused before it is sent.
 
-## Publishing
+Rules are about models, never whole companies.
 
-Publishing requires an authorized role and a validated rule. A concurrent edit is rejected with a
-stale-revision error rather than overwriting a newer version. Earlier versions remain readable for comparison; this console does not expose a rollback or
-application-rebinding operation. If a rule would widen an inherited constraint, the server rejects it.
+## For each key
 
-See how the policy is applied in [how a request is routed](/docs/concepts/routing), and how spend is
-reported in [activity and cost](/docs/concepts/activity-and-cost).
+| Limit               | What it does                                       |
+| ------------------- | -------------------------------------------------- |
+| Access              | Call models, only read the log, or both            |
+| Models              | A shorter list than the workspace's                |
+| Spending            | An amount for each day, week or month, or in total |
+| Requests per minute | On top of the workspace's own limit                |
+| Expiry              | 90 days unless you choose otherwise                |
+
+You can pause a key, revoke it, or replace it. Replacing gives a new secret with the same limits, and the old one can keep working for a while so you can swap it over. Every change to a key is recorded.
+
+## For people
+
+| Role      | Can                                                   |
+| --------- | ----------------------------------------------------- |
+| Viewer    | See the workspace, its log and its spending           |
+| Developer | Also create and manage their own keys                 |
+| Admin     | Also manage everyone's keys, people and model choices |
+| Owner     | Everything in the workspace                           |
+
+Removing a person revokes the keys they created.

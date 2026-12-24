@@ -1,8 +1,0 @@
-Browser tab: 1, Title: "Terms · Heimdall", URL: "http://127.0.0.1:3100/legal/terms".
-The following is a diff from the previous accessibility tree with ~ and + representing changed and added elements, respectively. Removed elements are summarized by ID range.
-~1 AXWebArea Terms · Heimdall, URL: 127.0.0.1:3100/legal/terms
-~	2 link Description: Skip to content, Value: 127.0.0.1:3100/legal/terms#main
-~		12 heading Terms, Value: 1
-~			13 text Terms
-~		14 text The reviewed terms have not been published. This pre-release page does not establish a commercial offer, subscription price or binding service agreement. Awaiting review and approval. This page is not an approved legal notice.
-The focused UI element is 1 AXWebArea Terms · Heimdall, URL: 127.0.0.1:3100/legal/terms

@@ -11,28 +11,25 @@ import {
   SectionTitle,
 } from '@/components/page-primitives';
 
-export const metadata = { title: 'Models', alternates: { canonical: '/models' } };
+export const metadata = {
+  title: 'Models',
+  description:
+    'What Heimdall knows about 300 AI models, where it comes from, and how to choose which may be used.',
+  alternates: { canonical: '/models' },
+};
 
 const SOURCES: readonly { term: string; detail: string }[] = [
   {
-    term: 'Provider catalog and documentation',
-    detail:
-      'Model identity, declared capability, context limits and published prices. A declaration is not a measured quality result.',
+    term: 'OpenRouter',
+    detail: 'What each model can do, how much text it takes and what it costs.',
   },
   {
-    term: 'Held-out evaluations',
-    detail:
-      'Workload-specific quality, latency and reliability, when a reviewed evaluation has been run.',
+    term: 'Public tests and papers',
+    detail: 'How each model scored on work like yours. A model without a score gets an estimate.',
   },
   {
-    term: 'Supporting benchmarks',
-    detail:
-      'Additional context with provenance and licensing constraints. A public benchmark alone does not make a model eligible.',
-  },
-  {
-    term: 'Freshness and uncertainty',
-    detail:
-      'Source revisions and evidence age help explain a decision. Missing prices and measurements stay unknown.',
+    term: 'Your own work',
+    detail: 'Not used yet. Heimdall records how requests turn out, and will learn from that later.',
   },
 ];
 
@@ -42,15 +39,11 @@ export default function ModelsPage() {
       <PageHero>
         <PageTitle>Know what your models can do.</PageTitle>
         <Lede>
-          Model profiles give routing a factual foundation: supported inputs, context capacity, tool
-          support, prices and measured performance. Your workspace catalog shows the evidence
-          available to your policy, with missing information marked as unknown.
+          Heimdall compares about 300 models by what they can do, what they cost and how they scored
+          in public tests. You choose which of them it may use.
         </Lede>
         <div className="mt-6">
-          <Notice>
-            Your workspace catalog reflects your connected providers and reviewed evidence. Sign in
-            to see the profiles your policy can reach.
-          </Notice>
+          <Notice>These facts are a snapshot. They do not update themselves yet.</Notice>
         </div>
       </PageHero>
 
@@ -67,14 +60,14 @@ export default function ModelsPage() {
       </PageSection>
 
       <PageSection labelledBy="catalog">
-        <SectionTitle id="catalog">Explore the catalog your application actually uses</SectionTitle>
+        <SectionTitle id="catalog">See which model answered</SectionTitle>
         <p className="max-w-[72ch]">
-          This page never exposes a tenant catalog or presents a fixture profile as a live model.
-          Sign in to inspect your workspace&apos;s available profiles and routing constraints.
+          Every request in your workspace&apos;s log shows the models considered and why one was
+          chosen.
         </p>
         <Actions>
-          <ButtonLink href="/console/models">Open workspace models</ButtonLink>
-          <Link href="/docs/concepts/routing">How profiles inform routing</Link>
+          <ButtonLink href="/workspaces">Open your workspace</ButtonLink>
+          <Link href="/docs/concepts/routing">How a model is chosen</Link>
         </Actions>
       </PageSection>
     </SiteChrome>

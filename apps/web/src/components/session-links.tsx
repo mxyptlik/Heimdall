@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { SignOutForm } from './sign-out-form';
 
 /**
  * Session-aware actions for the public chrome.
@@ -17,8 +16,7 @@ import { SignOutForm } from './sign-out-form';
  * same ones the server rendered — and the alternative is trading static generation for a
  * cosmetic detail.
  *
- * A failed probe is treated as signed out. Guessing the other way would offer a sign-out
- * for a session that may not exist, which reads as a broken control.
+ * A failed probe is treated as signed out. Signing out is on the workspace pages.
  */
 export function SessionLinks() {
   const [signedIn, setSignedIn] = useState(false);
@@ -26,7 +24,7 @@ export function SessionLinks() {
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    fetch('/console/v1/session', {
+    fetch('/auth/me', {
       headers: { accept: 'application/json' },
       credentials: 'same-origin',
       cache: 'no-store',
@@ -47,12 +45,12 @@ export function SessionLinks() {
   if (!signedIn) {
     return (
       <>
-        <Link className="text-ink no-underline" href="/signin">
+        <Link className="text-ink no-underline" href="/workspaces">
           Sign in
         </Link>
         <Link
           className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-accent bg-accent px-3 py-2.5 text-[0.8125rem] font-semibold text-on-accent no-underline max-narrow:px-3"
-          href="/signup"
+          href="/docs/getting-started"
         >
           Start building
         </Link>
@@ -61,11 +59,8 @@ export function SessionLinks() {
   }
 
   return (
-    <>
-      <Link className="text-ink no-underline" href="/console">
-        Console
-      </Link>
-      <SignOutForm />
-    </>
+    <Link className="text-ink no-underline" href="/workspaces">
+      Workspaces
+    </Link>
   );
 }

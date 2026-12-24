@@ -73,7 +73,7 @@ A useful model browser can be developed with clearly labelled fixtures, but prod
 
 The TypeScript `invoke` method is typed as a successful `RouteResult`, but the native non-stream HTTP response is an invocation envelope containing `status`, `candidateId`, and `events` ([HTTP responder](../../apps/gateway/src/http/server.ts), beginning around line 384). A generated playground and typed examples would inherit this mismatch. Define and share actual invocation response/stream schemas, update both SDKs, and exercise JSON/SSE contract parity before publishing copyable examples.
 
-Use [the compatibility matrix](../compat-openai.md) as a baseline to verify, not a claim of universal OpenAI compatibility. Current restrictions include candidate IDs for `model`, a limited parameter set, and no stored response/conversation API. Document supported/rejected fields and actual model/fallback semantics explicitly.
+Use [the compatibility matrix](../history/compat-openai.md) as a baseline to verify, not a claim of universal OpenAI compatibility. Current restrictions include candidate IDs for `model`, a limited parameter set, and no stored response/conversation API. Document supported/rejected fields and actual model/fallback semantics explicitly.
 
 ## 4. Missing customer management surfaces
 

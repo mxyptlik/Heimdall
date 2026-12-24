@@ -18,6 +18,9 @@ from .books import DB_ERRORS
 from .caller import bearer
 from .config import Settings
 from .errors import ApiError, invalid
+from .keys import key_routes
+from .ledger import Ledger
+from .logs import log_routes
 from .mail import Mailer
 from .money import MAX_CAP_NANOS, nanos_to_usd, usd_to_nanos
 from .preferences import PreferenceStore, operator_preference_routes, preference_routes
@@ -46,11 +49,6 @@ class Wishes:
 
 class Body(BaseModel):
     model_config = ConfigDict(extra="forbid")
-
-
-class NewKey(Body):
-    name: Name
-    expires_in_days: Annotated[int, Field(ge=1, le=365)] | None = None
 
 
 class Invitation(Body):
@@ -127,6 +125,7 @@ def sign_in_routes(
     ours: SignInSettings,
     access: Callable[[], Access],
     sign_in: Callable[[], SignIn],
+    ledger: Callable[[], Ledger],
     mailer: Mailer | None,
     wishes: Wishes | None,
 ) -> APIRouter:
@@ -213,22 +212,6 @@ def sign_in_routes(
         async with database():
             return _show(await access().workspace(me, workspace))
 
-    @routes.get("/v1/workspaces/{workspace}/keys")
-    async def keys(workspace: str, me: Me) -> dict[str, Any]:
-        async with database():
-            return {"keys": await access().keys(me, workspace)}
-
-    @routes.post("/v1/workspaces/{workspace}/keys", status_code=201)
-    async def create_key(workspace: str, body: NewKey, me: Me) -> dict[str, Any]:
-        """The only reply that ever contains the key."""
-        async with database():
-            return await access().create_key(me, workspace, body.name, body.expires_in_days)
-
-    @routes.delete("/v1/workspaces/{workspace}/keys/{key}", status_code=204)
-    async def revoke_key(workspace: str, key: uuid.UUID, me: Me) -> None:
-        async with database():
-            await access().revoke_key(me, workspace, key)
-
     @routes.get("/v1/workspaces/{workspace}/members")
     async def members(workspace: str, me: Me) -> dict[str, Any]:
         async with database():
@@ -259,6 +242,9 @@ def sign_in_routes(
         async with database():
             await access().cancel_invitation(me, workspace, _email(email))
 
+    known = None if wishes is None else frozenset(str(c["model_id"]) for c in wishes.cards)
+    routes.include_router(key_routes(signed_in, access, known))
+    routes.include_router(log_routes(signed_in, access, ledger))
     if wishes is not None:
         routes.include_router(preference_routes(signed_in, access, wishes))
     return routes

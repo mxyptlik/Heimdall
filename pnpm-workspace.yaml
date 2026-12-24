@@ -1,9 +1,5 @@
-# Heimdall pnpm workspace.
-# Explicit globs only. The upstream reference checkout (deepseek-harness/),
-# the local dependency store (.pnpm-store/), build output, and installed
-# dependencies are intentionally excluded and must never be added here.
+# Explicit folders only. The harness checkout (deepseek-harness/) and the local
+# package store (.pnpm-store/) must never be added here.
 packages:
   - 'apps/*'
   - 'packages/*'
-  - 'sdk/typescript'
-  - 'integrations/*'

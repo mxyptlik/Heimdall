@@ -21,11 +21,9 @@ A push to another branch runs nothing until it has a pull request. A draft is en
 
 **`ci`** ([ci.yml](../.github/workflows/ci.yml)) covers the rest:
 
-- `build`: the TypeScript packages and the web console.
-- `sdk-python`: the Python SDK.
-- `e2e`: the DeepSeek connector on Linux and Windows, against a fixed commit of its public repository.
+- `build`: the website, the console, the packages they use, and the public guides.
 
-[Dependabot](../.github/dependabot.yml) opens at most one pull request a month each for GitHub Actions, Python packages and the image's base. npm packages are left out while the TypeScript gateway is only a reference.
+[Dependabot](../.github/dependabot.yml) opens at most one pull request a month each for GitHub Actions, Python packages and the image's base. npm packages are not included yet.
 
 ## Release the gateway
 
@@ -55,7 +53,7 @@ bash scripts/smoke-api-image.sh heimdall-api
 
 No secrets are needed: publishing uses the token GitHub gives each run.
 
-1. **Settings, Rules:** protect `master`. Require a pull request and the checks `api`, `image`, `build`, `sdk-python` and both `e2e` jobs, each once it has passed.
+1. **Settings, Rules:** protect `master`. Require a pull request and the checks `api`, `image` and `build`, each once it has passed.
 2. **Settings, Rules:** let only yourself create, move or delete `api-v*` tags. A tag publishes an image.
 3. **Settings, Actions, General:** set the default workflow permission to read-only.
 4. **Settings, Advanced Security:** turn on Dependabot alerts and secret scanning.

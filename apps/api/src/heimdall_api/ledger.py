@@ -21,6 +21,10 @@ class OverCap(Exception):
     pass
 
 
+class OverKeyLimit(OverCap):
+    """The workspace has money left, but this key may not spend more of it."""
+
+
 class Suspended(Exception):
     """The workspace was suspended after the call was let in."""
 
@@ -136,11 +140,17 @@ class Balance:
     cap_nanos: int
     held_nanos: int
     spent_nanos: int
+    of_key: bool = False
+    """Whether this is one API key's own limit rather than the workspace's cap."""
+
+    @property
+    def left_nanos(self) -> int:
+        return self.cap_nanos - self.held_nanos - self.spent_nanos
 
 
 class Ledger:
     def __init__(self, pool: Database, lease_seconds: float) -> None:
-        self._pool = pool
+        self.pool = self._pool = pool
         self._lease = lease_seconds
 
     async def balance(self, workspace: str) -> Balance:
@@ -175,8 +185,8 @@ class Ledger:
             claimed = await conn.fetchval(
                 "INSERT INTO core.requests"
                 " (id, workspace_id, idempotency_key, body_hash, requested_model, state, api,"
-                " decision)"
-                " VALUES ($1, $2, $3, $4, $5, 'running', $6, $7::jsonb)"
+                " decision, api_key_id)"
+                " VALUES ($1, $2, $3, $4, $5, 'running', $6, $7::jsonb, $8)"
                 " ON CONFLICT (workspace_id, idempotency_key) DO NOTHING RETURNING id",
                 hold.request_id,
                 workspace,
@@ -185,6 +195,7 @@ class Ledger:
                 requested,
                 api,
                 json.dumps(decision),
+                hold.api_key,
             )
             if claimed is None:
                 return await self._earlier(conn, workspace, key, body_hash)
@@ -215,14 +226,26 @@ class Ledger:
         if limits is None or limits["status"] != "active":
             raise Suspended
         # Revoking a key locks the same row, so it is either seen here or comes after this call.
-        if hold.api_key is not None and not await conn.fetchval(
-            "SELECT 1 FROM core.api_keys WHERE id = $1 AND revoked_at IS NULL"
-            " AND (expires_at IS NULL OR expires_at > now())",
-            hold.api_key,
-        ):
-            raise KeyRevoked
+        within_limit = True
+        if hold.api_key is not None:
+            # A new period starts from nothing spent. Nothing goes back to an earlier period.
+            within_limit = await conn.fetchval(
+                "UPDATE core.api_keys SET held_nanos = held_nanos + $2,"
+                " spent_nanos = CASE WHEN period_start < core.period_start(limit_period)"
+                "  THEN 0 ELSE spent_nanos END,"
+                " period_start = greatest(period_start, core.period_start(limit_period))"
+                " WHERE id = $1 AND revoked_at IS NULL AND paused_at IS NULL"
+                " AND (expires_at IS NULL OR expires_at > now())"
+                " RETURNING coalesce(held_nanos + spent_nanos <= limit_nanos, true)",
+                hold.api_key,
+                nanos,
+            )
+            if within_limit is None:
+                raise KeyRevoked
         if not limits["within_cap"]:
             raise OverCap
+        if not within_limit:
+            raise OverKeyLimit
         running = await conn.fetchval(
             "SELECT count(*) FROM core.attempts WHERE workspace_id = $1 AND state = 'held'",
             workspace,
@@ -231,14 +254,16 @@ class Ledger:
             raise TooManyRunning
         await conn.execute(
             "INSERT INTO core.attempts"
-            " (id, request_id, workspace_id, model, state, held_nanos, lease_expires_at)"
-            " VALUES ($1, $2, $3, $4, 'held', $5, now() + make_interval(secs => $6))",
+            " (id, request_id, workspace_id, model, state, held_nanos, lease_expires_at,"
+            " api_key_id)"
+            " VALUES ($1, $2, $3, $4, 'held', $5, now() + make_interval(secs => $6), $7)",
             hold.attempt_id,
             hold.request_id,
             workspace,
             model,
             nanos,
             self._lease,
+            hold.api_key,
         )
 
     @staticmethod
@@ -323,15 +348,22 @@ class Ledger:
             task,
         )
 
-    async def tasks(self, workspace: str, request_id: uuid.UUID) -> dict[str, Any] | None:
-        """The log of the conversation a request belongs to, or None without such a request."""
+    async def tasks(
+        self, workspace: str, request_id: uuid.UUID, only: uuid.UUID | None = None
+    ) -> dict[str, Any] | None:
+        """The log of the conversation a request belongs to, or None without such a request.
+
+        `only` hides requests made with any other key.
+        """
         async with self._pool.acquire(timeout=10) as conn:
             request = await conn.fetchrow(
                 "SELECT t.conversation FROM core.requests r"
                 " LEFT JOIN core.tasks t ON t.id = r.task_id"
-                " WHERE r.id = $1 AND r.workspace_id = $2",
+                " WHERE r.id = $1 AND r.workspace_id = $2"
+                " AND ($3::uuid IS NULL OR r.api_key_id = $3)",
                 request_id,
                 workspace,
+                only,
             )
             if request is None:
                 return None
@@ -376,13 +408,15 @@ class Ledger:
             )
             return await self._earlier(conn, workspace, key, body_hash) if used else None
 
-    async def session(self, workspace: str, key: bytes) -> asyncpg.Record | None:
+    async def session(self, workspace: str, *keys: bytes) -> asyncpg.Record | None:
+        """What is saved under the first of these keys that is known."""
         return await self._pool.fetchrow(
-            "SELECT model, effort, task, task_id,"
+            "SELECT key, model, effort, task, task_id,"
             " extract(epoch FROM now() - used_at)::float8 AS idle_seconds"
-            " FROM core.sessions WHERE workspace_id = $1 AND key = $2",
+            " FROM core.sessions WHERE workspace_id = $1 AND key = ANY($2::bytea[])"
+            " ORDER BY array_position($2::bytea[], key) LIMIT 1",
             workspace,
-            key,
+            list(keys),
         )
 
     async def replace(
@@ -418,12 +452,17 @@ class Ledger:
             attempt["id"],
         )
 
-    async def receipt(self, workspace: str, request_id: uuid.UUID) -> dict[str, Any] | None:
+    async def receipt(
+        self, workspace: str, request_id: uuid.UUID, only: uuid.UUID | None = None
+    ) -> dict[str, Any] | None:
+        """What happened to one request. `only` hides requests made with any other key."""
         async with self._pool.acquire(timeout=10) as conn:
             request = await conn.fetchrow(
-                "SELECT * FROM core.requests WHERE id = $1 AND workspace_id = $2",
+                "SELECT * FROM core.requests WHERE id = $1 AND workspace_id = $2"
+                " AND ($3::uuid IS NULL OR api_key_id = $3)",
                 request_id,
                 workspace,
+                only,
             )
             if request is None:
                 return None
@@ -441,17 +480,24 @@ class Ledger:
         }
 
     async def record_outcome(
-        self, workspace: str, request_id: uuid.UUID, source: str, result: str
+        self,
+        workspace: str,
+        request_id: uuid.UUID,
+        source: str,
+        result: str,
+        only: uuid.UUID | None = None,
     ) -> bool:
         done = await self._pool.fetchval(
             "INSERT INTO core.outcomes (request_id, source, result)"
             " SELECT id, $3, $4 FROM core.requests WHERE id = $1 AND workspace_id = $2"
+            " AND ($5::uuid IS NULL OR api_key_id = $5)"
             " ON CONFLICT (request_id, source) DO UPDATE"
             " SET result = excluded.result, created_at = now() RETURNING request_id",
             request_id,
             workspace,
             source,
             result,
+            only,
         )
         return done is not None
 
@@ -645,6 +691,24 @@ class Ledger:
             attempt["workspace_id"],
             attempt["held_nanos"] if was_held else 0,
             cost_nanos if was_held else cost_nanos - counted,
+        )
+        if attempt["api_key_id"] is None:
+            return
+        # A cost counts in the period its call ended in, so a late correction of an earlier
+        # period changes nothing here. The workspace's row is locked first everywhere.
+        await conn.execute(
+            "UPDATE core.api_keys SET held_nanos = held_nanos - $2,"
+            " spent_nanos = greatest(0,"
+            "  CASE WHEN period_start < core.period_start(limit_period) THEN 0 ELSE spent_nanos END"
+            "  + CASE WHEN $4::timestamptz IS NULL"
+            "    OR $4 >= greatest(period_start, core.period_start(limit_period))"
+            "   THEN $3::bigint ELSE 0 END),"
+            " period_start = greatest(period_start, core.period_start(limit_period))"
+            " WHERE id = $1",
+            attempt["api_key_id"],
+            attempt["held_nanos"] if was_held else 0,
+            cost_nanos if was_held else cost_nanos - counted,
+            None if was_held else attempt["finished_at"],
         )
 
     async def _charge(

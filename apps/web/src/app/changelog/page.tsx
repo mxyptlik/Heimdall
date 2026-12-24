@@ -1,41 +1,34 @@
 import { SiteChrome } from '@/components/site-chrome';
 import { Lede, PageHero, PageSection, PageTitle, SectionTitle } from '@/components/page-primitives';
+import { REPO_URL } from '@/lib/site-links';
 
-export const metadata = { title: 'Changelog', alternates: { canonical: '/changelog' } };
+export const metadata = {
+  title: 'Changelog',
+  description: 'What changed in Heimdall, and when.',
+  alternates: { canonical: '/changelog' },
+};
 
-interface Release {
-  readonly version: string;
-  readonly date: string;
-  readonly highlights: readonly string[];
-}
-
-const RELEASES: readonly Release[] = [
+const CHANGES: readonly { readonly date: string; readonly items: readonly string[] }[] = [
   {
-    version: 'v1.4.0',
-    date: '2026-09-20',
-    highlights: [
-      'Provider connections: bring your own keys with sealed storage and per-connection rotation.',
-      'Route preview shows excluded candidates and the reason each one was removed.',
-      'Usage keeps estimated, reserved, confirmed and uncertain spend as separate figures.',
+    date: '2026-12-24',
+    items: [
+      'Heimdall chooses the best value model for each kind of work, and keeps a conversation on it.',
+      'A workspace can pick its models, block others, and refuse companies that train on prompts.',
+      'Each API key has its own spending limit, models, expiry and permissions, and can be paused or replaced.',
+      'A log of requests shows which key asked, which model answered, why, and the cost.',
+      'The first version, written in TypeScript, was removed.',
     ],
   },
   {
-    version: 'v1.3.0',
-    date: '2026-08-28',
-    highlights: [
-      'Policy diffing: compare any two published versions field by field.',
-      'Support centre with public replies and operator-only internal notes.',
-      'Workspace retention windows for activity and audit records.',
+    date: '2026-12-23',
+    items: [
+      'Any agent that speaks the OpenAI or Anthropic formats can connect, with images and files.',
+      'Models are ranked for 36 kinds of work, using public tests.',
     ],
   },
   {
-    version: 'v1.2.0',
-    date: '2026-08-02',
-    highlights: [
-      'Python and TypeScript SDKs on one canonical request and result shape.',
-      'Streaming with cooperative cancellation and real stop propagation.',
-      'Diagnostic bundle export, redacted and never uploaded automatically.',
-    ],
+    date: '2026-12-22',
+    items: ['Work began on the Python server, with spending caps, streaming and safe retries.'],
   },
 ];
 
@@ -44,17 +37,18 @@ export default function ChangelogPage() {
     <SiteChrome>
       <PageHero>
         <PageTitle>Changelog</PageTitle>
-        <Lede>Everything we ship to the gateway, the SDKs and the console.</Lede>
+        <Lede>
+          What changed, and when. There are no numbered versions yet. Every change is in the{' '}
+          <a href={`${REPO_URL}/commits/master`}>source code history</a>.
+        </Lede>
       </PageHero>
 
-      {RELEASES.map((release) => (
-        <PageSection key={release.version} labelledBy={release.version}>
-          <SectionTitle id={release.version}>
-            {release.version} · {release.date}
-          </SectionTitle>
+      {CHANGES.map((change) => (
+        <PageSection key={change.date} labelledBy={`on-${change.date}`}>
+          <SectionTitle id={`on-${change.date}`}>{change.date}</SectionTitle>
           <ul className="max-w-[72ch] list-disc space-y-2 pl-6">
-            {release.highlights.map((highlight) => (
-              <li key={highlight}>{highlight}</li>
+            {change.items.map((item) => (
+              <li key={item}>{item}</li>
             ))}
           </ul>
         </PageSection>

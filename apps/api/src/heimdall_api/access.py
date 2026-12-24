@@ -16,6 +16,7 @@ import asyncpg
 
 from .db import Database
 from .errors import ApiError
+from .secret import mistyped
 
 Role = Literal["owner", "admin", "developer", "viewer"]
 MANAGES_KEYS = ("owner", "admin", "developer")
@@ -48,6 +49,15 @@ class Key:
 
     id: uuid.UUID
     workspace: str
+    access: str = "full"
+    models: frozenset[str] = frozenset()
+    """The only models it may use. Empty means whatever its workspace allows."""
+    requests_per_minute: int | None = None
+
+    @property
+    def sees(self) -> uuid.UUID | None:
+        """The only key whose requests it may see, or None if it may see them all."""
+        return self.id if self.access == "call" else None
 
 
 @dataclass(frozen=True)
@@ -85,6 +95,8 @@ class Access:
 
     async def set_environment(self, workspace: str, limits: Limits, api_key: str) -> None:
         """Make the workspace and key named in the settings match them. A suspension stays."""
+        if mistyped(api_key):
+            raise RuntimeError("HEIMDALL_API_KEY looks like a Heimdall key but was mistyped")
         async with self._pool.acquire(timeout=10) as conn, conn.transaction():
             await conn.execute(
                 "INSERT INTO core.workspaces"
@@ -105,8 +117,9 @@ class Access:
                 digest(api_key),
             )
             ours = await conn.fetchval(
-                "INSERT INTO core.api_keys (workspace_id, name, digest, ending, environment)"
-                " VALUES ($1, 'Set by HEIMDALL_API_KEY', $2, $3, true) ON CONFLICT (digest)"
+                "INSERT INTO core.api_keys"
+                " (workspace_id, name, digest, ending, environment, access)"
+                " VALUES ($1, 'Set by HEIMDALL_API_KEY', $2, $3, true, 'full') ON CONFLICT (digest)"
                 " DO UPDATE SET revoked_at = NULL WHERE core.api_keys.environment"
                 " AND core.api_keys.workspace_id = excluded.workspace_id RETURNING 1",
                 workspace,
@@ -120,11 +133,15 @@ class Access:
         return (await self.key_for(api_key)).workspace
 
     async def key_for(self, api_key: str) -> Key:
+        if mistyped(api_key):
+            raise unauthenticated()
         row = await self._pool.fetchrow(
-            "SELECT k.id, k.workspace_id, w.status,"
+            "SELECT k.id, k.workspace_id, k.access, k.models, k.requests_per_minute, w.status,"
+            " k.paused_at IS NOT NULL AS paused,"
             " coalesce(k.last_used_at < now() - interval '1 minute', true) AS stale"
             " FROM core.api_keys k JOIN core.workspaces w ON w.id = k.workspace_id"
-            " WHERE k.digest = $1 AND k.revoked_at IS NULL"
+            " WHERE (k.digest = $1 OR (k.old_digest = $1 AND k.old_until > now()))"
+            " AND k.revoked_at IS NULL"
             " AND (k.expires_at IS NULL OR k.expires_at > now())",
             digest(api_key),
         )
@@ -132,22 +149,35 @@ class Access:
             raise unauthenticated()
         if row["status"] != "active":
             raise suspended()
+        if row["paused"]:
+            raise ApiError(403, "KEY_PAUSED", "This key is paused.")
         if row["stale"]:
             await self._pool.execute(
                 "UPDATE core.api_keys SET last_used_at = now() WHERE id = $1", row["id"]
             )
-        return Key(row["id"], str(row["workspace_id"]))
+        return Key(
+            row["id"],
+            str(row["workspace_id"]),
+            row["access"],
+            frozenset(row["models"]),
+            row["requests_per_minute"],
+        )
 
-    async def admit(self, workspace: str) -> None:
-        """Count one model request against the workspace's limit for this clock minute."""
+    async def admit(self, key: Key) -> None:
+        """Count one model request against the limits for this clock minute."""
+        if key.requests_per_minute is not None:
+            await self._count("core.api_keys", key.id)
+        await self._count("core.workspaces", key.workspace)
+
+    async def _count(self, table: Literal["core.api_keys", "core.workspaces"], id_: Any) -> None:
         admitted = await self._pool.fetchval(
-            "UPDATE core.workspaces SET"
+            f"UPDATE {table} SET"  # noqa: S608 - one of two fixed names
             " minute_requests = CASE WHEN minute_start < date_trunc('minute', now())"
             "   THEN 1 ELSE minute_requests + 1 END,"
             " minute_start = greatest(minute_start, date_trunc('minute', now()))"
             " WHERE id = $1 AND (minute_start < date_trunc('minute', now())"
-            "   OR minute_requests < requests_per_minute) RETURNING 1",
-            workspace,
+            "   OR coalesce(minute_requests < requests_per_minute, true)) RETURNING 1",
+            id_,
         )
         if admitted is None:
             wait = await self._pool.fetchval("SELECT 60 - floor(extract(second FROM now()))::int")
@@ -271,12 +301,16 @@ class Access:
 
     @asynccontextmanager
     async def as_member(
-        self, person: Person, workspace: str, allowed: tuple[str, ...] | None = None
-    ) -> AsyncIterator[asyncpg.pool.PoolConnectionProxy]:
+        self,
+        person: Person,
+        workspace: str,
+        allowed: tuple[str, ...] | None = None,
+        *,
+        grants: bool = False,
+    ) -> AsyncIterator[tuple[asyncpg.pool.PoolConnectionProxy, str]]:
         """A transaction in which the person holds one of these roles and cannot lose it."""
         async with self._pool.acquire(timeout=10) as conn, conn.transaction():
-            await self._role(conn, person, workspace, allowed)
-            yield conn
+            yield conn, await self._role(conn, person, workspace, allowed, grants=grants)
 
     async def workspace(self, person: Person, workspace: str) -> dict[str, Any]:
         row = await self._pool.fetchrow(
@@ -288,56 +322,6 @@ class Access:
         if row is None:
             raise missing("workspace")
         return dict(row)
-
-    # --- Keys ------------------------------------------------------------------------------
-
-    async def create_key(
-        self, person: Person, workspace: str, name: str, days: int | None
-    ) -> dict[str, Any]:
-        secret = f"hd_{secrets.token_urlsafe(32)}"
-        async with self._pool.acquire(timeout=10) as conn, conn.transaction():
-            await self._role(conn, person, workspace, MANAGES_KEYS, grants=True)
-            row = await conn.fetchrow(
-                "INSERT INTO core.api_keys"
-                " (workspace_id, name, digest, ending, created_by, expires_at)"
-                " VALUES ($1, $2, $3, $4, $5, now() + make_interval(days => $6))"
-                " RETURNING id, name, ending, created_at, expires_at",
-                workspace,
-                name,
-                digest(secret),
-                secret[-4:],
-                person.account_id,
-                days,
-            )
-        return {**dict(row or {}), "key": secret}
-
-    async def keys(self, person: Person, workspace: str) -> list[dict[str, Any]]:
-        async with self._pool.acquire(timeout=10) as conn, conn.transaction():
-            await self._role(conn, person, workspace, MANAGES_KEYS)
-            rows = await conn.fetch(
-                "SELECT id, name, ending, environment, created_by, created_at, expires_at,"
-                " last_used_at, revoked_at FROM core.api_keys"
-                " WHERE workspace_id = $1 ORDER BY created_at, id",
-                workspace,
-            )
-        return [dict(r) for r in rows]
-
-    async def revoke_key(self, person: Person, workspace: str, key: uuid.UUID) -> None:
-        async with self._pool.acquire(timeout=10) as conn, conn.transaction():
-            await self._role(conn, person, workspace, MANAGES_KEYS)
-            environment = await conn.fetchval(
-                "SELECT environment FROM core.api_keys WHERE id = $1 AND workspace_id = $2",
-                key,
-                workspace,
-            )
-            if environment is None:
-                raise missing("key")
-            if environment:  # it would come back at the next start
-                raise ApiError(409, "SET_BY_ENVIRONMENT", "Change HEIMDALL_API_KEY instead.")
-            await conn.execute(
-                "UPDATE core.api_keys SET revoked_at = coalesce(revoked_at, now()) WHERE id = $1",
-                key,
-            )
 
     # --- Members and invitations -------------------------------------------------------------
 
@@ -493,11 +477,14 @@ class Access:
                 target,
             )
             rows = await conn.fetch(
-                "UPDATE core.api_keys SET revoked_at = now()"
-                " WHERE workspace_id = $1 AND created_by = $2 AND revoked_at IS NULL"
-                " RETURNING name",
+                "WITH gone AS (UPDATE core.api_keys SET revoked_at = now()"
+                "  WHERE workspace_id = $1 AND created_by = $2 AND revoked_at IS NULL"
+                "  RETURNING id, name), noted AS (INSERT INTO core.key_events"
+                "  (workspace_id, key_id, account_id, what) SELECT $1, id, $3, 'revoked' FROM gone)"
+                " SELECT name FROM gone",
                 workspace,
                 target,
+                person.account_id,
             )
         return sorted(r["name"] for r in rows)
 

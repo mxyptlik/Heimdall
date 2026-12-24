@@ -10,9 +10,7 @@
       "distribution": "Generated for this project; distribution subject to project license decision",
       "width": 2193,
       "height": 717,
-      "promptPath": "apps/web/assets/plates/routing-plate.prompt.txt",
-      "approvedComposition": "apps/web/.impeccable/mocks/optical-panorama.png",
-      "provenanceDirectory": "apps/web/.impeccable/build"
+      "promptPath": "apps/web/assets/plates/routing-plate.prompt.txt"
     },
     {
       "path": "apps/web/public/illustrations/redesign/routing-plate.png",
@@ -22,9 +20,7 @@
       "distribution": "Generated for this project; distribution subject to project license decision",
       "width": 2193,
       "height": 717,
-      "promptPath": "apps/web/assets/plates/routing-plate.prompt.txt",
-      "approvedComposition": "apps/web/.impeccable/mocks/optical-panorama.png",
-      "provenanceDirectory": "apps/web/.impeccable/build"
+      "promptPath": "apps/web/assets/plates/routing-plate.prompt.txt"
     },
     {
       "path": "apps/web/src/fonts/Biryani-OFL.txt",

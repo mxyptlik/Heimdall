@@ -18,9 +18,12 @@ vi.mock('next/headers', () => ({
 }));
 
 import {
+  changeKey,
   createKey,
   invite,
   removePerson,
+  replaceKey,
+  setModels,
   setTraining,
   signOut,
 } from '../src/lib/workspace-actions';
@@ -56,7 +59,38 @@ describe('workspace pages', () => {
       cookie: 'heimdall=login-secret',
       origin: 'https://heimdall.example',
     });
-    expect(JSON.parse(String(init.body))).toEqual({ name: 'app', expires_in_days: 30 });
+    expect(JSON.parse(String(init.body))).toEqual({
+      name: 'app',
+      access: 'call',
+      models: [],
+      limit_usd: null,
+      limit_period: null,
+      requests_per_minute: null,
+      expires_in_days: 30,
+    });
+  });
+
+  it('sends every limit of a key, and leaves its expiry alone when told to', async () => {
+    const fetcher = answer(200, {});
+    const values = { key: 'k', name: 'app', access: 'full', models: 'a/b,\n c/d', limit: '5' };
+    await changeKey(null, form({ ...values, period: 'day', per_minute: '9', days: 'keep' }));
+    const [url, init] = fetcher.mock.calls[0]!;
+    expect([init.method, url.endsWith('/keys/k')]).toEqual(['PATCH', true]);
+    expect(JSON.parse(String(init.body))).toEqual({
+      name: 'app',
+      access: 'full',
+      models: ['a/b', 'c/d'],
+      limit_usd: '5',
+      limit_period: 'day',
+      requests_per_minute: 9,
+    });
+  });
+
+  it('shows a replaced key once and says how long the old one works', async () => {
+    answer(200, { key: 'hdk_new', old_key_works_until: '2026-12-25T10:30:00+00:00' });
+    const replaced = await replaceKey(null, form({ key: 'k', grace: '24' }));
+    expect(replaced.secret).toBe('hdk_new');
+    expect(replaced.message).toContain('2026-12-25 10:30 UTC');
   });
 
   it('says when an invitation was not emailed, and shows refusals', async () => {
@@ -84,6 +118,26 @@ describe('workspace pages', () => {
     expect(JSON.parse(String(init.body))).toEqual({ ...saved, no_training: true });
     await setTraining(null, form({}));
     expect(JSON.parse(String(fetcher.mock.calls[3]![1].body)).no_training).toBe(false);
+  });
+
+  it('saves the choice of models, keeps the one about training, and shows warnings', async () => {
+    const fetcher = answer(200, {
+      no_training: true,
+      models_left: 2,
+      warnings: [{ code: 'NO_TOOLS', message: 'None can use tools.' }],
+    });
+    const result = await setModels(
+      null,
+      form({ setting: 'save', models: 'a/b\n c/d, e/f', blocked: '', version: 'v1' }),
+    );
+    expect(result.message).toBe('Saved. Heimdall can choose from 2 models. None can use tools.');
+    expect(JSON.parse(String(fetcher.mock.calls[1]![1].body))).toEqual({
+      setting: 'save',
+      models: ['a/b', 'c/d', 'e/f'],
+      blocked: [],
+      no_training: true,
+      version: 'v1',
+    });
   });
 
   it('does not claim a sign-out the server did not confirm', async () => {

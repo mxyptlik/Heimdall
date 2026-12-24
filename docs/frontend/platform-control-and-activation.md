@@ -50,4 +50,4 @@ Reference research: [Auth0 activity dashboard](https://auth0.com/docs/get-starte
 
 Prior work created the brand specification only. No finished logo/images were produced. FE006 must create actual original mark/wordmark files, light/dark/mono exports, favicon/app icons and other specified assets, preserve editable sources/license manifest and provide an absolute-path preview index. Never report the asset kit complete from text descriptions alone.
 
-Asset update, 2026-09-24: the actual v1 kit now exists in [design/preview.html](../../design/preview.html), superseding the earlier uncreated-assets statement. See the manifest and guide; final visual approval/integration remain. The full updated agent instruction is [BUILD_HEIMDALL_COMPLETE.md](../../BUILD_HEIMDALL_COMPLETE.md).
+Asset update, 2026-09-24: the actual v1 kit now exists in [design/preview.html](../../design/preview.html), superseding the earlier uncreated-assets statement. See the manifest and guide; final visual approval/integration remain. The full updated agent instruction is [BUILD_HEIMDALL_COMPLETE.md](../history/BUILD_HEIMDALL_COMPLETE.md).

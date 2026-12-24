@@ -1,6 +1,6 @@
 # Heimdall architecture and build plan, v2
 
-Status: **in build since 2026-12-22.** The founder chose Python/FastAPI now, hosted decision models first, and our own predictor later. Evidence: [full review](reviews/2026-12-22-full-review.md). [system-design.md](system-design.md) and [implementation-plan.md](implementation-plan.md) describe the earlier TypeScript design and are kept for reference.
+Status: **in build since 2026-12-22.** The founder chose Python/FastAPI now, hosted decision models first, and our own predictor later. Evidence: [full review](reviews/2026-12-22-full-review.md). [system-design.md](history/system-design.md) and [implementation-plan.md](history/implementation-plan.md) describe the earlier TypeScript design and are kept for reference.
 
 ## What Heimdall is
 
