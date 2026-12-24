@@ -14,7 +14,7 @@ for x in "$@"; do
     git -C "$dir" -c user.name=agents -c user.email=agents@localhost merge -q origin/feat/friendlier-workspace -m "Merge the working branch"
     "$HOME/.local/bin/uv" sync -q --project "$dir/apps/api" --locked
   fi
-  (cd "$dir" && timeout 7200 opencode run -m opencode-go/subq-savant-1.5 --title "Heimdall $x" "$(cat "$here/common.md" "$here/$x.md")" >"/workspaces/$x.log" 2>&1 </dev/null; echo "$x exit $?" >>/workspaces/done.txt) &
+  (cd "$dir" && XDG_DATA_HOME="/workspaces/.opencode-data-$x" timeout 7200 opencode run -m opencode-go/subq-savant-1.5 --title "Heimdall $x" "$(cat "$here/common.md" "$here/$x.md")" >"/workspaces/$x.log" 2>&1 </dev/null; echo "$x exit $?" >>/workspaces/done.txt) &
   echo "started $x"
 done
 wait
