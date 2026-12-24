@@ -174,7 +174,8 @@ class Ledger:
     async def _call(self, sql: str, *args: Any) -> asyncpg.Record | None:
         """Run one ledger function, turning its SQLSTATE refusals back into exceptions."""
         try:
-            return await self._pool.fetchrow(sql, *args)
+            async with self._pool.acquire(timeout=10) as conn:
+                return await conn.fetchrow(sql, *args)
         except asyncpg.PostgresError as exc:
             kind = _REFUSALS.get(exc.sqlstate or "")
             if kind is None:

@@ -20,10 +20,12 @@ from heimdall_api.ledger import (
     OverCap,
     OverKeyLimit,
     ResponseExpired,
+    Session,
     StillRunning,
     Suspended,
     TooManyRunning,
     Usage,
+    Work,
 )
 
 
@@ -103,8 +105,16 @@ async def check_refused(
 ) -> None:
     before = await snapshot(pool)
     hold = Hold(uuid.uuid4(), uuid.uuid4(), key)
+    session = Session(
+        b"s" * 32,
+        "m",
+        None,
+        "write",
+        ("m", None, None),
+        Work(uuid.uuid4(), False, "write", "next", None, True, ("STUCK",), 1),
+    )
     with pytest.raises(expected):
-        await ledger.reserve(name, "m", 10, body_hash, key_id, "chat", "m", {}, None, hold=hold)
+        await ledger.reserve(name, "m", 10, body_hash, key_id, "chat", "m", {}, session, hold=hold)
     assert await snapshot(pool) == before
     assert await pool.fetchval("SELECT 1") == 1  # the connection is still usable
 
