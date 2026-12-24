@@ -144,7 +144,7 @@ _From SAVERouter (blending), PandaOrchestrator (caution), Tokedex (effort) and C
 2. Keep the ones close to the best. The setting says how close: best, balanced (the default) or save.
 3. Take the cheapest.
 
-Customers can also choose which models Heimdall may use, and which it must never use. Models only, not whole companies (owner decision, 2026-12-24). "Count the price of failing" was turned down because it predicts, and "match a trusted model" is left for later. The rules that were considered:
+Customers can also choose which models Heimdall may use, and which it must never use. Models only, not whole companies (owner decision, 2026-12-24). They can also refuse hosts that store prompts or train on them; that is their choice and is off by default (owner decision, 2026-12-24). "Count the price of failing" was turned down because it predicts, and "match a trusted model" is left for later. The rules that were considered:
 
 | Rule                       | In plain words                                                        | Used by                                    |
 | -------------------------- | --------------------------------------------------------------------- | ------------------------------------------ |

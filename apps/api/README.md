@@ -44,7 +44,7 @@ A conversation stays on its model. It moves when that model is failing, may no l
 
 **Name your conversations if you can:** send `Heimdall-Session` with a different value for each one, subagents included. Nothing else is then needed. Without it, a conversation is recognised by its first message, the first answer to it, and the first of these that is present: `session_id` or `prompt_cache_key` in the body; the `X-Session-Id` header; `gen_ai.conversation.id` or `session.id` in the W3C `baggage` header; `metadata.user_id`. All of it is stored only as a hash. Two unnamed conversations that open with the same words at the same moment can still swap models once, on their second request.
 
-If an `auto` model is unavailable, or says the text is too long for it, and nothing was billed, one backup is tried. A model named by the caller is never swapped.
+If an `auto` model is unavailable, or says the text is too long for it, and nothing was billed, up to three others are tried in turn. A model named by the caller is never swapped.
 
 **These are estimates.** On scores hidden from it, the ranking puts about 86% of pairs in the right order, and about 70% among the strongest models. The pass mark and the two distances are starting guesses. Prices, uptime and scores are as old as [`scorecard.json`](src/heimdall_api/scorecard.json) and do not update themselves.
 
@@ -66,7 +66,8 @@ A model at `low` and the same model at `max` are two different choices. Heimdall
 {
   "setting": "balanced",
   "models": ["anthropic/claude-opus-5.6"],
-  "blocked": []
+  "blocked": [],
+  "no_training": false
 }
 ```
 
@@ -75,17 +76,21 @@ Reading also returns a `version`. Send it back when saving, and the save is refu
 - **My models:** `models` is the list to choose from. Empty means any model.
 - **Never use:** `blocked` always wins. Blocking a model blocks every way it is sold.
 - At least two usable models must be left. The reply warns when none can read images or use tools, when one company is left, or when prices are all alike.
-- The list also counts for models named by the caller, backups and the task reader.
+- The list also counts for models named by the caller and for backups. It does not count for the task reader, which is Heimdall's own tool and is chosen by whoever runs the server.
 
-Choices are by model only. A company cannot be chosen or blocked as a whole, so a new model is used until someone blocks it. Which company's computers a model runs on is not something a workspace chooses.
+Choices are by model only. A company cannot be chosen or blocked as a whole, so a new model is used until someone blocks it. Which company's computers a model runs on is not something a workspace chooses, with one exception:
+
+- **Never train on our data:** `no_training` is off until a workspace turns it on, on its page or here. While it is on, OpenRouter uses only hosts that do not store prompts or train on them to answer requests. It does not cover the task reader, which is Heimdall's own tool. Few free models have such a host. A named model without one is refused with `NO_PRIVATE_HOST`; `auto` goes on to another.
 
 ### Recognising the task
 
-Off unless `HEIMDALL_TASK_READER` names a decision model on OpenRouter, with its input price in `HEIMDALL_TASK_READER_USD_PER_MILLION`. It then reads up to 6,000 characters of the user's latest message and names the task. **Each reading is a paid call**, held and charged to the workspace like any other, and it sends those words to one more company. It is skipped for tool results, when the caller names a task, and when the workspace's list does not allow it. If it is slow, unsure or broken, routing goes on without it.
+Off unless `HEIMDALL_TASK_READER` names a decision model on OpenRouter, with its input price in `HEIMDALL_TASK_READER_USD_PER_MILLION`. It then reads the user's latest message, with the latest few before it and the task the conversation had until now for context, up to 6,000 characters in all, and answers three questions in one call: does new work start here, does it use what was just made, and what kind is it? A few fixed examples go with the first question. The conversation keeps its task unless new work starts. The receipt shows `new_task`, `task_before` and `uses_earlier_work`; the last is only recorded. Tool output is left out. A model that charges a fee for each request is refused. **Each reading is a paid call**, held and charged to the workspace like any other, and it sends those words to one more company; whether that company stores them depends on the model you choose here. It is skipped for tool results and when the caller names a task. If it is slow, unsure or broken, routing goes on without it.
 
 ## Receipts
 
 `GET /v1/requests/{id}` shows the models considered, why any were left out, the reason for the choice, the expected and real cost, and token counts. The id is in the `Heimdall-Request-Id` reply header. Calls refused before a model is contacted have no receipt. If the caller sends a W3C `traceparent`, an OpenTelemetry `gen_ai.agent.name` or a `User-Agent`, the receipt shows the trace, agent and client. They are only labels and never change the choice.
+
+`GET /v1/requests/{id}/tasks` shows the log of that request's conversation: each piece of work in order, its kind, whether it was the `first`, the `next` step on what was just made or `unrelated`, how many messages it took, which models did it, what they cost and how it was reported to go. Kinds only, never what was said. Requests that name a model are not in it.
 
 `POST /v1/requests/{id}/outcome` records how it went: `{"source": "tests", "result": "success"}`. Sources are `tests`, `user` and `judge`. Later learning depends on these reports.
 
@@ -163,7 +168,7 @@ The web app finds this server through its own setting, `HEIMDALL_API_URL`, which
 
 The workspace named in the settings takes its key, cap and limits from them at every start. Changing `HEIMDALL_API_KEY` revokes the old one. A suspension survives a restart.
 
-`HEIMDALL_POOL_FILE` replaces the choice from published scores with a table written by hand, in the form of `pool.json`. The evaluation lab uses it. The server will not start with one while any workspace has its own model list, because the table would ignore it. `HEIMDALL_DATA_COLLECTION` is `deny` unless set to `allow`; `deny` tells OpenRouter to use only hosts that do not keep or train on prompts.
+`HEIMDALL_POOL_FILE` replaces the choice from published scores with a table written by hand, in the form of `pool.json`. The evaluation lab uses it. The server will not start with one while any workspace has its own model list, because the table would ignore it.
 
 `HEIMDALL_HOST`, `HEIMDALL_PORT`, `HEIMDALL_PROVIDER_URL`, `HEIMDALL_PROVIDER_TIMEOUT_S` and `HEIMDALL_PROVIDER_IDLE_S` are optional. The server does not read `.env` files.
 
@@ -218,6 +223,6 @@ The decision models are listed in [`lab/ask.py`](lab/ask.py); adding another is 
 
 ## Not built yet
 
-The task reader has only met a stand-in, so whether it names tasks well is unknown. Before customers use it, it needs secrets removed from the text and a switch for each workspace. There is no web page yet for choosing models.
+The task reader has met real decision models only in a small test on 2026-12-24, so how well it names tasks is not known yet. Before customers use it, it needs secrets removed from the text. There is no web page yet for choosing models.
 
 `anthropic-beta` headers are not passed on. Uninvited sign-up is not offered. Web pages for receipts, routing and the operator are part of step 9. Answers are stored for 24 hours only when the caller sends an `Idempotency-Key`.

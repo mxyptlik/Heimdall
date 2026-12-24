@@ -79,13 +79,96 @@ A phase is finished only when its test passes through the real server, or for ph
 
 **Phase 2 status, 2026-12-23: built, two checks open.** The official OpenAI and Anthropic clients, unmodified, work with tools, images and streaming against a stand-in provider, and no agent is named in the code. Open: the official Open Responses tests have not been run (they need a download and a real model), and no image or file has been sent to a real provider. The [gaps are listed](../apps/api/README.md#formats).
 
+**First real agent, 2026-12-24, on free models only.** OpenCode 1.3.4 fixed a small bug through `auto`, with five requests that all stayed on one model, and the tests passed afterwards. One short request in each of the three formats also got a right answer from a real model. Nothing was spent. It says nothing about choice or savings: only two free models were allowed, and neither has published scores in our file. Seven of the twelve free models are refused by our own privacy rule, and most of the others were too busy to answer.
+
+**The same agent with the task reader on, same day, also free.** The reader named the work `change-codebase`, and a second message in the same conversation was read correctly and stayed on the same model. Three faults were found and fixed:
+
+- The reader saw only the latest message. On ten made-up follow-ups such as "continue", two readers got 5 right each. With the first message and the latest few before it, they got 9 and 10.
+- A conversation forgot its task from the third request on, so later choices no longer knew the kind of work.
+- A refusal by the privacy rule did not say so. It is now `NO_PRIVATE_HOST`.
+
+**Owner decisions, 2026-12-24:**
+
+- The task reader is Heimdall's own tool, so a customer's model lists do not apply to it. It is always a decision model, and which one can be swapped in the settings.
+- Whether to refuse companies that store prompts or train on them is each customer's choice, off by default. It is about the models that answer the customer and never about Heimdall's own decision model. It replaces a rule for the whole server that nobody had asked for. It has a switch on the workspace page.
+- The first full tests run on free models.
+- To improve itself, Heimdall keeps what kind of work each request was and whether new work had started (`new_task`, `task_before`), besides the choice and its result. It does not keep the text of requests.
+- Heimdall is most likely to be an open source project, not a product.
+- No compaction of conversations for the decision model.
+
+**A project whose work changes, 2026-12-24, all twelve free chat models, nothing spent.** One OpenCode session: fix a bug, make a front end, restyle it, write SQL, write an email. All five were done, and the project's own tests passed. The front end was read as new work and moved to a stronger model. After that it stayed on one model, except where that model was busy. The SQL message was not read, because the free decision model was busy, so the earlier task was kept. Eight small questions with known answers were all right, but nearly everything was answered by one model, because the others were busy or broken. So this shows that the parts work together, not that the choices are good.
+
+**Correction: not all of the comparisons below were free.** `parallel/decisions-fast` costs nothing per token but $0.001 for each request, which was missed. About 240 requests cost $0.24. The agent runs above used only models that are free in every way. Heimdall now refuses a decision model that charges per request, because its hold would not cover that.
+
+**How much history the decision model needs, 12 messages of one made-up project, four decision models.** Latest message only: 7 or 8 right. The first message and the latest few: 11 or 12. The whole conversation with tool output, up to 11,000 tokens: 11 or 12 as text, and 8 to 12 as chat messages. So a short form is enough.
+
+**Very long sessions, 12 made-up ones that began with something unrelated, three decision models.** Right answers per model:
+
+| What the decision model sees                | Right of 12 |
+| ------------------------------------------- | ----------- |
+| Latest message only                         | 5, 5, 5     |
+| First message and the latest few            | 7, 8, 8     |
+| Latest few                                  | 7, 8, 8     |
+| Latest few, and the task Heimdall remembers | 11, 12, 11  |
+
+So the first message is no longer sent, and the remembered task is. It is one word that is already kept, so no history has to be stored or summed up. The 12-message project then gave 12, 12 and 11. With a wrong task remembered on purpose, new work was still seen every time, and 4 of 6 follow-ups were put right. These are small, made-up samples.
+
+**One question or two, 120 labelled messages in 12 made-up sessions, three free decision models.** Half of the sessions were kept aside until a design was chosen. "Is this new work?" and "what kind of work?" are asked in one call. In the layered rule the remembered task stays unless the first answer is "new". With the latest four messages and the remembered task:
+
+| Decision model | Rule       | Right task | Changed kind mid-work (to a wrong kind) | Stayed on a wrong kind |
+| -------------- | ---------- | ---------- | --------------------------------------- | ---------------------- |
+| pplx-flash     | kind alone | 112 of 120 | 15 (3)                                  | 4                      |
+| pplx-flash     | layered    | 111 of 120 | 1 (0)                                   | 7                      |
+| pplx           | kind alone | 116 of 120 | 15 (3)                                  | 1                      |
+| pplx           | layered    | 114 of 120 | 0 (0)                                   | 5                      |
+| lingdt         | kind alone | 102 of 120 | 21 (13)                                 | 4                      |
+| lingdt         | layered    | 101 of 120 | 11 (8)                                  | 10                     |
+
+- **Built: the layered rule**, the owner's idea. It names the task about as well and changes kind mid-work far less often. Most of those changes were to a kind that also fitted, such as a bug in a web page. The price is that it misses some new work: 7 of 44 for both pplx models, mostly requests to turn the last result into something else, such as "now in Spanish". On the first half alone it looked slightly worse than the kind alone, and on the half kept aside slightly better, so it was chosen after seeing both halves and has no unseen test of its own.
+- Asking whether new work starts also finds new work of the same kind, such as a second email, which the kind cannot show.
+- Two, four or eight messages, or only the user's own, made little difference once the task was remembered. A remembered task that was wrong did little harm.
+- Only the first question needs the conversation. From the latest message alone, "what kind?" was right for 41 and 42 of the 44 pieces of new work, against 40 and 43 with context, so separate contexts would gain little.
+- The choice of decision model matters more than the design: lingdt was clearly weaker.
+- **Few-shot examples help a little; a third answer does not.** Tested on the same 120 messages and on 72 new ones from 8 sessions, written before any example. Both pplx models together, so out of 384:
+
+  | Design, all with the latest four messages             | Right task | New work of another kind seen | New work of the same kind seen | False alarms |
+  | ----------------------------------------------------- | ---------- | ----------------------------- | ------------------------------ | ------------ |
+  | Two answers (same, new)                               | 359        | 89 of 106                     | 32 of 42                       | 6 of 236     |
+  | Two answers and 11 examples (built)                   | 367        | 97 of 106                     | 35 of 42                       | 6 of 236     |
+  | Three answers (same, next, unrelated) and 11 examples | 365        | 95 of 106                     | 29 of 42                       | 6 of 236     |
+  | The same, and an example for most kinds               | 368        | 96 of 106                     | 29 of 42                       | 6 of 236     |
+
+- Three answers without examples were tried on part of this and gave more false alarms. Eight or twelve messages, or only those of the current task, gave no gain over four. These gaps are small enough that some may be chance.
+- **"Does it use what was just made?" is asked as a third question instead** (pplx-flash only). It left the other answers unchanged on the 72 new messages and told a next step from unrelated work in all 26 cases where new work was seen. It is recorded, not acted on.
+- **Tried and rejected:** treating "same, but uses the result, and another kind" as new work. It was right 72 of 72 times on the messages it was shaped on, but on the other 120 it doubled false alarms from 3 to 6 and got 111 tasks right instead of 112.
+- **Considered and rejected: a bonus for the model used most for a kind of work in a session.** How often a model was used shows what Heimdall chose, not how well it went. The best value also changes as a conversation grows: from 8,000 to 180,000 tokens the choice changed for 26 of 36 kinds, and keeping the early one would cost about 1.8 times as much in the middle case and 5.6 times at worst. Conversations already stay on their model while it is good enough. The log keeps reported results per task and model, so a bonus for work that went well can be tested later.
+- Not shown: real conversations. The sessions and their labels were written for this test. The finished version has not yet held one with real models, because OpenRouter's daily allowance for free models ran out.
+
+Two more changes came out of this: up to three backups are tried instead of one, and up to ten for a customer who refuses training, because which models have a private host is only found by asking.
+
+Not tried yet: Claude Code, Codex, Pi, longer work, and any paid model.
+
 **Phase 1 status, 2026-12-23: built, passes its test.** 36 tasks, all of the scorecard's 770 models, a full order for every task, also with 80% of scores and 30% of prices and facts removed. It is not connected to live requests; that is phase 3. How close to the best counts as "close" is a setting that has not been tuned.
 
-**Phase 3 status, 2026-12-24: built; the task reader is untried on real requests.** `auto` runs the gates, ranking and value rule on live requests, with each customer's own model list, and still chooses with the reader off or broken. Everything ran against a stand-in provider. `routing.py` and the `pool.json` table were kept, not replaced: the evaluation lab uses them through `HEIMDALL_POOL_FILE`. Open: the reader has not met a real decision model, the pass mark, closeness and tokens per effort level are guesses, and there is no page for choosing models.
+**Phase 3 status, 2026-12-24: built; tried on free models only.** `auto` runs the gates, ranking and value rule on live requests, with each customer's own model list, and still chooses with the reader off or broken. The tests run against a stand-in provider. `routing.py` and the `pool.json` table were kept, not replaced: the evaluation lab uses them through `HEIMDALL_POOL_FILE`. Open: only one decision model is set at a time, so tasks go unread while it is busy; the pass mark, closeness and tokens per effort level are guesses, and there is no page for choosing models.
 
 **Red team, 2026-12-24: one wide round done, serious breaks fixed.** What broke and what was left is in [brain.md](../brain.md). It ran against stand-ins, so it says nothing yet about real providers.
 
 Phases 1 and 2 do not depend on each other. Phase 4 comes before 5 because moving a stuck agent needs to know it is stuck.
+
+**Companies and open sign-up, added by the owner on 2026-12-24. To be built after checkpoint B and before phase 7**, because expense reports need to know which teams make up a company. Today a workspace stands alone, nothing links several to one company, and only someone invited can make an account. To build:
+
+- A company above workspaces. Each team is a workspace in it, and people belong to the company as well as to their teams.
+- Company roles, kept apart from the four workspace roles.
+- Sign-up without an invitation, which creates a company and its first workspace.
+
+It is finished when a new person signs up, makes two teams and invites someone to one of them, and that person cannot see the other.
+
+**Expense reports, added to phase 7 by the owner on 2026-12-24. Wanted, but not a priority now.** Today each request keeps its model, tokens and cost, and each workspace has one running total against its cap. Missing:
+
+- Which API key made each request. It is not saved, so spending cannot be split by key or person, and requests made before it is saved can never be traced. This part is small and comes first.
+- Spending by workspace, key, person, model, task and period, with a page and a download.
+- Caps by month and by key, and a warning before a cap is reached.
 
 ### Checkpoint A: is there anything to gain?
 
@@ -107,6 +190,8 @@ Whole agent tasks from start to finish, against: the strongest model, the cheape
 | -------------------------------------------------------------------------------------- | ------------------------- |
 | ~~The best-value rule~~ Decided 2026-12-24, see [the design](redesign.md#5-best-value) | Phase 3                   |
 | Money for the small paid test                                                          | Checkpoint A, second half |
+| Who pays for a new sign-up's calls, and its first spending cap                         | Open sign-up              |
+| Whether a company has its own cap above its teams' caps                                | Companies                 |
 | Hosting, email and sign-in accounts                                                    | Phase 8                   |
 | What to delete                                                                         | Any time                  |
 
