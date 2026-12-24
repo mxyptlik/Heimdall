@@ -40,6 +40,7 @@ from .reader import TaskReader
 from .receipts import show_receipt, show_tasks
 from .routing import AUTO, EXPECTED_OUTPUT_TOKENS, Ask, Pin, Router, session_keys
 from .signin import SignIn
+from .signs import COMPLAINT, signs
 
 log = logging.getLogger("heimdall")
 
@@ -169,7 +170,18 @@ def work_of(ask: Ask, pin: Pin | None, reading: Json) -> Work:
         started_as=started_as,
         sure=reading["reader"]["share"] if by_reader else None,
         said=not ask.turns.tool_result_last,
+        signs=_signs(ask, reading),
+        turns=ask.turns.assistant_turns,
     )
+
+
+def _signs(ask: Ask, reading: Json) -> tuple[str, ...] | None:
+    """What this request shows about the answer before it."""
+    if not ask.turns.assistant_turns:
+        return None
+    # A fault reported as new work, such as "now fix the login page", is not about that answer.
+    complains = reading.get("complaint") and reading.get("new_task") is not True
+    return (*signs(ask.turns.steps), *([COMPLAINT] if complains else []))
 
 
 def replayed(earlier: Replay, stream: bool) -> Response:
@@ -413,6 +425,7 @@ def create_app(settings: Settings) -> FastAPI:
             "new_task": new,
             "task_before": before,
             "uses_earlier_work": None if first else found.uses_earlier,
+            "complaint": None if first else found.complaint,
         }
         task = before if before is not None and new is False else found.task
         if task is None:

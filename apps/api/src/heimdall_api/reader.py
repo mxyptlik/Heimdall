@@ -78,6 +78,8 @@ class TaskReading:
     """Whether a different piece of work starts here. None when it did not say."""
     uses_earlier: bool | None = None
     """Whether it needs what the work so far made. Only recorded: acting on it did not help."""
+    complaint: bool | None = None
+    """Whether the user says that the last answer was wrong or not what they wanted."""
 
 
 def questions_for(tasks: Mapping[str, Task]) -> dict[str, Any]:
@@ -102,6 +104,15 @@ def questions_for(tasks: Mapping[str, Task]) -> dict[str, Any]:
                 "yes": "It needs that result, such as a translation, chart, summary, page or"
                 " letter made from it",
                 "no": "It could be done without that result",
+            },
+        },
+        "wrong": {
+            "type": "choice",
+            "instructions": "Does the latest message say that the last result is wrong, broken or"
+            f" not what the user asked for? {CAUTION}",
+            "criteria": {
+                "yes": "It reports a fault in it, says it does not work, or rejects it",
+                "no": "It asks for more, changes a wish, asks a question or accepts it",
             },
         },
         "task": {
@@ -341,6 +352,7 @@ class TaskReader:
             cost_nanos=None if usage is None else usage.cost_nanos,
             new=_either(data["answers"].get("change"), "new", "same"),
             uses_earlier=_either(data["answers"].get("uses"), "yes", "no"),
+            complaint=_either(data["answers"].get("wrong"), "yes", "no"),
         )
 
 

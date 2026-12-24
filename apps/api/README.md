@@ -84,11 +84,25 @@ Choices are by model only. A company cannot be chosen or blocked as a whole, so 
 
 ### Recognising the task
 
-Off unless `HEIMDALL_TASK_READER` names a decision model on OpenRouter, with its input price in `HEIMDALL_TASK_READER_USD_PER_MILLION`. It then reads the user's latest message, with the latest few before it and the task the conversation had until now for context, up to 6,000 characters in all, and answers three questions in one call: does new work start here, does it use what was just made, and what kind is it? A few fixed examples go with the first question. The conversation keeps its task unless new work starts. The receipt shows `new_task`, `task_before` and `uses_earlier_work`; the last is only recorded. Tool output is left out. A model that charges a fee for each request is refused. **Each reading is a paid call**, held and charged to the workspace like any other, and it sends those words to one more company; whether that company stores them depends on the model you choose here. It is skipped for tool results and when the caller names a task. If it is slow, unsure or broken, routing goes on without it.
+Off unless `HEIMDALL_TASK_READER` names a decision model on OpenRouter, with its input price in `HEIMDALL_TASK_READER_USD_PER_MILLION`. It then reads the user's latest message, with the latest few before it and the task the conversation had until now for context, up to 6,000 characters in all, and answers four questions in one call: does new work start here, does it use what was just made, does the user say the last result is wrong, and what kind of work is it? A few fixed examples go with the first question. The conversation keeps its task unless new work starts. The receipt shows `new_task`, `task_before` and `uses_earlier_work`; the last is only recorded. Tool output is left out. A model that charges a fee for each request is refused. **Each reading is a paid call**, held and charged to the workspace like any other, and it sends those words to one more company; whether that company stores them depends on the model you choose here. It is skipped for tool results and when the caller names a task. If it is slow, unsure or broken, routing goes on without it.
 
 ## Receipts
 
 `GET /v1/requests/{id}` shows the models considered, why any were left out, the reason for the choice, the expected and real cost, and token counts. The id is in the `Heimdall-Request-Id` reply header. Calls refused before a model is contacted have no receipt. If the caller sends a W3C `traceparent`, an OpenTelemetry `gen_ai.agent.name` or a `User-Agent`, the receipt shows the trace, agent and client. They are only labels and never change the choice.
+
+The receipt also says how the request turned out, as `result` and `source`: `worked` or `failed` when somebody reported it, and otherwise what the next request showed, with source `observed`. That is `redone` (the user said it was wrong), `trouble`, `no_trouble_seen`, or `unknown` when nothing followed. No agent has to help. `signs` names what was seen:
+
+| Sign               | Meaning                                                                | Counts as trouble |
+| ------------------ | ---------------------------------------------------------------------- | ----------------- |
+| `stuck`            | The same error a third time, with something else tried in between      | Yes               |
+| `repeating`        | The same call with the same result four times running, unless waiting  | Yes               |
+| `bad_call`         | A tool call that cannot be read, or a tool that does not exist         | Yes               |
+| `cut_off`, `empty` | The answer stopped at a limit of 1,000 tokens or more, or said nothing | Yes               |
+| `complaint`        | The user says it is wrong. Needs the task reader                       | As `redone`       |
+| `error_came_back`  | The same error a second time, which is common in good work             | No                |
+| `outside_trouble`  | A dead service, a missing file or a refused permission                 | No                |
+
+`no_trouble_seen` is never counted as success. Nothing changes model because of a sign yet. Requests that name a model are not followed.
 
 `GET /v1/requests/{id}/tasks` shows the log of that request's conversation: each piece of work in order, its kind, whether it was the `first`, the `next` step on what was just made or `unrelated`, how many messages it took, which models did it, what they cost and how it was reported to go. Kinds only, never what was said. Requests that name a model are not in it.
 

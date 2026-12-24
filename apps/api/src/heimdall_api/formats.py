@@ -14,11 +14,13 @@ import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Any, ClassVar, NoReturn
+from typing import Any, ClassVar, Literal, NoReturn
 
+from . import signs
 from .errors import Billed, invalid
 from .ledger import Usage
 from .money import usd_to_nanos
+from .signs import Step
 
 Json = dict[str, Any]
 
@@ -29,6 +31,8 @@ class Outcome:
 
     finished: bool = False
     failed: bool = False
+    cut_off: bool = False
+    """The answer stopped at the output limit."""
     served_model: str | None = None
     usage: Json = field(default_factory=dict)
 
@@ -59,6 +63,8 @@ class Turns:
     """A hash of the images and files in the first message, for telling conversations apart."""
     first_reply: str = ""
     """A hash of the first answer to that message, for the same purpose."""
+    steps: tuple[Step, ...] = ()
+    """The latest calls, results and messages as hashes, for seeing trouble."""
 
 
 @dataclass
@@ -138,6 +144,15 @@ def _earlier(messages: list[Json]) -> tuple[tuple[str, str], ...]:
     ]
     last = max((i for i, (role, _) in enumerate(said) if role == "user"), default=0)
     return tuple(said[:last][-EARLIER:])
+
+
+MOST_MESSAGES = 200
+"""How many of the latest messages are looked at for signs of trouble."""
+
+
+def _said(role: str, content: Any) -> list[Step]:
+    kinds: dict[str, Literal["user", "said"]] = {"user": "user", "assistant": "said"}
+    return [Step(kinds[role])] if role in kinds and _plain(content).strip() else []
 
 
 def _media_mark(messages: list[Json]) -> str:
@@ -463,12 +478,27 @@ class Chat(Format):
                 [m for m in messages if m["role"] in ("user", "assistant")],
                 lambda m: [c.get("id") for c in m.get("tool_calls") or []],
             ),
+            steps=self._steps(body),
             tools=len(body.get("tools") or []),
             json_schema=isinstance(shape, dict) and shape.get("type") == "json_schema",
             needs=frozenset(media.needs),
             images=media.images,
             media_bytes=media.sent_bytes,
         )
+
+    @staticmethod
+    def _steps(body: Json) -> tuple[Step, ...]:
+        tools = [t["function"].get("name") for t in body.get("tools") or []]
+        found: list[Step] = []
+        for m in body["messages"][-MOST_MESSAGES:]:
+            if m["role"] == "tool":
+                found.append(signs.result(_plain(m.get("content"))))
+                continue
+            found += _said(m["role"], m.get("content"))
+            for made in m.get("tool_calls") or []:
+                asked = made.get("function") or {}
+                found.append(signs.call(asked.get("name"), asked.get("arguments"), tools))
+        return tuple(found)
 
     def effort(self, body: Json) -> str | None:
         return _effort_name(body.get("reasoning_effort")) or super().effort(body)
@@ -502,6 +532,10 @@ class Chat(Format):
             isinstance(c, dict) and (c.get("error") or c.get("finish_reason") == "error")
             for c in choices
         )
+        if isinstance(choices, list):
+            outcome.cut_off |= any(
+                isinstance(c, dict) and c.get("finish_reason") == "length" for c in choices
+            )
         if data.get("error") or broken:
             outcome.failed = True
         elif data.get("object") != "chat.completion.chunk":
@@ -647,12 +681,29 @@ class Messages(Format):
                     if b["type"] == "tool_use"
                 ],
             ),
+            steps=self._steps(body),
             tools=len(body.get("tools") or []),
             json_schema=config.get("format") is not None,
             needs=frozenset(media.needs),
             images=media.images,
             media_bytes=media.sent_bytes,
         )
+
+    @staticmethod
+    def _steps(body: Json) -> tuple[Step, ...]:
+        tools = [t.get("name") for t in body.get("tools") or []]
+        found: list[Step] = []
+        for m in body["messages"][-MOST_MESSAGES:]:
+            blocks = m["content"] if isinstance(m.get("content"), list) else []
+            for b in blocks:
+                if b["type"] == "tool_result":
+                    marked = True if b.get("is_error") is True else None
+                    found.append(signs.result(_plain(b.get("content")), marked))
+            found += _said(m["role"], m.get("content"))
+            for b in blocks:
+                if b["type"] == "tool_use":
+                    found.append(signs.call(b.get("name"), b.get("input"), tools))
+        return tuple(found)
 
     def has_effort(self, body: Json) -> bool:
         thinking = body.get("thinking")
@@ -705,6 +756,10 @@ class Messages(Format):
             if isinstance(source.get("usage"), dict):
                 found = {k: v for k, v in source["usage"].items() if v is not None}
                 outcome.usage = {**outcome.usage, **found}
+            outcome.cut_off |= source.get("stop_reason") == "max_tokens"
+        delta = data.get("delta") if kind == "message_delta" else None
+        if isinstance(delta, dict):
+            outcome.cut_off |= delta.get("stop_reason") == "max_tokens"
         if kind in ("message_stop", "message"):
             outcome.finished = True
 
@@ -825,12 +880,28 @@ class Responses(Format):
                 [i for k, i in pairs if k in calls or (k == "message" and i.get("role") in talk)],
                 lambda i: [i.get("call_id")] if i.get("type") in calls else [],
             ),
+            steps=self._steps(items, [t.get("name") for t in body.get("tools") or []]),
             tools=len(body.get("tools") or []),
             json_schema=shape.get("type") == "json_schema",
             needs=frozenset(media.needs),
             images=media.images,
             media_bytes=media.sent_bytes,
         )
+
+    @staticmethod
+    def _steps(items: list[Json], tools: list[Any]) -> tuple[Step, ...]:
+        found: list[Step] = []
+        for i in items[-MOST_MESSAGES:]:
+            kind = i.get("type", "message")
+            if kind == "function_call":
+                found.append(signs.call(i.get("name"), i.get("arguments"), tools))
+            elif kind == "custom_tool_call":
+                found.append(signs.call(i.get("name"), i.get("input"), tools, is_json=False))
+            elif kind in ("function_call_output", "custom_tool_call_output"):
+                found.append(signs.result(_plain(i.get("output"))))
+            elif kind == "message":
+                found += _said(str(i.get("role")), i.get("content"))
+        return tuple(found)
 
     def error_event(self, code: str, message: str) -> bytes:
         error = {"code": code, "message": message, "billed": "maybe"}
@@ -848,6 +919,8 @@ class Responses(Format):
             outcome.served_model = clean_text(reply.get("model")) or outcome.served_model
             if isinstance(reply.get("usage"), dict):
                 outcome.usage = reply["usage"]
+            why = reply.get("incomplete_details")
+            outcome.cut_off |= isinstance(why, dict) and why.get("reason") == "max_output_tokens"
         status = data.get("status") if whole else None
         if (
             kind in ("response.failed", "error")

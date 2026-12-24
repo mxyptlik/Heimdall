@@ -4,6 +4,7 @@ import json
 from typing import Any
 
 from .money import nanos_to_usd
+from .signs import outcome_of
 
 
 def _money(nanos: int | None) -> str | None:
@@ -45,6 +46,8 @@ def show_receipt(found: dict[str, Any]) -> dict[str, Any]:
         "currency": "USD",
         "cost": None if None in known else _money(sum(known)),
         "outcomes": found["outcomes"],
+        **outcome_of(request["signs"], [(o["source"], o["result"]) for o in found["outcomes"]]),
+        "signs": request["signs"],
     }
 
 
@@ -70,6 +73,7 @@ def show_tasks(found: dict[str, Any]) -> dict[str, Any]:
                 for r in mine(found["models"])
             ],
             "outcomes": {name: results.get(name, 0) for name in ("success", "failure")},
+            "signs": {r["name"]: r["n"] for r in mine(found["signs"])},
         }
 
     return {"tasks": [one(t) for t in found["tasks"]], "currency": "USD"}

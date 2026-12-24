@@ -86,6 +86,8 @@ class Ending:
     state: FinalState
     error_code: str | None = None
     response: bytes | None = None
+    signs: tuple[str, ...] = ()
+    """What the answer itself shows about how it went."""
 
 
 @dataclass(frozen=True)
@@ -101,6 +103,10 @@ class Work:
     sure: float | None
     said: bool
     """Whether the user said something, rather than a tool."""
+    signs: tuple[str, ...] | None = None
+    """What this request shows about the one before it. None when it shows nothing."""
+    turns: int = 0
+    """How many answers the conversation holds, to tell a next step from a second try."""
 
 
 @dataclass(frozen=True)
@@ -263,6 +269,20 @@ class Ledger:
 
         The hold has locked the workspace's row, so two requests cannot take the same number.
         """
+        if work.signs is not None:
+            # Only for an answer this request goes on from. When the caller sends the same
+            # request again, nothing has followed the answer yet.
+            await conn.execute(
+                "UPDATE core.requests SET signs = ARRAY(SELECT DISTINCT unnest("
+                " coalesce(signs, '{}') || $3::text[]) ORDER BY 1)"
+                " WHERE id = (SELECT id FROM core.requests WHERE task_id = $1 AND id <> $2"
+                " ORDER BY created_at DESC LIMIT 1) AND state = 'succeeded'"
+                " AND (decision->'features'->>'assistant_turns')::int < $4",
+                work.current,
+                request_id,
+                list(work.signs),
+                work.turns,
+            )
         task = None
         if not work.starts:
             task = await conn.fetchval(
@@ -332,13 +352,19 @@ class Ledger:
                 " GROUP BY r.task_id, a.model ORDER BY calls DESC, a.model",
                 ids,
             )
+            signs = await conn.fetch(
+                "SELECT r.task_id, s.name, count(*) AS n FROM core.requests r,"
+                " unnest(r.signs) AS s(name) WHERE r.task_id = ANY($1)"
+                " GROUP BY r.task_id, s.name ORDER BY s.name",
+                ids,
+            )
             outcomes = await conn.fetch(
                 "SELECT r.task_id, o.result, count(*) AS n FROM core.requests r"
                 " JOIN core.outcomes o ON o.request_id = r.id"
                 " WHERE r.task_id = ANY($1) GROUP BY r.task_id, o.result",
                 ids,
             )
-        return {"tasks": tasks[::-1], "models": models, "outcomes": outcomes}
+        return {"tasks": tasks[::-1], "models": models, "outcomes": outcomes, "signs": signs}
 
     async def replay(self, workspace: str, key: str, body_hash: bytes) -> Replay | None:
         """The stored answer if this key has been used, or None if it is new."""
@@ -662,10 +688,12 @@ class Ledger:
         await conn.execute(
             "UPDATE core.requests SET state = $2, error_code = $3, finished_at = now(),"
             " response = CASE WHEN idempotency_key IS NULL THEN NULL ELSE $4::bytea END,"
-            " response_expires_at = now() + make_interval(hours => $5) WHERE id = $1",
+            " response_expires_at = now() + make_interval(hours => $5),"
+            " signs = nullif($6::text[], '{}') WHERE id = $1",
             request_id,
             ending.state,
             ending.error_code,
             ending.response,
             RESPONSE_TTL_HOURS,
+            list(ending.signs),
         )

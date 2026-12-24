@@ -35,8 +35,11 @@ from .ledger import (
     TooManyRunning,
 )
 from .provider import OpenRouter, ProviderRefused, ProviderUncertain, Upstream, read_all
+from .signs import CUT_OFF, EMPTY
 from .sse import EventTooLarge, Splitter, data_of
 
+CUT_OFF_FROM = 1000
+"""Output tokens. An answer cut off before that was meant to be short."""
 log = logging.getLogger("heimdall")
 
 
@@ -349,8 +352,15 @@ class Calls:
         error_code: str | None,
         reply: bytes | None,
     ) -> None:
-        ending = Ending(state, error_code, reply)
         usage = call.fmt.usage(outcome)
+        written = None if usage is None else usage.output_tokens
+        seen = []
+        # Below that, the caller wanted a short answer.
+        if outcome.cut_off and (written or 0) >= CUT_OFF_FROM:
+            seen.append(CUT_OFF)
+        if state == "succeeded" and written == 0:
+            seen.append(EMPTY)
+        ending = Ending(state, error_code, reply, tuple(seen))
         if usage is not None and usage.cost_nanos == 0 and not outcome.finished:
             usage = None  # An early zero is not the bill of a call that was cut short.
         if usage is None:
