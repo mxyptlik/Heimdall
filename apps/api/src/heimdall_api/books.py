@@ -9,6 +9,7 @@ import asyncpg
 
 from .access import Access, suspended, unauthenticated
 from .errors import ApiError
+from .leaving import erase_deleted
 from .ledger import (
     KeyReused,
     KeyRevoked,
@@ -138,6 +139,7 @@ async def keep_books(ledger: Ledger, access: Access, provider: OpenRouter) -> No
     while True:
         try:
             await access.tidy()
+            await erase_deleted(ledger.pool)
             swept = await ledger.sweep()
             if swept:
                 log.warning("counted %d abandoned calls as spent", swept)

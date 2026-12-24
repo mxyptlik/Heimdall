@@ -108,8 +108,8 @@ async def test_signing_up_gives_one_workspace_with_the_set_limit(
         outside = await try_sign_in(google, people[2], "someone@work.example")
         assert code_of(outside) == (403, "NOT_INVITED")
         await database.rows(
-            "INSERT INTO core.workspaces (id, name, cap_nanos, requests_per_minute,"
-            " concurrent_requests) SELECT 'w' || n, 'w', 0, 1, 1 FROM generate_series(1, 100) n"
+            "INSERT INTO core.sign_ups (person)"
+            " SELECT decode(lpad(n::text, 8, '0'), 'hex') FROM generate_series(1, 100) n"
         )
         late = await try_sign_in(google, people[2], address("late"))
         assert code_of(late) == (429, "TOO_MANY_SIGN_UPS")

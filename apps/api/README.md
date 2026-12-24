@@ -159,6 +159,8 @@ The receipt also says how the request turned out, as `result` and `source`: `wor
 
 `POST /v1/requests/{id}/outcome` records how it went: `{"source": "tests", "result": "success"}`. Sources are `tests`, `user` and `judge`. Later learning depends on these reports.
 
+`GET /v1/usage/history` adds up spending, requests and tokens over time. `period` is `day`, `week`, `month` or `year`, and `by` is `model`, `key` or `task`. A `call` key sees only its own; the others may add `key=`. Costs add up to what counts against the cap, so an unknown cost counts as its whole hold, and `task-reader` is what recognising tasks cost. People can also split it by person, meaning whoever made the key.
+
 ## Who can do what
 
 **Programs** use an API key. It belongs to one workspace, is shown once, and only a hash is stored. It can never manage people or keys. A key starts with `hdk_` and ends with a check, so a mistyped one is refused without looking it up. Each key has its own limits:
@@ -196,12 +198,18 @@ A key can be paused, revoked, or replaced. Replacing gives a new secret with the
 | `GET /v1/workspaces/{id}/key-events`                            | Every change to a key. Owners and admins     |
 | `GET /v1/workspaces/{id}/requests`, `…/requests/{request}`      | The log, and one request                     |
 | `GET /v1/workspaces/{id}/requests/models`                       | Models in the latest 5,000 requests          |
+| `GET /v1/workspaces/{id}/requests/csv`                          | The latest 10,000 requests as a file         |
+| `GET /v1/workspaces/{id}/usage`                                 | Usage over time, for everyone in it          |
+| `POST /v1/workspaces/{id}/delete`                               | Owners only. `typed` must be its name        |
+| `POST /auth/delete-account`                                     | `typed` must be the person's address         |
 | `GET /v1/workspaces/{id}/members`, `PATCH`, `DELETE …/{member}` | List, change and remove people               |
 | `POST /v1/workspaces/{id}/invitations`, `DELETE …/{email}`      | Invite, by email if set up, or cancel        |
 | `GET`, `PUT /v1/workspaces/{id}/routing`                        | Read or replace the model choices            |
 | `GET`, `POST /v1/operator/workspaces`, `PATCH …/{id}`           | Operator only                                |
 
 Suspending a workspace stops its keys at once. A stream that is already running still finishes. Removing a person ends their access and revokes every key they created, at once. The reply names those keys, so replace any that programs rely on first. Changing someone's role does not revoke their keys.
+
+Deleting cannot be undone. A deleted workspace is out of reach at once and its keys stop; its rows are erased about five minutes later, or up to 25 hours later if the real cost of a call is still being asked for. The workspace made from this server's own settings cannot be deleted. An account cannot be deleted while it is the only owner of a workspace. Someone who signed up gets a workspace that way at most once in 30 days, so deleting everything does not give a new amount to spend.
 
 Invitations are emailed when a mail service is set up, at most 50 a day for each workspace. If no email went out, the reply says so and the inviter passes on the link.
 

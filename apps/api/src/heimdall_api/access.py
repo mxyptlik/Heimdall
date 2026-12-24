@@ -28,6 +28,8 @@ INVITATION_DAYS = 7
 INVITATIONS_A_DAY = 50
 SIGN_UPS_A_DAY = 100
 """For the whole server, because each new workspace can spend the operator's money."""
+SIGN_UP_AGAIN_DAYS = 30
+"""How long someone who was given a workspace waits for another, even after deleting it all."""
 
 
 @dataclass(frozen=True)
@@ -224,7 +226,8 @@ class Access:
                     who.issuer,
                     who.subject,
                 )
-            if account is None:
+            new = account is None
+            if new:
                 if not invited and not (sign_up and who.owns_email):
                     raise ApiError(
                         403, "NOT_INVITED", "This address has no invitation. Ask a workspace owner."
@@ -246,7 +249,7 @@ class Access:
                     row["role"],
                 )
             if sign_up is not None and who.owns_email:
-                await self._own_workspace(conn, account, who.email, sign_up)
+                await self._own_workspace(conn, account, who, sign_up, new=new)
             await conn.execute("DELETE FROM core.logins WHERE digest = $1", digest(old_login))
             secret = secrets.token_urlsafe(32)
             await conn.execute(
@@ -260,25 +263,42 @@ class Access:
 
     @staticmethod
     async def _own_workspace(
-        conn: asyncpg.pool.PoolConnectionProxy, account: uuid.UUID, email: str, limits: Limits
+        conn: asyncpg.pool.PoolConnectionProxy,
+        account: uuid.UUID,
+        who: Identity,
+        limits: Limits,
+        *,
+        new: bool,
     ) -> None:
         """Give someone who is in no workspace one of their own."""
         if await conn.fetchval("SELECT 1 FROM core.members WHERE account_id = $1", account):
             return
         today = await conn.fetchval(
-            "SELECT count(*) FROM core.workspaces WHERE created_at > now() - interval '1 day'"
+            "SELECT count(*) FROM core.sign_ups WHERE at > now() - interval '1 day'"
         )
         if today >= SIGN_UPS_A_DAY:
             raise ApiError(
                 429, "TOO_MANY_SIGN_UPS", "Many people signed up today. Try again tomorrow."
             )
+        first = await conn.fetchval(
+            "INSERT INTO core.sign_ups (person) VALUES ($1) ON CONFLICT DO NOTHING RETURNING 1",
+            digest(f"{who.issuer}\n{who.subject}"),
+        )
+        if first is None:
+            if new:
+                raise ApiError(
+                    403,
+                    "SIGNED_UP_RECENTLY",
+                    f"You had a workspace here in the last {SIGN_UP_AGAIN_DAYS} days.",
+                )
+            return
         workspace = f"ws_{secrets.token_hex(8)}"
         await conn.execute(
             "INSERT INTO core.workspaces"
             " (id, name, cap_nanos, requests_per_minute, concurrent_requests)"
             " VALUES ($1, $2, $3, $4, $5)",
             workspace,
-            f"{email.partition('@')[0]}'s workspace",
+            f"{who.email.partition('@')[0]}'s workspace",
             limits.cap_nanos,
             limits.requests_per_minute,
             limits.concurrent_requests,
@@ -525,22 +545,33 @@ class Access:
         """Remove a member with their open invitations and keys. Returns the revoked keys' names."""
         async with self._pool.acquire(timeout=10) as conn, conn.transaction():
             await self._change(conn, person, workspace, target, None)
-            await self._withdraw(conn, workspace, target)
-            await conn.execute(
-                "DELETE FROM core.members WHERE workspace_id = $1 AND account_id = $2",
-                workspace,
-                target,
-            )
-            rows = await conn.fetch(
-                "WITH gone AS (UPDATE core.api_keys SET revoked_at = now()"
-                "  WHERE workspace_id = $1 AND created_by = $2 AND revoked_at IS NULL"
-                "  RETURNING id, name), noted AS (INSERT INTO core.key_events"
-                "  (workspace_id, key_id, account_id, what) SELECT $1, id, $3, 'revoked' FROM gone)"
-                " SELECT name FROM gone",
-                workspace,
-                target,
-                person.account_id,
-            )
+            return await self.take_out(conn, workspace, target, by=person.account_id)
+
+    async def take_out(
+        self,
+        conn: asyncpg.pool.PoolConnectionProxy,
+        workspace: str,
+        target: uuid.UUID,
+        *,
+        by: uuid.UUID,
+    ) -> list[str]:
+        """The removal itself, once it is known to be allowed."""
+        await self._withdraw(conn, workspace, target)
+        await conn.execute(
+            "DELETE FROM core.members WHERE workspace_id = $1 AND account_id = $2",
+            workspace,
+            target,
+        )
+        rows = await conn.fetch(
+            "WITH gone AS (UPDATE core.api_keys SET revoked_at = now()"
+            "  WHERE workspace_id = $1 AND created_by = $2 AND revoked_at IS NULL"
+            "  RETURNING id, name), noted AS (INSERT INTO core.key_events"
+            "  (workspace_id, key_id, account_id, what) SELECT $1, id, $3, 'revoked' FROM gone)"
+            " SELECT name FROM gone",
+            workspace,
+            target,
+            by,
+        )
         return sorted(r["name"] for r in rows)
 
     # --- The operator, who pays the provider ---------------------------------------------------
@@ -564,7 +595,9 @@ class Access:
     async def all_workspaces(self) -> list[dict[str, Any]]:
         return [
             dict(r)
-            for r in await self._pool.fetch("SELECT * FROM core.workspaces ORDER BY created_at, id")
+            for r in await self._pool.fetch(
+                "SELECT * FROM core.workspaces WHERE deleted_at IS NULL ORDER BY created_at, id"
+            )
         ]
 
     async def change_workspace(
@@ -579,7 +612,8 @@ class Access:
             "UPDATE core.workspaces SET status = coalesce($2, status),"
             " cap_nanos = coalesce($3, cap_nanos),"
             " requests_per_minute = coalesce($4, requests_per_minute),"
-            " concurrent_requests = coalesce($5, concurrent_requests) WHERE id = $1 RETURNING 1",
+            " concurrent_requests = coalesce($5, concurrent_requests)"
+            " WHERE id = $1 AND deleted_at IS NULL RETURNING 1",
             workspace,
             status,
             cap_nanos,

@@ -36,6 +36,7 @@ from .reader import TaskReader
 from .receipts import show_receipt, show_tasks
 from .routing import AUTO, Router
 from .signin import SignIn
+from .usage import key_usage_route
 
 log = logging.getLogger("heimdall")
 
@@ -250,6 +251,7 @@ def create_app(settings: Settings) -> FastAPI:
     for each in FORMATS:
         mount(each)
     app.include_router(key_log_route(key_used, lambda: app.state.ledger))
+    app.include_router(key_usage_route(key_used, lambda: app.state.ledger))
     wishes = None
     if settings.catalog is not None:
         known = settings.catalog.known

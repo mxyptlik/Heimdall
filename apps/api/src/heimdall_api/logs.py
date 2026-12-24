@@ -4,12 +4,14 @@ It never holds what was asked or answered. Calls Heimdall makes for itself, to s
 work a request is, are left out; their cost stands with the request they were made for.
 """
 
+import csv
+import io
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import AwareDatetime
 
 from .access import Access, Key, Person, missing
@@ -21,6 +23,7 @@ from .reader import API as READER
 from .receipts import show_receipt
 
 MOST_SHOWN = 100
+MOST_SAVED = 10_000
 State = Literal["running", "succeeded", "failed", "cancelled", "unknown"]
 
 _ROWS = """
@@ -42,6 +45,7 @@ WHERE r.workspace_id = $1 AND r.api <> $2
   AND ($4::text IS NULL OR r.state = $4)
   AND ($5::text IS NULL OR EXISTS (
     SELECT 1 FROM core.attempts t WHERE t.request_id = r.id AND t.model = $5))
+  AND ($9::uuid IS NULL OR k.created_by = $9)
   AND ($6::timestamptz IS NULL OR r.created_at >= $6)
   AND ($7::uuid IS NULL OR (r.created_at, r.id) < (
     SELECT b.created_at, b.id FROM core.requests b WHERE b.id = $7 AND b.workspace_id = $1))
@@ -67,10 +71,12 @@ class Filter:
         model: Annotated[str | None, Query(max_length=200)] = None,
         since: AwareDatetime | None = None,
         before: uuid.UUID | None = None,
+        person: uuid.UUID | None = None,
         limit: Annotated[int, Query(ge=1, le=MOST_SHOWN)] = 50,
     ) -> None:
         self.key, self.state, self.model = key, state, model
         self.since, self.before, self.limit = since, before, limit
+        self.person = person
 
 
 def _show(row: Any) -> dict[str, Any]:
@@ -114,6 +120,7 @@ async def read_log(pool: Database, workspace: str, wanted: Filter) -> dict[str, 
         wanted.since,
         wanted.before,
         wanted.limit + 1,
+        wanted.person,
     )
     shown = [_show(r) for r in rows[: wanted.limit]]
     more = len(rows) > wanted.limit
@@ -122,6 +129,30 @@ async def read_log(pool: Database, workspace: str, wanted: Filter) -> dict[str, 
         "currency": "USD",
         "next": shown[-1]["request_id"] if more else None,
     }
+
+
+_COLUMNS = (
+    "created_at", "request_id", "state", "error", "requested_model", "model", "task", "key",
+    "input_tokens", "output_tokens", "cost", "reading_cost", "seconds",
+)  # fmt: skip
+
+
+_FORMULA = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _cell(value: Any) -> Any:
+    """Spreadsheets run text that begins like this as a formula, and callers choose some of it."""
+    return f"'{value}" if isinstance(value, str) and value.startswith(_FORMULA) else value
+
+
+def to_csv(requests: list[dict[str, Any]]) -> str:
+    text = io.StringIO()
+    out = csv.writer(text)
+    out.writerow(_COLUMNS)
+    for each in requests:
+        row = {**each, "key": each["key"] and each["key"]["name"]}
+        out.writerow([_cell(row[c]) for c in _COLUMNS])
+    return text.getvalue()
 
 
 def log_routes(
@@ -142,6 +173,19 @@ def log_routes(
         async with database():
             await access().workspace(me, workspace)
             return await read_log(ledger().pool, workspace, wanted)
+
+    @routes.get("/csv")
+    async def save(workspace: str, me: Me, wanted: Annotated[Filter, Depends(Filter)]) -> Response:
+        """The latest requests as a file for a spreadsheet, with the same filters."""
+        wanted.limit = MOST_SAVED
+        async with database():
+            await access().workspace(me, workspace)
+            found = await read_log(ledger().pool, workspace, wanted)
+        named = {
+            "Content-Disposition": 'attachment; filename="heimdall-requests.csv"',
+            "Cache-Control": "no-store",
+        }
+        return Response(to_csv(found["requests"]), media_type="text/csv", headers=named)
 
     @routes.get("/models")
     async def models(workspace: str, me: Me) -> dict[str, Any]:

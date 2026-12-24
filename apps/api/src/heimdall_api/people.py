@@ -19,12 +19,14 @@ from .caller import bearer
 from .config import Settings
 from .errors import ApiError, invalid
 from .keys import key_routes
+from .leaving import delete_account, delete_workspace
 from .ledger import Ledger
 from .logs import log_routes
 from .mail import Mailer
 from .money import MAX_CAP_NANOS, nanos_to_usd, usd_to_nanos
 from .preferences import PreferenceStore, operator_preference_routes, preference_routes
 from .signin import SignIn, SignInSettings
+from .usage import usage_routes
 
 # Plain addresses only. Lists, comments, quotes and encoded words could hide further addresses.
 _EMAIL = re.compile(
@@ -58,6 +60,11 @@ class Invitation(Body):
 
 class Rename(Body):
     name: Name
+
+
+class Confirm(Body):
+    typed: Annotated[str, Field(max_length=300)]
+    """The name or address of what is deleted, so that it is not done by accident."""
 
 
 class RoleChange(Body):
@@ -224,6 +231,17 @@ def sign_in_routes(
         async with database():
             await access().rename(me, workspace, body.name)
 
+    @routes.post("/v1/workspaces/{workspace}/delete", status_code=204)
+    async def delete(workspace: str, body: Confirm, me: Me) -> None:
+        async with database():
+            await delete_workspace(access(), me, workspace, body.typed)
+
+    @routes.post("/auth/delete-account", status_code=204)
+    async def forget_me(body: Confirm, me: Me, response: Response) -> None:
+        async with database():
+            await delete_account(access(), ledger().pool, me, body.typed)
+        keep(response, login_cookie, "", 0)
+
     @routes.get("/v1/workspaces/{workspace}/members")
     async def members(workspace: str, me: Me) -> dict[str, Any]:
         async with database():
@@ -257,6 +275,7 @@ def sign_in_routes(
     known = None if wishes is None else frozenset(str(c["model_id"]) for c in wishes.cards)
     routes.include_router(key_routes(signed_in, access, known))
     routes.include_router(log_routes(signed_in, access, ledger))
+    routes.include_router(usage_routes(signed_in, access, ledger))
     if wishes is not None:
         routes.include_router(preference_routes(signed_in, access, wishes))
     return routes
