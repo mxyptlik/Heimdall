@@ -7,9 +7,10 @@ repo="$(cd "$here/.." && pwd)"
 export OPENCODE_CONFIG_CONTENT='{"permission":{"edit":"allow","webfetch":"deny","websearch":"deny","read":{"*":"allow","*.env":"deny"},"external_directory":{"*":"deny","/tmp/**":"allow"},"bash":{"*":"allow","git push*":"deny","git commit*":"deny","git reset*":"deny","git stash*":"deny","curl*":"deny","wget*":"deny","docker*":"deny","env":"deny","printenv*":"deny"}}}'
 git -C "$repo" fetch -q origin
 for x in "$@"; do
+  case $x in f) branch=feat/offers ;; g) branch=feat/offer-refresh ;; *) branch=speed/$x ;; esac
   dir="/workspaces/agent-$x"
   if [ ! -d "$dir" ]; then
-    git -C "$repo" worktree add -q -B "speed/$x" "$dir" "origin/speed/$x"
+    git -C "$repo" worktree add -q -B "$branch" "$dir" "origin/$branch"
     git -C "$dir" -c user.name=agents -c user.email=agents@localhost merge -q origin/feat/friendlier-workspace -m "Merge the working branch"
     "$HOME/.local/bin/uv" sync -q --project "$dir/apps/api" --locked
   fi
