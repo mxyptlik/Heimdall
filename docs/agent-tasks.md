@@ -122,7 +122,7 @@ The success rates are too close to tell apart, but Gemini costs 18 times as much
 ## 5. Plan
 
 1. Agree the task list and what a failure costs for each task.
-2. Fill the scorecard from the ready-made scores, each marked with its source, date and sample size. **Started 2026-12-22:** `apps/api/lab/scorecard.json` holds every model OpenRouter lists. Text-to-SQL scores from [AIMultiple](https://aimultiple.com/text-to-SQL) and [LiveSQLBench](https://livesqlbench.ai) are added, and academic-research scores from [AstaBench](https://allenai.org/asta/bench), six 2026 papers and one Google test, all credited in `apps/api/lab/published.json`. The other sources are not.
+2. Fill the scorecard from the ready-made scores, each marked with its source, date and sample size. **Started 2026-12-22:** `apps/api/src/heimdall_api/scorecard.json` holds every model OpenRouter lists. Text-to-SQL scores from [AIMultiple](https://aimultiple.com/text-to-SQL) and [LiveSQLBench](https://livesqlbench.ai) are added, and academic-research scores from [AstaBench](https://allenai.org/asta/bench), six 2026 papers and one Google test, all credited in `apps/api/lab/published.json`. The other sources are not.
 3. Build the best-value rule and test it on tasks held back from HM-Router and Exgentic, against one good model for everything. No paid calls.
 4. Run small tests of the pool on real Ruby and Alfred tasks. This costs money and needs approval first.
 5. Update scores from the outcomes that agents report.

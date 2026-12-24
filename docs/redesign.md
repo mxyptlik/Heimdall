@@ -19,19 +19,19 @@ Heimdall gives every piece of an agent's work to the model that fits that work b
 
 We cannot know who will connect. So every feature must work with nothing but an ordinary request, and get better if the agent offers more.
 
-| Level | What the agent does | What Heimdall gets |
-|---|---|---|
-| **0. Nothing special** | Changes the address and key, asks for model `auto` | Everything below works, from the request alone |
-| **1. Standard extras** | Sends fields its own tools may already send: a session id, a trace id, an agent name | Surer about which conversation and agent this is |
-| **2. Reports results** | Sends a standard evaluation event, or one small call | Knows, instead of guessing, whether the work succeeded |
+| Level                  | What the agent does                                                                  | What Heimdall gets                                     |
+| ---------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------ |
+| **0. Nothing special** | Changes the address and key, asks for model `auto`                                   | Everything below works, from the request alone         |
+| **1. Standard extras** | Sends fields its own tools may already send: a session id, a trace id, an agent name | Surer about which conversation and agent this is       |
+| **2. Reports results** | Sends a standard evaluation event, or one small call                                 | Knows, instead of guessing, whether the work succeeded |
 
-| Need | Standard used | State of the standard |
-|---|---|---|
-| Send requests | OpenAI Chat Completions, Anthropic Messages, and Responses through [Open Responses](https://openresponses.org/specification) | The first two are vendor formats everyone copies; Open Responses is a published open specification |
-| Follow one piece of work across calls | [W3C Trace Context](https://www.w3.org/TR/trace-context/), `traceparent` | Final W3C standard |
-| Name the conversation | The formats' own fields first; then `gen_ai.conversation.id` in [W3C Baggage](https://www.w3.org/TR/baggage/), which is our own pairing of two standards | Baggage is a candidate standard |
-| Report how it went | [OpenTelemetry's evaluation event](https://github.com/open-telemetry/semantic-conventions-genai), linked by response id | Still marked as in development, so it sits behind a thin layer we can change |
-| Describe our own service | OpenAPI | Final |
+| Need                                  | Standard used                                                                                                                                            | State of the standard                                                                              |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Send requests                         | OpenAI Chat Completions, Anthropic Messages, and Responses through [Open Responses](https://openresponses.org/specification)                             | The first two are vendor formats everyone copies; Open Responses is a published open specification |
+| Follow one piece of work across calls | [W3C Trace Context](https://www.w3.org/TR/trace-context/), `traceparent`                                                                                 | Final W3C standard                                                                                 |
+| Name the conversation                 | The formats' own fields first; then `gen_ai.conversation.id` in [W3C Baggage](https://www.w3.org/TR/baggage/), which is our own pairing of two standards | Baggage is a candidate standard                                                                    |
+| Report how it went                    | [OpenTelemetry's evaluation event](https://github.com/open-telemetry/semantic-conventions-genai), linked by response id                                  | Still marked as in development, so it sits behind a thin layer we can change                       |
+| Describe our own service              | OpenAPI                                                                                                                                                  | Final                                                                                              |
 
 Rules that follow:
 
@@ -44,7 +44,7 @@ Rules that follow:
 
 Agents send the whole conversation each time. So **the next request shows how the last answer went**: a tool failed, the same error came back, the person corrected it, or the work moved on. Heimdall reads that at no cost and with no help.
 
-It has a limit. It shows trouble well and success poorly. "Moved on" is recorded as *no trouble seen*, never as success. Learning from observed signs is therefore slower and more cautious than learning from reports.
+It has a limit. It shows trouble well and success poorly. "Moved on" is recorded as _no trouble seen_, never as success. Learning from observed signs is therefore slower and more cautious than learning from reports.
 
 ## How it works
 
@@ -76,7 +76,7 @@ A decision is made only when something real happened:
 
 A tool result, or text the agent's software added by itself, is not a person speaking. Heimdall works this out from the shape of the message. Between a tool call and its result, the model never changes.
 
-*From Plano, AutoMode, claude-router and Misceo.*
+_From Plano, AutoMode, claude-router and Misceo._
 
 ### 2. The task reader
 
@@ -90,23 +90,23 @@ It answers four questions: **which task, same task or new, what does it need** (
 
 **Difficulty is only a weak hint.** Two projects tested their own difficulty score honestly: one barely beat prompt length and the other did slightly worse than random.
 
-*From aurelio semantic-router, Avengers-Pro, jev-router and Intelligent-Model-Router.*
+_From aurelio semantic-router, Avengers-Pro, jev-router and Intelligent-Model-Router._
 
 ### 3. The gates
 
 Three strengths, each with a named reason. Backup models pass the same gates.
 
-| Strength | Reasons | Can it be relaxed? |
-|---|---|---|
-| **Never** | Privacy or region not allowed; not on the customer's list; over the spending limit; cannot read the input type; known to lack tools, required format or streaming; context or output limit too small with a safety margin, counting the reply; retired; no working account; no known price, because the spending limit could not be kept | No |
-| **Not now** | Provider down; rate-limited; too many recent errors; too slow for the limit; failing at this task in our own results | Yes, soonest to recover first |
-| **Rather not** | Needed fact is unknown; replaced by a newer version; preview release; no evidence near this task | Yes, moves to the back |
+| Strength       | Reasons                                                                                                                                                                                                                                                                                                                                  | Can it be relaxed?            |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| **Never**      | Privacy or region not allowed; not on the customer's list; over the spending limit; cannot read the input type; known to lack tools, required format or streaming; context or output limit too small with a safety margin, counting the reply; retired; no working account; no known price, because the spending limit could not be kept | No                            |
+| **Not now**    | Provider down; rate-limited; too many recent errors; too slow for the limit; failing at this task in our own results                                                                                                                                                                                                                     | Yes, soonest to recover first |
+| **Rather not** | Needed fact is unknown; replaced by a newer version; preview release; no evidence near this task                                                                                                                                                                                                                                         | Yes, moves to the back        |
 
 Unknown never counts as good. A model with an unknown needed ability is used only when no model known to have it is left. An unknown price is never treated as free. If a safety check itself breaks, the answer is "not allowed".
 
 **When nothing is left:** relax "rather not", then "not now". "Never" is not relaxed. If the customer's own rules forbid every model, no router can choose honestly, so Heimdall says exactly which rule to change. That is the only case without a choice.
 
-*From Wayfinder, Routerly, PandaOrchestrator and vLLM Semantic Router.*
+_From Wayfinder, Routerly, PandaOrchestrator and vLLM Semantic Router._
 
 ### 4. The ranking
 
@@ -125,28 +125,34 @@ Then the weak tail is dropped: only models close to the best for this task go th
 
 **Tested on our scorecard** (`python -m lab check-ranking`). We hid 2,345 real results, a tenth at a time, and ranked without them:
 
-| Ranked by | Pairs in the right order | Among the strongest models |
-|---|---|---|
-| Overall strength only | 86.0% | 70.0% |
-| Plus tests of the same and related tasks | 86.2% | 71.0% |
+| Ranked by                                | Pairs in the right order | Among the strongest models |
+| ---------------------------------------- | ------------------------ | -------------------------- |
+| Overall strength only                    | 86.0%                    | 70.0%                      |
+| Plus tests of the same and related tasks | 86.2%                    | 71.0%                      |
 
 So **an estimate is good enough to drop weak models and not good enough to separate the best ones**, and so far **knowing the task adds almost nothing to knowing which models are strong overall.** Close calls need a real test or our own results. This says nothing yet about live agent work.
 
-*Correction, 2026-12-23: this section first said 4,057 scores and 88%, and the task blend looked clearly useful. 109 batch and free listings carried copies of another model's scores, which leaked the answers. With the copies removed the same method shows no clear gain from the blend: 0.001, range -0.040 to 0.042.*
+_Correction, 2026-12-23: this section first said 4,057 scores and 88%, and the task blend looked clearly useful. 109 batch and free listings carried copies of another model's scores, which leaked the answers. With the copies removed the same method shows no clear gain from the blend: 0.001, range -0.040 to 0.042._
 
-*From SAVERouter (blending), PandaOrchestrator (caution), Tokedex (effort) and ClawRouter (closeness).*
+_From SAVERouter (blending), PandaOrchestrator (caution), Tokedex (effort) and ClawRouter (closeness)._
 
 ### 5. Best value
 
-**Open: the owner decides.** Everything before and after this part works the same with any of these:
+**Decided by the owner, 2026-12-24.** Three of the rules below became one, with no predictions:
 
-| Rule | In plain words | Used by |
-|---|---|---|
-| Close, then cheapest | Among models within a set distance of the best, take the cheapest | ClawRouter's cut-off, vLLM Semantic Router |
-| Good enough, then cheapest | Cheapest model above a fixed bar; if none, the best | xrouter-llm, NVIDIA blueprint |
-| Dial | One slider between quality and cost | Avengers-Pro, RouterBench |
-| Count the price of failing | Cost of this try, plus the chance it fails times the cost of the next | PandaOrchestrator |
-| Match a trusted model | Cheapest expected to match a named strong model; if none, that model | BEST-Route |
+1. Drop models below a pass mark. If none reaches it, take the strongest allowed.
+2. Keep the ones close to the best. The setting says how close: best, balanced (the default) or save.
+3. Take the cheapest.
+
+Customers can also choose which models Heimdall may use, and which it must never use. Models only, not whole companies (owner decision, 2026-12-24). "Count the price of failing" was turned down because it predicts, and "match a trusted model" is left for later. The rules that were considered:
+
+| Rule                       | In plain words                                                        | Used by                                    |
+| -------------------------- | --------------------------------------------------------------------- | ------------------------------------------ |
+| Close, then cheapest       | Among models within a set distance of the best, take the cheapest     | ClawRouter's cut-off, vLLM Semantic Router |
+| Good enough, then cheapest | Cheapest model above a fixed bar; if none, the best                   | xrouter-llm, NVIDIA blueprint              |
+| Dial                       | One slider between quality and cost                                   | Avengers-Pro, RouterBench                  |
+| Count the price of failing | Cost of this try, plus the chance it fails times the cost of the next | PandaOrchestrator                          |
+| Match a trusted model      | Cheapest expected to match a named strong model; if none, that model  | BEST-Route                                 |
 
 Under every rule, cost should mean the expected cost of finishing the task, not the price per token. A wordy cheap model can cost more.
 
@@ -161,13 +167,13 @@ Picking the best model and moving to it are two decisions. On a first message th
 
 The new model gets a short note: what the task is, and what already failed.
 
-*From claude-router, Intelligent-Model-Router, vLLM Semantic Router, Wayfinder and Switchyard.*
+_From claude-router, Intelligent-Model-Router, vLLM Semantic Router, Wayfinder and Switchyard._
 
 ### 7. The run
 
 One model owns a tool loop until it ends. If a provider fails before the first word reaches the user, the next model on the list takes over. After the first word it cannot, because the answer is already on screen. A backup never sends data somewhere less trusted.
 
-*From Misceo and WilmerAI.*
+_From Misceo and WilmerAI._
 
 ### 8. Did it work?
 
@@ -183,7 +189,7 @@ Signs 1 to 3 come from the traffic itself, so they work for every agent. The res
 
 **When stuck:** with weak evidence, let the same model think harder. With strong evidence, move to the next model, preferring one that tends to succeed where this one fails. Until we have results to know that, choose one from a different family.
 
-*From claude-router, AutoMode, llm-router and PandaOrchestrator.*
+_From claude-router, AutoMode, llm-router and PandaOrchestrator._
 
 ### 9. Learning
 
@@ -193,7 +199,7 @@ Signs 1 to 3 come from the traffic itself, so they work for every agent. The res
 - New models enter through their public scores and family, then earn a place in small trials the customer has switched on. No trials in the middle of a task.
 - Later, with enough results, these logs can train Heimdall's own predictor.
 
-*From llm-router, ClawRouter, SAVERouter and MTRouter.*
+_From llm-router, ClawRouter, SAVERouter and MTRouter._
 
 ## An example
 
@@ -201,15 +207,15 @@ A support agent is asked to refund an order. The task is "customer care with act
 
 ## What was left out on purpose
 
-| Seen elsewhere | Why not |
-|---|---|
-| Easy, medium and hard tiers as the main idea | Ignores what each model is good at, and difficulty is hard to guess |
-| Random model when the router fails (LLMRouter) | Fall back to the current or general best |
-| Missing score as zero, missing price as free (Avengers-Pro and others) | Unknown is unknown |
-| Dropping models without a score (Tokedex, OrcaRouter Lite) | Hides most of the market |
-| Hand-written strengths per model (ClawRouter, SmarterRouter) | Does not survive hundreds of models |
-| Trained networks (Router-R1, RouteFM, MTRouter) | No hardware and too little data now |
-| Holding every answer back for checking | Slows every first word. Could be a customer option later |
+| Seen elsewhere                                                         | Why not                                                             |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Easy, medium and hard tiers as the main idea                           | Ignores what each model is good at, and difficulty is hard to guess |
+| Random model when the router fails (LLMRouter)                         | Fall back to the current or general best                            |
+| Missing score as zero, missing price as free (Avengers-Pro and others) | Unknown is unknown                                                  |
+| Dropping models without a score (Tokedex, OrcaRouter Lite)             | Hides most of the market                                            |
+| Hand-written strengths per model (ClawRouter, SmarterRouter)           | Does not survive hundreds of models                                 |
+| Trained networks (Router-R1, RouteFM, MTRouter)                        | No hardware and too little data now                                 |
+| Holding every answer back for checking                                 | Slows every first word. Could be a customer option later            |
 
 ## How we will know it is good
 
