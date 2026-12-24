@@ -225,7 +225,7 @@ export function highlight(code: string, language: string): Token[] {
 export const TOKEN_CLASS: Record<TokenKind, string> = {
   plain: '',
   comment: 'text-muted italic',
-  string: 'text-brand-violet',
+  string: 'text-[#66529a] dark:text-[#b9a7e6]',
   keyword: 'text-accent font-semibold',
-  number: 'text-brand-orange',
+  number: 'text-[#a8430f] dark:text-brand-orange',
 };

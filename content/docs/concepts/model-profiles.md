@@ -13,7 +13,7 @@ order: 13
 
 # Model profiles and evidence
 
-Heimdall compares about 330 models. For each one it keeps what the model can do, what it costs and how it scored in public tests.
+Heimdall compares about 300 models. For each one it keeps what the model can do, what it costs and how it scored in public tests.
 
 ## Read a model profile
 

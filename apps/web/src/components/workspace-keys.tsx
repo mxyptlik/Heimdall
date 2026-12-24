@@ -151,6 +151,9 @@ export function WorkspaceKeys({
           >
             <KeyFields />
           </ActionForm>
+          <p>
+            Then <Link href="/setup">connect your agent</Link> with the new key.
+          </p>
         </section>
       ) : null}
     </section>

@@ -38,6 +38,10 @@ export default async function WorkspacesPage({
             <a className="heimdall-button" href="/auth/sign-in?return_to=/workspaces">
               Sign in with Google
             </a>
+            <p className="mt-6">
+              No invitation? Ask the person who runs this server, or{' '}
+              <Link href="/self-host">run your own</Link>.
+            </p>
           </>
         ) : (
           <p role="alert">{me.message}</p>

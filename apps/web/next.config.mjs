@@ -25,7 +25,10 @@
 const gatewayOrigin = process.env['NEXT_PUBLIC_HEIMDALL_BASE_URL'] ?? '';
 // The Python API, which serves the /workspaces pages and Google sign-in.
 const api = process.env['HEIMDALL_API_URL'] ?? 'http://127.0.0.1:8080';
-const consoleGateway = process.env['HEIMDALL_CONSOLE_API_URL'] ?? 'http://127.0.0.1:8080';
+// The console and operator pages were made for the first gateway, which is gone. They stay off,
+// and lead to /workspaces, unless this names a server that still answers `/console/v1`.
+const consoleGateway = process.env['HEIMDALL_CONSOLE_API_URL'];
+const OLD_PAGES = ['/console/:path*', '/admin/:path*', '/platform-access', '/signin', '/signup'];
 
 function contentSecurityPolicy() {
   const connect = ["'self'"];
@@ -59,17 +62,24 @@ const nextConfig = {
   poweredByHeader: false,
   // Keep browser auth on the web origin so the HttpOnly session cookie belongs
   // to the console. Next forwards the auth request/callback to the gateway.
+  async redirects() {
+    if (consoleGateway) return [];
+    return OLD_PAGES.map((source) => ({ source, destination: '/workspaces', permanent: false }));
+  },
   async rewrites() {
-    const gateway = new URL(consoleGateway);
     return [
       {
         source: '/auth/:path*',
         destination: `${new URL(api).origin}/auth/:path*`,
       },
-      {
-        source: '/console/v1/:path*',
-        destination: `${gateway.origin}/console/v1/:path*`,
-      },
+      ...(consoleGateway
+        ? [
+            {
+              source: '/console/v1/:path*',
+              destination: `${new URL(consoleGateway).origin}/console/v1/:path*`,
+            },
+          ]
+        : []),
     ];
   },
   // The console and docs surfaces are part of one deployable web app; the

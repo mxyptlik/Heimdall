@@ -96,7 +96,7 @@
         "where-the-data-comes-from",
         "what-is-missing"
       ],
-      "excerpt": "Model profiles and evidence Heimdall compares about 330 models. For each one it keeps what the model can do, what it costs and how it scored in public tests. Read a model profile Fact What it tells you What it does not tell you Abilities Wh"
+      "excerpt": "Model profiles and evidence Heimdall compares about 300 models. For each one it keeps what the model can do, what it costs and how it scored in public tests. Read a model profile Fact What it tells you What it does not tell you Abilities Wh"
     },
     {
       "slug": "guides/quickstart-python",
@@ -141,14 +141,14 @@
         "patterns"
       ],
       "headings": [
-        "integration-recipes",
+        "recipes",
         "coding-agents",
         "say-what-you-want",
         "chat-and-rag",
         "retry-safely",
         "report-how-it-went"
       ],
-      "excerpt": "Integration recipes Heimdall chooses the model. Your application keeps its messages, its tools and its agent loop. Start with the Python or TypeScript quickstart. Coding agents Any agent that lets you set a server address works: give it you"
+      "excerpt": "Recipes Heimdall chooses the model. Your application keeps its messages, its tools and its agent loop. Start with the Python or TypeScript quickstart. Coding agents Any agent that lets you set a server address works: give it your Heimdall a"
     },
     {
       "slug": "guides/troubleshooting",

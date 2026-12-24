@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from 'next';
 import localFont from 'next/font/local';
 import { CODE_LANGUAGE_INIT_SCRIPT } from '@/lib/code-language';
+import { SITE_URL } from '@/lib/site-links';
+import { THEME_INIT_SCRIPT } from '@/lib/theme';
 import './globals.css';
 
 const displayFont = localFont({
@@ -24,9 +26,9 @@ export const metadata: Metadata = {
     template: '%s · Heimdall',
   },
   description:
-    'Heimdall is a model-routing gateway for coding-agent, chat and RAG workloads. It selects the model and tools under your policy; your application keeps control.',
+    'Heimdall sits between your AI agent and the models. It picks the best value model for the work, inside your rules, and shows you why.',
   applicationName: 'Heimdall',
-  metadataBase: new URL('https://heimdall.local'),
+  metadataBase: new URL(SITE_URL),
   icons: {
     icon: [
       { url: '/brand/favicon.svg', type: 'image/svg+xml' },
@@ -38,7 +40,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: 'Heimdall — the right model for the work',
     description:
-      'A model-routing gateway for coding-agent, chat and RAG workloads, with policy-aware model and tool selection.',
+      'It sits between your AI agent and the models, and picks the best value one for the work, inside your rules.',
     images: ['/social/site-og.png'],
     type: 'website',
   },
@@ -53,7 +55,12 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${displayFont.variable} ${bodyFont.variable}`}>
+    <html
+      lang="en"
+      className={`${displayFont.variable} ${bodyFont.variable}`}
+      // The two scripts below set attributes here before React starts.
+      suppressHydrationWarning
+    >
       <head>
         {/*
           Applies the reader's stored code-language preference before the first
@@ -63,6 +70,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           default in place.
         */}
         <script dangerouslySetInnerHTML={{ __html: CODE_LANGUAGE_INIT_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body>{children}</body>
     </html>

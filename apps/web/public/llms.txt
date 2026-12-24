@@ -1,16 +1,16 @@
 # Heimdall documentation
 
-> Model-routing gateway for coding-agent, chat and RAG workloads. Tools are selected, never executed.
+> Heimdall picks the best value AI model for each piece of work, inside your rules. It never runs your tools.
 
 ## Guides
-- [Getting started](https://heimdall.local/docs/getting-started): What Heimdall is, and how to send a first request.
-- [How a model is chosen](https://heimdall.local/docs/concepts/routing): The four steps that pick a model, and when a conversation moves to another one.
-- [The rules you set](https://heimdall.local/docs/concepts/policies): Which models may be used, what each key may do, and how much may be spent.
-- [Cost and the log](https://heimdall.local/docs/concepts/activity-and-cost): How spending is held and counted, and what the log of requests shows.
-- [Safe retries and streaming](https://heimdall.local/docs/concepts/idempotency-and-streaming): How a repeated request is charged once, and how to tell a finished stream from a broken one.
-- [Model profiles and evidence](https://heimdall.local/docs/concepts/model-profiles): What Heimdall knows about each model, where it comes from, and what it cannot tell you.
-- [Python quickstart](https://heimdall.local/docs/guides/quickstart-python): Send a first request with the official OpenAI client, see which model answered, and stream the reply.
-- [TypeScript quickstart](https://heimdall.local/docs/guides/quickstart-typescript): Send a first request with the official OpenAI client and see which model answered.
-- [Recipes](https://heimdall.local/docs/guides/recipes): Connect a coding agent, say what kind of work a request is, retry safely, and report how it went.
-- [Troubleshooting](https://heimdall.local/docs/guides/troubleshooting): What to check first when a request fails, costs too much or uses the wrong model.
-- [Error reference](https://heimdall.local/docs/reference/errors): What each error code means and whether to try again.
+- [Getting started](/docs/getting-started): What Heimdall is, and how to send a first request.
+- [How a model is chosen](/docs/concepts/routing): The four steps that pick a model, and when a conversation moves to another one.
+- [The rules you set](/docs/concepts/policies): Which models may be used, what each key may do, and how much may be spent.
+- [Cost and the log](/docs/concepts/activity-and-cost): How spending is held and counted, and what the log of requests shows.
+- [Safe retries and streaming](/docs/concepts/idempotency-and-streaming): How a repeated request is charged once, and how to tell a finished stream from a broken one.
+- [Model profiles and evidence](/docs/concepts/model-profiles): What Heimdall knows about each model, where it comes from, and what it cannot tell you.
+- [Python quickstart](/docs/guides/quickstart-python): Send a first request with the official OpenAI client, see which model answered, and stream the reply.
+- [TypeScript quickstart](/docs/guides/quickstart-typescript): Send a first request with the official OpenAI client and see which model answered.
+- [Recipes](/docs/guides/recipes): Connect a coding agent, say what kind of work a request is, retry safely, and report how it went.
+- [Troubleshooting](/docs/guides/troubleshooting): What to check first when a request fails, costs too much or uses the wrong model.
+- [Error reference](/docs/reference/errors): What each error code means and whether to try again.

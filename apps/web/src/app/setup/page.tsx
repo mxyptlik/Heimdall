@@ -14,12 +14,17 @@ import {
 import { loadExample } from '@/lib/examples';
 import { SDK_INSTALL } from '@/lib/site-links';
 
-export const metadata = { title: 'Integration setup', alternates: { canonical: '/setup' } };
+export const metadata = {
+  title: 'Integration setup',
+  description:
+    'Connect the OpenAI or Anthropic client you already use, or a coding agent, to Heimdall.',
+  alternates: { canonical: '/setup' },
+};
 
 const PREREQUISITES: readonly string[] = [
   'Sign in on the workspaces page with the Google account that was invited.',
   'Create an API key. Set its spending limit and expiry, and save it on your server: it is shown once.',
-  'Choose which models may be used, or allow them all.',
+  'On the same page, choose which models may be used, or allow them all.',
 ];
 
 export default function SetupPage() {
@@ -48,8 +53,10 @@ export default function SetupPage() {
         </ol>
         <div className="mt-6">
           <Notice role="note">
-            Set <code>HEIMDALL_BASE_URL</code> and <code>HEIMDALL_API_KEY</code> on your server. Use
-            a new idempotency key for each new request, and the same one only to retry it.
+            Set <code>HEIMDALL_BASE_URL</code> and <code>HEIMDALL_API_KEY</code> on your server. The
+            first is the address of your Heimdall server, not of this website. The person who runs
+            it can tell you. Use a new idempotency key for each new request, and the same one only
+            to retry it.
           </Notice>
         </div>
       </PageSection>

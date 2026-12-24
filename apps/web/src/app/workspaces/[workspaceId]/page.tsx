@@ -8,6 +8,7 @@ import {
   changeRole,
   invite,
   removePerson,
+  setModels,
   setTraining,
 } from '@/lib/workspace-actions';
 import {
@@ -55,6 +56,12 @@ function PersonChoice({ id, people }: { id: string; people: People['members'] })
     </div>
   );
 }
+
+const SETTINGS = {
+  best: 'Best: the strongest model',
+  balanced: 'Balanced: the cheapest of those close to the strongest',
+  save: 'Save: cheaper still, but good enough for the work',
+} as const;
 
 export default async function WorkspacePage({
   params,
@@ -119,11 +126,74 @@ export default async function WorkspacePage({
       </dl>
       <p>
         <Link href={`/workspaces/${encodeURIComponent(workspace.id)}/logs`}>See every request</Link>
+        {' · '}
+        <Link href="/setup">Connect your agent</Link>
       </p>
 
       {keys === null ? null : (
         <WorkspaceKeys workspace={workspace.id} active={active} keys={keys} />
       )}
+
+      <section aria-labelledby="models">
+        <h2 id="models">Models</h2>
+        {!routing.ok ? (
+          <p role="alert">{routing.message}</p>
+        ) : managesPeople ? (
+          <ActionForm
+            action={setModels}
+            fields={{ ...fields, version: routing.value.version }}
+            submitLabel="Save models"
+          >
+            <div className="heimdall-field">
+              <label htmlFor="models-setting">What to aim for</label>
+              <select
+                id="models-setting"
+                key={routing.value.setting}
+                name="setting"
+                defaultValue={routing.value.setting}
+              >
+                {Object.entries(SETTINGS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="heimdall-field">
+              <label htmlFor="models-only">
+                Only these models, one on each line. Empty means any model
+              </label>
+              <textarea
+                id="models-only"
+                key={routing.value.models.join()}
+                name="models"
+                rows={3}
+                placeholder="anthropic/claude-opus-5.6"
+                defaultValue={routing.value.models.join('\n')}
+              />
+            </div>
+            <div className="heimdall-field">
+              <label htmlFor="models-never">Never these models, one on each line</label>
+              <textarea
+                id="models-never"
+                key={routing.value.blocked.join()}
+                name="blocked"
+                rows={3}
+                defaultValue={routing.value.blocked.join('\n')}
+              />
+            </div>
+          </ActionForm>
+        ) : (
+          <dl>
+            <dt>Aims for</dt>
+            <dd>{SETTINGS[routing.value.setting as keyof typeof SETTINGS]}</dd>
+            <dt>Only these models</dt>
+            <dd>{routing.value.models.join(', ') || 'Any'}</dd>
+            <dt>Never these models</dt>
+            <dd>{routing.value.blocked.join(', ') || 'None'}</dd>
+          </dl>
+        )}
+      </section>
 
       <section aria-labelledby="training">
         <h2 id="training">Your data</h2>

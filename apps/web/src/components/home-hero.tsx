@@ -106,7 +106,7 @@ export function HomeHero({ children }: { children?: ReactNode }) {
         </Link>
         <Link
           className={`${button} max-[901px]:static max-[901px]:h-auto max-[901px]:min-h-11 max-[901px]:w-auto max-[901px]:px-4 max-[901px]:py-2.5 max-[901px]:text-[0.8125rem] min-[901px]:absolute min-[901px]:left-[84.92%] min-[901px]:top-[0.535cqw] min-[901px]:h-[3.32cqw] min-[901px]:w-[11.3%] min-[901px]:text-[1.34cqw] bg-accent text-on-accent hover:underline hover:underline-offset-[0.2em]`}
-          href="/signup"
+          href="/docs/getting-started"
         >
           Start building
         </Link>
@@ -130,11 +130,11 @@ export function HomeHero({ children }: { children?: ReactNode }) {
             <p
               className={`${itemFilled} text-center text-[var(--hero-support)] tracking-[-0.035em] min-[901px]:left-(--r-intro-x) min-[901px]:top-(--r-intro-y) min-[901px]:w-(--r-intro-w) min-[901px]:text-[1.8cqw] min-[901px]:leading-[1.2] min-[901px]:whitespace-nowrap max-[901px]:order-1 max-[901px]:w-full max-[901px]:text-lg max-[901px]:leading-[1.7] max-[901px]:whitespace-normal`}
             >
-              Set the requirements. Heimdall finds an eligible model and handles the call.
+              Set your rules. Heimdall picks the best value model and makes the call.
             </p>
             <Link
               className={`${cta} ${button} bg-accent text-on-accent hover:underline hover:underline-offset-[0.2em] min-[901px]:left-(--r-start-x) min-[901px]:top-(--r-start-y) min-[901px]:h-(--r-start-h) min-[901px]:w-(--r-start-w)`}
-              href="/signup"
+              href="/docs/getting-started"
             >
               Start building <Arrow />
             </Link>
@@ -156,17 +156,17 @@ export function HomeHero({ children }: { children?: ReactNode }) {
               <li
                 className={`${item} ${mono} min-[901px]:left-(--r-requirements-x) min-[901px]:top-(--r-requirements-y) min-[901px]:text-[0.95cqw] max-[901px]:flex-1 max-[901px]:text-[0.7rem] max-[901px]:text-center`}
               >
-                Requirements
+                Your rules
               </li>
               <li
                 className={`${item} ${mono} min-[901px]:left-(--r-models-label-x) min-[901px]:top-(--r-models-label-y) min-[901px]:text-[0.95cqw] max-[901px]:flex-1 max-[901px]:text-[0.7rem] max-[901px]:text-center`}
               >
-                Eligible models
+                Models that fit
               </li>
               <li
                 className={`${item} ${mono} min-[901px]:left-(--r-response-x) min-[901px]:top-(--r-response-y) min-[901px]:text-[0.95cqw] max-[901px]:flex-1 max-[901px]:text-[0.7rem] max-[901px]:text-center`}
               >
-                Response
+                Answer
               </li>
             </ol>
             <section
@@ -182,7 +182,7 @@ export function HomeHero({ children }: { children?: ReactNode }) {
               <p
                 className={`${itemFilled} text-left text-[var(--hero-support)] tracking-[-0.035em] min-[901px]:left-(--r-section-intro-x) min-[901px]:top-(--r-section-intro-y) min-[901px]:text-[1.78cqw] min-[901px]:leading-[1.2] max-[901px]:mt-4 max-[901px]:w-full max-[901px]:text-base max-[901px]:leading-[1.7]`}
               >
-                Use your provider credentials. Keep your application and tools in your own hands.
+                Choose the models and the limits. Your app keeps its history and runs its own tools.
               </p>
             </section>
           </div>

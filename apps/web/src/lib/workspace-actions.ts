@@ -37,15 +37,20 @@ export async function createKey(_: ActionState | null, form: FormData): Promise<
   }));
 }
 
+/** Model names, one on each line or split by commas. */
+function names(form: FormData, field: string): string[] {
+  return text(form, field)
+    .split(/[\s,]+/)
+    .filter(Boolean);
+}
+
 /** The settings on a key's form. An expiry of `keep` is left as it is. */
 function keySettings(form: FormData): Record<string, unknown> {
   const [days, limit, perMinute] = ['days', 'limit', 'per_minute'].map((name) => text(form, name));
   return {
     name: text(form, 'name'),
     access: text(form, 'access') || 'call',
-    models: text(form, 'models')
-      .split(/[\s,]+/)
-      .filter(Boolean),
+    models: names(form, 'models'),
     limit_usd: limit || null,
     limit_period: text(form, 'period') || null,
     requests_per_minute: perMinute ? Number(perMinute) : null,
@@ -149,6 +154,31 @@ export async function setTraining(_: ActionState | null, form: FormData): Promis
       message: refuse
         ? 'Saved. Companies that store prompts or train on them no longer answer your requests.'
         : 'Saved. Every company may be used, including those that train on prompts.',
+    }),
+  );
+}
+
+export async function setModels(_: ActionState | null, form: FormData): Promise<ActionState> {
+  // Saving replaces every choice, so the one about training is read first and sent back unchanged.
+  const now = await api<Routing>(`${base(form)}/routing`);
+  if (!now.ok) return { ok: false, message: now.message };
+  return change<Routing>(
+    form,
+    '/routing',
+    'PUT',
+    {
+      setting: text(form, 'setting'),
+      models: names(form, 'models'),
+      blocked: names(form, 'blocked'),
+      no_training: now.value.no_training,
+      // The version this form was filled from, so another person's change is not overwritten.
+      version: text(form, 'version') || null,
+    },
+    ({ models_left: left, warnings }) => ({
+      message: [
+        `Saved. Heimdall can choose from ${left} models.`,
+        ...warnings.map((each) => each.message),
+      ].join(' '),
     }),
   );
 }

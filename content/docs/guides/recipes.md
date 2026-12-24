@@ -11,7 +11,7 @@ updated: 2026-12-24
 order: 22
 ---
 
-# Integration recipes
+# Recipes
 
 Heimdall chooses the model. Your application keeps its messages, its tools and its agent loop. Start with the [Python](/docs/guides/quickstart-python) or [TypeScript](/docs/guides/quickstart-typescript) quickstart.
 

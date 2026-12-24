@@ -23,6 +23,7 @@ import {
   invite,
   removePerson,
   replaceKey,
+  setModels,
   setTraining,
   signOut,
 } from '../src/lib/workspace-actions';
@@ -117,6 +118,26 @@ describe('workspace pages', () => {
     expect(JSON.parse(String(init.body))).toEqual({ ...saved, no_training: true });
     await setTraining(null, form({}));
     expect(JSON.parse(String(fetcher.mock.calls[3]![1].body)).no_training).toBe(false);
+  });
+
+  it('saves the choice of models, keeps the one about training, and shows warnings', async () => {
+    const fetcher = answer(200, {
+      no_training: true,
+      models_left: 2,
+      warnings: [{ code: 'NO_TOOLS', message: 'None can use tools.' }],
+    });
+    const result = await setModels(
+      null,
+      form({ setting: 'save', models: 'a/b\n c/d, e/f', blocked: '', version: 'v1' }),
+    );
+    expect(result.message).toBe('Saved. Heimdall can choose from 2 models. None can use tools.');
+    expect(JSON.parse(String(fetcher.mock.calls[1]![1].body))).toEqual({
+      setting: 'save',
+      models: ['a/b', 'c/d', 'e/f'],
+      blocked: [],
+      no_training: true,
+      version: 'v1',
+    });
   });
 
   it('does not claim a sign-out the server did not confirm', async () => {

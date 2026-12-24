@@ -2,7 +2,11 @@ import Link from 'next/link';
 import { DocsShell } from '@/components/docs-shell';
 import { loadDocs } from '@/lib/docs';
 
-export const metadata = { title: 'API reference', alternates: { canonical: '/docs/reference' } };
+export const metadata = {
+  title: 'API reference',
+  description: 'The addresses Heimdall answers, in the OpenAI and Anthropic formats.',
+  alternates: { canonical: '/docs/reference' },
+};
 
 const ADDRESSES: readonly (readonly [string, string])[] = [
   ['POST /v1/chat/completions', 'OpenAI Chat clients'],

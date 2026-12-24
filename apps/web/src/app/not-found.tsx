@@ -13,7 +13,7 @@ export default function NotFound() {
           <Link className="heimdall-button" href="/docs">
             Open the documentation
           </Link>
-          <Link href="/console">Go to your workspace</Link>
+          <Link href="/workspaces">Go to your workspace</Link>
         </div>
       </section>
     </SiteChrome>

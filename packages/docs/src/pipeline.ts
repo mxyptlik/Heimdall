@@ -1,5 +1,5 @@
 // Documentation pipeline (FE014): headings, link checking, search indexing and
-// generated reference/llms/sitemap output. Pure functions so they are testable
+// generated llms output. Pure functions so they are testable
 // without touching the filesystem.
 import type { DocFrontmatter } from './frontmatter.js';
 import { headingSlug, parseMarkdown } from './markdown.js';
@@ -45,7 +45,7 @@ export function checkLinks(docs: readonly Doc[]): string[] {
         const [pathPart, anchor] = href.slice('/docs/'.length).split('#');
         const slug = (pathPart ?? '').replace(/\/$/, '');
         if (slug === 'reference') {
-          const anchors = ['machine', 'native-vs-compat', 'concepts', 'setup'];
+          const anchors = ['addresses', 'concepts', 'setup'];
           if (anchor && !anchors.includes(anchor))
             errors.push(`${doc.file}: link /docs/reference#${anchor} has no such heading`);
           continue;
@@ -89,58 +89,16 @@ export function buildSearchIndex(docs: readonly Doc[], revision: string) {
   return { schema: 'heimdall.docs.search.v1', revision, entries };
 }
 
-export function renderLlmsTxt(docs: readonly Doc[], siteUrl: string): string {
+export function renderLlmsTxt(docs: readonly Doc[]): string {
   const lines = [
     '# Heimdall documentation',
     '',
-    '> Model-routing gateway for coding-agent, chat and RAG workloads. Tools are selected, never executed.',
+    '> Heimdall picks the best value AI model for each piece of work, inside your rules. It never runs your tools.',
     '',
     '## Guides',
   ];
   for (const doc of docs.filter((d) => !d.private).sort((a, b) => a.order - b.order)) {
-    lines.push(`- [${doc.title}](${siteUrl}/docs/${doc.slug}): ${doc.description}`);
-  }
-  return `${lines.join('\n')}\n`;
-}
-
-export function renderSitemap(docs: readonly Doc[], siteUrl: string): string {
-  const urls = docs
-    .filter((doc) => !doc.private)
-    .map(
-      (doc) =>
-        `  <url><loc>${siteUrl}/docs/${doc.slug}</loc><lastmod>${doc.updated}</lastmod></url>`,
-    );
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>\n`;
-}
-
-export interface ConsoleOperation {
-  readonly operationId: string;
-  readonly auth: string;
-  readonly request?: string;
-  readonly response: string;
-  readonly errors: readonly string[];
-}
-
-export function renderApiReference(
-  operations: Record<string, Record<string, ConsoleOperation>>,
-): string {
-  const lines = [
-    '# API reference (generated)',
-    '',
-    'Generated from the contract operation maps. Do not edit by hand; run `pnpm --filter @heimdall/docs generate`.',
-    '',
-  ];
-  for (const path of Object.keys(operations).sort()) {
-    const methods = operations[path] as Record<string, ConsoleOperation>;
-    lines.push(`## \`${path}\``, '');
-    for (const method of Object.keys(methods).sort()) {
-      const op = methods[method] as ConsoleOperation;
-      lines.push(`### ${method.toUpperCase()} \`${op.operationId}\``, '');
-      lines.push(`- **Auth:** ${op.auth}`);
-      if (op.request) lines.push(`- **Request:** \`${op.request}\``);
-      lines.push(`- **Response:** \`${op.response}\``);
-      lines.push(`- **Errors:** ${op.errors.map((e) => `\`${e}\``).join(', ')}`, '');
-    }
+    lines.push(`- [${doc.title}](/docs/${doc.slug}): ${doc.description}`);
   }
   return `${lines.join('\n')}\n`;
 }

@@ -11,7 +11,12 @@ import {
   SectionTitle,
 } from '@/components/page-primitives';
 
-export const metadata = { title: 'Models', alternates: { canonical: '/models' } };
+export const metadata = {
+  title: 'Models',
+  description:
+    'What Heimdall knows about 300 AI models, where it comes from, and how to choose which may be used.',
+  alternates: { canonical: '/models' },
+};
 
 const SOURCES: readonly { term: string; detail: string }[] = [
   {
@@ -34,7 +39,7 @@ export default function ModelsPage() {
       <PageHero>
         <PageTitle>Know what your models can do.</PageTitle>
         <Lede>
-          Heimdall compares about 330 models by what they can do, what they cost and how they scored
+          Heimdall compares about 300 models by what they can do, what they cost and how they scored
           in public tests. You choose which of them it may use.
         </Lede>
         <div className="mt-6">

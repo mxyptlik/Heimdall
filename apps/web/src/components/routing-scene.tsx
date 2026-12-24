@@ -29,14 +29,14 @@ import * as THREE from 'three';
  *   unmount, so repeated navigation cannot leak a context.
  */
 
-export const SCENE_STAGES = ['request', 'constraints', 'selection', 'tools', 'response'] as const;
+export const SCENE_STAGES = ['request', 'rules', 'choice', 'budget', 'response'] as const;
 export type SceneStage = (typeof SCENE_STAGES)[number];
 
 const STAGE_LABELS: Record<SceneStage, string> = {
   request: 'Request',
-  constraints: 'Constraints',
-  selection: 'Selection',
-  tools: 'Tools',
+  rules: 'Rules',
+  choice: 'Choice',
+  budget: 'Budget',
   response: 'Response',
 };
 
@@ -61,7 +61,7 @@ function stageIndex(stage: SceneStage): number {
 }
 
 interface SceneHandles {
-  readonly render: (stage: SceneStage, showTools: boolean, animate: boolean) => void;
+  readonly render: (stage: SceneStage, animate: boolean) => void;
   readonly dispose: () => void;
 }
 
@@ -195,7 +195,7 @@ function buildScene(container: HTMLDivElement): SceneHandles | null {
   selectionMarker.visible = false;
   scene.add(selectionMarker);
 
-  // Optional authorized-tool branch.
+  // The budget check.
   const branch = new THREE.Group();
   const branchRail = new THREE.Mesh(
     track(new THREE.BoxGeometry(1.1, 0.05, 0.05)),
@@ -238,7 +238,7 @@ function buildScene(container: HTMLDivElement): SceneHandles | null {
   let settleFrames = 0;
 
   /** Draw the current stage. Animation is optional and always short-lived. */
-  function render(stage: SceneStage, showTools: boolean, animate: boolean): void {
+  function render(stage: SceneStage, animate: boolean): void {
     const progress = stageIndex(stage) / (SCENE_STAGES.length - 1);
     const t = clock.getElapsedTime();
 
@@ -250,7 +250,7 @@ function buildScene(container: HTMLDivElement): SceneHandles | null {
     const pastSelection = progress >= 0.5;
     selectionMarker.visible = pastSelection;
     selectionMarker.scale.setScalar(pastSelection ? 1.25 : 1);
-    branch.visible = showTools && progress >= 0.75;
+    branch.visible = progress >= 0.75;
 
     for (const { candidate, mesh } of candidateMeshes) {
       const dim = candidate.excluded && progress >= 0.25;
@@ -267,12 +267,11 @@ function buildScene(container: HTMLDivElement): SceneHandles | null {
     frame = 0;
     if (document.hidden || settleFrames <= 0) return;
     settleFrames -= 1;
-    render(currentStage, currentTools, true);
+    render(currentStage, true);
     frame = window.requestAnimationFrame(tick);
   }
 
   let currentStage: SceneStage = 'request';
-  let currentTools = false;
 
   const resizeObserver = new ResizeObserver(() => {
     const width = Math.max(container.clientWidth, 1);
@@ -280,15 +279,14 @@ function buildScene(container: HTMLDivElement): SceneHandles | null {
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
-    render(currentStage, currentTools, false);
+    render(currentStage, false);
   });
   resizeObserver.observe(container);
 
   return {
-    render(stage, showTools, animate) {
+    render(stage, animate) {
       currentStage = stage;
-      currentTools = showTools;
-      render(stage, showTools, animate);
+      render(stage, animate);
       if (animate && frame === 0 && !document.hidden) {
         settleFrames = 40;
         frame = window.requestAnimationFrame(tick);
@@ -313,11 +311,10 @@ function buildScene(container: HTMLDivElement): SceneHandles | null {
  * buttons, the current stage is announced, and the same narrative exists as prose in
  * `routing-story` beside it, so the scene is never the only way to learn the story.
  */
-export function RoutingScene({ defaultTools = false }: { defaultTools?: boolean }) {
+export function RoutingScene() {
   const host = useRef<HTMLDivElement>(null);
   const handles = useRef<SceneHandles | null>(null);
   const [stage, setStage] = useState<SceneStage>('request');
-  const [showTools, setShowTools] = useState(defaultTools);
   const [status, setStatus] = useState<'starting' | 'ready' | 'lost' | 'unavailable'>('starting');
 
   // Build once. The scene does not depend on React state, so it must not be rebuilt
@@ -350,8 +347,8 @@ export function RoutingScene({ defaultTools = false }: { defaultTools?: boolean 
   useEffect(() => {
     if (status !== 'ready') return;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    handles.current?.render(stage, showTools, !reduced);
-  }, [stage, showTools, status]);
+    handles.current?.render(stage, !reduced);
+  }, [stage, status]);
 
   return (
     <div className="heimdall-scene">
@@ -372,27 +369,11 @@ export function RoutingScene({ defaultTools = false }: { defaultTools?: boolean 
             {STAGE_LABELS[value]}
           </button>
         ))}
-        <button
-          type="button"
-          onClick={() => setShowTools((value) => !value)}
-          aria-pressed={showTools}
-          className={
-            'min-h-11 cursor-pointer rounded-sm border px-3 py-2 text-sm ' +
-            (showTools
-              ? 'border-brand-violet bg-status-positive-bg font-semibold'
-              : 'border-border bg-transparent text-muted')
-          }
-        >
-          Tool branch {showTools ? 'shown' : 'hidden'}
-        </button>
       </div>
 
       <p className="mt-3 text-sm" role="status" aria-live="polite">
         Stage {stageIndex(stage) + 1} of {SCENE_STAGES.length}:{' '}
         <strong>{STAGE_LABELS[stage]}</strong>
-        {stage === 'tools' && !showTools
-          ? ' — no tool selection in this request, so the branch stays hidden.'
-          : ''}
       </p>
 
       <div className="relative mt-4 min-h-[300px] overflow-hidden rounded-lg border border-border bg-[#f2eee7]">
@@ -417,10 +398,7 @@ export function RoutingScene({ defaultTools = false }: { defaultTools?: boolean 
         ) : null}
       </div>
 
-      <p className="mt-3 text-xs text-muted">
-        Illustrative demonstration. No prompt leaves this page, no provider is called and no tool is
-        executed.
-      </p>
+      <p className="mt-3 text-xs text-muted">Illustrative. Nothing you do here is sent anywhere.</p>
     </div>
   );
 }

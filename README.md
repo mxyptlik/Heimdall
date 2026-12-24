@@ -15,7 +15,7 @@ Heimdall sits between an AI agent and the models it uses. It looks at the work t
 
 ## What does not work yet
 
-- The pages under `/console` and `/admin` were made for the old gateway, which is gone, so they do not work until they are connected to the new server. The `/workspaces` pages do.
+- The pages under `/console` and `/admin` were made for the old gateway, which is gone, so they are switched off and lead to `/workspaces`, which works.
 - It notices few failures by itself, does not move stuck work to another model, and does not learn from results yet.
 - When far more requests arrive than one server can handle, it answers slowly or says it is busy (503). In a test with 200 people at once on a small two-core computer, half got their answer within 5.6 seconds.
 

@@ -2,7 +2,11 @@ import Link from 'next/link';
 import { SiteChrome } from '@/components/site-chrome';
 import { Lede, PageHero, PageSection, PageTitle, SectionTitle } from '@/components/page-primitives';
 
-export const metadata = { title: 'Self-host', alternates: { canonical: '/self-host' } };
+export const metadata = {
+  title: 'Self-host',
+  description: 'What you need to run Heimdall on your own computer or server.',
+  alternates: { canonical: '/self-host' },
+};
 
 const NEEDS: readonly string[] = [
   'Python 3.12 with uv.',

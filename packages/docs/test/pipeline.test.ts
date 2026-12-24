@@ -4,9 +4,7 @@ import {
   checkLinks,
   extractHeadings,
   parseFrontmatter,
-  renderApiReference,
   renderLlmsTxt,
-  renderSitemap,
   slugifyHeading,
   toFrontmatter,
   validateFrontmatter,
@@ -100,7 +98,7 @@ describe('headings and links', () => {
     expect(checkLinks([relative])[0]).toContain('relative link');
   });
   it('allows the real API-reference page and rejects links from public prose to private content', () => {
-    const page = doc({ slug: 'guide', body: '[API](/docs/reference#machine)' });
+    const page = doc({ slug: 'guide', body: '[API](/docs/reference#addresses)' });
     expect(checkLinks([page])).toEqual([]);
     expect(checkLinks([doc({ slug: 'a', body: '[bad](/docs/reference#missing)' })])[0]).toContain(
       'no such heading',
@@ -116,31 +114,11 @@ describe('generated output', () => {
   const publicDoc = doc({ slug: 'getting-started', body: '# Hi', order: 1 });
   const privateDoc = doc({ slug: 'internal/notes', body: '# Secret', order: 99, private: true });
 
-  it('excludes private docs from search, llms.txt and sitemap', () => {
+  it('excludes private docs from search and llms.txt', () => {
     const index = buildSearchIndex([publicDoc, privateDoc], 'r1');
     expect(index.entries.map((e) => e.slug)).toEqual(['getting-started']);
-    const llms = renderLlmsTxt([publicDoc, privateDoc], 'https://x');
+    const llms = renderLlmsTxt([publicDoc, privateDoc]);
     expect(llms).toContain('/docs/getting-started');
     expect(llms).not.toContain('internal/notes');
-    const sitemap = renderSitemap([publicDoc, privateDoc], 'https://x');
-    expect(sitemap).not.toContain('internal/notes');
-    expect(sitemap).toContain('<lastmod>2026-09-25</lastmod>');
-  });
-
-  it('renders an operation reference from the operation map', () => {
-    const md = renderApiReference({
-      '/console/v1/keys': {
-        post: {
-          operationId: 'createKey',
-          auth: 'session+developer',
-          request: 'apiKeyCreate',
-          response: 'apiKeyIssued',
-          errors: ['FORBIDDEN'],
-        },
-      },
-    });
-    expect(md).toContain('### POST `createKey`');
-    expect(md).toContain('**Response:** `apiKeyIssued`');
-    expect(md).toContain('`FORBIDDEN`');
   });
 });

@@ -44,7 +44,7 @@ function saveDataRequested(): boolean {
   return connection?.saveData === true;
 }
 
-export function RoutingSceneBoundary({ showTools = false }: { showTools?: boolean }) {
+export function RoutingSceneBoundary() {
   const [interactive, setInteractive] = useState(false);
 
   useEffect(() => {
@@ -52,7 +52,7 @@ export function RoutingSceneBoundary({ showTools = false }: { showTools?: boolea
     setInteractive(!reduced && !saveDataRequested() && webglAvailable());
   }, []);
 
-  if (interactive) return <RoutingScene defaultTools={showTools} />;
+  if (interactive) return <RoutingScene />;
 
   return (
     <div className="heimdall-scene-fallback">
@@ -65,9 +65,8 @@ export function RoutingSceneBoundary({ showTools = false }: { showTools?: boolea
         aria-hidden="true"
       />
       <p className="mt-3 text-xs text-muted">
-        A request enters, requirements remove unsuitable candidates, one eligible model is selected,
-        tools are exposed only when authorized, and the decision returns. The interactive scene
-        needs WebGL with motion allowed.
+        A request comes in, your rules leave out models that cannot do it, the best value one is
+        chosen, the budget is checked, and the answer comes back with the reason.
       </p>
     </div>
   );

@@ -111,6 +111,8 @@ export interface Routing {
   readonly blocked: readonly string[];
   readonly no_training: boolean;
   readonly version: string | null;
+  readonly models_left: number;
+  readonly warnings: readonly { readonly code: string; readonly message: string }[];
 }
 export interface People {
   readonly members: readonly { readonly id: string; readonly email: string; readonly role: Role }[];
@@ -164,4 +166,17 @@ export const words = (name: string | null) => (name ? name.replaceAll(/[_-]/g, '
 export function dollars(amount: string): string {
   const [whole = '0', fraction = ''] = amount.split('.');
   return `$${whole}.${fraction.replace(/0+$/, '').padEnd(2, '0')}`;
+}
+
+/** Whether the server is up. */
+export async function serverAnswers(): Promise<boolean> {
+  try {
+    const reply = await fetch(`${API}/healthz`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(3000),
+    });
+    return reply.ok;
+  } catch {
+    return false;
+  }
 }
