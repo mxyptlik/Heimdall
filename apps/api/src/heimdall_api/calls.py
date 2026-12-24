@@ -13,6 +13,7 @@ from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from decimal import Decimal
+from functools import partial
 from typing import Any, Protocol
 
 import httpx
@@ -40,7 +41,7 @@ log = logging.getLogger("heimdall")
 
 
 class Rests(Protocol):
-    def rest(self, model: str) -> None: ...
+    def rest(self, model: str, *, not_private: bool = False) -> None: ...
 
 
 class Spawn(Protocol):
@@ -58,13 +59,18 @@ class Plan:
     decision: dict[str, Any]
     session: Session | None
 
+    @property
+    def no_training(self) -> bool:
+        return bool(self.decision["data_collection"] == "deny")
+
 
 @dataclass(frozen=True)
 class Call:
     fmt: Format
     hold: Hold
     plan: Plan
-    backup: Plan | None
+    backups: tuple[Callable[[], Plan], ...]
+    """What to try next, in order, after an outage that certainly cost nothing."""
     keep_reply: bool
     ignored: tuple[str, ...] = ()
     allowed: Callable[[str], Awaitable[bool]] | None = None
@@ -83,12 +89,31 @@ class Call:
         }
 
 
-def _refused(exc: ProviderRefused) -> ApiError:
+def _refused(exc: ProviderRefused, plan: Plan) -> ApiError:
+    if exc.privacy and plan.no_training:
+        return ApiError(
+            403,
+            "NO_PRIVATE_HOST",
+            f"{plan.model} was not used: this workspace refuses companies that store prompts or"
+            " train on them, and no other company runs this model. Choose another model, or"
+            " change that setting in the workspace.",
+        )
+    if exc.privacy:
+        return ApiError(
+            403,
+            "NO_PRIVATE_HOST",
+            f"{plan.model} was not used: the privacy settings of the OpenRouter account behind"
+            " this server do not allow it. Choose another model, or ask whoever runs the server.",
+        )
     if exc.status == 429:
         return ApiError(429, "PROVIDER_BUSY", "The provider is busy. Try again shortly.")
     if exc.reason:
         return ApiError(400, "PROVIDER_REJECTED", f"The provider rejected this: {exc.reason}")
     return ApiError(502, "PROVIDER_REFUSED", "The provider did not accept the request.")
+
+
+def _why(exc: ProviderRefused) -> str:
+    return "privacy rule" if exc.privacy else f"status {exc.status}"
 
 
 _FAILED = "The provider failed part-way."
@@ -141,9 +166,9 @@ class Calls:
             backup = await self._fall_back(call, exc)
             if backup is not None:
                 return await self._whole(backup)
-            log.warning("provider refused a call: status %s", exc.status)
-            await self._release(call, "PROVIDER_REFUSED")
-            raise _refused(exc) from exc
+            log.warning("%s refused a call: %s", call.plan.model, _why(exc))
+            await self._release(call, "NO_PRIVATE_HOST" if exc.privacy else "PROVIDER_REFUSED")
+            raise _refused(exc, call.plan) from exc
         except (
             ProviderUncertain,
             TimeoutError,
@@ -198,9 +223,9 @@ class Calls:
             backup = None if gone.done() else await self._fall_back(call, exc)
             if backup is not None:
                 return await self._open_stream(backup, gone)
-            log.warning("provider refused a call: status %s", exc.status)
-            await self._release(call, "PROVIDER_REFUSED")
-            raise _refused(exc) from exc
+            log.warning("%s refused a call: %s", call.plan.model, _why(exc))
+            await self._release(call, "NO_PRIVATE_HOST" if exc.privacy else "PROVIDER_REFUSED")
+            raise _refused(exc, call.plan) from exc
         except ProviderUncertain as exc:
             await self._note_id(call, exc.generation_id)
             await self._finish(call, Outcome(), "unknown", "PROVIDER_FAILED", None)
@@ -286,26 +311,32 @@ class Calls:
     async def _fall_back(self, call: Call, exc: ProviderRefused) -> Call | None:
         """After an outage that certainly cost nothing, hold and prepare the backup model."""
         if exc.status in _UNAVAILABLE:
-            self._router.rest(call.plan.model)
+            theirs = exc.privacy and call.plan.no_training
+            self._router.rest(call.plan.model, not_private=theirs)
         elif not (exc.status in (400, 413) and _TOO_LONG.search(exc.reason or "")):
             return None
-        plan = call.backup
-        if plan is None or not (call.allowed is None or await call.allowed(plan.model)):
-            return None
-        decision = {**plan.decision, "instead_of": call.plan.model}
-        fresh = replace(call.hold, attempt_id=uuid.uuid4())
-        try:
-            await self._ledger.replace(
-                call.hold, plan.model, plan.held_nanos, decision, plan.session, fresh=fresh
-            )
-        except (OverCap, Suspended, KeyRevoked, TooManyRunning, LookupError):
-            return None
-        except DB_ERRORS:
-            # It may have been saved all the same, and will not be sent.
-            await book(lambda: self._ledger.undo(fresh, plan.session))
-            return None
-        log.warning("%s unavailable (status %s); using backup", call.plan.model, exc.status)
-        return replace(call, hold=fresh, plan=plan, backup=None)
+        first = call.plan.decision.get("instead_of", call.plan.model)
+        for tried, make in enumerate(call.backups, 1):
+            plan = make()
+            if not (call.allowed is None or await call.allowed(plan.model)):
+                continue
+            plan = replace(plan, decision={**plan.decision, "instead_of": first})
+            fresh = replace(call.hold, attempt_id=uuid.uuid4())
+            try:
+                await self._ledger.replace(
+                    call.hold, plan.model, plan.held_nanos, plan.decision, plan.session, fresh=fresh
+                )
+            except OverCap:
+                continue  # A cheaper one may still fit.
+            except (Suspended, KeyRevoked, TooManyRunning, LookupError):
+                return None
+            except DB_ERRORS:
+                # It may have been saved all the same, and will not be sent.
+                await book(partial(self._ledger.undo, fresh, plan.session))
+                return None
+            log.warning("%s unavailable (%s); using backup", call.plan.model, _why(exc))
+            return replace(call, hold=fresh, plan=plan, backups=call.backups[tried:])
+        return None
 
     async def _release(self, call: Call, code: str) -> None:
         await book(lambda: self._ledger.release(call.hold, code, call.plan.session))

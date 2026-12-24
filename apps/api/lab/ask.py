@@ -182,14 +182,12 @@ async def ask(
     limit_nanos: int,
 ) -> Outcome:
     async with httpx.AsyncClient() as client:
-        # Only public questions are sent, so a host that keeps them does no harm.
         decider = Decider(
             client,
             OPENROUTER,
             key,
             model,
             CANDIDATES[model],
-            allow_data_collection=True,
             timeout_s=30,
         )
         return await run(decider, questions, texts, limit_nanos)

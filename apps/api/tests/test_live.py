@@ -2,6 +2,7 @@
 
 import json
 import os
+import uuid
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from pathlib import Path
@@ -22,6 +23,7 @@ from .test_step3 import asking, receipt, send
 
 Json = dict[str, Any]
 ANY = Preferences()
+TOOLS = [{"type": "function", "function": {"name": "f", "parameters": {"type": "object"}}}]
 LATER = {"assistant_turns": 1}
 STRONG, CHEAP = "anthropic/claude-opus-5.6", "anthropic/claude-haiku-5.5"
 DEAR = "openai/gpt-6.3-astra"
@@ -351,15 +353,14 @@ def test_a_short_answer_is_not_spent_on_thinking(catalog: Catalog, router: LiveR
         assert found.choice.effort not in ("max", "xhigh", "high")
 
 
-async def test_the_reader_is_not_sent_words_a_customer_keeps_from_it(
-    server: Gateway, upstream: Upstream
-) -> None:
+async def test_a_customers_list_does_not_switch_heimdalls_own_reader_off(server: Gateway) -> None:
     try:
         assert (await prefer(server, models=[STRONG, CHEAP])).status_code == 200
         reply = await send(server)
         shown = (await receipt(server, reply))["decision"]
-        assert shown["reader"] == "not allowed by this workspace"
-        assert "nobody/reader" not in [c["model"] for c in upstream.calls]
+        assert shown["reader"] == "failed"  # Not skipped: this server's reader is broken.
+        assert shown["model"] in (STRONG, CHEAP)
+        assert (await prefer(server, blocked=["nobody/reader"])).status_code == 400
     finally:
         await prefer(server)
 
@@ -378,3 +379,147 @@ async def test_a_hand_written_table_cannot_switch_a_saved_list_off(
             await launch(tmp_path, shared_database, upstream, "table", {})
     finally:
         await shared_database.rows(f"DELETE FROM core.preferences WHERE workspace_id = '{name}'")
+
+
+async def test_the_task_is_remembered_through_a_long_run_of_tools(server: Gateway) -> None:
+    """A real agent names nothing, so its conversation gets a better key after the first reply."""
+    said: list[Any] = [{"role": "user", "content": f"Fix the basket tests {uuid.uuid4()}"}]
+    for turn in range(4):
+        body = {"model": "auto", "messages": said, "tools": TOOLS}
+        headers = {} if turn else {"Heimdall-Task": "change-codebase"}
+        reply = await server.client.post("/v1/chat/completions", json=body, headers=headers)
+        assert reply.status_code == 200, reply.text
+        shown = (await receipt(server, reply))["decision"]
+        assert shown["task"] == "change-codebase", turn
+        call = {"id": f"c{turn}", "type": "function", "function": {"name": "f", "arguments": "{}"}}
+        said += [
+            {"role": "assistant", "content": None, "tool_calls": [call]},
+            {"role": "tool", "tool_call_id": f"c{turn}", "content": "done"},
+        ]
+
+
+# --- The customer's choice about training ---------------------------------------------------
+
+
+async def test_each_customer_decides_about_hosts_that_train_on_prompts(
+    server: Gateway, upstream: Upstream
+) -> None:
+    async def rules_sent() -> set[str]:
+        upstream.calls.clear()
+        reply = await send(server)
+        assert reply.status_code == 200, reply.text
+        shown = (await receipt(server, reply))["decision"]["data_collection"]
+        sent = {c["model"]: c["provider"]["data_collection"] for c in upstream.calls}
+        # Heimdall's own decision model is not one that answers the customer.
+        assert sent.pop("nobody/reader", "allow") == "allow"
+        return {shown, *sent.values()}
+
+    try:
+        assert await rules_sent() == {"allow"}
+        assert (await prefer(server, no_training=True)).json()["no_training"] is True
+        assert await rules_sent() == {"deny"}
+    finally:
+        assert (await prefer(server)).json()["no_training"] is False
+
+
+async def test_a_busy_model_is_followed_by_up_to_three_others(
+    server: Gateway, upstream: Upstream
+) -> None:
+    five = [STRONG, CHEAP, DEAR, "z-ai/glm-5.3", "google/gemini-3.8-flash"]
+    try:
+        await prefer(server, models=five, setting="best")
+        upstream.down = dict.fromkeys(five, 429)
+        reply = await send(server, headers={"Heimdall-Task": "write"})
+        assert reply.status_code == 429
+        tried = [c["model"] for c in upstream.calls if c["model"] != "nobody/reader"]
+        assert len(tried) == len(set(tried)) == 4
+        [last] = set(five) - set(tried)
+        upstream.down = {}
+        reply = await send(server, headers={"Heimdall-Task": "write"})
+        assert (reply.status_code, reply.headers["heimdall-model"]) == (200, last)
+    finally:
+        await prefer(server)
+
+
+def test_a_model_without_a_private_host_goes_last_only_for_those_who_asked(
+    router: LiveRouter,
+) -> None:
+    mine = frozenset({STRONG, CHEAP})
+    router.rest(STRONG, not_private=True)
+    asked = asking(task="write")
+    private = router.decide(asked, None, Preferences("best", mine, no_training=True))
+    anyone = router.decide(asked, None, Preferences("best", mine))
+    assert (private.choice.model, anyone.choice.model) == (CHEAP, STRONG)
+    # Which models have such a host is only found by asking, so more of them are asked.
+    private = router.decide(asked, None, Preferences(no_training=True))
+    anyone = router.decide(asked, None, ANY)
+    assert (len(private.backups), len(anyone.backups)) == (10, 3)
+
+
+async def test_the_record_says_when_new_work_starts(server: Gateway) -> None:
+    said: list[Any] = []
+    found = []
+    for task in ("write", "write", "sql-simple", None):
+        said.append({"role": "user", "content": f"Please go on {uuid.uuid4()}"})
+        body = {"model": "auto", "messages": said}
+        headers = {} if task is None else {"Heimdall-Task": task}
+        reply = await server.client.post("/v1/chat/completions", json=body, headers=headers)
+        assert reply.status_code == 200, reply.text
+        shown = (await receipt(server, reply))["decision"]
+        found.append((shown["task"], shown.get("new_task"), shown.get("task_before")))
+        said.append(reply.json()["choices"][0]["message"])
+    assert found == [
+        ("write", True, None),
+        ("write", False, "write"),
+        ("sql-simple", True, "write"),
+        ("sql-simple", None, None),  # Not named, and the reader is broken: nobody can tell.
+    ]
+
+
+async def test_a_follow_up_keeps_the_task_and_only_new_work_changes_it(
+    tmp_path: Path, shared_database: Database, upstream: Upstream
+) -> None:
+    answers = {
+        "fix the tests": ("new", "change-codebase"),
+        "bigger letters": ("same", "web-interface"),  # Looks like other work, but is not.
+        "now an email": ("new", "write"),
+        "hm": ("same", "other"),
+        "another email": ("new", "write"),
+    }
+    seen = []
+
+    def decide(state: str) -> dict[str, Any]:
+        seen.append(state)
+        change, task = answers[state.rsplit("user: ", 1)[-1]]
+        kind = {"type": "choice", "choice": task, "probabilities": {task: 0.9}}
+        return {"change": {"type": "choice", "choice": change}, "task": kind}
+
+    upstream.decide = decide
+    extra = {
+        "HEIMDALL_POOL_FILE": "",
+        "HEIMDALL_CAP_USD": "1000",
+        "HEIMDALL_TASK_READER": "maker/decider-1",
+        "HEIMDALL_TASK_READER_USD_PER_MILLION": "0",
+    }
+    gateway = await launch(tmp_path, shared_database, upstream, f"ws-{uuid.uuid4().hex[:8]}", extra)
+    said: list[Any] = []
+    found = []
+    for text in answers:
+        said.append({"role": "user", "content": text})
+        body = {"model": "auto", "messages": said}
+        reply = await gateway.client.post("/v1/chat/completions", json=body)
+        assert reply.status_code == 200, reply.text
+        shown = (await receipt(gateway, reply))["decision"]
+        found.append((shown["task"], shown["new_task"], shown["task_before"]))
+        said.append(reply.json()["choices"][0]["message"])
+    await gateway.client.aclose()
+    gateway.kill()
+    assert found == [
+        ("change-codebase", True, None),
+        ("change-codebase", False, "change-codebase"),
+        ("write", True, "change-codebase"),
+        ("write", False, "write"),
+        ("write", True, "write"),
+    ]
+    assert seen[0] == "fix the tests"
+    assert all(s.startswith("The work so far was: ") for s in seen[1:])

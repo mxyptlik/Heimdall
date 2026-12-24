@@ -49,6 +49,8 @@ class Rules:
     blocked: frozenset[str] = frozenset()
     open_weights_only: bool = False
     left_to_spend_usd: float | None = None
+    no_training: bool = False
+    """Only hosts that do not store prompts or train on them."""
 
 
 def company(provider: str) -> str:

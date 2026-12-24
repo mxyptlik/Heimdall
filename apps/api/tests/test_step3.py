@@ -207,7 +207,7 @@ async def test_auto_works_in_every_format_with_a_full_receipt(
     assert (shown["requested_model"], shown["api"], shown["state"]) == (AUTO, fmt, "succeeded")
     assert (decision["model"], decision["effort"], decision["task"]) == (CHEAP, "low", "classify")
     assert (decision["evidence"], decision["pool"]) == ("estimate", "test-pool")
-    assert (decision["selection_probability"], decision["data_collection"]) == (1, "deny")
+    assert (decision["selection_probability"], decision["data_collection"]) == (1, "allow")
     assert decision["features"]["tools"] == 3
     why = {c["model"]: c["excluded"] for c in decision["considered"]}
     assert why == {CHEAP: None, PLAIN: "no_tools", MODEL: None}

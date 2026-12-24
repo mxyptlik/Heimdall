@@ -131,7 +131,6 @@ class Decider:
         output_usd_per_million: Decimal = Decimal(0),
         *,
         questions: dict[str, Any] = QUESTIONS,
-        allow_data_collection: bool = False,
         timeout_s: float = 10,
     ) -> None:
         if output_usd_per_million:
@@ -144,9 +143,11 @@ class Decider:
         self._headers = {"Authorization": f"Bearer {key}"}
         self._price = input_usd_per_million
         self._timeout = timeout_s
-        self._provider = {
-            "max_price": {"prompt": str(input_usd_per_million), "completion": "0"},
-            "data_collection": "allow" if allow_data_collection else "deny",
+        # A fee for each request is not in the hold, so a model that has one is refused.
+        self._most_price = {
+            "prompt": str(input_usd_per_million),
+            "completion": "0",
+            "request": "0",
         }
 
     def _body(self, text: str) -> bytes:
@@ -154,7 +155,10 @@ class Decider:
             "model": self.model,
             "state": text,
             "questions": self._questions,
-            "provider": self._provider,
+            "provider": {
+                "max_price": self._most_price,
+                "data_collection": "allow",  # Whoever runs the server chose this model.
+            },
         }
         return json.dumps(body, ensure_ascii=False).encode()
 

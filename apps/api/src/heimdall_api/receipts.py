@@ -36,6 +36,7 @@ def show_receipt(found: dict[str, Any]) -> dict[str, Any]:
         "requested_model": request["requested_model"],
         "api": request["api"],
         "state": request["state"],
+        "task_id": None if request["task_id"] is None else str(request["task_id"]),
         "error": request["error_code"],
         "created_at": request["created_at"].isoformat(),
         "finished_at": None if finished is None else finished.isoformat(),
@@ -45,3 +46,30 @@ def show_receipt(found: dict[str, Any]) -> dict[str, Any]:
         "cost": None if None in known else _money(sum(known)),
         "outcomes": found["outcomes"],
     }
+
+
+def show_tasks(found: dict[str, Any]) -> dict[str, Any]:
+    """The log of a conversation, oldest first. It is empty when the caller named the model."""
+
+    def one(task: Any) -> dict[str, Any]:
+        def mine(rows: Any) -> list[Any]:
+            return [r for r in rows if r["task_id"] == task["id"]]
+
+        results = {r["result"]: r["n"] for r in mine(found["outcomes"])}
+        return {
+            "task_id": str(task["id"]),
+            "number": task["number"],
+            "kind": task["kind"],
+            "started_as": task["started_as"],
+            "sure": None if task["sure"] is None else round(task["sure"], 2),
+            "messages": task["messages"],
+            "started_at": task["started_at"].isoformat(),
+            "last_used_at": task["last_used_at"].isoformat(),
+            "models": [
+                {"model": r["model"], "calls": r["calls"], "cost": _money(r["cost_nanos"])}
+                for r in mine(found["models"])
+            ],
+            "outcomes": {name: results.get(name, 0) for name in ("success", "failure")},
+        }
+
+    return {"tasks": [one(t) for t in found["tasks"]], "currency": "USD"}

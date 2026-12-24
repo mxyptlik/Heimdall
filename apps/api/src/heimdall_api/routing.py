@@ -19,6 +19,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
+from uuid import UUID
 
 from .errors import ApiError
 from .formats import Turns
@@ -45,6 +46,8 @@ class Pin:
     effort: str | None
     task: str | None
     idle_seconds: float
+    task_id: UUID | None = None
+    """Its place in the log of tasks."""
 
 
 @dataclass(frozen=True)
@@ -121,8 +124,10 @@ class Router:
         self._clock = clock
         self._resting: dict[str, float] = {}
 
-    def rest(self, model: str) -> None:
+    def rest(self, model: str, *, not_private: bool = False) -> None:
         """Avoid a model for a short while after it was unavailable."""
+        if not_private:
+            return  # It still works for customers who chose otherwise.
         self._resting[model] = self._clock() + COOLDOWN_S
 
     def _blocked(self, model: Model, ask: Ask) -> str | None:

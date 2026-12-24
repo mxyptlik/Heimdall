@@ -43,7 +43,6 @@ class Settings:
     """A table written by hand, which replaces the choice from published evidence."""
     catalog: Catalog | None
     reader: ReaderSettings | None
-    allow_data_collection: bool
     provider_url: str
     provider_timeout_s: float
     provider_idle_s: float
@@ -164,9 +163,6 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
     if provider_key in (api_key, operator_key):
         raise ConfigError("OPENROUTER_API_KEY must not be used as another key")
     sign_in = _sign_in(env)
-    collection = env.get("HEIMDALL_DATA_COLLECTION", "deny")
-    if collection not in ("allow", "deny"):
-        raise ConfigError("HEIMDALL_DATA_COLLECTION must be 'allow' or 'deny'")
     try:
         table = env.get("HEIMDALL_POOL_FILE", "").strip()
         pool = load_pool(Path(table)) if table else None
@@ -187,7 +183,6 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         pool=pool,
         catalog=catalog,
         reader=None if pool else _reader(env),
-        allow_data_collection=collection == "allow",
         provider_url=_provider_url(env),
         provider_timeout_s=timeout,
         provider_idle_s=idle,

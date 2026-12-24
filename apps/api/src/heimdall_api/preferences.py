@@ -36,6 +36,8 @@ class Preferences:
     """The list to choose from. Empty means any model."""
     blocked: frozenset[str] = frozenset()
     """Models never to use."""
+    no_training: bool = False
+    """Use only hosts that do not store prompts or train on them."""
     version: str | None = field(default=None, compare=False)
     """Which save this is. None if nothing was saved."""
 
@@ -45,7 +47,7 @@ class Preferences:
 
     @property
     def rules(self) -> Rules:
-        return Rules(models=self.models, blocked=self.blocked)
+        return Rules(self.models, self.blocked, no_training=self.no_training)
 
 
 class PreferenceStore:
@@ -60,8 +62,8 @@ class PreferenceStore:
         Give `conn` inside a transaction, which must not wait for a second connection.
         """
         row = await (conn or self._pool).fetchrow(
-            "SELECT setting, models, blocked, updated_at FROM core.preferences"
-            " WHERE workspace_id = $1",
+            "SELECT setting, models, blocked, no_training, updated_at"
+            " FROM core.preferences WHERE workspace_id = $1",
             workspace,
         )
         if row is None:
@@ -70,6 +72,7 @@ class PreferenceStore:
             row["setting"],
             frozenset(row["models"]),
             frozenset(row["blocked"]),
+            row["no_training"],
             row["updated_at"].isoformat(),
         )
 
@@ -98,15 +101,16 @@ class PreferenceStore:
         try:
             saved = await (conn or self._pool).fetchval(
                 "INSERT INTO core.preferences"
-                " (workspace_id, setting, models, blocked, updated_by)"
-                " VALUES ($1, $2, $3, $4, $5) ON CONFLICT (workspace_id) DO UPDATE"
+                " (workspace_id, setting, models, blocked, no_training, updated_by)"
+                " VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (workspace_id) DO UPDATE"
                 " SET setting = excluded.setting, models = excluded.models,"
-                " blocked = excluded.blocked,"
+                " blocked = excluded.blocked, no_training = excluded.no_training,"
                 " updated_by = excluded.updated_by, updated_at = now() RETURNING updated_at",
                 workspace,
                 chosen.setting,
                 sorted(chosen.models),
                 sorted(chosen.blocked),
+                chosen.no_training,
                 by,
             )
         except asyncpg.ForeignKeyViolationError as exc:
@@ -255,6 +259,7 @@ class Choice(BaseModel):
     setting: Setting = DEFAULT
     models: list[str] = []
     blocked: list[str] = []
+    no_training: bool = False
     version: str | None = None
     """The version this change started from, as shown. If given, a newer one is not overwritten."""
 
@@ -269,6 +274,7 @@ class Choice(BaseModel):
             self.setting,
             frozenset(self.models),
             frozenset(self.blocked),
+            self.no_training,
         )
 
 
@@ -278,6 +284,7 @@ def _show(chosen: Preferences, cards: Sequence[Card], others: frozenset[str]) ->
         "setting": chosen.setting,
         "models": sorted(chosen.models),
         "blocked": sorted(chosen.blocked),
+        "no_training": chosen.no_training,
         "version": chosen.version,
         "models_left": _different(left),
         "warnings": _warnings(chosen, cards, left),

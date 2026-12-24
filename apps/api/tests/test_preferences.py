@@ -157,6 +157,7 @@ async def test_the_default_is_any_model_and_balanced(world: World) -> None:
         "setting": "balanced",
         "models": [],
         "blocked": [],
+        "no_training": False,
         "version": None,
         "models_left": 5,
         "warnings": [],
@@ -170,6 +171,7 @@ async def test_a_put_replaces_everything(world: World) -> None:
         "setting": "save",
         "models": ["bolt/fast", "bolt/fast", "acme/big", "acme/small"],
         "blocked": ["cube/plain"],
+        "no_training": True,
     }
     reply = await world.put(workspace, body)
     assert reply.status_code == 200, reply.text
@@ -182,6 +184,7 @@ async def test_a_put_replaces_everything(world: World) -> None:
     assert found.rules == Rules(
         models=frozenset({"bolt/fast", "acme/big", "acme/small"}),
         blocked=frozenset({"cube/plain"}),
+        no_training=True,
     )
     [row] = await world.database.rows(
         f"SELECT updated_by FROM core.preferences WHERE workspace_id = '{workspace}'"

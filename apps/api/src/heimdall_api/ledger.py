@@ -49,6 +49,9 @@ class ResponseExpired(Exception):
     pass
 
 
+MOST_TASKS_SHOWN = 200
+
+
 @dataclass(frozen=True)
 class Hold:
     request_id: uuid.UUID
@@ -86,6 +89,21 @@ class Ending:
 
 
 @dataclass(frozen=True)
+class Work:
+    """What a request means for the log of tasks in its conversation."""
+
+    current: uuid.UUID | None
+    """The task going on until now, if there was one."""
+    starts: bool
+    """Whether another one starts here."""
+    kind: str | None
+    started_as: str | None
+    sure: float | None
+    said: bool
+    """Whether the user said something, rather than a tool."""
+
+
+@dataclass(frozen=True)
 class Session:
     """Which model a conversation is to stay on."""
 
@@ -95,6 +113,7 @@ class Session:
     task: str | None
     before: tuple[str, str | None, str | None] | None = None
     """The model, effort and task it was on, to go back to if this call is refused."""
+    work: Work | None = None
 
 
 @dataclass(frozen=True)
@@ -166,6 +185,8 @@ class Ledger:
             await self._hold(conn, hold, workspace, model, hold_nanos)
             if session is not None:
                 await self._stay(conn, workspace, session)
+                if session.work is not None:
+                    await self._log(conn, workspace, hold.request_id, session.key, session.work)
         return hold
 
     async def _hold(
@@ -230,6 +251,95 @@ class Ledger:
             session.task,
         )
 
+    @staticmethod
+    async def _log(
+        conn: asyncpg.pool.PoolConnectionProxy,
+        workspace: str,
+        request_id: uuid.UUID,
+        key: bytes,
+        work: Work,
+    ) -> None:
+        """Add the request to its task, or start one.
+
+        The hold has locked the workspace's row, so two requests cannot take the same number.
+        """
+        task = None
+        if not work.starts:
+            task = await conn.fetchval(
+                "UPDATE core.tasks SET messages = messages + $3, kind = coalesce(kind, $4),"
+                " sure = coalesce(sure, $5), last_used_at = now()"
+                " WHERE id = $1 AND workspace_id = $2 RETURNING id",
+                work.current,
+                workspace,
+                int(work.said),
+                work.kind,
+                work.sure,
+            )
+        if task is None:
+            task = uuid.uuid4()
+            conversation = await conn.fetchval(
+                "SELECT conversation FROM core.tasks WHERE id = $1 AND workspace_id = $2",
+                work.current,
+                workspace,
+            )
+            await conn.execute(
+                "INSERT INTO core.tasks"
+                " (id, workspace_id, conversation, number, kind, started_as, sure, messages)"
+                " SELECT $1, $2, $3, 1 + coalesce(max(number), 0), $4, $5, $6, $7"
+                " FROM core.tasks WHERE conversation = $3",
+                task,
+                workspace,
+                conversation or uuid.uuid4(),
+                work.kind,
+                work.started_as,
+                work.sure,
+                int(work.said),
+            )
+        await conn.execute("UPDATE core.requests SET task_id = $2 WHERE id = $1", request_id, task)
+        await conn.execute(
+            "UPDATE core.sessions SET task_id = $3 WHERE workspace_id = $1 AND key = $2",
+            workspace,
+            key,
+            task,
+        )
+
+    async def tasks(self, workspace: str, request_id: uuid.UUID) -> dict[str, Any] | None:
+        """The log of the conversation a request belongs to, or None without such a request."""
+        async with self._pool.acquire(timeout=10) as conn:
+            request = await conn.fetchrow(
+                "SELECT t.conversation FROM core.requests r"
+                " LEFT JOIN core.tasks t ON t.id = r.task_id"
+                " WHERE r.id = $1 AND r.workspace_id = $2",
+                request_id,
+                workspace,
+            )
+            if request is None:
+                return None
+            tasks = await conn.fetch(
+                "SELECT * FROM core.tasks WHERE conversation = $1 AND workspace_id = $2"
+                " ORDER BY number DESC LIMIT $3",
+                request["conversation"],
+                workspace,
+                MOST_TASKS_SHOWN,
+            )
+            ids = [t["id"] for t in tasks]
+            # A released call was refused, so that model did not work on it.
+            models = await conn.fetch(
+                "SELECT r.task_id, a.model, count(*) AS calls,"
+                " CASE WHEN count(*) = count(a.cost_nanos) THEN sum(a.cost_nanos)::bigint END"
+                " AS cost_nanos FROM core.requests r JOIN core.attempts a ON a.request_id = r.id"
+                " WHERE r.task_id = ANY($1) AND a.state <> 'released'"
+                " GROUP BY r.task_id, a.model ORDER BY calls DESC, a.model",
+                ids,
+            )
+            outcomes = await conn.fetch(
+                "SELECT r.task_id, o.result, count(*) AS n FROM core.requests r"
+                " JOIN core.outcomes o ON o.request_id = r.id"
+                " WHERE r.task_id = ANY($1) GROUP BY r.task_id, o.result",
+                ids,
+            )
+        return {"tasks": tasks[::-1], "models": models, "outcomes": outcomes}
+
     async def replay(self, workspace: str, key: str, body_hash: bytes) -> Replay | None:
         """The stored answer if this key has been used, or None if it is new."""
         async with self._pool.acquire(timeout=10) as conn:
@@ -242,7 +352,7 @@ class Ledger:
 
     async def session(self, workspace: str, key: bytes) -> asyncpg.Record | None:
         return await self._pool.fetchrow(
-            "SELECT model, effort, task,"
+            "SELECT model, effort, task, task_id,"
             " extract(epoch FROM now() - used_at)::float8 AS idle_seconds"
             " FROM core.sessions WHERE workspace_id = $1 AND key = $2",
             workspace,
@@ -416,6 +526,8 @@ class Ledger:
             )
             if session is not None:
                 await self._go_back(conn, attempt["workspace_id"], session)
+                if session.work is not None:
+                    await self._unlog(conn, hold.request_id, session.work)
 
     @staticmethod
     async def _go_back(
@@ -435,6 +547,27 @@ class Ledger:
                 *here,
                 *session.before,
             )
+
+    @staticmethod
+    async def _unlog(
+        conn: asyncpg.pool.PoolConnectionProxy, request_id: uuid.UUID, work: Work
+    ) -> None:
+        """Nothing was done, so it leaves the log. A task that others joined meanwhile stays."""
+        task = await conn.fetchval("SELECT task_id FROM core.requests WHERE id = $1", request_id)
+        if task is None:
+            return
+        await conn.execute("UPDATE core.requests SET task_id = NULL WHERE id = $1", request_id)
+        await conn.execute(
+            "UPDATE core.tasks SET messages = messages - $2 WHERE id = $1", task, int(work.said)
+        )
+        if task == work.current or await conn.fetchval(
+            "SELECT EXISTS (SELECT 1 FROM core.requests WHERE task_id = $1)", task
+        ):
+            return
+        await conn.execute(
+            "UPDATE core.sessions SET task_id = $2 WHERE task_id = $1", task, work.current
+        )
+        await conn.execute("DELETE FROM core.tasks WHERE id = $1", task)
 
     async def sweep(self) -> int:
         """Count calls abandoned by a crash as spent, and drop expired answers."""

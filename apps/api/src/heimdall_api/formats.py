@@ -35,7 +35,7 @@ class Outcome:
 
 @dataclass(frozen=True)
 class Turns:
-    """The shape of a conversation. Only the two texts hold content, and neither is stored."""
+    """The shape of a conversation. Only the texts hold content, and none is stored."""
 
     first_user_text: str
     """For telling conversations apart, as a hash."""
@@ -53,6 +53,8 @@ class Turns:
     """Images and files sent inside the request. They are not billed by length."""
     last_user_text: str = ""
     """For recognising the task."""
+    earlier: tuple[tuple[str, str], ...] = ()
+    """What was said before that, as (role, text): the first message and the latest few."""
     first_user_media: str = ""
     """A hash of the images and files in the first message, for telling conversations apart."""
     first_reply: str = ""
@@ -115,12 +117,27 @@ def _keep(value: Any, allowed: Iterable[str], where: str, ignored: list[str]) ->
     return value
 
 
+EARLIER = 4
+"""How many earlier messages help to recognise the task."""
+
+
 def _plain(content: Any) -> str:
     """The text of a message, ignoring cache marks that move from turn to turn."""
     if isinstance(content, str):
         return content
     blocks = content if isinstance(content, list) else []
     return "\n".join(b["text"] for b in blocks if isinstance(b.get("text"), str))
+
+
+def _earlier(messages: list[Json]) -> tuple[tuple[str, str], ...]:
+    """The latest few messages before the user's last one. Tool output is left out."""
+    said = [
+        (str(m["role"]), text)
+        for m in messages
+        if m.get("role") in ("user", "assistant") and (text := _plain(m.get("content"))).strip()
+    ]
+    last = max((i for i, (role, _) in enumerate(said) if role == "user"), default=0)
+    return tuple(said[:last][-EARLIER:])
 
 
 def _media_mark(messages: list[Json]) -> str:
@@ -430,6 +447,7 @@ class Chat(Format):
             first_user_text=users[0] if users else "",
             first_user_media=_media_mark(asked),
             last_user_text=next((t for t in reversed(users) if t.strip()), ""),
+            earlier=_earlier(messages),
             assistant_turns=sum(m["role"] == "assistant" for m in messages),
             tool_results=results,
             tool_errors=0,  # this format does not mark them
@@ -616,6 +634,7 @@ class Messages(Format):
             first_user_text=users[0] if users else "",
             first_user_media=_media_mark(asked),
             last_user_text=next((t for t in reversed(users) if t.strip()), ""),
+            earlier=_earlier(messages),
             assistant_turns=sum(m["role"] == "assistant" for m in messages),
             tool_results=len(results),
             tool_errors=sum(b.get("is_error") is True for b in results),
@@ -788,6 +807,7 @@ class Responses(Format):
             first_user_text=users[0] if users else "",
             first_user_media=_media_mark(asked),
             last_user_text=next((t for t in reversed(users) if t.strip()), ""),
+            earlier=_earlier([i for k, i in pairs if k == "message"]),
             assistant_turns=sum(
                 k in made or i.get("role") == "assistant" for k, i in zip(kinds, items, strict=True)
             ),

@@ -15,6 +15,8 @@ PASS_MARK = 1.0
 CLOSENESS: dict[Setting, float] = {"best": 0.0, "balanced": 0.5, "save": 1.0}
 """How far below the best a model may be. Starting guesses, not yet tuned."""
 MOST_BACKUPS = 3
+MOST_PRIVATE_BACKUPS = 10
+"""For customers who refuse training: which models have such a host is only found by asking."""
 
 
 @dataclass(frozen=True)
@@ -30,7 +32,10 @@ class Pick:
 
 
 def pick(
-    found: Shortlist, setting: Setting, likely_cost: Callable[[Place], float | None]
+    found: Shortlist,
+    setting: Setting,
+    likely_cost: Callable[[Place], float | None],
+    backups: int = MOST_BACKUPS,
 ) -> Pick | None:
     """None only when the shortlist is empty."""
     if not found.order:
@@ -63,7 +68,7 @@ def pick(
         reason = "strongest_below_pass_mark"
     else:
         reason = "strongest" if setting == "best" else "best_value"
-    return Pick(first, reason, tuple(others[:MOST_BACKUPS]), _models(passers), _models(close))
+    return Pick(first, reason, tuple(others[:backups]), _models(passers), _models(close))
 
 
 def _passers(places: Sequence[Place]) -> list[Place]:

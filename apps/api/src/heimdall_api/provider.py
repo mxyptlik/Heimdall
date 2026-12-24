@@ -20,6 +20,8 @@ from .pool import Model
 REFUSED = {400, 401, 402, 403, 404, 413, 422, 429, 503}
 # The caller can act on these, so they see the provider's own explanation.
 _EXPLAINED = {400, 413, 422}
+# How OpenRouter says that no host of a model fits the privacy rule.
+_PRIVACY = re.compile(r"\bdata policy\b", re.IGNORECASE)
 _GENERATION = re.compile(r"gen-[0-9A-Za-z-]{1,120}")
 MAX_REPLY_BYTES = 64 * 1024 * 1024
 
@@ -27,10 +29,14 @@ MAX_REPLY_BYTES = 64 * 1024 * 1024
 class ProviderRefused(Exception):
     """Certainly not billed."""
 
-    def __init__(self, status: int | None, reason: str | None = None) -> None:
+    def __init__(
+        self, status: int | None, reason: str | None = None, *, privacy: bool = False
+    ) -> None:
         super().__init__("provider refused the call")
         self.status = status
         self.reason = reason
+        self.privacy = privacy
+        """Whether the privacy rule left the model without a host."""
 
 
 class ProviderUncertain(Exception):
@@ -69,15 +75,20 @@ def reason_given(content: bytes) -> str | None:
     return message[:500] if isinstance(message, str) else None
 
 
-def host_rules(model: Model, *, allow_data_collection: bool) -> dict[str, Any]:
-    """Refuse any host dearer than the hold allows for, or that keeps customers' data."""
+def data_rule(no_training: bool) -> str:
+    """OpenRouter's name for the customer's choice about hosts that store or train on prompts."""
+    return "deny" if no_training else "allow"
+
+
+def host_rules(model: Model, *, no_training: bool) -> dict[str, Any]:
+    """Refuse any host dearer than the hold allows for, or that the customer does not want."""
     return {
         "max_price": {
             "prompt": _price(model.prices[0].input),
             "completion": _price(model.prices[0].output),
             "request": 0,
         },
-        "data_collection": "allow" if allow_data_collection else "deny",
+        "data_collection": data_rule(no_training),
     }
 
 
@@ -129,14 +140,17 @@ class OpenRouter:
         if status == 200:
             return Upstream(reply, generation)
         try:
-            content = await read_all(reply) if status in _EXPLAINED or status == 502 else b""
+            content = await read_all(reply) if status in {*_EXPLAINED, 404, 502} else b""
         except ProviderUncertain:
             content = b""
         finally:
             await reply.aclose()
         never_ran = status in REFUSED or (status == 502 and _own_error(content, status))
         if never_ran and (status < 500 or generation is None):
-            raise ProviderRefused(status, reason_given(content) if status in _EXPLAINED else None)
+            reason = reason_given(content)
+            if status == 404:
+                raise ProviderRefused(404, privacy=bool(_PRIVACY.search(reason or "")))
+            raise ProviderRefused(status, reason if status in _EXPLAINED else None)
         raise ProviderUncertain(generation)
 
     async def look_up(self, generation_id: str) -> Usage | None:

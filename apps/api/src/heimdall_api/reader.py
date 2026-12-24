@@ -1,5 +1,8 @@
 """Ask a hosted decision model which task a request is. Optional: routing works without it.
 
+It is Heimdall's own tool, chosen by whoever runs the server. Customers' model lists are about
+which models answer them, so they do not apply to it.
+
 It only describes the request. Ordinary code still chooses the model, so the worst that text
 inside a request can do is to be taken for another task.
 
@@ -14,7 +17,7 @@ import hashlib
 import json
 import logging
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
@@ -37,10 +40,26 @@ API = "task-reader"
 OTHER = "other"
 MAX_CHARS = 6000
 """The most of a request that is sent, which also limits what a reading can cost."""
+EARLIER_CHARS = 400
+"""The most of each earlier message."""
 CUT_MARK = "\n[... the middle is left out ...]\n"
 SURE_ENOUGH = 0.5
 """The least share for a task to be believed. A guess: not tuned on any data yet."""
 FAILURES_BEFORE_PAUSE = 3
+EXAMPLES = (
+    "'try again' after code -> same",
+    "'add a footer' after a web page -> same",
+    "'use a friendlier tone' after a letter -> same",
+    "'what does line 4 do?' after code -> same",
+    "'great, go on' -> same",
+    "'make a podcast script from it' after a report -> new",
+    "'say that in Italian' after a letter -> new",
+    "'build a page that shows these numbers' after a query -> new",
+    "'invite Tom to lunch' after 'invite Sara to dinner' -> new",
+    "'the printer script hangs, look into it' after an essay -> new",
+    "'now fix the menu bug' after another bug was fixed -> new",
+)
+"""Shown with the first question. In tests they helped; examples for each task added nothing."""
 ABOUT_THE_TEXT = {400, 403, 413, 422}
 """Refusals that say nothing about the reader itself, so they must not pause it for others."""
 PAUSE_S = 60
@@ -55,24 +74,65 @@ class TaskReading:
     share: float | None
     model: str
     cost_nanos: int | None
+    new: bool | None = None
+    """Whether a different piece of work starts here. None when it did not say."""
+    uses_earlier: bool | None = None
+    """Whether it needs what the work so far made. Only recorded: acting on it did not help."""
 
 
 def questions_for(tasks: Mapping[str, Task]) -> dict[str, Any]:
     if OTHER in tasks:
         raise ValueError(f"no task may be called {OTHER!r}")
     return {
+        "change": {
+            "type": "choice",
+            "instructions": f"Does the latest message start a different piece of work? {CAUTION}"
+            f" Examples: {'; '.join(EXAMPLES)}.",
+            "criteria": {
+                "same": "It continues, corrects, checks, extends or asks about the work"
+                " already going on",
+                "new": "It asks for a different piece of work, even if it is of the same kind",
+            },
+        },
+        "uses": {
+            "type": "choice",
+            "instructions": "Does the latest message ask to make something out of what the work"
+            f" so far produced? {CAUTION}",
+            "criteria": {
+                "yes": "It needs that result, such as a translation, chart, summary, page or"
+                " letter made from it",
+                "no": "It could be done without that result",
+            },
+        },
         "task": {
             "type": "choice",
             "instructions": f"Which task is the user asking for? {CAUTION}",
             "criteria": {**{name: t.does for name, t in tasks.items()}, OTHER: "None of these"},
-        }
+        },
     }
 
 
-def shorten(text: str) -> str:
+def in_context(text: str, earlier: Sequence[tuple[str, str]], task: str | None = None) -> str:
+    """The latest message with what came before it, since "continue" says nothing alone.
+
+    `task` is what the conversation was about until now. It stands in for everything older, so
+    that a long conversation needs neither its full history nor a summary of it.
+    """
+    if not earlier:
+        return shorten(text)
+    known = f"The work so far was: {task}\n\n" if task else ""
+    talk = "\n".join(f"{role}: {shorten(said, EARLIER_CHARS)}" for role, said in earlier)
+    start = (
+        f"{known}Earlier in the conversation:\n{talk}\n\n"
+        "Latest message, the one to classify:\nuser: "
+    )
+    return start + shorten(text, MAX_CHARS - len(start))
+
+
+def shorten(text: str, most: int = MAX_CHARS) -> str:
     """Keep the beginning and the end, where people usually say what they want."""
-    if len(text) > MAX_CHARS:
-        half = (MAX_CHARS - len(CUT_MARK)) // 2
+    if len(text) > most:
+        half = (most - len(CUT_MARK)) // 2
         text = text[:half] + CUT_MARK + text[-half:]
     return text.encode("utf-8", "replace").decode()  # Half a character cannot be sent.
 
@@ -113,7 +173,6 @@ class TaskReader:
         tasks: Mapping[str, Task],
         spawn: "Spawn",
         *,
-        allow_data_collection: bool = False,
         timeout_s: float = 3,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -130,7 +189,6 @@ class TaskReader:
             model,
             input_usd_per_million,
             questions=questions,
-            allow_data_collection=allow_data_collection,
             timeout_s=timeout_s,
         )
         self._decision = {
@@ -148,8 +206,18 @@ class TaskReader:
         self._each: dict[str, _Pause] = {}
         """Bad answers may be about one customer's texts, so they pause it for that customer."""
 
-    async def read(self, workspace: str, text: str) -> TaskReading | None:
-        """None when it could not be read, for any reason. Never raises, and never waits long."""
+    async def read(
+        self,
+        workspace: str,
+        text: str,
+        earlier: Sequence[tuple[str, str]] = (),
+        *,
+        task: str | None = None,
+    ) -> TaskReading | None:
+        """None when it could not be read, for any reason. Never raises, and never waits long.
+
+        `task` is what the conversation was about until now, if that is known.
+        """
         if not text.strip():
             return None
         pauses = (self._everyone, self._each.setdefault(workspace, _Pause()))
@@ -161,7 +229,7 @@ class TaskReader:
             pause.resume_at = self._clock() + PAUSE_S
         ask_by = asyncio.get_running_loop().time() + self._timeout * _ASKING_PART
         # Finishes even if the caller leaves or time runs out, so that no hold is left behind.
-        work = self._spawn(self._work(workspace, shorten(text), ask_by, trials))
+        work = self._spawn(self._work(workspace, in_context(text, earlier, task), ask_by, trials))
         try:
             async with asyncio.timeout(self._timeout):
                 return await asyncio.shield(work)
@@ -169,7 +237,11 @@ class TaskReader:
             return None
 
     async def _work(
-        self, workspace: str, text: str, ask_by: float, trials: list[_Pause]
+        self,
+        workspace: str,
+        text: str,
+        ask_by: float,
+        trials: list[_Pause],
     ) -> TaskReading | None:
         try:
             found = await self._ask(workspace, text, ask_by)
@@ -267,4 +339,11 @@ class TaskReader:
             share=share,
             model=_clean(model),
             cost_nanos=None if usage is None else usage.cost_nanos,
+            new=_either(data["answers"].get("change"), "new", "same"),
+            uses_earlier=_either(data["answers"].get("uses"), "yes", "no"),
         )
+
+
+def _either(answer: Any, yes: str, no: str) -> bool | None:
+    said = answer.get("choice") if isinstance(answer, dict) else None
+    return {yes: True, no: False}.get(said) if isinstance(said, str) else None

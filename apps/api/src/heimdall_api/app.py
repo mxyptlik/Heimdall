@@ -9,6 +9,7 @@ import uuid
 from collections.abc import AsyncIterator, Coroutine, Mapping, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import Annotated, Any, Literal
 
 import httpx
@@ -27,16 +28,16 @@ from .errors import ApiError, invalid
 from .formats import FORMATS, Format, Json, Media
 from .gates import customer_refuses
 from .guard import Guard, read_body, refuse_too_many_parts
-from .ledger import Hold, Ledger, Replay, Session
+from .ledger import Hold, Ledger, Replay, Session, Work
 from .live import AUTO_NAMES, DEFAULT_OUTPUT_TOKENS, LiveRouter
 from .mail import Mailer
 from .money import nanos_to_usd
 from .people import Wishes, operator_routes, sign_in_routes
 from .pool import Choice, Model
 from .preferences import Preferences, PreferenceStore
-from .provider import OpenRouter, host_rules
+from .provider import OpenRouter, data_rule, host_rules
 from .reader import TaskReader
-from .receipts import show_receipt
+from .receipts import show_receipt, show_tasks
 from .routing import AUTO, EXPECTED_OUTPUT_TOKENS, Ask, Pin, Router, session_keys
 from .signin import SignIn
 
@@ -78,7 +79,8 @@ def serialise(body: Json) -> bytes:
 @dataclass(frozen=True)
 class PlanRules:
     models: Mapping[str, Model]
-    allow_data_collection: bool
+    no_training: bool
+    """The customer's choice about hosts that store prompts or train on them."""
     record: dict[str, Any]
     session_key: bytes | None
     before: Pin | None
@@ -89,6 +91,7 @@ class PlanRules:
     media: Media
     input_tokens: int
     """A rough guess."""
+    work: Work | None
 
 
 def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules: PlanRules) -> Plan:
@@ -102,7 +105,7 @@ def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules:
         **body,
         fmt.limit_field: limit,
         "model": model.id,
-        "provider": host_rules(model, allow_data_collection=rules.allow_data_collection),
+        "provider": host_rules(model, no_training=rules.no_training),
     }
     callers_effort = fmt.has_effort(body)
     effort = fmt.effort(body) if callers_effort else choice.effort
@@ -126,7 +129,7 @@ def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules:
         "model": model.id,
         "effort": effort,
         "effort_set_by": "caller" if callers_effort else "heimdall" if effort else "provider",
-        "data_collection": "allow" if rules.allow_data_collection else "deny",
+        "data_collection": data_rule(rules.no_training),
         "held": nanos_to_usd(held),
     }
     session = None
@@ -139,8 +142,34 @@ def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules:
             choice.effort,
             rules.task,
             None if was is None else (was.model, was.effort, was.task),
+            rules.work,
         )
     return Plan(model.id, effort, payload, held, decision, session)
+
+
+def work_of(ask: Ask, pin: Pin | None, reading: Json) -> Work:
+    """What this request adds to the log of tasks."""
+    known = pin.task if pin else None
+    current = pin.task_id if pin else None
+    new = reading.get("new_task")
+    changed = known is not None and ask.task is not None and ask.task != known
+    starts = current is None or new is True or (new is None and changed)
+    started_as = None
+    if current is None:
+        started_as = "first"
+    elif starts and (uses := reading.get("uses_earlier_work")) is not None:
+        started_as = "next" if uses else "unrelated"
+    # Work goes on under its first kind. If that was not recognised, it may be later.
+    kind = ask.task if starts or known is None else None
+    by_reader = kind is not None and reading.get("task_from") == "reader"
+    return Work(
+        current=current,
+        starts=starts,
+        kind=kind,
+        started_as=started_as,
+        sure=reading["reader"]["share"] if by_reader else None,
+        said=not ask.turns.tool_result_last,
+    )
 
 
 def replayed(earlier: Replay, stream: bool) -> Response:
@@ -213,7 +242,6 @@ def create_app(settings: Settings) -> FastAPI:
                     ledger,
                     settings.catalog.tasks,
                     spawn,
-                    allow_data_collection=settings.allow_data_collection,
                 )
             rests = live or table
             assert rests is not None  # noqa: S101 - load_settings makes one of them
@@ -332,6 +360,15 @@ def create_app(settings: Settings) -> FastAPI:
             raise ApiError(404, "NOT_FOUND", "There is no such request.")
         return show_receipt(found)
 
+    @app.get("/v1/requests/{request_id}/tasks")
+    async def task_log(request_id: uuid.UUID, workspace_id: Workspace) -> dict[str, Any]:
+        """Every piece of work in this request's conversation, and which models did it."""
+        async with ledger_errors():
+            found = await app.state.ledger.tasks(workspace_id, request_id)
+        if found is None:
+            raise ApiError(404, "NOT_FOUND", "There is no such request.")
+        return show_tasks(found)
+
     @app.post("/v1/requests/{request_id}/outcome", status_code=204)
     async def outcome(request_id: uuid.UUID, body: OutcomeReport, workspace_id: Workspace) -> None:
         """Record how a request turned out, for later comparison and learning."""
@@ -343,27 +380,44 @@ def create_app(settings: Settings) -> FastAPI:
             raise ApiError(404, "NOT_FOUND", "There is no such request.")
 
     async def read_task(
-        live: LiveRouter, workspace_id: str, ask: Ask, wishes: Preferences
+        live: LiveRouter, workspace_id: str, ask: Ask, wishes: Preferences, before: str | None
     ) -> tuple[Ask, Json]:
-        """The task as the caller named it, or else as the reader sees it, if there is one."""
+        """The task as the caller named it, or else as the reader sees it, if there is one.
+
+        `before` is the task until now. It stays unless the reader says that new work starts:
+        that is asked separately, because small follow-ups can look like another kind of work.
+        """
+        first = not ask.turns.assistant_turns
         if ask.task is not None:
-            return ask, {"task_from": "caller"}
+            # Unknown when the conversation went on but its earlier work was never read.
+            new = None if before is None and not first else ask.task != before
+            return ask, {"task_from": "caller", "new_task": new, "task_before": before}
         reader: TaskReader | None = app.state.reader
         # A tool result continues the same work, so there is nothing new to read.
         if reader is None or ask.model != AUTO or ask.turns.tool_result_last:
             return ask, {}
-        # The reader is sent the customer's words, so their list counts for it too.
-        if customer_refuses(reader.model, wishes.rules):
-            return ask, {"reader": "not allowed by this workspace"}
         live.decide(ask, None, wishes)  # Raises before the reading is paid for if nothing fits.
-        found = await reader.read(workspace_id, ask.turns.last_user_text)
+        found = await reader.read(
+            workspace_id,
+            ask.turns.last_user_text,
+            ask.turns.earlier,
+            task=before,
+        )
         if found is None:
             return ask, {"reader": "failed"}
         cost = None if found.cost_nanos is None else nanos_to_usd(found.cost_nanos)
         said = {"model": found.model, "task": found.task, "share": found.share, "cost": cost}
-        if found.task is None:
-            return ask, {"reader": said}
-        return replace(ask, task=found.task), {"task_from": "reader", "reader": said}
+        new = True if first else found.new
+        shown = {
+            "reader": said,
+            "new_task": new,
+            "task_before": before,
+            "uses_earlier_work": None if first else found.uses_earlier,
+        }
+        task = before if before is not None and new is False else found.task
+        if task is None:
+            return ask, shown
+        return replace(ask, task=task), {**shown, "task_from": "reader"}
 
     def shorter(names: Sequence[str]) -> list[str]:
         more = len(names) - MOST_IGNORED
@@ -424,7 +478,8 @@ def create_app(settings: Settings) -> FastAPI:
         reading: Json = {}
         wishes = await preferences(workspace_id)
         if live is not None:
-            ask, reading = await read_task(live, workspace_id, ask, wishes)
+            before_task = pin.task if pin else None
+            ask, reading = await read_task(live, workspace_id, ask, wishes, before_task)
             if reading.get("reader"):  # Reading took a while, and the rules may have changed.
                 wishes = await preferences(workspace_id)
             async with ledger_errors():
@@ -445,24 +500,28 @@ def create_app(settings: Settings) -> FastAPI:
         }
         rules = PlanRules(
             models,
-            settings.allow_data_collection,
+            wishes.no_training,
             record,
             keys[0] if keys else None,
             before,
-            ask.task,
+            # Nothing new was said, so it is still the work it was, also under a newer key.
+            ask.task or (pin.task if pin else None),
             live is not None,
             fmt.media(body),
             ask.input_tokens,
+            work_of(ask, pin, reading) if keys else None,
         )
         plan = make_plan(fmt, body, chosen.choice, asked, rules)
-        backup = None
-        if chosen.backups:
-            record = {**record, "reason": "backup", "session": chosen.session}
-            if chosen.session in ("stayed", "locked"):
-                record["session"] = "switched"
+
+        def backup(choice: Choice) -> Plan:
+            session = "switched" if chosen.session in ("stayed", "locked") else chosen.session
+            instead = {**record, "reason": "backup", "session": session}
             if live is not None:
-                record["expected_cost"] = live.expected_cost(chosen.backups[0], ask)
-            backup = make_plan(fmt, body, chosen.backups[0], asked, replace(rules, record=record))
+                instead["expected_cost"] = live.expected_cost(choice, ask)
+            return make_plan(fmt, body, choice, asked, replace(rules, record=instead))
+
+        # Made only when needed, because each holds a full copy of the request.
+        backups = tuple(partial(backup, choice) for choice in chosen.backups)
 
         async def allowed(model: str) -> bool:
             """Asked again just before a backup is used: a refusal can take minutes to come."""
@@ -470,6 +529,8 @@ def create_app(settings: Settings) -> FastAPI:
                 now = await preferences(workspace_id)
             except ApiError:
                 return False
+            if now.no_training and not wishes.no_training:
+                return False  # The backup would be sent under the old rule.
             return customer_refuses(model, now.rules) is None
 
         await still_there(request)
@@ -494,7 +555,7 @@ def create_app(settings: Settings) -> FastAPI:
                 raise
         if isinstance(claim, Replay):
             return replayed(claim, stream)
-        call = Call(fmt, claim, plan, backup, key is not None, tuple(ignored), allowed)
+        call = Call(fmt, claim, plan, backups, key is not None, tuple(ignored), allowed)
         calls: Calls = app.state.calls
         return await (calls.stream(call, request) if stream else calls.whole(call))
 
@@ -511,10 +572,8 @@ def create_app(settings: Settings) -> FastAPI:
         mount(each)
     wishes = None
     if settings.catalog is not None:
-        others = set(settings.catalog.known)
-        if settings.reader is not None:
-            others.add(settings.reader.model)
-        wishes = Wishes(lambda: app.state.preferences, settings.catalog.cards, frozenset(others))
+        known = settings.catalog.known
+        wishes = Wishes(lambda: app.state.preferences, settings.catalog.cards, known)
     mailer = None
     if settings.sign_in is not None:
         if settings.mail is not None:

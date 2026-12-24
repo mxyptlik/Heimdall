@@ -36,7 +36,7 @@ from .routing import (
     SessionState,
 )
 from .shortlist import Place, Shortlist, shortlist
-from .value import CLOSENESS, Pick, Setting, pick
+from .value import CLOSENESS, MOST_BACKUPS, MOST_PRIVATE_BACKUPS, Pick, Setting, pick
 
 AUTO_NAMES: Mapping[str, Setting | None] = {
     AUTO: None,
@@ -50,6 +50,8 @@ DEFAULT_OUTPUT_TOKENS = 32_000
 ADDED_BYTES = 3072
 """Room for what is added around the request before it is sent."""
 OVER_CAP = "over_the_spending_limit"
+NOT_PRIVATE_S = 3600
+"""How long to remember that no host of a model promises not to train on prompts."""
 MARGIN_TO_MOVE = 0.5
 """How much further behind than `close` a model must be before a conversation leaves it."""
 REPAY = 2
@@ -87,14 +89,23 @@ class LiveRouter:
         self._clock = clock
         self._today = today
         self._resting: dict[str, float] = {}
+        self._not_private: dict[str, float] = {}
+        """Models that no host offered to customers who refuse training, and until when."""
 
-    def rest(self, model: str) -> None:
-        """Put a model last for a short while after it was unavailable."""
-        self._resting[model] = self._clock() + COOLDOWN_S
+    def rest(self, model: str, *, not_private: bool = False) -> None:
+        """Put a model last for a while after it was unavailable.
 
-    def _state(self) -> State:
+        `not_private` means only for customers who refuse hosts that train on prompts.
+        """
+        if not_private:
+            self._not_private[model] = self._clock() + NOT_PRIVATE_S
+        else:
+            self._resting[model] = self._clock() + COOLDOWN_S
+
+    def _state(self, no_training: bool) -> State:
         now = self._clock()
-        resting = frozenset(m for m, until in self._resting.items() if until > now)
+        found = [*self._resting.items(), *(self._not_private.items() if no_training else ())]
+        resting = frozenset(m for m, until in found if until > now)
         return State(self._today(), resting, self._catalog.replaced)
 
     def allowed(self, rules: Rules) -> list[str]:
@@ -145,7 +156,7 @@ class LiveRouter:
         task = self._catalog.tasks.get(ask.task or "")
         basis = "task" if task else "unknown_task" if ask.task else "no_task_given"
         setting = "best" if ask.high_risk else setting
-        state = self._state()
+        state = self._state(rules.no_training)
         cannot = self._cannot(ask, rules, left_nanos)
         cards = [card for name, card in self._cards.items() if name not in cannot]
         needs = _needs(ask)
@@ -157,7 +168,8 @@ class LiveRouter:
             found = replace(found, order=_quick(found.order))
         found = replace(found, out={**found.out, **cannot})
         # The same price as on the receipt, so that the receipt explains the choice.
-        best = pick(found, setting, lambda place: self._cost(place.who, ask))
+        backups = MOST_PRIVATE_BACKUPS if rules.no_training else MOST_BACKUPS
+        best = pick(found, setting, lambda place: self._cost(place.who, ask), backups)
         money = None if left_nanos is None else left_nanos + busy_nanos
         return _View(ask, task or GENERAL, basis, setting, rules, state, found, best, money)
 
@@ -306,7 +318,7 @@ class LiveRouter:
                 "ruled_out": _ruled_out(view.found),
             },
         }
-        return Decision(Choice(to.model, to.effort), reason, session, tuple(backups[:1]), record)
+        return Decision(Choice(to.model, to.effort), reason, session, tuple(backups), record)
 
     def _considered(self, view: _View, to: Candidate, others: list[Place]) -> list[dict[str, Any]]:
         """The choice, its backups and the strongest: enough to explain it on one screen."""
