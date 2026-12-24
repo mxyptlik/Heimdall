@@ -35,7 +35,6 @@ Period = Literal["day", "week", "month"]
 class _Limits(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    access: KeyAccess = "call"
     models: Annotated[list[str], Field(max_length=MOST_MODELS)] = []
     limit_usd: str | None = None
     """The most it may spend. None for no limit of its own."""
@@ -51,6 +50,8 @@ Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 
 class NewKey(_Limits):
     name: Name
+    access: KeyAccess = "call"
+    """Fixed once made, so a key already handed out can never quietly gain powers."""
 
 
 class KeyChange(_Limits):

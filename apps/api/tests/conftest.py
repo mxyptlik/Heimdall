@@ -518,8 +518,14 @@ async def start(
     if not own:
         await wipe(database)  # Tests that start their own server leave their rows behind.
 
-    async def begin(cap: str | None = None, timeout: str | None = None) -> Gateway:
-        chosen = {"HEIMDALL_CAP_USD": cap, "HEIMDALL_PROVIDER_TIMEOUT_S": timeout}
+    async def begin(
+        cap: str | None = None, timeout: str | None = None, sign_up: str | None = None
+    ) -> Gateway:
+        chosen = {
+            "HEIMDALL_CAP_USD": cap,
+            "HEIMDALL_PROVIDER_TIMEOUT_S": timeout,
+            "HEIMDALL_SIGN_UP_CAP_USD": sign_up,
+        }
         extra = {k: v for k, v in chosen.items() if v is not None}
         if own or extra:
             gateway = await launch(tmp_path, database, upstream, workspace, extra)

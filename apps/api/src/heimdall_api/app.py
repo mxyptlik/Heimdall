@@ -27,6 +27,7 @@ from .ledger import Ledger
 from .live import AUTO_NAMES, LiveRouter
 from .logs import key_log_route
 from .mail import Mailer
+from .model_list import model_list_route
 from .money import nanos_to_usd
 from .people import Wishes, operator_routes, sign_in_routes
 from .preferences import PreferenceStore
@@ -253,7 +254,19 @@ def create_app(settings: Settings) -> FastAPI:
     if settings.catalog is not None:
         known = settings.catalog.known
         wishes = Wishes(lambda: app.state.preferences, settings.catalog.cards, known)
+        app.include_router(model_list_route(settings.catalog.cards))
     mailer = None
+    sign_up = None
+    if settings.sign_up_cap_nanos is not None:
+        sign_up = Limits(
+            settings.sign_up_cap_nanos, settings.requests_per_minute, settings.concurrent_requests
+        )
+
+    @app.get("/auth/options")
+    async def sign_in_options() -> dict[str, bool]:
+        """What the sign-in page can offer."""
+        return {"google": settings.sign_in is not None, "sign_up": sign_up is not None}
+
     if settings.sign_in is not None:
         if settings.mail is not None:
             mailer = Mailer(settings.mail, settings.sign_in.public_url)
@@ -265,6 +278,7 @@ def create_app(settings: Settings) -> FastAPI:
                 lambda: app.state.ledger,
                 mailer,
                 wishes,
+                sign_up,
             )
         )
     if settings.operator_key:

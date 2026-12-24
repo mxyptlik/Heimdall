@@ -118,6 +118,8 @@ A model at `low` and the same model at `max` are two different choices. Heimdall
 }
 ```
 
+`GET /v1/catalog` lists every supported model for such a choice, without a key: `search`, `can` (`tools`, `images`, `files`, `free`; repeat it for several), `sort` (`newest`, `cheapest`, `name`), `offset` and `limit` (50 unless set). The reply has the `total` and the `next` offset.
+
 Reading also returns a `version`. Send it back when saving, and the save is refused with 409 if someone else changed the choices in between.
 
 - **My models:** `models` is the list to choose from. Empty means any model.
@@ -170,9 +172,9 @@ The receipt also says how the request turned out, as `result` and `source`: `wor
 | `requests_per_minute` | On top of the workspace's limit                                        | None                |
 | `expires_in_days`     | 1 to 365, or `null` for never                                          | 90                  |
 
-A key can be paused, revoked, or replaced. Replacing gives a new secret with the same limits, spending and log, and the old secret can keep working for some hours. Every change is kept in the key's history. Keys made before this have `full` access. There is no limit by internet address yet.
+A key can be paused, revoked, or replaced. Replacing gives a new secret with the same limits, spending and log, and the old secret can keep working for some hours. Its `access` is fixed when it is made. Every change is kept in the key's history. Keys made before this have `full` access. There is no limit by internet address yet.
 
-**People** sign in with Google and manage keys and people on the web app's `/workspaces` page. There is no password login and no open registration. An account is made only for someone invited, once Google confirms they control the address. Google confirms that only for Gmail and Google Workspace addresses, so others are refused. A sign-in lasts 12 hours.
+**People** sign in with Google and manage keys and people on the web app's `/workspaces` page. There is no password login. An account is made only for someone invited, once Google confirms they control the address. To let anyone sign up, set `HEIMDALL_SIGN_UP_CAP_USD`: a new person then gets a workspace of their own with that spending cap, at most 100 new people a day for the whole server. The operator pays for what they use. Google confirms that only for Gmail and Google Workspace addresses, so others are refused. A sign-in lasts 12 hours, or ends after 2 hours without use. Signing in again ends the one that browser had.
 
 | Role        | Can                                                        |
 | ----------- | ---------------------------------------------------------- |
@@ -183,19 +185,21 @@ A key can be paused, revoked, or replaced. Replacing gives a new secret with the
 
 **The operator** pays the provider, so only the operator can create workspaces, set caps and limits, or suspend a workspace. This uses `HEIMDALL_OPERATOR_KEY` at `/v1/operator/workspaces`. Without that setting the routes do not exist.
 
-| Path                                                            | Use                                         |
-| --------------------------------------------------------------- | ------------------------------------------- |
-| `GET /auth/me`                                                  | Who is signed in, and their workspaces      |
-| `POST /auth/sign-out`                                           | Add `?everywhere=true` to end every sign-in |
-| `GET /v1/workspaces/{id}`                                       | Cap, spending and limits                    |
-| `GET`, `POST /v1/workspaces/{id}/keys`                          | List and create keys                        |
-| `PATCH`, `DELETE …/keys/{key}`, `POST …/keys/{key}/replace`     | Change or pause, revoke, or replace a key   |
-| `GET /v1/workspaces/{id}/key-events`                            | Every change to a key. Owners and admins    |
-| `GET /v1/workspaces/{id}/requests`, `…/requests/{request}`      | The log, and one request                    |
-| `GET /v1/workspaces/{id}/members`, `PATCH`, `DELETE …/{member}` | List, change and remove people              |
-| `POST /v1/workspaces/{id}/invitations`, `DELETE …/{email}`      | Invite, by email if set up, or cancel       |
-| `GET`, `PUT /v1/workspaces/{id}/routing`                        | Read or replace the model choices           |
-| `GET`, `POST /v1/operator/workspaces`, `PATCH …/{id}`           | Operator only                               |
+| Path                                                            | Use                                          |
+| --------------------------------------------------------------- | -------------------------------------------- |
+| `GET /auth/options`                                             | Whether sign-in and sign-up are on           |
+| `GET /auth/me`                                                  | Who is signed in, and their workspaces       |
+| `POST /auth/sign-out`                                           | Add `?everywhere=true` to end every sign-in  |
+| `GET /v1/workspaces/{id}`                                       | Cap, spending and limits. `PATCH` renames it |
+| `GET`, `POST /v1/workspaces/{id}/keys`                          | List and create keys                         |
+| `PATCH`, `DELETE …/keys/{key}`, `POST …/keys/{key}/replace`     | Change or pause, revoke, or replace a key    |
+| `GET /v1/workspaces/{id}/key-events`                            | Every change to a key. Owners and admins     |
+| `GET /v1/workspaces/{id}/requests`, `…/requests/{request}`      | The log, and one request                     |
+| `GET /v1/workspaces/{id}/requests/models`                       | Models in the latest 5,000 requests          |
+| `GET /v1/workspaces/{id}/members`, `PATCH`, `DELETE …/{member}` | List, change and remove people               |
+| `POST /v1/workspaces/{id}/invitations`, `DELETE …/{email}`      | Invite, by email if set up, or cancel        |
+| `GET`, `PUT /v1/workspaces/{id}/routing`                        | Read or replace the model choices            |
+| `GET`, `POST /v1/operator/workspaces`, `PATCH …/{id}`           | Operator only                                |
 
 Suspending a workspace stops its keys at once. A stream that is already running still finishes. Removing a person ends their access and revokes every key they created, at once. The reply names those keys, so replace any that programs rely on first. Changing someone's role does not revoke their keys.
 
@@ -225,13 +229,14 @@ A provider billing more than the hold is the one way past the cap. Each call tel
 
 Optional, for people and limits:
 
-| Variable                                                     | Meaning                                                                                            |
-| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| `HEIMDALL_GOOGLE_CLIENT_ID`, `HEIMDALL_GOOGLE_CLIENT_SECRET` | From a Google Cloud OAuth web client. Its redirect address is the public URL plus `/auth/callback` |
-| `HEIMDALL_PUBLIC_URL`                                        | The web app's address, such as `https://app.example.com`. It passes `/auth` on to this server      |
-| `HEIMDALL_OPERATOR_KEY`                                      | At least 24 characters, and not the API key                                                        |
-| `HEIMDALL_REQUESTS_PER_MINUTE`                               | 600 unless set                                                                                     |
-| `HEIMDALL_CONCURRENT_REQUESTS`                               | 50 unless set                                                                                      |
+| Variable                                                     | Meaning                                                                                             |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| `HEIMDALL_GOOGLE_CLIENT_ID`, `HEIMDALL_GOOGLE_CLIENT_SECRET` | From a Google Cloud OAuth web client. Its redirect address is the public URL plus `/auth/callback`  |
+| `HEIMDALL_PUBLIC_URL`                                        | The web app's address, such as `https://app.example.com`. It passes `/auth` on to this server       |
+| `HEIMDALL_SIGN_UP_CAP_USD`                                   | Lets anyone with a Google address sign up, with this spending cap. Unset, people need an invitation |
+| `HEIMDALL_OPERATOR_KEY`                                      | At least 24 characters, and not the API key                                                         |
+| `HEIMDALL_REQUESTS_PER_MINUTE`                               | 600 unless set                                                                                      |
+| `HEIMDALL_CONCURRENT_REQUESTS`                               | 50 unless set                                                                                       |
 
 To email invitations, use any SMTP service:
 
@@ -241,7 +246,7 @@ To email invitations, use any SMTP service:
 | `HEIMDALL_SMTP_USERNAME`, `HEIMDALL_SMTP_PASSWORD` | From the mail service                                                                               |
 | `HEIMDALL_MAIL_FROM`                               | The sending address, such as `invites@example.com`                                                  |
 
-The web app finds this server through its own setting, `HEIMDALL_API_URL`, which is `http://127.0.0.1:8080` unless set. Set it both when building the web app and when running it.
+The web app finds this server through its own setting, `HEIMDALL_API_URL`, which is `http://127.0.0.1:8080` unless set. Set it both when building the web app and when running it. Set `HEIMDALL_AGENT_URL` there too, to the address agents should use, so the web app can show ready-made settings.
 
 The workspace named in the settings takes its key, cap and limits from them at every start. Changing `HEIMDALL_API_KEY` revokes the old one. A suspension survives a restart.
 

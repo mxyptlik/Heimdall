@@ -34,6 +34,8 @@ class Settings:
     operator_key: str = field(repr=False)
     """Empty when nobody may use the operator routes."""
     sign_in: SignInSettings | None
+    sign_up_cap_nanos: int | None
+    """What a new person's own workspace may spend. None if people must be invited."""
     mail: MailSettings | None
     workspace_id: str
     cap_nanos: int
@@ -85,6 +87,21 @@ def _sign_in(env: Mapping[str, str]) -> SignInSettings | None:
     if url != f"{parts.scheme}://{parts.netloc}" or "@" in parts.netloc:
         raise ConfigError("HEIMDALL_PUBLIC_URL must be an address with no path")
     return SignInSettings(client_id, secret, url, issuer)
+
+
+def _sign_up(env: Mapping[str, str], sign_in: SignInSettings | None) -> int | None:
+    given = env.get("HEIMDALL_SIGN_UP_CAP_USD", "").strip()
+    if not given:
+        return None
+    if sign_in is None:
+        raise ConfigError("HEIMDALL_SIGN_UP_CAP_USD needs Google sign-in to be set up")
+    try:
+        cap = usd_to_nanos(given)
+    except ValueError as exc:
+        raise ConfigError("HEIMDALL_SIGN_UP_CAP_USD must be an amount such as 1.00") from exc
+    if not 0 <= cap <= MAX_CAP_NANOS:
+        raise ConfigError("HEIMDALL_SIGN_UP_CAP_USD must be between 0 and 1000000")
+    return cap
 
 
 def _mail(env: Mapping[str, str], sign_in: SignInSettings | None) -> MailSettings | None:
@@ -174,6 +191,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         api_key=api_key,
         operator_key=operator_key,
         sign_in=sign_in,
+        sign_up_cap_nanos=_sign_up(env, sign_in),
         mail=_mail(env, sign_in),
         requests_per_minute=per_minute,
         concurrent_requests=at_once,

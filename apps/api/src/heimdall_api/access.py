@@ -22,8 +22,12 @@ Role = Literal["owner", "admin", "developer", "viewer"]
 MANAGES_KEYS = ("owner", "admin", "developer")
 MANAGES_PEOPLE = ("owner", "admin")
 LOGIN_HOURS = 12
+IDLE_HOURS = 2
+"""A sign-in nobody uses for this long ends early, in case the computer was left open."""
 INVITATION_DAYS = 7
 INVITATIONS_A_DAY = 50
+SIGN_UPS_A_DAY = 100
+"""For the whole server, because each new workspace can spend the operator's money."""
 
 
 @dataclass(frozen=True)
@@ -187,13 +191,18 @@ class Access:
 
     # --- People ----------------------------------------------------------------------------
 
-    async def sign_in(self, who: Identity) -> str:
+    async def sign_in(
+        self, who: Identity, sign_up: Limits | None = None, old_login: str = ""
+    ) -> str:
         """Find or create the person, accept their invitations, and return a login secret.
 
-        An account is made only for someone invited, and only once the provider has shown
-        they control the invited address, so nobody can claim an address first.
+        An account is made only once the provider has shown they control the address, so nobody
+        can claim one first. They must be invited, unless `sign_up` gives the limits of a
+        workspace of their own. `old_login` is what this browser used before, which ends.
         """
         async with self._pool.acquire(timeout=10) as conn, conn.transaction():
+            if sign_up is not None:  # One at a time, so nobody gets two workspaces.
+                await conn.execute("SELECT pg_advisory_xact_lock(hashtext('heimdall sign-up'))")
             account = await conn.fetchval(
                 "UPDATE core.accounts SET email = $3 WHERE issuer = $1 AND subject = $2"
                 " RETURNING id",
@@ -216,7 +225,7 @@ class Access:
                     who.subject,
                 )
             if account is None:
-                if not invited:
+                if not invited and not (sign_up and who.owns_email):
                     raise ApiError(
                         403, "NOT_INVITED", "This address has no invitation. Ask a workspace owner."
                     )
@@ -236,6 +245,9 @@ class Access:
                     account,
                     row["role"],
                 )
+            if sign_up is not None and who.owns_email:
+                await self._own_workspace(conn, account, who.email, sign_up)
+            await conn.execute("DELETE FROM core.logins WHERE digest = $1", digest(old_login))
             secret = secrets.token_urlsafe(32)
             await conn.execute(
                 "INSERT INTO core.logins (digest, account_id, expires_at)"
@@ -246,14 +258,51 @@ class Access:
             )
         return secret
 
+    @staticmethod
+    async def _own_workspace(
+        conn: asyncpg.pool.PoolConnectionProxy, account: uuid.UUID, email: str, limits: Limits
+    ) -> None:
+        """Give someone who is in no workspace one of their own."""
+        if await conn.fetchval("SELECT 1 FROM core.members WHERE account_id = $1", account):
+            return
+        today = await conn.fetchval(
+            "SELECT count(*) FROM core.workspaces WHERE created_at > now() - interval '1 day'"
+        )
+        if today >= SIGN_UPS_A_DAY:
+            raise ApiError(
+                429, "TOO_MANY_SIGN_UPS", "Many people signed up today. Try again tomorrow."
+            )
+        workspace = f"ws_{secrets.token_hex(8)}"
+        await conn.execute(
+            "INSERT INTO core.workspaces"
+            " (id, name, cap_nanos, requests_per_minute, concurrent_requests)"
+            " VALUES ($1, $2, $3, $4, $5)",
+            workspace,
+            f"{email.partition('@')[0]}'s workspace",
+            limits.cap_nanos,
+            limits.requests_per_minute,
+            limits.concurrent_requests,
+        )
+        await conn.execute(
+            "INSERT INTO core.members (workspace_id, account_id, role) VALUES ($1, $2, 'owner')",
+            workspace,
+            account,
+        )
+
     async def person(self, login: str) -> Person:
         row = await self._pool.fetchrow(
-            "SELECT a.id, a.email FROM core.logins l JOIN core.accounts a ON a.id = l.account_id"
-            " WHERE l.digest = $1 AND l.expires_at > now()",
+            "SELECT a.id, a.email, l.used_at < now() - interval '1 minute' AS stale"
+            " FROM core.logins l JOIN core.accounts a ON a.id = l.account_id WHERE l.digest = $1"
+            " AND l.expires_at > now() AND l.used_at > now() - make_interval(hours => $2)",
             digest(login),
+            IDLE_HOURS,
         )
         if row is None:
             raise ApiError(401, "UNAUTHENTICATED", "Please sign in.")
+        if row["stale"]:
+            await self._pool.execute(
+                "UPDATE core.logins SET used_at = now() WHERE digest = $1", digest(login)
+            )
         return Person(row["id"], row["email"])
 
     async def sign_out(self, login: str, *, everywhere: bool) -> None:
@@ -322,6 +371,12 @@ class Access:
         if row is None:
             raise missing("workspace")
         return dict(row)
+
+    async def rename(self, person: Person, workspace: str, name: str) -> None:
+        async with self.as_member(person, workspace, MANAGES_PEOPLE) as (conn, _):
+            await conn.execute(
+                "UPDATE core.workspaces SET name = $2 WHERE id = $1", workspace, name
+            )
 
     # --- Members and invitations -------------------------------------------------------------
 
@@ -535,5 +590,9 @@ class Access:
             raise missing("workspace")
 
     async def tidy(self) -> None:
-        await self._pool.execute("DELETE FROM core.logins WHERE expires_at <= now()")
+        await self._pool.execute(
+            "DELETE FROM core.logins WHERE expires_at <= now()"
+            " OR used_at <= now() - make_interval(hours => $1)",
+            IDLE_HOURS,
+        )
         await self._pool.execute("DELETE FROM core.invitations WHERE expires_at <= now()")

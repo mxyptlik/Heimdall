@@ -49,6 +49,14 @@ ORDER BY r.created_at DESC, r.id DESC LIMIT $8
 """
 
 
+_MODELS = """
+SELECT DISTINCT t.model FROM core.attempts t JOIN (
+  SELECT id FROM core.requests WHERE workspace_id = $1 AND api <> $2
+  ORDER BY created_at DESC, id DESC LIMIT 5000
+) r ON r.id = t.request_id ORDER BY t.model
+"""
+
+
 class Filter:
     """What to show, newest first. `before` is the last request of the page before."""
 
@@ -134,6 +142,14 @@ def log_routes(
         async with database():
             await access().workspace(me, workspace)
             return await read_log(ledger().pool, workspace, wanted)
+
+    @routes.get("/models")
+    async def models(workspace: str, me: Me) -> dict[str, Any]:
+        """The models in the latest requests, to choose from when filtering."""
+        async with database():
+            await access().workspace(me, workspace)
+            rows = await ledger().pool.fetch(_MODELS, workspace, READER)
+        return {"models": [r["model"] for r in rows]}
 
     @routes.get("/{request_id}")
     async def one(workspace: str, request_id: uuid.UUID, me: Me) -> dict[str, Any]:

@@ -56,6 +56,10 @@ class Invitation(Body):
     role: Role = "developer"
 
 
+class Rename(Body):
+    name: Name
+
+
 class RoleChange(Body):
     role: Role
 
@@ -128,7 +132,9 @@ def sign_in_routes(
     ledger: Callable[[], Ledger],
     mailer: Mailer | None,
     wishes: Wishes | None,
+    sign_up: Limits | None = None,
 ) -> APIRouter:
+    """`sign_up` is what the workspace of someone nobody invited may use, if they may join."""
     routes = APIRouter(dependencies=[Depends(_private)])
     secure = ours.public_url.startswith("https://")
     prefix = "__Host-" if secure else ""
@@ -175,6 +181,7 @@ def sign_in_routes(
         state: str = "",
         code: str = "",
         ticket: Annotated[str, Cookie(alias=ticket_cookie)] = "",
+        old_login: Annotated[str, Cookie(alias=login_cookie)] = "",
         accept: Annotated[str, Header()] = "",
     ) -> Response:
         try:
@@ -182,7 +189,7 @@ def sign_in_routes(
                 raise invalid("Sign-in was not completed. Start again.")
             who, return_to = await sign_in().finish(ticket, state, code)
             async with database():
-                secret = await access().sign_in(who)
+                secret = await access().sign_in(who, sign_up, old_login)
         except ApiError as exc:
             return explain(exc, accept)
         reply = RedirectResponse(return_to, 303, {"Cache-Control": "no-store"})
@@ -211,6 +218,11 @@ def sign_in_routes(
     async def show(workspace: str, me: Me) -> dict[str, Any]:
         async with database():
             return _show(await access().workspace(me, workspace))
+
+    @routes.patch("/v1/workspaces/{workspace}", status_code=204)
+    async def rename(workspace: str, body: Rename, me: Me) -> None:
+        async with database():
+            await access().rename(me, workspace, body.name)
 
     @routes.get("/v1/workspaces/{workspace}/members")
     async def members(workspace: str, me: Me) -> dict[str, Any]:
