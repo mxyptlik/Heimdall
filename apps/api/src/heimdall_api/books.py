@@ -16,6 +16,7 @@ from .ledger import (
     Lookup,
     OutcomeUnknown,
     OverCap,
+    OverKeyLimit,
     ResponseExpired,
     StillRunning,
     Suspended,
@@ -42,11 +43,18 @@ def ledger_down() -> ApiError:
     return ApiError(503, "LEDGER_UNAVAILABLE", "Spending cannot be checked, so nothing was sent.")
 
 
+def key_limit_reached() -> ApiError:
+    message = "This request could pass the spending limit of this API key."
+    return ApiError(402, "KEY_LIMIT_EXCEEDED", message)
+
+
 @asynccontextmanager
 async def ledger_errors() -> AsyncIterator[None]:
     """Turn ledger refusals and outages into answers for the caller."""
     try:
         yield
+    except OverKeyLimit as exc:
+        raise key_limit_reached() from exc
     except OverCap as exc:
         raise ApiError(402, "BUDGET_EXCEEDED", "This request could pass the spending cap.") from exc
     except Suspended as exc:

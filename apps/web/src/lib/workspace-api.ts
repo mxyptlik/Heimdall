@@ -37,11 +37,72 @@ export interface Key {
   readonly id: string;
   readonly name: string;
   readonly ending: string;
+  readonly status: 'active' | 'paused' | 'expired' | 'revoked';
   readonly environment: boolean;
+  readonly created_by: string | null;
   readonly created_at: string;
   readonly expires_at: string | null;
   readonly last_used_at: string | null;
   readonly revoked_at: string | null;
+  readonly old_key_works_until: string | null;
+  readonly access: 'call' | 'read' | 'full';
+  readonly models: readonly string[];
+  readonly limit: string | null;
+  readonly limit_period: 'day' | 'week' | 'month' | null;
+  /** Since the limit last started again. */
+  readonly spent: string;
+  readonly held: string;
+  readonly requests_per_minute: number | null;
+}
+export interface KeyEvent {
+  readonly at: string;
+  readonly what: 'created' | 'changed' | 'replaced' | 'revoked';
+  readonly by: string | null;
+  readonly key: string;
+  readonly detail: Readonly<Record<string, unknown>>;
+}
+/** One request in the log. It never holds what was asked or answered. */
+export interface LoggedRequest {
+  readonly request_id: string;
+  readonly created_at: string;
+  readonly seconds: number | null;
+  readonly key: { readonly id: string; readonly name: string; readonly ending: string } | null;
+  readonly api: string;
+  readonly state: RequestState;
+  readonly error: string | null;
+  readonly requested_model: string;
+  readonly model: string | null;
+  readonly tries: number;
+  readonly reason: string | null;
+  readonly task: string | null;
+  readonly input_tokens: number | null;
+  readonly output_tokens: number | null;
+  readonly cost: string | null;
+  readonly reading_cost: string | null;
+}
+export const REQUEST_STATES = ['succeeded', 'running', 'failed', 'cancelled', 'unknown'] as const;
+export type RequestState = (typeof REQUEST_STATES)[number];
+export interface Receipt {
+  readonly request_id: string;
+  readonly requested_model: string;
+  readonly api: string;
+  readonly state: RequestState;
+  readonly error: string | null;
+  readonly created_at: string;
+  readonly finished_at: string | null;
+  readonly cost: string | null;
+  readonly result: string;
+  readonly decision: Readonly<Record<string, unknown>> | null;
+  readonly attempts: readonly {
+    readonly model: string;
+    readonly served_model: string | null;
+    readonly state: string;
+    readonly held: string;
+    readonly cost: string | null;
+    readonly input_tokens: number | null;
+    readonly output_tokens: number | null;
+    readonly cache_read_tokens: number | null;
+  }[];
 }
 /** What the workspace chose for routing. `version` guards against two people saving at once. */
 export interface Routing {
@@ -93,6 +154,11 @@ export async function api<T>(path: string, method = 'GET', body?: unknown): Prom
     return { ok: false, status: 0, message: 'Heimdall is not answering. Try again soon.' };
   }
 }
+
+export const day = (when: string | null) => (when ? when.slice(0, 10) : '—');
+
+/** `sql-hard` or `best_value` as words. */
+export const words = (name: string | null) => (name ? name.replaceAll(/[_-]/g, ' ') : '—');
 
 /** `1.500000000` as `$1.50`, keeping any smaller amounts that matter. */
 export function dollars(amount: string): string {

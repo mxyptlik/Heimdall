@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict
 
 from . import caller, db
 from .access import Access, Key, Limits
-from .books import DB_ERRORS, book, keep_books, ledger_down, ledger_errors
+from .books import DB_ERRORS, book, keep_books, key_limit_reached, ledger_down, ledger_errors
 from .calls import Call, Calls, Plan
 from .config import ConfigError, Settings
 from .effort import that_fits
@@ -28,13 +28,15 @@ from .errors import ApiError, invalid
 from .formats import FORMATS, Format, Json, Media
 from .gates import customer_refuses
 from .guard import Guard, read_body, refuse_too_many_parts
+from .keys import key_usage
 from .ledger import Balance, Hold, Ledger, Replay, Session, Work
 from .live import AUTO_NAMES, DEFAULT_OUTPUT_TOKENS, LiveRouter
+from .logs import key_log_route
 from .mail import Mailer
 from .money import nanos_to_usd
 from .people import Wishes, operator_routes, sign_in_routes
 from .pool import Choice, Model
-from .preferences import Preferences, PreferenceStore
+from .preferences import Preferences, PreferenceStore, narrowed
 from .provider import OpenRouter, data_rule, host_rules
 from .reader import TaskReader
 from .receipts import show_receipt, show_tasks
@@ -307,46 +309,52 @@ def create_app(settings: Settings) -> FastAPI:
 
     KeyUsed = Annotated[Key, Depends(key_used)]
 
-    async def workspace(key: KeyUsed) -> str:
-        return key.workspace
+    async def calling_key(key: KeyUsed) -> Key:
+        if key.access == "read":
+            raise ApiError(403, "KEY_ONLY_READS", "This key can only read the log of requests.")
+        return key
 
-    Workspace = Annotated[str, Depends(workspace)]
+    CallingKey = Annotated[Key, Depends(calling_key)]
 
-    async def preferences(workspace_id: str) -> Preferences:
+    async def preferences(key: Key) -> Preferences:
+        """What the workspace chose, kept to what this key may use."""
         async with ledger_errors():
             store: PreferenceStore = app.state.preferences
-            return await store.get(workspace_id)
+            chosen = await store.get(key.workspace)
+        return narrowed(chosen, key)
 
-    async def preferences_and_balance(workspace_id: str) -> tuple[Preferences, Balance]:
+    async def preferences_and_balance(key: Key) -> tuple[Preferences, Balance]:
         async with ledger_errors():
             store: PreferenceStore = app.state.preferences
-            return await store.with_balance(workspace_id)
+            chosen, balance = await store.with_balance(key)
+        return narrowed(chosen, key), balance
 
     @app.get("/healthz")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
     @app.get("/v1/usage")
-    async def usage(workspace_id: Workspace) -> dict[str, str]:
+    async def usage(key: KeyUsed) -> dict[str, Any]:
         try:
-            balance = await app.state.ledger.balance(workspace_id)
+            balance = await app.state.ledger.balance(key.workspace)
+            own = await key_usage(app.state.ledger.pool, key.id)
         except DB_ERRORS as exc:
             raise ledger_down() from exc
-        left = balance.cap_nanos - balance.held_nanos - balance.spent_nanos
         return {
             "currency": "USD",
             "cap": nanos_to_usd(balance.cap_nanos),
             "held": nanos_to_usd(balance.held_nanos),
             "spent": nanos_to_usd(balance.spent_nanos),
-            "remaining": nanos_to_usd(max(0, left)),
+            "remaining": nanos_to_usd(max(0, balance.left_nanos)),
+            "key": own,
         }
 
     @app.get("/v1/models")
-    async def list_models(workspace_id: Workspace) -> dict[str, Any]:
-        """What this workspace may ask for."""
+    async def list_models(key: KeyUsed) -> dict[str, Any]:
+        """What this key may ask for."""
         names = [AUTO, *models]
         if live is not None:
-            chosen = await preferences(workspace_id)
+            chosen = await preferences(key)
             names = [*AUTO_NAMES, *live.allowed(chosen.rules)]
         # One shape that both the OpenAI and the Anthropic clients can read.
         shown = [
@@ -370,34 +378,34 @@ def create_app(settings: Settings) -> FastAPI:
         }
 
     @app.get("/v1/requests/{request_id}")
-    async def receipt(request_id: uuid.UUID, workspace_id: Workspace) -> dict[str, Any]:
+    async def receipt(request_id: uuid.UUID, key: KeyUsed) -> dict[str, Any]:
         async with ledger_errors():
-            found = await app.state.ledger.receipt(workspace_id, request_id)
+            found = await app.state.ledger.receipt(key.workspace, request_id, key.sees)
         if found is None:
             raise ApiError(404, "NOT_FOUND", "There is no such request.")
         return show_receipt(found)
 
     @app.get("/v1/requests/{request_id}/tasks")
-    async def task_log(request_id: uuid.UUID, workspace_id: Workspace) -> dict[str, Any]:
+    async def task_log(request_id: uuid.UUID, key: KeyUsed) -> dict[str, Any]:
         """Every piece of work in this request's conversation, and which models did it."""
         async with ledger_errors():
-            found = await app.state.ledger.tasks(workspace_id, request_id)
+            found = await app.state.ledger.tasks(key.workspace, request_id, key.sees)
         if found is None:
             raise ApiError(404, "NOT_FOUND", "There is no such request.")
         return show_tasks(found)
 
     @app.post("/v1/requests/{request_id}/outcome", status_code=204)
-    async def outcome(request_id: uuid.UUID, body: OutcomeReport, workspace_id: Workspace) -> None:
+    async def outcome(request_id: uuid.UUID, body: OutcomeReport, key: CallingKey) -> None:
         """Record how a request turned out, for later comparison and learning."""
         async with ledger_errors():
             known = await app.state.ledger.record_outcome(
-                workspace_id, request_id, body.source, body.result
+                key.workspace, request_id, body.source, body.result, key.sees
             )
         if not known:
             raise ApiError(404, "NOT_FOUND", "There is no such request.")
 
     async def read_task(
-        live: LiveRouter, workspace_id: str, ask: Ask, wishes: Preferences, before: str | None
+        live: LiveRouter, key: Key, ask: Ask, wishes: Preferences, before: str | None
     ) -> tuple[Ask, Json]:
         """The task as the caller named it, or else as the reader sees it, if there is one.
 
@@ -415,10 +423,11 @@ def create_app(settings: Settings) -> FastAPI:
             return ask, {}
         live.decide(ask, None, wishes)  # Raises before the reading is paid for if nothing fits.
         found = await reader.read(
-            workspace_id,
+            key.workspace,
             ask.turns.last_user_text,
             ask.turns.earlier,
             task=before,
+            by=key.id,
         )
         if found is None:
             return ask, {"reader": "failed"}
@@ -450,7 +459,7 @@ def create_app(settings: Settings) -> FastAPI:
         if key is not None and not _KEY.fullmatch(key):
             raise invalid("Idempotency-Key must be 1-200 characters.")
         async with ledger_errors():
-            await app.state.access.admit(workspace_id)
+            await app.state.access.admit(api_key)
         task = request.headers.get("heimdall-task")
         if task is not None and not _TASK.fullmatch(task):
             raise invalid("Heimdall-Task must be lower-case letters, digits and hyphens.")
@@ -494,14 +503,19 @@ def create_app(settings: Settings) -> FastAPI:
                 pin = Pin(**saved)
                 before = pin if under == keys[0] else None
         reading: Json = {}
-        wishes, balance = await preferences_and_balance(workspace_id)
+        wishes, balance = await preferences_and_balance(api_key)
         if live is not None:
             before_task = pin.task if pin else None
-            ask, reading = await read_task(live, workspace_id, ask, wishes, before_task)
+            ask, reading = await read_task(live, api_key, ask, wishes, before_task)
             if reading.get("reader"):  # Reading took a while, and the rules may have changed.
-                wishes, balance = await preferences_and_balance(workspace_id)
-            left = balance.cap_nanos - balance.held_nanos - balance.spent_nanos
-            chosen = live.decide(ask, pin, wishes, setting, left, balance.held_nanos)
+                wishes, balance = await preferences_and_balance(api_key)
+            left, held = balance.left_nanos, balance.held_nanos
+            try:
+                chosen = live.decide(ask, pin, wishes, setting, left, held)
+            except ApiError as exc:
+                if balance.of_key and exc.code == "BUDGET_EXCEEDED":
+                    raise key_limit_reached() from exc
+                raise
         else:
             assert table is not None  # noqa: S101 - load_settings makes one of them
             if wishes.limited:  # Saved by another server since this one started.
@@ -542,7 +556,7 @@ def create_app(settings: Settings) -> FastAPI:
         async def allowed(model: str) -> bool:
             """Asked again just before a backup is used: a refusal can take minutes to come."""
             try:
-                now = await preferences(workspace_id)
+                now = await preferences(api_key)
             except ApiError:
                 return False
             if now.no_training and not wishes.no_training:
@@ -579,13 +593,14 @@ def create_app(settings: Settings) -> FastAPI:
         @app.post(f"/v1{fmt.path}", name=fmt.name)
         async def endpoint(
             request: Request,
-            api_key: KeyUsed,
+            api_key: CallingKey,
             idempotency_key: Annotated[str | None, Header()] = None,
         ) -> Response:
             return await generate(fmt, request, api_key, idempotency_key)
 
     for each in FORMATS:
         mount(each)
+    app.include_router(key_log_route(key_used, lambda: app.state.ledger))
     wishes = None
     if settings.catalog is not None:
         known = settings.catalog.known
@@ -599,6 +614,7 @@ def create_app(settings: Settings) -> FastAPI:
                 settings.sign_in,
                 lambda: app.state.access,
                 lambda: app.state.sign_in,
+                lambda: app.state.ledger,
                 mailer,
                 wishes,
             )

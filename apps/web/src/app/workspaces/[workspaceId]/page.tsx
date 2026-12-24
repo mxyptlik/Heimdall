@@ -1,18 +1,18 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { ActionForm } from '@/components/action-form';
+import { WorkspaceKeys } from '@/components/workspace-keys';
 import { WorkspaceShell } from '@/components/workspace-shell';
 import {
   cancelInvitation,
   changeRole,
-  createKey,
   invite,
   removePerson,
-  revokeKey,
   setTraining,
 } from '@/lib/workspace-actions';
 import {
   api,
+  day,
   dollars,
   ROLES,
   type Key,
@@ -24,13 +24,6 @@ import {
 } from '@/lib/workspace-api';
 
 export const metadata = { title: 'Workspace', robots: { index: false } };
-
-const day = (when: string | null) => (when ? when.slice(0, 10) : '—');
-
-function keyStatus(key: Key): 'Active' | 'Revoked' | 'Expired' {
-  if (key.revoked_at) return 'Revoked';
-  return key.expires_at && Date.parse(key.expires_at) <= Date.now() ? 'Expired' : 'Active';
-}
 
 function RoleChoice({ id, roles }: { id: string; roles: readonly Role[] }) {
   return (
@@ -124,78 +117,12 @@ export default async function WorkspacePage({
           at once
         </dd>
       </dl>
+      <p>
+        <Link href={`/workspaces/${encodeURIComponent(workspace.id)}/logs`}>See every request</Link>
+      </p>
 
       {keys === null ? null : (
-        <section aria-labelledby="keys">
-          <h2 id="keys">API keys</h2>
-          {!keys.ok ? (
-            <p role="alert">{keys.message}</p>
-          ) : keys.value.keys.length === 0 ? (
-            <p>No keys yet.</p>
-          ) : (
-            <div className="overflow-x-auto" tabIndex={0} role="group" aria-label="API keys table">
-              <table aria-label="API keys">
-                <thead>
-                  <tr>
-                    <th scope="col">Name</th>
-                    <th scope="col">Ends in</th>
-                    <th scope="col">Status</th>
-                    <th scope="col">Created</th>
-                    <th scope="col">Expires</th>
-                    <th scope="col">Last used</th>
-                    <th scope="col">Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {keys.value.keys.map((key) => (
-                    <tr key={key.id}>
-                      <td>{key.name}</td>
-                      <td>
-                        <code>{key.ending}</code>
-                      </td>
-                      <td>{keyStatus(key)}</td>
-                      <td>{day(key.created_at)}</td>
-                      <td>{day(key.expires_at)}</td>
-                      <td>{day(key.last_used_at)}</td>
-                      <td>
-                        {keyStatus(key) !== 'Active' || key.environment ? (
-                          '—'
-                        ) : (
-                          <ActionForm
-                            action={revokeKey}
-                            fields={{ ...fields, key: key.id }}
-                            submitLabel="Revoke"
-                            confirmation={`Programs using "${key.name}" will stop working at once.`}
-                          />
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          {active ? (
-            <section className="heimdall-card" aria-labelledby="new-key">
-              <h3 id="new-key">Create a key</h3>
-              <ActionForm
-                action={createKey}
-                fields={fields}
-                submitLabel="Create key"
-                secretLabel="New API key:"
-              >
-                <div className="heimdall-field">
-                  <label htmlFor="key-name">Name</label>
-                  <input id="key-name" name="name" required maxLength={100} />
-                </div>
-                <div className="heimdall-field">
-                  <label htmlFor="key-days">Days until it expires (optional)</label>
-                  <input id="key-days" name="days" type="number" min={1} max={365} />
-                </div>
-              </ActionForm>
-            </section>
-          ) : null}
-        </section>
+        <WorkspaceKeys workspace={workspace.id} active={active} keys={keys} />
       )}
 
       <section aria-labelledby="training">

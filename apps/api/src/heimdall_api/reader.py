@@ -17,6 +17,7 @@ import hashlib
 import json
 import logging
 import time
+import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -27,7 +28,7 @@ import httpx
 from .books import DB_ERRORS, book
 from .decider import CAUTION, Decider, number_up_to
 from .formats import cost_nanos
-from .ledger import Ending, Hold, Ledger, OverCap, Suspended, TooManyRunning, Usage
+from .ledger import Ending, Hold, KeyRevoked, Ledger, OverCap, Suspended, TooManyRunning, Usage
 from .provider import ProviderRefused
 from .ranking import Task
 
@@ -237,10 +238,12 @@ class TaskReader:
         earlier: Sequence[tuple[str, str]] = (),
         *,
         task: str | None = None,
+        by: uuid.UUID | None = None,
     ) -> TaskReading | None:
         """None when it could not be read, for any reason. Never raises, and never waits long.
 
-        `task` is what the conversation was about until now, if that is known.
+        `task` is what the conversation was about until now, if that is known. `by` is the API
+        key that asked, whose own limit counts the cost too.
         """
         if not text.strip():
             return None
@@ -253,7 +256,9 @@ class TaskReader:
             pause.start(self._clock())
         ask_by = asyncio.get_running_loop().time() + self._timeout * _ASKING_PART
         # Finishes even if the caller leaves or time runs out, so that no hold is left behind.
-        work = self._spawn(self._work(workspace, in_context(text, earlier, task), ask_by, trials))
+        work = self._spawn(
+            self._work(workspace, in_context(text, earlier, task), ask_by, trials, by)
+        )
         try:
             async with asyncio.timeout(self._timeout):
                 return await asyncio.shield(work)
@@ -266,10 +271,11 @@ class TaskReader:
         text: str,
         ask_by: float,
         trials: list[_Pause],
+        by: uuid.UUID | None,
     ) -> TaskReading | None:
         try:
-            found = await self._ask(workspace, text, ask_by)
-        except (OverCap, Suspended, TooManyRunning, _NotAsked) as exc:
+            found = await self._ask(workspace, text, ask_by, by)
+        except (KeyRevoked, OverCap, Suspended, TooManyRunning, _NotAsked) as exc:
             # This is about one workspace or our database, so it says nothing about the reader.
             log.warning("task not read: %s", type(exc).__name__)
             for pause in trials:
@@ -304,13 +310,24 @@ class TaskReader:
             after = f"; the reader is paused for {pause.length:.0f} s"
         log.warning("task not read: %s%s", why, after)
 
-    async def _ask(self, workspace: str, text: str, ask_by: float) -> TaskReading:
+    async def _ask(
+        self, workspace: str, text: str, ask_by: float, by: uuid.UUID | None
+    ) -> TaskReading:
         """One paid call. Whatever happens after the hold, it is settled exactly once."""
         model, held = self._decider.model, self._decider.most(text)
         digest = hashlib.sha256(text.encode()).digest()
         try:
             hold = await self._ledger.reserve(
-                workspace, model, held, digest, None, API, model, self._decision, None
+                workspace,
+                model,
+                held,
+                digest,
+                None,
+                API,
+                model,
+                self._decision,
+                None,
+                hold=Hold(uuid.uuid4(), uuid.uuid4(), by),
             )
         except DB_ERRORS as exc:
             raise _NotAsked from exc
