@@ -33,6 +33,12 @@ Where the renewal time is unknown, try again now and then with growing waits, an
 
 Offers of one model can differ in window, price, privacy and how it is run. Each keeps its own facts. Two offers count as one model only when they match the same card, so a wrong match would send a request to a different model. No match is safer.
 
-## Open question for the user
+## When a plan runs out
 
-When a plan runs out, going on through a paid connection spends real money. Is that allowed by default?
+Decided by the user on 2026-12-24: **switching to a paid connection is on by default.** Someone who connects a pay-as-you-go account means to use it.
+
+- While connecting one, the page says so in plain words, with the switch beside it: "When your plan runs out, Heimdall carries on with this account, and you pay for what it uses. You can turn this off here or later in Settings."
+- The switch belongs to each paid connection. When it is off, that connection is used only if the user names it.
+- The spending cap always holds, switched on or not.
+- The usage page and the receipt show when a request went to a paid connection because a plan had run out.
+- When the plan renews, new conversations use it again. One already under way moves back only if that is worth losing its cache.
