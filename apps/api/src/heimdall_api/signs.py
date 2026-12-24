@@ -10,6 +10,7 @@ They show trouble well and success poorly. "No trouble seen" is never counted as
 import hashlib
 import json
 import re
+from collections import OrderedDict
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -59,6 +60,8 @@ _FAILED = re.compile(
     r"|^FAILED ",
     re.IGNORECASE | re.MULTILINE,
 )
+_MAYBE_FAILED = re.compile(r"exit|traceback|fail", re.IGNORECASE)
+"""Every branch of `_FAILED` needs one of these words, so a miss rules `_FAILED` out."""
 _STARTS_BADLY = re.compile(
     r"\W{0,10}(?:<[a-z_]{1,30}>)?\W{0,10}(?:\w{0,40}error|fatal|failed)\b", re.I
 )
@@ -78,8 +81,18 @@ _CHANGES_EACH_TIME = re.compile(
 )
 
 
+MEMORY_SIZE = 50_000
+"""How many past results are remembered. Only digests and steps are kept, never the text."""
+_MEMORY: OrderedDict[tuple[bytes, bool | None], Step] = OrderedDict()
+"""The server's event loop is single threaded, so this needs no lock."""
+
+
+def _digest(text: str) -> bytes:
+    return hashlib.sha256(text.encode("utf-8", "replace")).digest()
+
+
 def _hash(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16]
+    return _digest(text).hex()[:16]
 
 
 def call(name: Any, arguments: Any, tools: Collection[Any], *, is_json: bool = True) -> Step:
@@ -100,12 +113,39 @@ def call(name: Any, arguments: Any, tools: Collection[Any], *, is_json: bool = T
     )
 
 
+def _may_have_failed(text: str) -> bool:
+    """Whether `_FAILED` could match at all, without running its slow branches."""
+    if text.isascii():
+        lowered = text.lower()
+        return "exit" in lowered or "traceback" in lowered or "fail" in lowered
+    # re.IGNORECASE also matches a few non-ASCII letters (İ and ı for i), so non-ASCII text asks it.
+    return _MAYBE_FAILED.search(text) is not None
+
+
+def _failed(text: str) -> bool:
+    return _may_have_failed(text) and _FAILED.search(text) is not None
+
+
 def result(text: str, is_error: bool | None = None) -> Step:
     """`is_error` is what the agent said, if its format can say it."""
-    mark = _hash(text)
+    digest = _digest(text)
+    key = (digest, is_error)
+    found = _MEMORY.get(key)
+    if found is not None:
+        _MEMORY.move_to_end(key)
+        return found
+    step = _judge(digest, text, is_error)
+    _MEMORY[key] = step
+    if len(_MEMORY) > MEMORY_SIZE:
+        _MEMORY.popitem(last=False)
+    return step
+
+
+def _judge(digest: bytes, text: str, is_error: bool | None) -> Step:
+    mark = digest.hex()[:16]
     if len(text) > 2 * READ_CHARS:
         text = f"{text[:READ_CHARS]}\n{text[-READ_CHARS:]}"
-    failed = is_error or _STARTS_BADLY.match(text) or _FAILED.search(text)
+    failed = is_error or _STARTS_BADLY.match(text) or _failed(text)
     if not failed:
         return Step("result", mark)
     lines = [_CHANGES_EACH_TIME.sub("#", line).strip().lower() for line in text.splitlines()]
