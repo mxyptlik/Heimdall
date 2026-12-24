@@ -1,4 +1,7 @@
-"""models.dev: a public map of providers and their models, with prices per million tokens."""
+"""models.dev: a metadata catalog of providers and their models, used only to fill gaps.
+
+It is not a provider connection and is not in the refresh sources: it cannot serve a request.
+"""
 
 from collections.abc import Mapping
 from datetime import datetime

@@ -51,6 +51,8 @@ class Settings:
     host: str
     port: int
     workers: int
+    offer_interval_s: float
+    """How often the background offer refresh runs. Zero turns it off."""
 
     @property
     def models(self) -> Mapping[str, Model]:
@@ -172,6 +174,12 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         raise ConfigError("HEIMDALL_WORKERS must be a whole number from 1 to 64") from exc
     if not 1 <= workers <= 64:
         raise ConfigError("HEIMDALL_WORKERS must be a whole number from 1 to 64")
+    try:
+        offer_interval = float(env.get("HEIMDALL_OFFER_INTERVAL_S", "3600"))
+    except ValueError as exc:
+        raise ConfigError("HEIMDALL_OFFER_INTERVAL_S must be 0 (off) or from 60 to 86400") from exc
+    if not (offer_interval == 0 or 60 <= offer_interval <= 86400):
+        raise ConfigError("HEIMDALL_OFFER_INTERVAL_S must be 0 (off) or from 60 to 86400")
     if not 0 <= cap <= MAX_CAP_NANOS:
         raise ConfigError("HEIMDALL_CAP_USD must be between 0 and 1000000")
     if not 0 < timeout <= 7200 or not 0 < idle <= 7200:
@@ -214,4 +222,5 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         host=env.get("HEIMDALL_HOST", "127.0.0.1"),
         port=port,
         workers=workers,
+        offer_interval_s=offer_interval,
     )

@@ -1,4 +1,8 @@
-"""The reads of every provider's public model list."""
+"""The reads of every provider connection's public model list.
+
+Only connections that can actually serve a request belong here. models.dev is a metadata catalog
+used by `models_dev.fill_gaps`, not a provider, so it is deliberately not a Source.
+"""
 
 from collections.abc import Callable
 from datetime import datetime
@@ -26,9 +30,8 @@ SOURCES: tuple[Source, ...] = (
     Source("opencode-zen", opencode.ZEN_URL, opencode.read_zen),
     Source("anthropic", anthropic.URL, anthropic.read_models, needs_key=True),
     Source("vercel", vercel.URL, vercel.read_models),
-    Source("models-dev", models_dev.URL, models_dev.read_models),
 )
 
 BY_CONNECTION: dict[str, Source] = {source.connection: source for source in SOURCES}
 
-__all__ = ["BY_CONNECTION", "Offer", "Reading", "SOURCES", "Source"]
+__all__ = ["BY_CONNECTION", "Offer", "Reading", "SOURCES", "Source", "models_dev"]

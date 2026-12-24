@@ -280,6 +280,7 @@ async def start_workers(
         "OPENROUTER_API_KEY": "stand-in",
         "HEIMDALL_WORKSPACE_ID": workspace,
         "HEIMDALL_CAP_USD": "1",
+        "HEIMDALL_OFFER_INTERVAL_S": "0",
         "HEIMDALL_POOL_FILE": str(pool),
         "HEIMDALL_PROVIDER_URL": upstream.url,
         "HEIMDALL_PROVIDER_TIMEOUT_S": "40",
@@ -365,6 +366,23 @@ def test_workers_setting_is_read(value: str) -> None:
 def test_bad_workers_setting_is_refused(value: str) -> None:
     with pytest.raises(ConfigError, match="HEIMDALL_WORKERS"):
         load_settings(GOOD_ENV | {"HEIMDALL_WORKERS": value})
+
+
+def test_offer_interval_defaults_to_an_hour() -> None:
+    assert load_settings(GOOD_ENV).offer_interval_s == 3600
+
+
+@pytest.mark.parametrize("value", ["0", "60", "3600", "86400"])
+def test_offer_interval_setting_is_read(value: str) -> None:
+    assert load_settings(GOOD_ENV | {"HEIMDALL_OFFER_INTERVAL_S": value}).offer_interval_s == float(
+        value
+    )
+
+
+@pytest.mark.parametrize("value", ["-1", "59", "86401", "many", "nan", "inf"])
+def test_bad_offer_interval_setting_is_refused(value: str) -> None:
+    with pytest.raises(ConfigError, match="HEIMDALL_OFFER_INTERVAL_S"):
+        load_settings(GOOD_ENV | {"HEIMDALL_OFFER_INTERVAL_S": value})
 
 
 @pytest.mark.parametrize("workers", ["0", "65", "many"])

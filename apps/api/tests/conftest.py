@@ -443,6 +443,7 @@ async def launch(
         "OPENROUTER_API_KEY": "stand-in",
         "HEIMDALL_WORKSPACE_ID": workspace,
         "HEIMDALL_CAP_USD": "1",
+        "HEIMDALL_OFFER_INTERVAL_S": "0",
         "HEIMDALL_POOL_FILE": str(pool),
         "HEIMDALL_PROVIDER_URL": upstream.url,
         "HEIMDALL_PROVIDER_TIMEOUT_S": "40",

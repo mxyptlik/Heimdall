@@ -666,8 +666,8 @@ def test_the_source_table_has_one_entry_per_connection_and_only_anthropic_needs_
         "opencode-zen",
         "anthropic",
         "vercel",
-        "models-dev",
     ]
+    assert "models-dev" not in BY_CONNECTION
     assert [source.connection for source in SOURCES if source.needs_key] == ["anthropic"]
     assert BY_CONNECTION["anthropic"].url == "https://api.anthropic.com/v1/models"
     assert BY_CONNECTION["openrouter"].url == "https://openrouter.ai/api/v1/models"

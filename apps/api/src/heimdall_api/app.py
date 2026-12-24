@@ -5,6 +5,7 @@ import logging
 import uuid
 from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager, suppress
+from datetime import timedelta
 from typing import Annotated, Any, Literal
 
 import httpx
@@ -15,7 +16,7 @@ from pydantic import BaseModel, ConfigDict
 
 from . import caller, db
 from .access import Access, Key, Limits
-from .books import DB_ERRORS, keep_books, ledger_down, ledger_errors
+from .books import DB_ERRORS, keep_books, keep_offers, ledger_down, ledger_errors
 from .calls import Calls
 from .config import ConfigError, Settings, load_settings
 from .errors import ApiError, invalid
@@ -35,8 +36,10 @@ from .preferences import PreferenceStore
 from .provider import OpenRouter
 from .reader import TaskReader
 from .receipts import show_receipt, show_tasks
+from .refresh import DEFAULT_INTERVAL, Refresher
 from .routing import AUTO, Router
 from .signin import SignIn
+from .sources import SOURCES
 from .usage import key_usage_route
 
 log = logging.getLogger("heimdall")
@@ -118,13 +121,31 @@ def create_app(settings: Settings) -> FastAPI:
             app.state.answers = Answers(
                 ledger, access, app.state.preferences, calls, reader, live, table, models, spawn
             )
+            interval_s = settings.offer_interval_s or DEFAULT_INTERVAL.total_seconds()
+            refresher = Refresher(
+                pool,
+                [source for source in SOURCES if not source.needs_key],
+                client,
+                interval=timedelta(seconds=interval_s),
+            )
+            app.state.refresher = refresher
             keeper = asyncio.create_task(keep_books(ledger, access, provider))
+            offer_keeper = (
+                asyncio.create_task(keep_offers(refresher))
+                if settings.offer_interval_s > 0
+                else None
+            )
             try:
                 yield
             finally:
                 keeper.cancel()
+                if offer_keeper is not None:
+                    offer_keeper.cancel()
                 with suppress(asyncio.CancelledError):
                     await keeper
+                if offer_keeper is not None:
+                    with suppress(asyncio.CancelledError):
+                        await offer_keeper
                 if background:
                     await asyncio.wait(background, timeout=10)
         finally:

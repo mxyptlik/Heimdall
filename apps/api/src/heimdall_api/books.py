@@ -24,6 +24,7 @@ from .ledger import (
     TooManyRunning,
 )
 from .provider import OpenRouter
+from .refresh import Refresher
 
 log = logging.getLogger("heimdall")
 
@@ -35,6 +36,7 @@ DB_ERRORS = (
     asyncpg.InternalClientError,  # raised when a connection dies between two steps
 )
 KEEP_BOOKS_SECONDS = 3
+OFFER_CHECK_SECONDS = 60
 LOOKUP_S = 30
 # A provider may briefly report zero before a cancelled call's bill is final.
 ZERO_COST_TRUSTED_AFTER_S = 600
@@ -150,3 +152,15 @@ async def keep_books(ledger: Ledger, access: Access, provider: OpenRouter) -> No
         except Exception:
             log.exception("bookkeeping failed unexpectedly")
         await asyncio.sleep(KEEP_BOOKS_SECONDS)
+
+
+async def keep_offers(refresher: Refresher) -> None:
+    """Read provider offer lists when they are due."""
+    while True:
+        try:
+            await refresher.run_due()
+        except DB_ERRORS as exc:
+            log.warning("offer refresh failed: %s", type(exc).__name__)
+        except Exception:
+            log.exception("offer refresh failed unexpectedly")
+        await asyncio.sleep(OFFER_CHECK_SECONDS)
