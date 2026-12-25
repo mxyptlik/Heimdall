@@ -44,7 +44,7 @@ def connection_routes(
     async def every(workspace: str, me: Me) -> dict[str, Any]:
         async with database():
             await access().workspace(me, workspace)
-            found = await store().list(workspace)
+            found = await store().every(workspace)
         return {
             "connections": [show_connection(each) for each in found],
             "providers": public_providers(),

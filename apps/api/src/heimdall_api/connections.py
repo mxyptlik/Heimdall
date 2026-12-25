@@ -211,9 +211,9 @@ class ConnectionStore:
             raise invalid("A connection name can be at most 100 characters.")
         return label or provider.name
 
-    async def list(self, workspace: str) -> list[Connection]:
+    async def every(self, workspace: str) -> list[Connection]:
         rows = await self._pool.fetch(
-            f"SELECT {_COLUMNS} FROM core.connections WHERE workspace_id = $1"
+            f"SELECT {_COLUMNS} FROM core.connections WHERE workspace_id = $1"  # noqa: S608
             " ORDER BY position, created_at, id",
             workspace,
         )
@@ -242,7 +242,7 @@ class ConnectionStore:
                 " VALUES ($1, $2, $3, $4, $5, $6, $7,"
                 "  (SELECT coalesce(max(position) + 1, 0) FROM core.connections"
                 "   WHERE workspace_id = $1))"
-                f" RETURNING {_COLUMNS}",
+                f" RETURNING {_COLUMNS}",  # noqa: S608 - fixed column list
                 workspace,
                 provider.id,
                 clean_label,
@@ -283,7 +283,7 @@ class ConnectionStore:
             " auto_switch = COALESCE($5, auto_switch),"
             " updated_at = now()"
             " WHERE workspace_id = $1 AND id = $2"
-            f" RETURNING {_COLUMNS}",
+            f" RETURNING {_COLUMNS}",  # noqa: S608 - fixed column list
             workspace,
             connection_id,
             label,
@@ -331,7 +331,7 @@ class ConnectionStore:
     async def serving(self, workspace: str) -> list[tuple[Connection, str]]:
         """Enabled connections and their keys, in the order the workspace put them."""
         rows = await self._pool.fetch(
-            f"SELECT {_COLUMNS}, credential FROM core.connections"
+            f"SELECT {_COLUMNS}, credential FROM core.connections"  # noqa: S608 - fixed columns
             " WHERE workspace_id = $1 AND enabled ORDER BY position, created_at, id",
             workspace,
         )

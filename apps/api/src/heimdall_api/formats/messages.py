@@ -234,7 +234,8 @@ class Messages(Format):
         output_tokens = count(outcome.usage.get("output_tokens"))
         if fresh is None and output_tokens is None:
             return None
-        return (None if fresh is None else fresh + (read or 0) + (write or 0), output_tokens, read, write)
+        total = None if fresh is None else fresh + (read or 0) + (write or 0)
+        return (total, output_tokens, read, write)
 
     def usage(self, outcome: Outcome) -> Usage | None:
         cost = cost_nanos(outcome.usage.get("cost"))
