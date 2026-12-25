@@ -1118,6 +1118,8 @@ def classify_openai(
     )
     retry = _retry_after(found_headers, moment)
     kind = _limit_kind(tokens, message)
+    if code == 429 and kind == "unknown" and not non_rate:
+        kind = "rate_limit"
     # Retrying billing, spend or quota errors does not restore access, and ChatGPT plan errors
     # do not carry a reliable renewal time. Only a rate limit uses Retry-After.
     allow_retry = not non_rate and kind != "credits"
@@ -1182,6 +1184,8 @@ def classify_anthropic(
     kind = _limit_kind(tokens, message)
     if spend_cap:
         kind = "spend_limit"
+    elif code == 429 and kind == "unknown":
+        kind = "rate_limit"
     explicit = None
     allow_retry = not spend_cap and kind != "credits"
     if allow_retry and retry is None and code == 429:
@@ -1364,6 +1368,9 @@ def classify_error(
     if code is None:
         code = _body_status(body)
     limit_reached = code in {402, 429} or bool(tokens & LIMIT_CODES) or _message_limit(message)
+    kind = _limit_kind(tokens, message)
+    if code == 429 and kind == "unknown":
+        kind = "rate_limit"
     return _finish(
         provider=provider,
         limit_reached=limit_reached,
@@ -1374,7 +1381,7 @@ def classify_error(
         attempt=attempt,
         start=start,
         cap=cap,
-        kind=_limit_kind(tokens, message) if limit_reached else None,
+        kind=kind if limit_reached else None,
     )
 
 

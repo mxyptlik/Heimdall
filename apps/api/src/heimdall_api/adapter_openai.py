@@ -34,7 +34,7 @@ class _Route(Protocol):
 class OpenAIAdapter:
     def __init__(self, client: httpx.AsyncClient, route: _Route, idle_timeout_s: float) -> None:
         self._client = client
-        self._base = route.base_url or DEFAULT_BASE_URL
+        self._base = (route.base_url or DEFAULT_BASE_URL).rstrip("/")
         self._key = route.api_key
         self._idle = idle_timeout_s
 
@@ -80,6 +80,7 @@ class OpenAIAdapter:
         status = reply.status_code
         if status == 200:
             return Upstream(reply, generation)
+        reply_headers = dict(reply.headers)
         try:
             content = await read_all(reply) if status in _EXPLAINED else b""
         except ProviderUncertain:
@@ -88,7 +89,7 @@ class OpenAIAdapter:
             await reply.aclose()
         if status in REFUSED:
             reason = _reason_given(content) if status in _EXPLAINED else None
-            raise ProviderRefused(status, reason=reason)
+            raise ProviderRefused(status, reason=reason, headers=reply_headers)
         # Ambiguous 5xx and timeouts may have run the model, so they are not called refused.
         raise ProviderUncertain(generation)
 

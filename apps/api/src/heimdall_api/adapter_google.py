@@ -13,6 +13,7 @@ from .ledger import Usage
 from .provider import ProviderRefused, ProviderUncertain, Upstream, read_all
 
 PROVIDER = "google-ai-studio"
+DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 _CHAT_PATH = "/chat/completions"
 
 # Gemini API error reference:
@@ -72,7 +73,7 @@ class GoogleAdapter:
         headers: dict[str, str] | None = None,
     ) -> None:
         self._client = client
-        self._base = base_url
+        self._base = (base_url or DEFAULT_BASE_URL).rstrip("/")
         self._headers = (
             auth_headers(provider_of(PROVIDER), api_key) if headers is None else dict(headers)
         )
@@ -113,6 +114,7 @@ class GoogleAdapter:
         status = reply.status_code
         if status == 200:
             return Upstream(reply, None)
+        reply_headers = dict(reply.headers)
         try:
             content = await read_all(reply)
         except ProviderUncertain:
@@ -124,7 +126,7 @@ class GoogleAdapter:
             status == 503 and status_name not in (None, "UNAVAILABLE")
         )
         if certainly_unbilled:
-            raise ProviderRefused(status, message)
+            raise ProviderRefused(status, message, headers=reply_headers)
         raise ProviderUncertain(None)
 
     async def look_up(self, generation_id: str) -> Usage | None:

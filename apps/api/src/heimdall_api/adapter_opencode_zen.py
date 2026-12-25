@@ -10,6 +10,7 @@ from .formats.base import Format
 from .ledger import Usage
 from .provider import ProviderRefused, ProviderUncertain, Upstream, read_all
 
+DEFAULT_BASE_URL = "https://opencode.ai/inference/openai/v1"
 _REFUSED = frozenset({400, 401, 402, 403, 404, 405, 410, 413, 415, 422, 429})
 _GENERATION = re.compile(r"gen-[0-9A-Za-z-]{1,120}")
 
@@ -31,7 +32,7 @@ class OpenCodeZenAdapter:
         session: str | None = None,
     ) -> None:
         self._client = client
-        self._base = base_url
+        self._base = (base_url or DEFAULT_BASE_URL).rstrip("/")
         self._headers = {
             "Authorization": f"Bearer {api_key}",
             "x-opencode-session": session if session else f"heimdall-{uuid.uuid4().hex}",
@@ -75,6 +76,7 @@ class OpenCodeZenAdapter:
         status = reply.status_code
         if status == 200:
             return Upstream(reply, generation)
+        reply_headers = dict(reply.headers)
         try:
             content = await read_all(reply)
         except ProviderUncertain:
@@ -82,7 +84,7 @@ class OpenCodeZenAdapter:
         finally:
             await reply.aclose()
         if status in _REFUSED:
-            raise ProviderRefused(status, _reason(content))
+            raise ProviderRefused(status, _reason(content), headers=reply_headers)
         raise ProviderUncertain(generation)
 
     async def look_up(self, generation_id: str) -> Usage | None:

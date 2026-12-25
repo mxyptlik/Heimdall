@@ -20,7 +20,8 @@ AuthStyle = Literal["bearer", "anthropic", "google"]
 FormatName = Literal["chat_completions", "messages", "responses"]
 
 _PROVIDER_WORD = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
-_KEY = re.compile(r"^\S{8,1000}$")
+# Provider keys are sent in HTTP headers, so only visible ASCII is allowed.
+_KEY = re.compile(r"^[\x21-\x7e]{8,1000}$")
 
 
 @dataclass(frozen=True)
@@ -180,7 +181,8 @@ class ConnectionStore:
 
     def __init__(self, pool: Database, secret: str | None) -> None:
         self._pool = pool
-        self._secret = secret
+        cleaned = None if secret is None else secret.strip()
+        self._secret = cleaned or None
 
     @property
     def available(self) -> bool:
@@ -218,9 +220,11 @@ class ConnectionStore:
         return [_row(row) for row in rows]
 
     async def enabled(self) -> list[Connection]:
-        """Every enabled connection across all workspaces, for background refreshes."""
+        """Every enabled connection of an active workspace, for background refreshes."""
         rows = await self._pool.fetch(
             f"SELECT {_COLUMNS} FROM core.connections WHERE enabled"  # noqa: S608
+            " AND workspace_id IN (SELECT id FROM core.workspaces"
+            " WHERE status = 'active' AND deleted_at IS NULL)"
             " ORDER BY workspace_id, position, created_at, id"
         )
         return [_row(row) for row in rows]

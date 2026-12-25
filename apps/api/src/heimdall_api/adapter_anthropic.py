@@ -109,6 +109,7 @@ class AnthropicAdapter:
         status = reply.status_code
         if status == 200:
             return Upstream(reply, generation)
+        reply_headers = dict(reply.headers)
         try:
             content = await read_all(reply) if status in _EXPLAINED else b""
         except ProviderUncertain:
@@ -117,7 +118,7 @@ class AnthropicAdapter:
             await reply.aclose()
         if status in _REFUSED:
             reason = _reason_given(content) if status in _EXPLAINED else None
-            raise ProviderRefused(status, reason)
+            raise ProviderRefused(status, reason, headers=reply_headers)
         raise ProviderUncertain(generation)
 
     async def look_up(self, generation_id: str) -> Usage | None:

@@ -57,7 +57,11 @@ def _kind(item_id: str) -> Kind:
 def _one(entry: Mapping[str, Any], read_at: datetime) -> Offer:
     item_id = model_id(entry)
     lowered = item_id.lower()
-    if lowered.startswith(("text-embedding", "text-similarity")) or "embedding" in lowered:
+    if (
+        lowered.startswith(("text-embedding", "text-similarity"))
+        or "embedding" in lowered
+        or "rerank" in lowered
+    ):
         raise Skip(item_id, "embedding and reranking models are not supported")
     reject_removed_kind(item_id, entry.get("type"))
     return Offer(

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -30,13 +31,20 @@ class ProviderRefused(Exception):
     """Certainly not billed."""
 
     def __init__(
-        self, status: int | None, reason: str | None = None, *, privacy: bool = False
+        self,
+        status: int | None,
+        reason: str | None = None,
+        *,
+        privacy: bool = False,
+        headers: Mapping[str, str] | None = None,
     ) -> None:
         super().__init__("provider refused the call")
         self.status = status
         self.reason = reason
         self.privacy = privacy
         """Whether the privacy rule left the model without a host."""
+        self.headers = {str(name).lower(): str(value) for name, value in (headers or {}).items()}
+        """Provider response headers, for limit-observation metadata such as Retry-After."""
 
 
 class ProviderUncertain(Exception):
@@ -156,6 +164,7 @@ class OpenRouter:
         status = reply.status_code
         if status == 200:
             return Upstream(reply, generation)
+        reply_headers = dict(reply.headers)
         try:
             content = await read_all(reply) if status in {*_EXPLAINED, 404, 502} else b""
         except ProviderUncertain:
@@ -166,8 +175,16 @@ class OpenRouter:
         if never_ran and (status < 500 or generation is None):
             reason = reason_given(content)
             if status == 404:
-                raise ProviderRefused(404, privacy=bool(_PRIVACY.search(reason or "")))
-            raise ProviderRefused(status, reason if status in _EXPLAINED else None)
+                raise ProviderRefused(
+                    404,
+                    privacy=bool(_PRIVACY.search(reason or "")),
+                    headers=reply_headers,
+                )
+            raise ProviderRefused(
+                status,
+                reason if status in _EXPLAINED else None,
+                headers=reply_headers,
+            )
         raise ProviderUncertain(generation)
 
     async def look_up(self, generation_id: str) -> Usage | None:

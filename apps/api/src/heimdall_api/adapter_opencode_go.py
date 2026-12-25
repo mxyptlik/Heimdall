@@ -125,6 +125,7 @@ class OpenCodeGoAdapter:
         status = reply.status_code
         if status == 200:
             return Upstream(reply, None)
+        reply_headers = dict(reply.headers)
         try:
             content = await read_all(reply)
         except ProviderUncertain:
@@ -132,7 +133,9 @@ class OpenCodeGoAdapter:
         finally:
             await reply.aclose()
         if status in REFUSED_STATUSES:
-            raise ProviderRefused(status, reason=_error_reason(content, status))
+            raise ProviderRefused(
+                status, reason=_error_reason(content, status), headers=reply_headers
+            )
         raise ProviderUncertain(None)
 
     async def look_up(self, generation_id: str) -> Usage | None:

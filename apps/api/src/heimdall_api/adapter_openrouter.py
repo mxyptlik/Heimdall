@@ -89,6 +89,7 @@ class OpenRouterAdapter:
         status = reply.status_code
         if status == 200:
             return Upstream(reply, generation)
+        reply_headers = dict(reply.headers)
         try:
             content = await read_all(reply) if status in {*_EXPLAINED, 404, 502} else b""
         except ProviderUncertain:
@@ -99,8 +100,16 @@ class OpenRouterAdapter:
         if never_ran and (status < 500 or generation is None):
             reason = _reason_given(content)
             if status == 404:
-                raise ProviderRefused(404, privacy=bool(_PRIVACY.search(reason or "")))
-            raise ProviderRefused(status, reason if status in _EXPLAINED else None)
+                raise ProviderRefused(
+                    404,
+                    privacy=bool(_PRIVACY.search(reason or "")),
+                    headers=reply_headers,
+                )
+            raise ProviderRefused(
+                status,
+                reason if status in _EXPLAINED else None,
+                headers=reply_headers,
+            )
         raise ProviderUncertain(generation)
 
     async def look_up(self, generation_id: str) -> Usage | None:

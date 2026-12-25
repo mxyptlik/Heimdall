@@ -22,6 +22,8 @@ GENERAL = Task("general", "Work of an unknown kind", frozenset(), frozenset())
 EFFORTS = frozenset({"max", "xhigh", "high", "medium", "low", "minimal", "none"})
 NEVER_CHARGED = frozenset({"web_search", "audio", "input_audio_cache"})
 """Prices of things that formats.py refuses to send."""
+REMOVED_OUTPUTS = frozenset({"embedding", "embeddings", "rerank", "reranking"})
+"""Embedders and rerankers are outside Heimdall's chat-routing objective."""
 SPENDS_ON_ITS_OWN = ("perplexity/", "sakana/fugu-", "x-ai/grok-4.20-multi-agent")
 """These search the web or start other agents unasked, which a limit on the answer may not stop."""
 IMAGE_CEILINGS = {
@@ -167,6 +169,18 @@ def image_ceiling(model: str) -> int | None:
     return next((most for start, most in IMAGE_CEILINGS.items() if model.startswith(start)), None)
 
 
+def _removed_output(card: Mapping[str, Any]) -> bool:
+    modality = card.get("modality")
+    if not isinstance(modality, Mapping):
+        return False
+    outputs = modality.get("output")
+    if not isinstance(outputs, list):
+        return False
+    return any(
+        isinstance(item, str) and item.strip().lower() in REMOVED_OUTPUTS for item in outputs
+    )
+
+
 def read_cards(path: Path) -> list[Mapping[str, Any]]:
     """Every card with a name, usable or not."""
     try:
@@ -176,7 +190,9 @@ def read_cards(path: Path) -> list[Mapping[str, Any]]:
     if not isinstance(cards, list):
         raise PoolError("cannot read the scorecard: models must be a list")
     found: list[Mapping[str, Any]] = [
-        c for c in cards if isinstance(c, dict) and isinstance(c.get("model_id"), str)
+        c
+        for c in cards
+        if isinstance(c, dict) and isinstance(c.get("model_id"), str) and not _removed_output(c)
     ]
     ids = [c["model_id"] for c in found]
     if len(set(ids)) != len(ids) or any(i.startswith("auto") for i in ids):
