@@ -59,6 +59,10 @@ from .pool import Model
 
 type Card = Mapping[str, Any]
 
+NOT_CHAT_KINDS = frozenset({"decision", "image", "video", "speech", "transcription", "realtime"})
+"""Offer kinds that cannot answer a chat request. ``other`` means the source could not say,
+so it stays usable. Embedding and reranking models never become offers: the sources skip them."""
+
 __all__ = [
     "ModelOffers",
     "OfferCatalog",
@@ -167,9 +171,11 @@ def model_for_offer(
     """One offer's router model built only from that offer's card facts.
 
     Limits, abilities and prices come from ``offer``; ``card`` supplies identity and scores.
-    Raises :class:`~heimdall_api.catalog.Unusable` when limits or prices are unknown or cannot
-    be bounded.
+    Raises :class:`~heimdall_api.catalog.Unusable` when the offer's kind is not a chat model,
+    or when limits or prices are unknown or cannot be bounded.
     """
+    if offer.kind in NOT_CHAT_KINDS:
+        raise Unusable(f"{offer.kind}_is_not_a_chat_model")
     source: dict[str, Any] = dict(card) if card is not None else {}
     target: Any = model_id if model_id is not None else source.get("model_id", offer.id)
     if not isinstance(target, str) or not target:
