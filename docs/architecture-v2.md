@@ -78,7 +78,7 @@ All of the receipt, plus the probability of choosing each model, features used, 
 
 ## Keep, fix, rebuild, delete
 
-"Port" means the logic and its tests carry over if the backend moves to Python.
+"Port" means the logic and its tests carry over if the backend moves to Python. The TypeScript files named below were removed on 2026-12-24; read them at the git tag `old-typescript`.
 
 | Part                                                                                                                | Verdict                                                             |
 | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
@@ -112,7 +112,7 @@ The earlier order was to finish the TypeScript build first, then migrate. The re
 | Main risk        | Porting access and sessions needs care                                      | Paying for the same rebuild twice       |
 | Owner's fluency  | High                                                                        | Lower                                   |
 
-The TypeScript gateway stays in place, unused for paid traffic, until the Python one passes the same tests. The web console stays TypeScript.
+The plan was to keep the TypeScript gateway in place, unused for paid traffic, until the Python one passed the same tests. On 2026-12-24 the founder had the old TypeScript removed instead, except the console and frontend; it is kept at the git tag `old-typescript`. The web console stays TypeScript.
 
 ## Build steps
 
