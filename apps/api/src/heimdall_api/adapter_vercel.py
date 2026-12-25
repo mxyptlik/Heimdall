@@ -137,7 +137,12 @@ class VercelAdapter:
         finally:
             await reply.aclose()
         if status in REFUSED:
-            raise ProviderRefused(status, reason_given(content), headers=reply_headers)
+            raise ProviderRefused(
+                status,
+                reason_given(content),
+                headers=reply_headers,
+                body=content or None,
+            )
         raise ProviderUncertain(request_id)
 
     async def look_up(self, generation_id: str) -> Usage | None:

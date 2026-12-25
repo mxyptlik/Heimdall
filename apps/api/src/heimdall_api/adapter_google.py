@@ -126,7 +126,7 @@ class GoogleAdapter:
             status == 503 and status_name not in (None, "UNAVAILABLE")
         )
         if certainly_unbilled:
-            raise ProviderRefused(status, message, headers=reply_headers)
+            raise ProviderRefused(status, message, headers=reply_headers, body=content or None)
         raise ProviderUncertain(None)
 
     async def look_up(self, generation_id: str) -> Usage | None:

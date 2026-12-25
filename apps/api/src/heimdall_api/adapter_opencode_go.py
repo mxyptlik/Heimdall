@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import re
 import uuid
 from typing import Any, Protocol, cast
 
@@ -15,8 +14,6 @@ from .provider import ProviderRefused, ProviderUncertain, Upstream, read_all
 DEFAULT_BASE_URL = "https://opencode.ai/inference/go/openai/v1"
 # Request errors are rejected before a model runs. 408 and 5xx may be mid-call.
 REFUSED_STATUSES = frozenset({400, 401, 402, 403, 404, 405, 409, 410, 413, 415, 422, 429})
-PLAN_LIMIT_STATUSES = frozenset({402, 403, 429})
-_PLAN_WORDS = re.compile(r"limit|quota|plan", re.IGNORECASE)
 _EMPTY_REASONS = {
     402: "plan limit or quota exceeded",
     403: "plan limit or subscription required",
@@ -70,8 +67,6 @@ def _error_reason(content: bytes, status: int) -> str | None:
             reason = _text(data.get("message")) or _text(data.get("type"))
     if reason is None:
         return _EMPTY_REASONS.get(status)
-    if status in PLAN_LIMIT_STATUSES and not _PLAN_WORDS.search(reason):
-        return f"plan limit: {reason}"
     return reason
 
 
@@ -134,7 +129,10 @@ class OpenCodeGoAdapter:
             await reply.aclose()
         if status in REFUSED_STATUSES:
             raise ProviderRefused(
-                status, reason=_error_reason(content, status), headers=reply_headers
+                status,
+                reason=_error_reason(content, status),
+                headers=reply_headers,
+                body=content or None,
             )
         raise ProviderUncertain(None)
 

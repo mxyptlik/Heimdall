@@ -48,7 +48,14 @@ from .offer import Media, Offer
 from .offer_catalog import OfferCatalog, build_offer_catalog, model_for_offer
 from .offer_matching import group_offers
 from .offer_store import OfferStore
-from .plan_usage import PlanSnapshot, PlanUsageStore, availability_at, effective_at
+from .plan_usage import (
+    DEFAULT_BACKOFF,
+    BackoffSchedule,
+    PlanSnapshot,
+    PlanUsageStore,
+    availability_at,
+    effective_at,
+)
 from .plan_usage import PlanState as UsagePlanState
 from .routing import Ask
 
@@ -139,15 +146,18 @@ def facts_for_request(
 
 
 def plan_states(
-    snapshots: Sequence[PlanSnapshot], now: datetime
+    snapshots: Sequence[PlanSnapshot],
+    now: datetime,
+    *,
+    backoff: BackoffSchedule = DEFAULT_BACKOFF,
 ) -> dict[uuid.UUID, ChoosingPlanState]:
     """Convert stored plan snapshots into the chooser's plan state at request time.
 
-    Used-up and limited plans are excluded and keep their renewal time. An available plan keeps
-    its remaining amount and renewal time. A plan whose renewal time is unknown stays excluded
-    until its next check is due, then becomes available as a probe; a plan with no stored
-    snapshot stays absent and is treated by the chooser as having allowance left with an
-    unknown renewal time, ordered after every known renewal.
+    UNKNOWN, LIMITED and EXHAUSTED connections are excluded until ``availability.available``
+    (their due time, next check time or renewal time), for both plan and paid connections. An
+    available plan keeps its remaining amount and renewal time. A plan with no stored snapshot
+    stays absent and is treated by the chooser as having allowance left with an unknown renewal
+    time, ordered after every known renewal.
     """
     found: dict[uuid.UUID, ChoosingPlanState] = {}
     for snapshot in snapshots:
@@ -158,16 +168,11 @@ def plan_states(
             connection_id = raw if isinstance(raw, uuid.UUID) else uuid.UUID(str(raw))
         except (ValueError, AttributeError):
             continue
-        availability = availability_at(snapshot, now)
-        if availability.state is UsagePlanState.OK:
-            used_up = False
-        elif availability.state in (UsagePlanState.EXHAUSTED, UsagePlanState.LIMITED):
-            used_up = True
-        else:
-            used_up = not availability.available
+        availability = availability_at(snapshot, now, backoff=backoff)
+        effective = effective_at(snapshot, now, backoff=backoff)
         found[connection_id] = ChoosingPlanState(
-            used_up=used_up,
-            remaining=effective_at(snapshot, now).remaining,
+            used_up=not availability.available,
+            remaining=(effective.remaining if availability.state is UsagePlanState.OK else None),
             renews_at=availability.renews_at,
         )
     return found
@@ -261,12 +266,14 @@ class ConnectionService:
         *,
         cards: Sequence[Mapping[str, Any]] = (),
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        backoff: BackoffSchedule = DEFAULT_BACKOFF,
     ) -> None:
         self._connections = connections
         self._offers = offers
         self._plans = plans
         self._cards = tuple(cards)
         self._clock = clock
+        self._backoff = backoff
 
     def _now(self) -> datetime:
         now = self._clock()
@@ -329,7 +336,9 @@ class ConnectionService:
         )
         plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
         if stored and self._plans is not None:
-            plans = plan_states(await self._plans.for_workspace(workspace, at=now), now)
+            plans = plan_states(
+                await self._plans.for_workspace(workspace, at=now), now, backoff=self._backoff
+            )
         diagnosis = diagnose_connections(facts, stored, usable, plans)
         if diagnosis.choice is None:
             if problems and not usable:
@@ -386,7 +395,9 @@ class ConnectionService:
         catalog = build_offer_catalog(offers, self._cards)
         plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
         if self._plans is not None:
-            plans = plan_states(await self._plans.for_workspace(workspace, at=now), now)
+            plans = plan_states(
+                await self._plans.for_workspace(workspace, at=now), now, backoff=self._backoff
+            )
         return live.with_offers(catalog, request=facts, connections=stored, plans=plans)
 
     async def failover(self, serving: Serving) -> Serving | None:
@@ -397,6 +408,14 @@ class ConnectionService:
         """
         refused = frozenset({*serving.facts.refused, *serving.tried, serving.choice.connection_id})
         facts = replace(serving.facts, refused=refused)
+        plans = serving.plans
+        if self._plans is not None:
+            now = self._now()
+            plans = plan_states(
+                await self._plans.for_workspace(serving.workspace, at=now),
+                now,
+                backoff=self._backoff,
+            )
         if facts.output_default:
             facts = replace(facts, output_tokens=DEFAULT_OUTPUT_TOKENS)
         decision = failover_decision(
@@ -406,7 +425,7 @@ class ConnectionService:
             failed_connection=serving.choice.connection_id,
             answer_bytes_arrived=False,
             certainly_unbilled=True,
-            plans=serving.plans,
+            plans=plans,
         )
         if decision.choice is None:
             return None
@@ -421,6 +440,7 @@ class ConnectionService:
         return replace(
             serving,
             facts=next_facts,
+            plans=plans,
             choice=decision.choice,
             route=route,
             tried=refused,
@@ -478,7 +498,9 @@ class ConnectionService:
         )
         plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
         if stored and self._plans is not None:
-            plans = plan_states(await self._plans.for_workspace(workspace, at=now), now)
+            plans = plan_states(
+                await self._plans.for_workspace(workspace, at=now), now, backoff=self._backoff
+            )
         catalog = build_offer_catalog(await self._stored_offers(stored), self._cards)
         return catalog, stored, plans, facts
 

@@ -17,6 +17,8 @@ DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 REFUSED = {400, 401, 402, 403, 404, 413, 422, 429, 503}
 # The caller can act on these, so they see the provider's own explanation.
 _EXPLAINED = {400, 413, 422}
+# Bodies read for explanations and for limit metadata such as metadata.resets_at.
+_READ = {*_EXPLAINED, 402, 403, 404, 429, 502}
 # How OpenRouter says that no host of a model fits the privacy rule.
 _PRIVACY = re.compile(r"\bdata policy\b", re.IGNORECASE)
 _GENERATION = re.compile(r"gen-[0-9A-Za-z-]{1,120}")
@@ -91,7 +93,7 @@ class OpenRouterAdapter:
             return Upstream(reply, generation)
         reply_headers = dict(reply.headers)
         try:
-            content = await read_all(reply) if status in {*_EXPLAINED, 404, 502} else b""
+            content = await read_all(reply) if status in _READ else b""
         except ProviderUncertain:
             content = b""
         finally:
@@ -104,11 +106,13 @@ class OpenRouterAdapter:
                     404,
                     privacy=bool(_PRIVACY.search(reason or "")),
                     headers=reply_headers,
+                    body=content or None,
                 )
             raise ProviderRefused(
                 status,
                 reason if status in _EXPLAINED else None,
                 headers=reply_headers,
+                body=content or None,
             )
         raise ProviderUncertain(generation)
 

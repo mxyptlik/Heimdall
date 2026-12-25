@@ -17,6 +17,8 @@ DEFAULT_BASE_URL = "https://api.anthropic.com/v1"
 # Anthropic's own errors are explained for statuses the caller can fix.
 # https://platform.claude.com/docs/en/api/errors
 _EXPLAINED = {400, 413, 422}
+# Bodies read for explanations and for limit classification.
+_READ = {*_EXPLAINED, 402, 403, 429}
 # Rejected before any model ran. 500, 502, 503 and 504 stay uncertain.
 _REFUSED = {400, 401, 402, 403, 404, 409, 413, 422, 429, 529}
 _REQUEST_ID = re.compile(r"[0-9A-Za-z_.:-]{1,120}")
@@ -111,14 +113,19 @@ class AnthropicAdapter:
             return Upstream(reply, generation)
         reply_headers = dict(reply.headers)
         try:
-            content = await read_all(reply) if status in _EXPLAINED else b""
+            content = await read_all(reply) if status in _READ else b""
         except ProviderUncertain:
             content = b""
         finally:
             await reply.aclose()
         if status in _REFUSED:
             reason = _reason_given(content) if status in _EXPLAINED else None
-            raise ProviderRefused(status, reason, headers=reply_headers)
+            raise ProviderRefused(
+                status,
+                reason,
+                headers=reply_headers,
+                body=content or None,
+            )
         raise ProviderUncertain(generation)
 
     async def look_up(self, generation_id: str) -> Usage | None:

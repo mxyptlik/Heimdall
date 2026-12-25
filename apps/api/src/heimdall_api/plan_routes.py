@@ -32,7 +32,10 @@ from .books import DB_ERRORS
 from .connections import Connection, ConnectionStore, show_connection
 from .plan_usage import (
     BACKOFF_CAP,
+    BACKOFF_FACTOR,
     BACKOFF_START,
+    DEFAULT_BACKOFF,
+    BackoffSchedule,
     LimitObservation,
     PlanSnapshot,
     PlanState,
@@ -41,7 +44,9 @@ from .plan_usage import (
     classify_error,
     fetch_opencode_go_usage,
     fetch_openrouter_credits,
-    next_check_at,
+    safe_code,
+    safe_kind,
+    safe_status,
 )
 from .provider import ProviderRefused
 from .refresh import DEFAULT_INTERVAL
@@ -89,7 +94,7 @@ def show_plan_window(window: PlanWindow) -> dict[str, Any]:
         "unit": window.unit,
         "renews_at": _iso(window.renews_at),
         "resets_at": _iso(window.renews_at),
-        "status": window.status,
+        "status": safe_status(window.status),
         "percent": _decimal(window.percent),
     }
 
@@ -115,8 +120,6 @@ def show_plan_snapshot(
             "plan": None,
             "source": "unknown",
             "windows": [],
-            "error": None,
-            "detail": None,
             "code": None,
             "kind": None,
             "used": None,
@@ -136,10 +139,8 @@ def show_plan_snapshot(
         "plan": snapshot.plan,
         "source": snapshot.source,
         "windows": [show_plan_window(window) for window in snapshot.windows],
-        "error": snapshot.error,
-        "detail": snapshot.detail,
-        "code": snapshot.code,
-        "kind": snapshot.kind,
+        "code": safe_code(snapshot.code),
+        "kind": safe_kind(snapshot.kind),
         "used": _decimal(snapshot.used),
         "remaining": _decimal(snapshot.remaining),
         "limit": _decimal(snapshot.limit),
@@ -174,6 +175,7 @@ class PlanUsageRefresher:
         interval: timedelta = DEFAULT_INTERVAL,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         urls: Mapping[str, str] | None = None,
+        backoff: BackoffSchedule = DEFAULT_BACKOFF,
     ) -> None:
         if interval < timedelta(0):
             raise ValueError("the plan usage interval must not be negative")
@@ -183,21 +185,22 @@ class PlanUsageRefresher:
         self._interval = min(interval, PLAN_USAGE_MAX_INTERVAL)
         self._clock = clock
         self._urls = dict(urls or {})
+        self._backoff = backoff
 
     def _now(self) -> datetime:
         return _aware(self._clock())
 
     def _due(self, snapshot: PlanSnapshot, moment: datetime) -> bool:
+        if snapshot.renews_at is not None and snapshot.renews_at <= moment:
+            return True
         if snapshot.next_check_at is not None and snapshot.next_check_at > moment:
             return False
-        if snapshot.state in {
+        if snapshot.limit_reached or snapshot.state in {
             PlanState.LIMITED,
             PlanState.EXHAUSTED,
             PlanState.UNKNOWN,
         }:
-            if snapshot.renews_at is not None and snapshot.renews_at > moment:
-                return False
-            return True
+            return snapshot.renews_at is None or snapshot.renews_at <= moment
         if snapshot.observed_at is None:
             return True
         return moment - snapshot.observed_at >= self._interval
@@ -212,12 +215,14 @@ class PlanUsageRefresher:
                     connection_id=connection.id,
                     at=moment,
                     url=url,
+                    backoff=self._backoff,
                 )
             return await fetch_opencode_go_usage(
                 self._client,
                 key,
                 connection_id=connection.id,
                 at=moment,
+                backoff=self._backoff,
             )
         if connection.provider == "openrouter":
             if url is not None:
@@ -236,8 +241,8 @@ class PlanUsageRefresher:
             )
         raise ValueError(f"no usage source for provider {connection.provider!r}")
 
-    @staticmethod
     def _schedule_unknown(
+        self,
         snapshot: PlanSnapshot,
         previous: PlanSnapshot | None,
         moment: datetime,
@@ -251,7 +256,7 @@ class PlanUsageRefresher:
         return replace(
             snapshot,
             attempts=attempt,
-            next_check_at=next_check_at(moment, attempt),
+            next_check_at=self._backoff.next_check_at(moment, attempt),
         )
 
     async def run_due(self, at: datetime | None = None) -> list[PlanSnapshot]:
@@ -267,15 +272,23 @@ class PlanUsageRefresher:
             if not supports_plan_usage(connection.provider):
                 continue
             try:
-                previous = await self._plans.get(
-                    connection.id, workspace=connection.workspace, at=moment
-                )
-                if previous is not None and not self._due(previous, moment):
-                    continue
-                key = await self._connections.secret_for(connection.workspace, connection.id)
-                snapshot = await self._fetch(connection, key, moment)
-                snapshot = self._schedule_unknown(snapshot, previous, moment)
-                stored.append(await self._plans.record(snapshot))
+                async with self._plans.lease(connection.id) as leased:
+                    if not leased:
+                        continue
+                    previous = await self._plans.get(
+                        connection.id,
+                        workspace=connection.workspace,
+                        at=moment,
+                        raw=True,
+                    )
+                    if previous is not None and not self._due(previous, moment):
+                        continue
+                    key = await self._connections.secret_for(connection.workspace, connection.id)
+                    snapshot = await self._fetch(connection, key, moment)
+                    snapshot = self._schedule_unknown(snapshot, previous, moment)
+                    written = await self._plans.record_refresh(snapshot, previous=previous)
+                    if written is not None:
+                        stored.append(written)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -335,9 +348,10 @@ def snapshot_from_limit(
         renews_at=observation.renews_at,
         next_check_at=observation.next_check_at,
         attempts=attempts,
-        detail=observation.detail,
-        code=observation.code,
-        kind=observation.kind,
+        error=None,
+        detail=None,
+        code=safe_code(observation.code),
+        kind=safe_kind(observation.kind),
     )
 
 
@@ -350,17 +364,22 @@ async def record_limit_observation(
     headers: Mapping[str, str] | None = None,
     body: object = None,
     at: datetime | None = None,
+    backoff: BackoffSchedule | None = None,
+    start: timedelta = BACKOFF_START,
+    cap: timedelta = BACKOFF_CAP,
+    factor: int = BACKOFF_FACTOR,
 ) -> PlanSnapshot | None:
     """Records a 402/403/429 limit response for a connection.
 
-    Uses the existing classifier, so explicit provider reset times or Retry-After become
-    renewals and everything else becomes ``unknown`` with growing ``next_check_at`` backoff.
-    Returns None when the response is not a limit response (nothing is written then).
+    Only an explicit provider reset becomes a renewal; Retry-After is a retry hint and
+    everything else uses the growing ``next_check_at`` backoff. Returns None when the
+    response is not a limit response (nothing is written then).
     """
     if connection_id is None:
         return None
     moment = datetime.now(UTC) if at is None else _aware(at)
-    previous = await store.get(connection_id)
+    schedule = backoff or BackoffSchedule(start=start, factor=factor, cap=cap)
+    previous = await store.get(connection_id, at=moment)
     attempt = previous.attempts if previous is not None else 0
     observation = classify_error(
         provider,
@@ -369,8 +388,9 @@ async def record_limit_observation(
         body,
         now=moment,
         attempt=attempt,
-        start=BACKOFF_START,
-        cap=BACKOFF_CAP,
+        start=schedule.start,
+        cap=schedule.cap,
+        factor=schedule.factor,
     )
     snapshot = snapshot_from_limit(
         observation,
@@ -392,6 +412,7 @@ async def record_connection_limit(
     headers: Mapping[str, str] | None = None,
     body: object = None,
     at: datetime | None = None,
+    backoff: BackoffSchedule | None = None,
 ) -> PlanSnapshot | None:
     """Records a limit response for a known connection."""
     return await record_limit_observation(
@@ -402,6 +423,7 @@ async def record_connection_limit(
         headers=headers,
         body=body,
         at=at,
+        backoff=backoff,
     )
 
 
@@ -413,21 +435,27 @@ async def record_provider_refusal(
     headers: Mapping[str, str] | None = None,
     body: object = None,
     at: datetime | None = None,
+    backoff: BackoffSchedule | None = None,
 ) -> PlanSnapshot | None:
     """Records a ProviderRefused response for a known connection.
 
-    Adapters only preserve a short reason on ProviderRefused. If headers/body are available,
-    pass them so Retry-After and reset metadata can be read too.
+    Adapters preserve a short reason and may preserve the provider's response body on
+    ``ProviderRefused``. The classifier reads explicit reset metadata from it; nothing raw is
+    stored.
     """
-    if body is None and refused.reason:
-        body = {"error": {"message": refused.reason}}
+    if body is None:
+        if refused.body is not None:
+            body = refused.body
+        elif refused.reason:
+            body = {"error": {"message": refused.reason}}
     return await record_connection_limit(
         store,
         connection,
         status=refused.status,
-        headers=headers,
+        headers=headers if headers is not None else refused.headers,
         body=body,
         at=at,
+        backoff=backoff,
     )
 
 
@@ -441,12 +469,14 @@ async def record_call_refusal(
     headers: Mapping[str, str] | None = None,
     body: object = None,
     at: datetime | None = None,
+    backoff: BackoffSchedule | None = None,
 ) -> PlanSnapshot | None:
     """Call-site adapter for ``Calls``, which knows a plan's connection id and provider."""
     if connection_id is None or not provider:
         return None
-    if body is None and reason:
-        body = {"error": {"message": reason}}
+    if body is None:
+        if reason:
+            body = {"error": {"message": reason}}
     return await record_limit_observation(
         store,
         connection_id=connection_id,
@@ -455,4 +485,52 @@ async def record_call_refusal(
         headers=headers,
         body=body,
         at=at,
+        backoff=backoff,
+    )
+
+
+async def record_call_success(
+    store: PlanUsageStore,
+    *,
+    connection_id: uuid.UUID | str | None,
+    provider: str | None,
+    at: datetime | None = None,
+) -> PlanSnapshot | None:
+    """Clear an error-based UNKNOWN or LIMITED limit after a successful serving call.
+
+    Explicit known renewals and usage-endpoint snapshots are left for their own renewal or
+    refresh. Attempts and safe error fields are cleared on the newer success snapshot.
+    """
+    if connection_id is None or not provider:
+        return None
+    moment = datetime.now(UTC) if at is None else _aware(at)
+    previous = await store.get(connection_id, at=moment)
+    if previous is None:
+        return None
+    if not previous.limit_reached or previous.source not in {"error", "unknown"}:
+        return None
+    if previous.windows:
+        return None
+    if previous.state not in {PlanState.UNKNOWN, PlanState.LIMITED}:
+        return None
+    if previous.renews_at is not None:
+        return None
+    return await store.record(
+        PlanSnapshot(
+            connection_id=connection_id,
+            provider=provider,
+            windows=(),
+            observed_at=moment,
+            plan=previous.plan or provider,
+            source="serving",
+            state=PlanState.OK,
+            limit_reached=False,
+            renews_at=None,
+            next_check_at=None,
+            attempts=0,
+            error=None,
+            detail=None,
+            code=None,
+            kind=None,
+        )
     )

@@ -1148,6 +1148,55 @@ async def test_pre_byte_stream_refusal_fails_over_and_records_plan_usage(
         assert attempt["connection_fallback"] is True
 
 
+async def test_successful_call_clears_error_based_unknown_limit(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        made = await world.connect(
+            "openai",
+            KEYS["openai"],
+            label="OpenAI",
+            offers=[offer("openai")],
+        )
+        now = datetime.now(UTC)
+        await world.app.state.plan_usage.record(
+            PlanSnapshot(
+                connection_id=made.id,
+                provider="openai",
+                observed_at=now - timedelta(seconds=1),
+                source="error",
+                state=PlanState.UNKNOWN,
+                limit_reached=True,
+                renews_at=None,
+                next_check_at=now - timedelta(seconds=1),
+                attempts=1,
+                code="insufficient_quota",
+                kind="quota",
+            )
+        )
+        response = await world.client.post(
+            "/v1/chat/completions",
+            json={
+                "model": MODEL,
+                "max_tokens": 10,
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
+        assert response.status_code == 200, response.text
+        stored = await world.pool.fetchrow(
+            "SELECT state, limit_reached, attempts, renews_at, error, detail, code, kind"
+            " FROM core.plan_usage WHERE connection_id = $1",
+            made.id,
+        )
+        assert stored is not None
+        assert (stored["state"], stored["limit_reached"], stored["attempts"]) == ("ok", False, 0)
+        assert stored["renews_at"] is None
+        assert stored["error"] is None
+        assert stored["detail"] is None
+        assert stored["code"] is None
+        assert stored["kind"] is None
+
+
 async def test_messages_failover_across_adapters_sends_the_next_offers_model_name(
     database_url: str, tmp_path: Path
 ) -> None:

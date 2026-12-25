@@ -7,8 +7,9 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from .access import MANAGES_PEOPLE, Access, Person
+from .access import MANAGES_PEOPLE, Access, Person, missing
 from .connections import ConnectionStore, public_providers, show_connection
+from .errors import ApiError
 from .plan_routes import show_connection_plan
 from .plan_usage import PlanUsageStore
 
@@ -88,6 +89,26 @@ def connection_routes(
                 conn=conn,
             )
         return show_connection(made)
+
+    @routes.post("/{connection}/try-now")
+    async def try_now(workspace: str, connection: uuid.UUID, me: Me) -> dict[str, Any]:
+        """Let an owner/admin probe an unknown-renewal limit now. No key or body is used."""
+        async with (
+            database(),
+            access().as_member(me, workspace, MANAGES_PEOPLE, grants=True),
+        ):
+            if plans is None:
+                raise ApiError(
+                    503,
+                    "PLAN_USAGE_UNAVAILABLE",
+                    "Plan usage is not available on this server.",
+                )
+            found = await store().every(workspace)
+            target = next((each for each in found if each.id == connection), None)
+            if target is None:
+                raise missing("connection")
+            snapshot = await plans().request_probe(connection, workspace=workspace)
+        return show_connection_plan(target, snapshot)
 
     @routes.patch("/{connection}")
     async def change(

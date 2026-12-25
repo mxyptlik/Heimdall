@@ -189,12 +189,17 @@ pages for connections are not built.
   entries with reasons; Vercel offers now carry chat and responses doors.
 - **Plan usage:** `plan_usage.py`, `plan_routes.py` and migration `0017_plan_usage.sql` provide
   OpenCode Go usage, OpenRouter credits and OpenCode serving-usage parsers; OpenAI, Anthropic,
-  OpenCode and OpenRouter error classifiers; explicit reset or `Retry-After` only, never a
-  guessed renewal; growing waits from 30 seconds doubling to 1 hour when the renewal is unknown;
-  effective state clearing after `renews_at`; and `PlanUsageStore` (`record`, `get`,
-  `for_workspace`) with cascade deletion when a connection is removed. The background
-  `PlanUsageRefresher` is started and cancelled by the app lifespan, and the signed-in usage
-  route reports safe shapes without keys or ciphertext.
+  OpenCode and OpenRouter error classifiers; explicit reset fields/headers only, never a guessed
+  renewal (`Retry-After` is only a retry hint); unknown-renewal waits from 15 minutes doubling to
+  8 hours (`HEIMDALL_PLAN_BACKOFF_START_S`, `HEIMDALL_PLAN_BACKOFF_FACTOR`,
+  `HEIMDALL_PLAN_BACKOFF_CAP_S`); effective state clearing after `renews_at`; and `PlanUsageStore`
+  (`record`, `record_refresh`, `request_probe`, `get`, `for_workspace`) with cascade deletion when
+  a connection is removed. Background refresh uses an advisory lease and monotonic revision
+  (migration `0025_plan_usage_probe.sql`), and `POST
+/v1/workspaces/{workspace}/connections/{connection}/try-now` lets an owner/admin probe an
+  unknown-renewal limit now without clearing it. The background `PlanUsageRefresher` is started
+  and cancelled by the app lifespan, and the signed-in usage route reports safe shapes without
+  keys, ciphertext or raw provider text.
 - **Cost fallback:** `costs.py` (`price_from_model`, `price_from_offer`, `cost_of`) calculates
   exact nano-dollar costs from token counts for all three formats when a provider returns no
   dollar cost, using `Decimal`, rounding each component up, strict long-prompt thresholds and
