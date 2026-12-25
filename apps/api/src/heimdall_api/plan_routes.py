@@ -507,7 +507,9 @@ async def record_call_success(
     previous = await store.get(connection_id, at=moment)
     if previous is None:
         return None
-    if not previous.limit_reached or previous.source != "error":
+    if not previous.limit_reached or previous.source not in {"error", "unknown"}:
+        return None
+    if previous.windows:
         return None
     if previous.state not in {PlanState.UNKNOWN, PlanState.LIMITED}:
         return None

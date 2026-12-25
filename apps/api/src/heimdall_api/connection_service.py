@@ -54,6 +54,7 @@ from .plan_usage import (
     availability_at,
     effective_at,
 )
+from .plan_usage import PlanState as UsagePlanState
 from .routing import Ask
 
 NAMED_CONNECTION_HEADER = "Heimdall-Connection"
@@ -165,9 +166,10 @@ def plan_states(
         except (ValueError, AttributeError):
             continue
         availability = availability_at(snapshot, now, backoff=backoff)
+        effective = effective_at(snapshot, now, backoff=backoff)
         found[connection_id] = ChoosingPlanState(
             used_up=not availability.available,
-            remaining=effective_at(snapshot, now, backoff=backoff).remaining,
+            remaining=(effective.remaining if availability.state is UsagePlanState.OK else None),
             renews_at=availability.renews_at,
         )
     return found

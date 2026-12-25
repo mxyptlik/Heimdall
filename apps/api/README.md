@@ -249,6 +249,9 @@ Optional, for people and limits:
 | `HEIMDALL_CONCURRENT_REQUESTS`                                                | 50 unless set                                                                                                          |
 | `HEIMDALL_WORKERS`                                                            | Whole number from 1 to 64. 1 unless set; more starts that many processes on the same port                              |
 | `HEIMDALL_OFFER_INTERVAL_S`                                                   | Background offer and plan usage refresh interval in seconds. 3600 unless set; 0 turns both off (otherwise 60 to 86400) |
+| `HEIMDALL_PLAN_BACKOFF_START_S`                                               | First wait before re-checking a plan whose renewal time is unknown. 900 (15 minutes) unless set                        |
+| `HEIMDALL_PLAN_BACKOFF_FACTOR`                                                | Growth multiplier for each further unknown-renewal check. 2 unless set (whole number from 1 to 100)                    |
+| `HEIMDALL_PLAN_BACKOFF_CAP_S`                                                 | Largest wait between unknown-renewal checks. 28800 (8 hours) unless set                                                |
 | `HEIMDALL_CONNECTION_SECRET`                                                  | Encrypts workspace provider keys. At least 32 characters; unset disables saving connections                            |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) | Optional server keys for keyed model-list refresh only                                                                 |
 

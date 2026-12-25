@@ -1149,7 +1149,6 @@ async def test_try_now_makes_refresh_due_and_a_failed_probe_grows_backoff(
     assert any((url, auth) == (OPENCODE_GO_USAGE_URL, f"Bearer {key}") for url, auth in calls)
     assert any(snapshot.connection_id == go.id for snapshot in written)
 
-    # Start a fresh unknown-renewal limit and fail the probe: attempts grow and backoff continues.
     other_workspace = await world.workspace()
     other_key = "sk-try-now-probe-unique-key-00002"
     other = await world.create(other_workspace, "opencode-go", "Go", other_key)

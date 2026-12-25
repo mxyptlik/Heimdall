@@ -16,6 +16,7 @@ CONNECTION_MIGRATIONS = (
     "0019_session_connection.sql",
     "0020_calculated_cost.sql",
     "0021_remove_embedding_rerank_offers.sql",
+    "0025_plan_usage_probe.sql",
 )
 
 
@@ -48,6 +49,7 @@ async def test_connection_migrations_0016_to_0021_apply_freshly_with_their_schem
                 ("connections", "auto_switch"),
                 ("plan_usage", "renews_at"),
                 ("plan_usage", "next_check_at"),
+                ("plan_usage", "revision"),
                 ("attempts", "connection_id"),
                 ("attempts", "connection_provider"),
                 ("attempts", "connection_reason"),
