@@ -1,0 +1,21 @@
+﻿You are one coding engineer on Heimdall in the GitHub Codespace. Work only in your given worktree. Do not commit or push. Do not read `.env` or print secret values. Do not run the full test suite; run only targeted tests/checks. Use `.venv/bin/python`, `.venv/bin/ruff`, `.venv/bin/mypy` from `apps/api`. PostgreSQL is running and `TEST_DATABASE_URL` is set for DB tests.
+
+Base branch `feat/connection-routing` at commit `e679b24` already contains all builder and verifier work: provider adapters (`adapter_*.py`), registry placeholder (`adapters.py`), `costs.py`, `choosing.py`, `offer_matching.py`, `plan_usage.py`, migrations 0016-0018, connection stores/routes, receipts/usage attribution. Read the relevant files and existing tests before changing anything. Preserve unrelated work; make focused changes; add regression tests for every behavior and fix. Do not revert existing changes. Other integration agents work in parallel in other worktrees, so do not assume their changes exist yet; implement clean interfaces and document assumptions.
+
+Run `.venv/bin/ruff format` on changed files, `.venv/bin/ruff check` on changed files, `.venv/bin/mypy` on changed source/test files, and targeted pytest. Final report: files changed, exact commands/results (tests, ruff, mypy), wiring/API added, gaps/blockers.
+
+Task: documentation update for connection routing and subscription decisions.
+
+Own edits: `docs/connection-routing.md`, `docs/model-schema.md`; no code changes.
+
+Requirements:
+1. Update `docs/connection-routing.md`:
+   - Replace the outdated "This design is not built yet"/"Still to build" status sections with an accurate status report reflecting implemented foundation and integration work now on branch `feat/connection-routing` (adapters for OpenRouter, OpenAI, Anthropic, Google AI Studio, OpenCode Go, OpenCode Zen, Vercel, costs fallback, encrypted workspace connections, keyed refresh, connection chooser, offer matching guard, plan usage store/fetch, receipts/usage attribution, leaving cleanup). Mark remaining pending work honestly (frontend pages, full-system/live verification, keys still needed for OpenAI/Anthropic/Google/Vercel/OpenRouter paid, OpenCode Go live key available, etc.).
+   - Record the subscription decisions from the completed local feasibility report:
+     - **ChatGPT/OpenAI plans (Plus/Pro/Business/Enterprise): not supported as a provider connection.** Official Sign in with ChatGPT OAuth exists, but its terms require tokens stay local under user control and forbid general-purpose API access for other tools, pooling/sharing, or fulfilling another user's requests; our workspace-shared encrypted gateway is incompatible. Headless use requires manual browser/credential transfer. Codex access tokens are Business/Enterprise-only and not general API credentials. Use an OpenAI Platform API key; eligible plans can claim API credits into a linked org.
+     - **Claude Pro/Max subscriptions: not supported as a provider connection.** Anthropic permits native apps/Claude Code subscriber use but forbids third-party apps offering Claude.ai login, routing through Free/Pro/Max/Ultra plan credentials, and collecting/storing/intermediating Claude.ai credentials/session tokens. Use an Anthropic Console API key; Max/Ultra/Team may claim monthly API credits into a Console org; Pro cannot.
+     - **OpenCode Go: fits and is supported** as a plan connection via encrypted bearer API key; document official usage endpoint `GET https://opencode.ai/inference/go/v1/usage` shape (rolling 5-hour/weekly/monthly status/percent/resetsAt) and that only error/usage-based limits are known for OpenAI/Anthropic keys.
+   - Keep the original design principles (ordering, auto-switch wording, failover rules, cap, receipts) and correct the "ChatGPT plan: error when limit reached" table row to say subscription sign-in is not supported; OpenAI API key limits are error-based.
+   - Update "Proven so far" counts only where accurate from repo state; do not claim live verification that did not happen.
+2. Update `docs/model-schema.md` "Not yet": remove "sign-in with a ChatGPT plan" as planned; point to the rejection decision, keep keys encryption note aligned (encrypted connections are now built).
+3. Run `git diff --check`; no tests needed. Report files changed and remaining doc uncertainties.
