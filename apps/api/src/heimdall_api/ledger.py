@@ -481,6 +481,7 @@ class Ledger:
             return False
         ticket = memory.ticket
         target = memory.pin_connection_id
+        missing_target = False
         if target is not None:
             valid = await conn.fetchval(
                 "SELECT id FROM core.connections WHERE id = $1 AND workspace_id = $2",
@@ -488,6 +489,7 @@ class Ledger:
                 workspace,
             )
             if valid is None:
+                missing_target = True
                 target = None
         row = await conn.fetchrow(
             "SELECT written_by_request, written_ticket, committed_ticket, revision"
@@ -497,17 +499,30 @@ class Ledger:
         )
         model, effort, task = memory.pin_model, memory.pin_effort, memory.pin_task
         task_id = memory.pin_task_id
+        connection_value = (
+            "coalesce($7::uuid, committed_connection_id)" if missing_target else "$7::uuid"
+        )
+        committed_ticket_value = (
+            "committed_ticket" if missing_target else "greatest(committed_ticket, $8)"
+        )
         commit_set = (
             " model = $3, effort = $4,"
             " task = coalesce($5, committed_task),"
             " task_id = coalesce($6::uuid, committed_task_id),"
-            " connection_id = $7, used_at = now(),"
+            f" connection_id = {connection_value}, used_at = now(),"
             " written_by_request = NULL, written_ticket = $8, revision = revision + 1,"
             " committed_model = $3, committed_effort = $4,"
             " committed_task = coalesce($5, committed_task),"
             " committed_task_id = coalesce($6::uuid, committed_task_id),"
-            " committed_connection_id = $7,"
-            " committed_ticket = greatest(committed_ticket, $8)"
+            f" committed_connection_id = {connection_value},"
+            f" committed_ticket = {committed_ticket_value}"
+        )
+        committed_set = (
+            " committed_model = $3, committed_effort = $4,"
+            " committed_task = coalesce($5, committed_task),"
+            " committed_task_id = coalesce($6::uuid, committed_task_id),"
+            f" committed_connection_id = {connection_value},"
+            f" committed_ticket = {committed_ticket_value}"
         )
         if row is None:
             await conn.execute(
@@ -517,7 +532,7 @@ class Ledger:
                 "  committed_effort, committed_task, committed_task_id,"
                 "  committed_connection_id, committed_ticket)"
                 " VALUES ($1, $2, $3, $4, $5, $6, $7, now(), NULL, $8, 1,"
-                "  $3, $4, $5, $6, $7, $8)",
+                "  $3, $4, $5, $6, $7, $9)",
                 workspace,
                 memory.key,
                 model,
@@ -526,6 +541,7 @@ class Ledger:
                 task_id,
                 target,
                 ticket,
+                0 if missing_target else ticket,
             )
             return True
         writer = row["written_by_request"]
@@ -573,11 +589,9 @@ class Ledger:
             if ticket < committed_ticket:
                 return False
             updated = await conn.fetchval(
-                "UPDATE core.sessions SET committed_model = $3, committed_effort = $4,"
-                " committed_task = coalesce($5, committed_task),"
-                " committed_task_id = coalesce($6::uuid, committed_task_id),"
-                " committed_connection_id = $7, committed_ticket = $8"
-                " WHERE workspace_id = $1 AND key = $2 AND written_by_request = $9"
+                "UPDATE core.sessions SET"
+                + committed_set
+                + " WHERE workspace_id = $1 AND key = $2 AND written_by_request = $9"
                 " AND revision = $10 RETURNING revision",
                 workspace,
                 memory.key,
@@ -748,6 +762,57 @@ class Ledger:
             return False
         target = memory.connection_id if connection_id is None else connection_id
         ticket = memory.ticket or 0
+        if target is not None:
+            valid = await conn.fetchval(
+                "SELECT id FROM core.connections WHERE id = $1 AND workspace_id = $2",
+                target,
+                workspace,
+            )
+            if valid is None:
+                if memory.revision is not None:
+                    row = await conn.fetchrow(
+                        "SELECT committed_connection_id FROM core.session_connections"
+                        " WHERE workspace_id = $1 AND key = $2"
+                        " AND written_by_request = $3 AND revision = $4 FOR UPDATE",
+                        workspace,
+                        memory.key,
+                        request_id,
+                        memory.revision,
+                    )
+                    if row is not None:
+                        prior = row["committed_connection_id"]
+                        if prior is not None:
+                            found = await conn.fetchval(
+                                "UPDATE core.session_connections"
+                                " SET connection_id = committed_connection_id,"
+                                " written_by_request = NULL, written_ticket = 0,"
+                                " revision = revision + 1, updated_at = now()"
+                                " WHERE workspace_id = $1 AND key = $2"
+                                " AND written_by_request = $3 AND revision = $4"
+                                " RETURNING revision",
+                                workspace,
+                                memory.key,
+                                request_id,
+                                memory.revision,
+                            )
+                        else:
+                            found = await conn.fetchval(
+                                "DELETE FROM core.session_connections"
+                                " WHERE workspace_id = $1 AND key = $2"
+                                " AND written_by_request = $3 AND revision = $4"
+                                " RETURNING key",
+                                workspace,
+                                memory.key,
+                                request_id,
+                                memory.revision,
+                            )
+                        memory.revision = None
+                        memory.connection_id = prior if found is not None else None
+                        if found is not None:
+                            return True
+                    else:
+                        memory.revision = None
+                return False
         if memory.revision is not None:
             found = await conn.fetchval(
                 "UPDATE core.session_connections sc"
@@ -1194,19 +1259,32 @@ class Ledger:
     async def session(self, workspace: str, *keys: bytes) -> asyncpg.Record | None:
         """What is saved under the first of these keys that is known."""
         return await self._pool.fetchrow(
-            "SELECT key,"
-            " CASE WHEN written_by_request IS NOT NULL THEN committed_model"
-            "  ELSE model END AS model,"
-            " CASE WHEN written_by_request IS NOT NULL THEN committed_effort"
-            "  ELSE effort END AS effort,"
-            " CASE WHEN written_by_request IS NOT NULL THEN committed_task"
-            "  ELSE task END AS task,"
+            "WITH s AS ("
+            " SELECT *,"
+            "  (written_by_request IS NULL OR committed_model IS NOT NULL"
+            "   OR (connection_id IS NULL"
+            "    AND NOT EXISTS (SELECT 1 FROM core.connections c"
+            "     WHERE c.workspace_id = core.sessions.workspace_id)"
+            "    AND EXISTS (SELECT 1 FROM core.requests r"
+            "     WHERE r.id = written_by_request"
+            "      AND r.workspace_id = core.sessions.workspace_id"
+            "      AND r.state = 'running'"
+            "      AND r.task_id = core.sessions.task_id))) AS visible"
+            " FROM core.sessions WHERE workspace_id = $1 AND key = ANY($2::bytea[])"
+            ")"
+            " SELECT key,"
+            " CASE WHEN written_by_request IS NOT NULL AND committed_model IS NOT NULL"
+            "  THEN committed_model ELSE model END AS model,"
+            " CASE WHEN written_by_request IS NOT NULL AND committed_model IS NOT NULL"
+            "  THEN committed_effort ELSE effort END AS effort,"
+            " CASE WHEN written_by_request IS NOT NULL AND committed_model IS NOT NULL"
+            "  THEN committed_task ELSE task END AS task,"
             " CASE WHEN written_by_request IS NOT NULL AND committed_model IS NOT NULL"
             "  THEN committed_task_id ELSE task_id END AS task_id,"
-            " CASE WHEN written_by_request IS NOT NULL THEN committed_connection_id"
-            "  ELSE connection_id END AS connection_id,"
+            " CASE WHEN written_by_request IS NOT NULL AND committed_model IS NOT NULL"
+            "  THEN committed_connection_id ELSE connection_id END AS connection_id,"
             " extract(epoch FROM now() - used_at)::float8 AS idle_seconds"
-            " FROM core.sessions WHERE workspace_id = $1 AND key = ANY($2::bytea[])"
+            " FROM s WHERE visible"
             " ORDER BY array_position($2::bytea[], key) LIMIT 1",
             workspace,
             list(keys),
@@ -1704,7 +1782,7 @@ class Ledger:
                 " AND sc.committed_connection_id IS NULL"
                 " AND NOT EXISTS ("
                 "  SELECT 1 FROM core.requests r"
-                "  WHERE r.id = sc.written_by_request AND r.state IN ('running', 'unknown'))"
+                "  WHERE r.id = sc.written_by_request AND r.state = 'running')"
             )
             await conn.execute(
                 "UPDATE core.session_connections sc"
@@ -1715,15 +1793,7 @@ class Ledger:
                 " AND sc.committed_connection_id IS NOT NULL"
                 " AND NOT EXISTS ("
                 "  SELECT 1 FROM core.requests r"
-                "  WHERE r.id = sc.written_by_request AND r.state IN ('running', 'unknown'))"
-            )
-            await conn.execute(
-                "UPDATE core.session_connections sc"
-                " SET written_by_request = NULL"
-                " WHERE sc.written_by_request IS NOT NULL"
-                " AND EXISTS ("
-                "  SELECT 1 FROM core.requests r"
-                "  WHERE r.id = sc.written_by_request AND r.state = 'unknown')"
+                "  WHERE r.id = sc.written_by_request AND r.state = 'running')"
             )
             await conn.execute(
                 "UPDATE core.sessions s"

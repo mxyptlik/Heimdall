@@ -31,8 +31,19 @@ async def session_row(pool: db.Database, workspace: str, key: bytes) -> dict[str
     row = await pool.fetchrow(
         "SELECT model, effort, task, task_id, connection_id, written_by_request,"
         " written_ticket, revision, committed_model, committed_effort, committed_task,"
-        " committed_task_id, committed_connection_id"
+        " committed_task_id, committed_connection_id, committed_ticket"
         " FROM core.sessions WHERE workspace_id = $1 AND key = $2",
+        workspace,
+        key,
+    )
+    return None if row is None else dict(row)
+
+
+async def connection_memory(pool: db.Database, workspace: str, key: bytes) -> dict[str, Any] | None:
+    row = await pool.fetchrow(
+        "SELECT connection_id, committed_connection_id, written_by_request,"
+        " written_ticket, committed_ticket, revision"
+        " FROM core.session_connections WHERE workspace_id = $1 AND key = $2",
         workspace,
         key,
     )
@@ -595,6 +606,9 @@ async def test_sweep_restores_committed_pin_after_a_crash() -> None:
                 work=work,
             )
             assert await pin_row(pool, workspace, key) == ("model/one", "low", "one", first)
+            committed = await connection_memory(pool, workspace, key)
+            assert committed is not None
+            committed_ticket = committed["committed_ticket"]
 
             await pool.execute(
                 "UPDATE core.attempts SET lease_expires_at = now() - interval '1 second'"
@@ -614,6 +628,15 @@ async def test_sweep_restores_committed_pin_after_a_crash() -> None:
             assert (row["committed_task"], row["committed_task_id"]) == ("zero", task0)
             assert (row["connection_id"], row["written_by_request"]) == (prior, None)
             assert row["written_ticket"] == 0
+            memory = await connection_memory(pool, workspace, key)
+            assert memory is not None
+            assert memory["connection_id"] == prior
+            assert memory["committed_connection_id"] == prior
+            assert memory["written_by_request"] is None
+            assert memory["written_ticket"] == 0
+            assert memory["committed_ticket"] == committed_ticket
+            restored = await store.connection_for(workspace, [key])
+            assert restored is not None and restored.before == prior
             assert (
                 await pool.fetchval(
                     "SELECT state FROM core.requests WHERE id = $1", hold.request_id
@@ -660,6 +683,15 @@ async def test_sweep_deletes_abandoned_fresh_pending_pin() -> None:
 
             assert await session_row(pool, workspace, key) is None
             assert await saved_pin(store, workspace, key) is None
+            assert await connection_memory(pool, workspace, key) is None
+            assert (
+                await pool.fetchval(
+                    "SELECT state FROM core.requests WHERE id = $1", hold.request_id
+                )
+                == "unknown"
+            )
+            memory = await store.connection_for(workspace, [key])
+            assert memory is not None and memory.before is None
         finally:
             await pool.close()
 
@@ -707,5 +739,202 @@ async def test_replace_without_memory_does_not_rewrite_session_pin() -> None:
             )
             assert row["written_by_request"] == hold.request_id
             assert row["committed_model"] is None
+        finally:
+            await pool.close()
+
+
+# --- Session reads skip fresh pending rows and expose committed task ids ---------------------
+
+
+async def test_session_skips_fresh_pending_row_and_falls_through() -> None:
+    async with new_database() as database:
+        pool = await db.connect(database.url)
+        await db.migrate(pool)
+        try:
+            workspace = await make_workspace(pool)
+            first, second = cid(1), cid(2)
+            await insert_connection(pool, workspace, first, "openrouter")
+            await insert_connection(pool, workspace, second, "opencode-zen")
+            ledger, store = Ledger(pool, 60), PreferenceStore(pool)
+            pending_key, committed_key = b"1" * 32, b"2" * 32
+
+            pending_memory = await store.connection_for(workspace, [pending_key])
+            assert pending_memory is not None
+            hold, _ = await reserve_task_session(
+                ledger,
+                workspace,
+                pending_memory,
+                first,
+                "openrouter",
+                model="model/one",
+                effort="high",
+                task="one",
+                before=None,
+                work=Work(None, True, "one", "first", None, True),
+            )
+            pending_task = await pool.fetchval(
+                "SELECT task_id FROM core.requests WHERE id = $1", hold.request_id
+            )
+            assert pending_task is not None
+            assert (
+                await pool.fetchval(
+                    "SELECT task_id FROM core.sessions WHERE workspace_id = $1 AND key = $2",
+                    workspace,
+                    pending_key,
+                )
+                == pending_task
+            )
+            assert await ledger.session(workspace, pending_key) is None
+
+            task0, _ = await commit_task_pin(
+                pool,
+                ledger,
+                store,
+                workspace,
+                committed_key,
+                second,
+                "opencode-zen",
+                model="model/zero",
+                effort="low",
+                task="zero",
+            )
+            found = await ledger.session(workspace, pending_key, committed_key)
+            assert found is not None
+            assert bytes(found["key"]) == committed_key
+            assert (
+                found["model"],
+                found["effort"],
+                found["task"],
+                found["task_id"],
+                found["connection_id"],
+            ) == ("model/zero", "low", "zero", task0, second)
+        finally:
+            await pool.close()
+
+
+async def test_session_pending_over_committed_exposes_committed_task_id() -> None:
+    async with new_database() as database:
+        pool = await db.connect(database.url)
+        await db.migrate(pool)
+        try:
+            workspace = await make_workspace(pool)
+            prior, chosen = cid(1), cid(2)
+            await insert_connection(pool, workspace, prior, "openai")
+            await insert_connection(pool, workspace, chosen, "openrouter")
+            ledger, store = Ledger(pool, 60), PreferenceStore(pool)
+            key = b"3" * 32
+            task0, s0 = await commit_task_pin(
+                pool,
+                ledger,
+                store,
+                workspace,
+                key,
+                prior,
+                "openai",
+                model="model/zero",
+                effort="low",
+                task="zero",
+            )
+            memory = await store.connection_for(workspace, [key])
+            assert memory is not None
+            hold, _ = await reserve_task_session(
+                ledger,
+                workspace,
+                memory,
+                chosen,
+                "openrouter",
+                model="model/one",
+                effort="high",
+                task="one",
+                before=s0,
+                work=Work(task0, True, "one", "next", None, True),
+            )
+            pending_task = await pool.fetchval(
+                "SELECT task_id FROM core.requests WHERE id = $1", hold.request_id
+            )
+            assert pending_task is not None and pending_task != task0
+            found = await ledger.session(workspace, key)
+            assert found is not None
+            assert (
+                found["model"],
+                found["effort"],
+                found["task"],
+                found["task_id"],
+                found["connection_id"],
+            ) == ("model/zero", "low", "zero", task0, prior)
+        finally:
+            await pool.close()
+
+
+# --- Deleting the serving connection keeps the prior committed sticky connection -------------
+
+
+async def test_settle_after_serving_connection_deleted_keeps_prior_committed_s0() -> None:
+    async with new_database() as database:
+        pool = await db.connect(database.url)
+        await db.migrate(pool)
+        try:
+            workspace = await make_workspace(pool)
+            prior, chosen = cid(1), cid(2)
+            await insert_connection(pool, workspace, prior, "openai")
+            await insert_connection(pool, workspace, chosen, "opencode-zen")
+            ledger, store = Ledger(pool, 60), PreferenceStore(pool)
+            key = b"4" * 32
+            _, s0 = await commit_task_pin(
+                pool,
+                ledger,
+                store,
+                workspace,
+                key,
+                prior,
+                "openai",
+                model="model/zero",
+                effort="low",
+                task="zero",
+            )
+            before = await connection_memory(pool, workspace, key)
+            assert before is not None and before["committed_connection_id"] == prior
+            committed_ticket = before["committed_ticket"]
+            before_session = await session_row(pool, workspace, key)
+            assert before_session is not None
+            session_committed_ticket = before_session["committed_ticket"]
+
+            memory = await store.connection_for(workspace, [key])
+            assert memory is not None and memory.before == prior
+            hold, _ = await reserve_session(
+                ledger,
+                workspace,
+                memory,
+                chosen,
+                "opencode-zen",
+                model="model/one",
+                effort="high",
+                task="one",
+                before=s0,
+            )
+            await pool.execute("DELETE FROM core.connections WHERE id = $1", chosen)
+            await ledger.settle(hold, Usage(1), Ending("succeeded"), memory=memory)
+
+            raw = await connection_memory(pool, workspace, key)
+            assert raw is not None
+            assert raw["connection_id"] == prior
+            assert raw["committed_connection_id"] == prior
+            assert raw["committed_ticket"] == committed_ticket
+            assert raw["written_by_request"] is None
+            assert raw["written_ticket"] == 0
+            restored = await store.connection_for(workspace, [key])
+            assert restored is not None and restored.before == prior
+
+            row = await session_row(pool, workspace, key)
+            assert row is not None
+            assert row["connection_id"] == prior
+            assert row["committed_connection_id"] == prior
+            assert row["committed_ticket"] == session_committed_ticket
+            assert (
+                await pool.fetchval("SELECT count(*) FROM core.connections WHERE id = $1", chosen)
+                == 0
+            )
+            saved = await saved_pin(store, workspace, key)
+            assert saved is not None and saved[0].connection_id == prior
         finally:
             await pool.close()

@@ -132,7 +132,11 @@ migrations for this state are `0022_routing_policy.sql`, `0023_session_connectio
   named-model requests do not touch the auto model/effort/task pin in `core.sessions`.
   A conversation on another workspace's connection id never reaches that workspace's
   connection. A renewed plan is preferred for a new conversation; an ongoing conversation stays
-  on its sticky connection.
+  on its sticky connection. Migration `0028_session_task_ticket.sql` backfills `committed_task_id`
+  only for rows with `written_by_request IS NULL`; on an upgrade while a request is pending over
+  a committed pin, that pending row's older committed task id was not stored elsewhere, so its
+  `committed_task_id` stays NULL (the pending `task_id` is kept) and the old committed task
+  identity is unrecoverable. This is a documented upgrade edge; no workflow is inferred for it.
 - **1d — routing policy controls and identity/key controls:** migration
   `0022_routing_policy.sql` adds `pinned_model`, `connection_mode` (`any`, `prefer`, `only`)
   and ordered `connection_targets` (provider or provider group; `opencode` is the static
