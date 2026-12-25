@@ -11,18 +11,22 @@ There is always a choice while the customer's rules, and the request itself, all
 """
 
 import time
-from collections.abc import Callable, Mapping
+import uuid
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from functools import lru_cache
 from typing import Any
 
 from .catalog import GENERAL, Catalog
+from .choosing import PlanState, RequestFacts
+from .connections import Connection
 from .effort import FULL_THINKING, ROOM_TO_THINK, likely_output
 from .errors import ApiError
 from .gates import Needs, Rules
 from .lineup import OVER_CAP, Kind, Lineup, Lineups
 from .money import nanos_to_usd
+from .offer_catalog import OfferCatalog, offer_backed_catalog
 from .pool import Choice
 from .preferences import Preferences
 from .ranking import Candidate, EffortRanker, Task
@@ -105,6 +109,43 @@ class LiveRouter:
             self._not_private[model] = self._clock() + NOT_PRIVATE_S
         else:
             self._resting[model] = self._clock() + COOLDOWN_S
+
+    def with_offers(
+        self,
+        offers: OfferCatalog | None,
+        *,
+        request: RequestFacts,
+        connections: Sequence[Connection],
+        plans: Mapping[uuid.UUID, PlanState] | None = None,
+    ) -> "LiveRouter":
+        """An offer-backed view of this router for one request.
+
+        The request path gathers the workspace's connections, its present stored offers and
+        :class:`~heimdall_api.choosing.RequestFacts`, builds an
+        :class:`~heimdall_api.offer_catalog.OfferCatalog` from those offers and the scorecard
+        cards, and calls this method before :meth:`decide` or :meth:`expected_cost`.
+
+        When ``offers`` is None, empty, or ``connections`` is empty, this returns the existing
+        scorecard-only router unchanged. Otherwise the returned router uses only offers that
+        ``offer_matching.group_offers`` provably matched to a card and that ``choosing`` finds
+        eligible for this request; unmatched offers never attach to a model. Resting state is
+        copied from this router. The view is for one request because its limits and cost come
+        from the eligible offer for that request.
+        """
+        if offers is None or offers.is_empty or not connections:
+            return self
+        catalog = offer_backed_catalog(
+            self._catalog,
+            offers,
+            request=request,
+            connections=connections,
+            plans=plans,
+            today=self._today(),
+        )
+        view = LiveRouter(catalog, clock=self._clock, today=self._today)
+        view._resting = dict(self._resting)
+        view._not_private = dict(self._not_private)
+        return view
 
     def _resting_now(self, no_training: bool) -> frozenset[str]:
         now = self._clock()
