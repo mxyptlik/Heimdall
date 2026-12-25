@@ -33,22 +33,37 @@ MOST_CONTEXT = 10_000_000
 """Tokens. Longer than any model takes, so a larger number is a mistake."""
 MOST_ENTRIES = 1000
 """Several times what the list holds. Far more would slow the whole server down."""
+MOST_PERIODS = 32
+"""All price periods of one model, past and announced together."""
 MOST_ANNOUNCED = 8
 MOST_TIERS = 4
 """For one model. The list has had two and one at most."""
 _CORE = ("input", "output", "cache_read", "cache_write")
 
 
-def snapshot(latest: Any, now: datetime) -> tuple[str, str]:
-    """The address and SHA-256 of the current snapshot."""
+def _confirmed(latest: Any, now: datetime) -> tuple[str, datetime]:
     found = mapping(latest)
     digest = found.get("sha256")
     if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise ValueError("the price list does not name a snapshot")
     published = _time(found.get("published_at"))
-    if published is None or not -OLDEST <= now - published <= OLDEST:
+    if published is None or now - published > OLDEST:
         raise ValueError("the price list was not confirmed in the last two days")
+    if published > now:
+        raise ValueError("the price list is dated in the future")
+    return digest, published
+
+
+def snapshot(latest: Any, now: datetime) -> tuple[str, str]:
+    """The address and SHA-256 of the current snapshot."""
+    digest, _ = _confirmed(latest, now)
     return f"{BASE_URL}/{digest}.json", digest
+
+
+def published_at(latest: Any, now: datetime) -> datetime:
+    """When the snapshot named by this reply was confirmed."""
+    _, published = _confirmed(latest, now)
+    return published
 
 
 def read_prices(data: Any, providers: frozenset[str], read_at: datetime) -> Reading:
@@ -64,7 +79,7 @@ def read_prices(data: Any, providers: frozenset[str], read_at: datetime) -> Read
     for provider in sorted(providers):
         priced = False
         for name, entry in mapping(mapping(data.get("prices")).get(provider)).items():
-            if len(offers) + len(skipped) > MOST_ENTRIES:
+            if len(offers) + len(skipped) >= MOST_ENTRIES:
                 raise ValueError("the list has too many entries")
             item_id = f"{provider}/{name}"
             if (
@@ -132,23 +147,30 @@ def _time(value: Any) -> datetime | None:
 
 def _periods(periods: Any, now: datetime) -> tuple[Any, dict[datetime, Any]]:
     """The rates of the latest period that has begun, and those of each period still to come."""
+    found = listing(periods)
+    if len(found) > MOST_PERIODS:
+        raise ValueError("too many price periods")
     best: tuple[datetime, Any] | None = None
     later: dict[datetime, Any] = {}
-    for period in listing(periods):
+    seen: set[datetime] = set()
+    for period in found:
         if not isinstance(period, Mapping):
             raise ValueError("a price period is not an object")
         raw = period.get("start")
         start = datetime.min.replace(tzinfo=UTC) if raw is None else _time(raw)
         if start is None:
             raise ValueError("a price period has no readable start")
+        if start in seen:
+            raise ValueError("a price period start is repeated")
+        seen.add(start)
         if start > now:
+            if len(later) >= MOST_ANNOUNCED:
+                raise ValueError("too many announced prices")
             later[start] = period.get("rates")
         elif best is None or start >= best[0]:
             best = start, period.get("rates")
     if best is None:
         raise ValueError("no price applies today")
-    if len(later) > MOST_ANNOUNCED:
-        raise ValueError("too many announced prices")
     return best[1], later
 
 

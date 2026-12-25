@@ -5,9 +5,10 @@ It is not a provider connection and is not in the refresh sources: it cannot ser
 
 from collections.abc import Mapping, Sequence
 from datetime import datetime
+from decimal import Decimal, localcontext
 from typing import Any, NamedTuple
 
-from ..offer import Abilities, Offer, Price, When
+from ..offer import Abilities, Media, Offer, Price, When
 from ._common import (
     KINDS,
     Reading,
@@ -25,7 +26,6 @@ from ._common import (
     positive,
     read_entries,
     read_limits,
-    read_modalities,
     reject_removed_kind,
     stage,
     text,
@@ -35,6 +35,8 @@ from ._common import (
 
 CONNECTION = "models-dev"
 URL = "https://models.dev/api.json"
+HIGHEST_USD = Decimal(1000)
+"""Per million tokens. A larger models.dev price is far more likely to be a mistake."""
 
 _PRICE_NAMES = {
     "input": "input",
@@ -98,13 +100,41 @@ def _input_modalities(entry: Mapping[str, Any], modalities: Mapping[str, Any]) -
     return [*values, "file"] if entry.get("attachment") is True else values
 
 
+def _modalities(
+    entry: Mapping[str, Any], modalities: Mapping[str, Any]
+) -> tuple[frozenset[Media] | None, frozenset[Media] | None]:
+    raw_reads = modalities.get("input")
+    reads = media(_input_modalities(entry, modalities)) if isinstance(raw_reads, list) else None
+    raw_writes = modalities.get("output")
+    writes = media(listing(raw_writes)) if isinstance(raw_writes, list) else None
+    return reads, writes
+
+
+def _price(value: Any) -> Decimal | None:
+    usd = money(value)
+    if usd is None:
+        return None
+    try:
+        with localcontext() as context:
+            context.prec = 28
+            context.Emax = 999_999
+            context.Emin = -999_999
+            if usd > HIGHEST_USD:
+                return None
+            if usd and usd.adjusted() < -100:
+                return None
+            return +usd
+    except ArithmeticError:
+        return None
+
+
 def _cost_prices(cost: Mapping[str, Any], when: When | None = None) -> list[Price]:
     start = when if when is not None else When()
     lines: list[Price] = []
     for key, what in _PRICE_NAMES.items():
         if key not in cost:
             continue
-        usd = money(cost[key])
+        usd = _price(cost[key])
         if usd is not None:
             lines.append(Price(what=what, usd=usd, when=start))
     over = cost.get("context_over_200k")
@@ -112,7 +142,7 @@ def _cost_prices(cost: Mapping[str, Any], when: When | None = None) -> list[Pric
         above = merge_when(start, When(above_tokens=200_000))
         if above is not None:
             for key in ("input", "output", "cache_read", "cache_write"):
-                usd = money(over.get(key))
+                usd = _price(over.get(key))
                 if usd is not None:
                     lines.append(Price(what=_PRICE_NAMES[key], usd=usd, when=above))
     for item in listing(cost.get("tiers")):
@@ -124,7 +154,7 @@ def _cost_prices(cost: Mapping[str, Any], when: When | None = None) -> list[Pric
         if applicable is None:
             continue
         for key in ("input", "output", "cache_read", "cache_write"):
-            usd = money(item.get(key))
+            usd = _price(item.get(key))
             if usd is not None:
                 lines.append(Price(what=_PRICE_NAMES[key], usd=usd, when=applicable))
     return lines
@@ -169,14 +199,11 @@ def _facts(entry: Mapping[str, Any], provider_id: str | None = None) -> dict[str
     if knowledge is not None:
         found["knowledge_until"] = knowledge
     modalities = mapping(entry.get("modalities"))
-    if isinstance(modalities.get("input"), list):
-        reads = media(_input_modalities(entry, modalities))
-        if reads:
-            found["reads"] = reads
-    if isinstance(modalities.get("output"), list):
-        writes = media(listing(modalities.get("output")))
-        if writes:
-            found["writes"] = writes
+    reads, writes = _modalities(entry, modalities)
+    if reads is not None:
+        found["reads"] = reads
+    if writes is not None:
+        found["writes"] = writes
     limit = mapping(entry.get("limit"))
     if limit:
         for name in ("context", "input", "output"):
@@ -206,8 +233,7 @@ def _one(provider_id: str, entry: Mapping[str, Any], read_at: datetime) -> Offer
     raw_type = entry.get("type")
     reject_removed_kind(item_id, raw_type)
     kind = KINDS.get(raw_type.lower(), "other") if isinstance(raw_type, str) else "chat"
-    modalities = mapping(entry.get("modalities"))
-    reads, writes = read_modalities(entry, modalities)
+    reads, writes = _modalities(entry, mapping(entry.get("modalities")))
     return Offer(
         connection=CONNECTION,
         # models.dev lists every provider under one reply, and two providers may sell the same
@@ -359,12 +385,8 @@ def fill_gaps(offer: Offer, models_dev_entry: Mapping[str, Any]) -> Filled:
         updates["can"] = offer.can.model_copy(update=ability_updates)
 
     theirs = facts.get("prices")
-    if theirs is not None:
-        if not offer.prices:
-            updates["prices"] = theirs
-            sources["prices"] = "models.dev"
-        elif _prices_disagree(offer.prices, theirs):
-            disagreements.append(("prices", offer.prices, theirs))
+    if theirs is not None and offer.prices and _prices_disagree(offer.prices, theirs):
+        disagreements.append(("prices", offer.prices, theirs))
 
     if updates or sources != offer.sources:
         updates["sources"] = sources

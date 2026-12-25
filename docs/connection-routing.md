@@ -151,15 +151,16 @@ state.
 
 ### Remaining gaps and deferred work
 
-- **Offer-fact enrichment:** some direct-provider readers still omit facts the chooser requires
-  for every request. OpenAI offers have no context/output limits, Anthropic offers have
-  input/output limits but no combined context window, and Anthropic/OpenAI offers have no prices
-  (Google offers also have no prices, but do provide context/output limits). Current serving
-  excludes unknown-price offers fail-closed (`ConnectionService._usable_offers`,
-  `offer_problem`, and `select_offer`), as well as OpenAI/Anthropic offers with
-  `context_window_unknown`; direct `choosing` calls rank an unknown-price paid-by-use
-  connection after known-price paid connections only when called directly, never in serving.
-  These providers need live-verified list data before they can serve normally.
+- **Offer-fact enrichment (Task 2, on `task/provider-fact-enrichment`):** provider gaps are
+  filled at read time, never in stored rows. Prices come only from model-prices.com; models.dev
+  never sets a price and only cross-checks each used price line by its condition (an absent line
+  or one more than 4x apart is not used, and an unverified long-prompt tier or base price makes
+  the model unusable), while filling limits, modalities, abilities and settings. Legacy
+  `models_dev.fill_gaps` no longer fills prices. Last good prices are used for at most 7 days
+  from the snapshot's publication time, then models that need them stop and admin alerts are
+  logged after one day and at seven days; snapshots must be confirmed within two days and
+  future-dated replies are refused. Withdrawn reference entries keep the shared two-reading
+  miss tolerance (visible for one further successful reading).
 - **Workspace-keyed refresh:** keyed model-list refresh still uses the server environment keys
   (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`/`GOOGLE_API_KEY`), not the workspace's
   stored encrypted connections.

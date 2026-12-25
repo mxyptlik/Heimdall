@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
-from typing import Protocol
+from typing import Any, Protocol
 from urllib.parse import SplitResult, urljoin, urlsplit
 
 import asyncpg
@@ -166,31 +166,42 @@ class Refresher:
             return await self._read_list(source, token)
         before = await self.store.state(source.connection)
         result = await self._read_list(source, token)
-        if not result.ok and (message := _overdue(source.connection, before, result.at)):
-            try:
-                await self._alert(message)
-            except Exception as exc:
-                log.error("%s (the alert was not sent: %s)", message, type(exc).__name__)
+        if not result.ok:
+            for message in _overdue(source.connection, before, result.at):
+                try:
+                    await self._alert(message)
+                except Exception as exc:
+                    log.error("%s (the alert was not sent: %s)", message, type(exc).__name__)
         return result
 
     async def _read_list(self, source: Source, token: uuid.UUID) -> RefreshResult:
         at = self._now()
-        began = asyncio.get_running_loop().time()
+        deadline = asyncio.get_running_loop().time() + TIMEOUT_S
         try:
             headers = self._headers(source)
             reply = await download(
-                self._client, source.url, max_bytes=self._max_bytes, headers=headers
+                self._client,
+                source.url,
+                max_bytes=self._max_bytes,
+                headers=headers,
+                timeout_s=_remaining(deadline),
             )
+            read_at = at
+            if (fresh_at := getattr(source, "fresh_at", None)) is not None:
+                read_at = await _work(fresh_at, reply, at, deadline=deadline)
             if (follow := getattr(source, "follow", None)) is not None:
-                url, digest = follow(reply, at)
-                # Both downloads share one time limit, so that they end well within the lease.
-                left = TIMEOUT_S - (asyncio.get_running_loop().time() - began)
+                url, digest = await _work(follow, reply, at, deadline=deadline)
                 reply = await download(
-                    self._client, url, max_bytes=self._max_bytes, timeout_s=left, digest=digest
+                    self._client,
+                    url,
+                    max_bytes=self._max_bytes,
+                    timeout_s=_remaining(deadline),
+                    digest=digest,
                 )
-            # Reading a long list takes a while too, so it also leaves the loop free.
+            # Reading a long list takes a while too, so it also leaves the loop free, and shares
+            # the same deadline as the downloads and parsing.
             reading = _check_reading(
-                source.connection, await asyncio.to_thread(source.read, reply, at)
+                source.connection, await _work(source.read, reply, read_at, deadline=deadline)
             )
         except (FetchError, *READ_ERRORS) as exc:
             message = _explain(exc)
@@ -236,24 +247,31 @@ class Refresher:
         return now.astimezone(UTC)
 
 
-def _overdue(connection: str, before: ReadingState | None, at: datetime) -> str | None:
-    """What to say when this failure is the first one past a limit, so each is said once."""
+def _overdue(connection: str, before: ReadingState | None, at: datetime) -> tuple[str, ...]:
+    """What to say when this failure crosses a limit, so each message is said once."""
     if before is None or before.last_try is None:
-        return f"The {connection} list could not be read. Models that need it cannot be used yet."
-    if before.last_success is None:
-        return None
-    was, now = before.last_try - before.last_success, at - before.last_success
-    if not any(was < limit <= now for limit in ALERT_AFTER):
-        return None
-    if now >= fill.LONGEST:
         return (
-            f"The {connection} list has been unreadable for {now.days} days. Models that need it"
-            " are no longer used until it is back."
+            f"The {connection} list could not be read. Models that need it cannot be used yet.",
         )
-    return (
-        f"The {connection} list has been unreadable since {before.last_success:%Y-%m-%d %H:%M} UTC."
-        f" The last good copy is used for {fill.LONGEST.days} days, then models that need it stop."
-    )
+    if before.last_success is None:
+        return ()
+    was, now = before.last_try - before.last_success, at - before.last_success
+    messages: list[str] = []
+    for limit in ALERT_AFTER:
+        if not was < limit <= now:
+            continue
+        if limit >= fill.LONGEST:
+            messages.append(
+                f"The {connection} list has been unreadable for {now.days} days. Models that need"
+                " it are no longer used until it is back."
+            )
+        else:
+            messages.append(
+                f"The {connection} list has been unreadable since"
+                f" {before.last_success:%Y-%m-%d %H:%M} UTC. The last good copy is used for"
+                f" {fill.LONGEST.days} days, then models that need it stop."
+            )
+    return tuple(messages)
 
 
 def _check_reading(connection: str, reading: object) -> Reading:
@@ -282,11 +300,15 @@ async def download(
 ) -> object:
     """Reads one JSON reply: https only, same host only, at most max_bytes, exact decimals.
 
-    With `digest`, a reply with another SHA-256 is refused.
+    With `digest`, a reply with another SHA-256 is refused. Download and parsing share one limit.
     """
     try:
         async with asyncio.timeout(timeout_s):
             raw = await _body(client, url, max_bytes, headers)
+            if digest is not None and sha256(raw).hexdigest() != digest:
+                raise FetchError("The reply is not the file that was asked for.")
+            # A long list takes seconds, and other requests must not wait for it.
+            return await asyncio.to_thread(_parse, raw)
     except (TimeoutError, httpx.TimeoutException) as exc:
         raise FetchError(f"The reply took longer than {timeout_s:g} seconds.") from exc
     except httpx.HTTPError as exc:
@@ -295,10 +317,21 @@ async def download(
         raise FetchError(f"The provider could not be reached ({type(exc).__name__}).") from exc
     except ValueError as exc:
         raise FetchError(f"The address is not valid: {exc}.") from exc
-    if digest is not None and sha256(raw).hexdigest() != digest:
-        raise FetchError("The reply is not the file that was asked for.")
-    # A long list takes seconds, and other requests must not wait for it.
-    return await asyncio.to_thread(_parse, raw)
+
+
+def _remaining(deadline: float) -> float:
+    left = deadline - asyncio.get_running_loop().time()
+    if left <= 0:
+        raise FetchError(f"The reply took longer than {TIMEOUT_S:g} seconds.")
+    return left
+
+
+async def _work(func: Callable[..., Any], *args: Any, deadline: float) -> Any:
+    try:
+        async with asyncio.timeout(_remaining(deadline)):
+            return await asyncio.to_thread(func, *args)
+    except TimeoutError as exc:
+        raise FetchError(f"The reply took longer than {TIMEOUT_S:g} seconds.") from exc
 
 
 async def _body(

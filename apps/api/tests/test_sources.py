@@ -1049,7 +1049,6 @@ def test_fill_gaps_fills_only_empty_fields_and_names_each_in_sources() -> None:
         "can.structured_output",
         "can.reasoning",
         "can.effort",
-        "prices",
     }
     assert set(filled.offer.sources.values()) == {"models.dev"}
     assert filled.offer.maker == "anthropic"
@@ -1059,7 +1058,9 @@ def test_fill_gaps_fills_only_empty_fields_and_names_each_in_sources() -> None:
     assert filled.offer.limits.output == 128_000
     assert filled.offer.can.tools is True
     assert filled.offer.can.effort is not None
-    assert filled.offer.prices != ()
+    # models.dev never sets a price, even in this legacy helper.
+    assert filled.offer.prices == ()
+    assert "prices" not in filled.offer.sources
 
 
 def test_fill_gaps_keeps_the_providers_word_and_reports_every_disagreement() -> None:
@@ -1297,3 +1298,45 @@ def test_placeholder_values_stay_unknown_and_a_zero_price_stays_free() -> None:
 
     free = by_id(opencode.read_zen(OPENCODE_ZEN, READ_AT), "big-pickle")
     assert price_at(free, "input").usd == Decimal(0)
+
+
+def test_models_dev_keeps_unknown_modalities_apart_from_known_empty_ones() -> None:
+    missing = {
+        "anthropic": {
+            "models": {
+                "claude-haiku-5-5": {
+                    "id": "claude-haiku-5-5",
+                    "name": "Claude Haiku 5.5",
+                    "tool_call": True,
+                }
+            }
+        }
+    }
+    offer = by_id(models_dev.read_models(missing, READ_AT), "anthropic/claude-haiku-5-5")
+    assert offer.reads is None and offer.writes is None
+
+    empty = copy.deepcopy(missing)
+    empty["anthropic"]["models"]["claude-haiku-5-5"]["modalities"] = {
+        "input": [],
+        "output": [],
+    }
+    offer = by_id(models_dev.read_models(empty, READ_AT), "anthropic/claude-haiku-5-5")
+    assert offer.reads == frozenset() and offer.writes == frozenset()
+
+
+def test_models_dev_fill_gaps_does_not_turn_missing_modalities_into_empty_facts() -> None:
+    entry = {
+        "id": "claude-haiku-5-5",
+        "name": "Claude Haiku 5.5",
+        "tool_call": True,
+    }
+    offer = Offer(
+        connection="openrouter",
+        id="anthropic/claude-haiku-5.5",
+        name="Claude",
+        kind="chat",
+        read_at=READ_AT,
+    )
+    filled = models_dev.fill_gaps(offer, entry)
+    assert filled.offer.reads is None and filled.offer.writes is None
+    assert "reads" not in filled.offer.sources and "writes" not in filled.offer.sources

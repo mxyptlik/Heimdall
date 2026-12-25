@@ -93,7 +93,7 @@ A conversation stays on its model. It moves when that model is failing, may no l
 
 If an `auto` model is unavailable, or says the text is too long for it, and nothing was billed, up to three others are tried in turn. A model named by the caller is never swapped.
 
-**These are estimates.** On scores hidden from it, the ranking puts about 86% of pairs in the right order, and about 70% among the strongest models. The pass mark and the two distances are starting guesses. Prices, uptime and scores are as old as [`scorecard.json`](src/heimdall_api/scorecard.json) and do not update themselves.
+**These are estimates.** On scores hidden from it, the ranking puts about 86% of pairs in the right order, and about 70% among the strongest models. The pass mark and the two distances are starting guesses. Prices, uptime and scores are as old as [`scorecard.json`](src/heimdall_api/scorecard.json) and do not update themselves. Offer-backed direct-provider connections fill missing prices at read time from model-prices.com and missing limits/abilities from models.dev (which only cross-checks prices and never sets one); last good prices stop after 7 days with admin log alerts.
 
 ### Thinking effort
 

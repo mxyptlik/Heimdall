@@ -123,7 +123,7 @@ def _card_variant(card: Card, model_id: str) -> tuple[bool, str | None]:
     return True, declared if suffix is None else suffix
 
 
-def _candidate(offer: Offer, card: Card) -> bool:
+def _guards(offer: Offer, card: Card) -> bool:
     model_id = _card_model_id(card)
     if model_id is None:
         return False
@@ -143,6 +143,20 @@ def _candidate(offer: Offer, card: Card) -> bool:
         canonical_variant = _variant(canonical)
         if canonical_variant is not None and canonical_variant != offer_variant:
             return False
+    return True
+
+
+def _candidate(offer: Offer, card: Card) -> bool:
+    if not _guards(offer, card):
+        return False
+    model_id = _card_model_id(card)
+    if model_id is None:
+        return False
+
+    offer_variant = _variant(offer.id)
+    canonical = offer.canonical_id
+    if canonical is not None:
+        canonical_variant = _variant(canonical)
         if canonical_variant == offer_variant and canonical == model_id:
             return True
 
@@ -163,7 +177,13 @@ def match_card(offer: Offer, cards: Iterable[Card]) -> Card | None:
     # (connection provider, offer id) -> card model id entry may override the spelling.
     override = offer_card_model(offer.connection, offer.id)
     if override is not None:
-        matches = [card for card in cards if _card_model_id(card) == override]
+        matches = [
+            card
+            for card in cards
+            if _guards(offer, card)
+            and card.get("provider") == offer.connection
+            and _card_model_id(card) == override
+        ]
     else:
         matches = [card for card in cards if _candidate(offer, card)]
     return matches[0] if len(matches) == 1 else None

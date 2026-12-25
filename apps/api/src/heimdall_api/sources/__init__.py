@@ -35,6 +35,8 @@ class Source(NamedTuple):
     """How the key is sent when a list address needs one."""
     follow: Callable[[Any, datetime], tuple[str, str]] | None = None
     """Set when the address only names the real list: its address and SHA-256."""
+    fresh_at: Callable[[Any, datetime], datetime] | None = None
+    """Set when the source's own timestamp, not the read time, bounds its freshness."""
 
     def read(self, reply: Any, read_at: datetime) -> Reading:
         return self.reader(reply, read_at)
@@ -52,7 +54,11 @@ SOURCES: tuple[Source, ...] = (
 
 REFERENCES: tuple[Source, ...] = (
     Source(
-        model_prices.CONNECTION, model_prices.URL, fill.read_prices, follow=model_prices.snapshot
+        model_prices.CONNECTION,
+        model_prices.URL,
+        fill.read_prices,
+        follow=model_prices.snapshot,
+        fresh_at=model_prices.published_at,
     ),
     Source(models_dev.CONNECTION, models_dev.URL, fill.read_facts),
 )

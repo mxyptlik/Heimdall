@@ -35,7 +35,12 @@ MAX_FAILURE_WAIT = timedelta(hours=6)
 LOW_LIMIT = 3
 """How many low readings in a row prove a provider really cut its list."""
 MISSED_LIMIT = 2
-"""How many successful readings in a row must leave an offer out before it is gone."""
+"""How many successful readings in a row must leave an offer out before it is gone.
+
+Reference rows (model-prices and models.dev) use the same one-reading tolerance: a withdrawn
+price or fact lingers for one further successful reading before it becomes gone. This protects
+against a transient omission in a full list and matches the existing offer lifecycle.
+"""
 LEAST_FACTOR = 0.9
 """A good reading is due again after the interval, plus or minus a tenth."""
 
@@ -250,6 +255,7 @@ class OfferStore:
         existing = {str(row["id"]): row for row in rows}
         writes: list[tuple[str, str, bytes]] = []
         touches: list[str] = []
+        reference_touches: list[tuple[str, str]] = []
         changes: list[tuple[str, str, dict[str, Json]]] = []
         seen: set[str] = set()
         new_count = changed_count = gone_count = back_count = 0
@@ -261,7 +267,10 @@ class OfferStore:
                 fields = _differences(_content(_stored_offer(prev["offer"])), _content(canon))
             back = prev is not None and prev["gone_at"] is not None
             if prev is not None and not back and not fields:
-                touches.append(offer.id)
+                if connection == model_prices.CONNECTION:
+                    reference_touches.append((offer.id, str(canon["read_at"])))
+                else:
+                    touches.append(offer.id)
                 continue
             writes.append((offer.id, _as_text(canon), digest))
             if prev is None:
@@ -310,6 +319,17 @@ class OfferStore:
                 connection,
                 at,
                 touches,
+            )
+        if reference_touches:
+            await conn.execute(
+                "UPDATE core.offers o SET last_seen = $2, missed = 0,"
+                " offer = jsonb_set(o.offer, '{read_at}', to_jsonb(u.read_at), true)"
+                " FROM unnest($3::text[], $4::text[]) AS u(id, read_at)"
+                " WHERE o.connection = $1 AND o.id = u.id",
+                connection,
+                at,
+                [item[0] for item in reference_touches],
+                [item[1] for item in reference_touches],
             )
         if missing or gone_now:
             await conn.execute(
@@ -375,12 +395,15 @@ class OfferStore:
         rows = await self._pool.fetch(
             "SELECT connection, id, offer::text AS offer, last_seen FROM core.offers"
             " WHERE gone_at IS NULL AND (connection = $1 OR"
-            " (connection = ANY($2::text[]) AND starts_with(id, $3 || '/') AND last_seen >= $4))"
+            " (connection = ANY($2::text[]) AND starts_with(id, $3 || '/')"
+            " AND last_seen >= $4"
+            " AND (connection <> $5 OR (offer->>'read_at')::timestamptz >= $4)))"
             " ORDER BY id",
             connection,
             [model_prices.CONNECTION, models_dev.CONNECTION],
             provider,
             now - fill.LONGEST,
+            model_prices.CONNECTION,
         )
         found = {(row["connection"], row["id"]): row for row in rows}
         announced: dict[str, list[Offer]] = {}

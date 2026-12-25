@@ -5,6 +5,8 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Literal
 
+import pytest
+
 from heimdall_api.catalog import SCORECARD, read_cards
 from heimdall_api.offer import Allowance, Door, Limits, Offer, Price, Privacy
 from heimdall_api.offer_card import as_card
@@ -429,3 +431,83 @@ def test_join_is_deterministic_for_any_input_order() -> None:
         (None, (("openrouter", "unknown/model"),)),
     ]
     assert group_offers([], cards) == ()
+
+
+def test_anthropic_override_keeps_provider_variant_and_exact_one_card_guards() -> None:
+    card = make_card("anthropic/claude-opus-5.6", provider="anthropic")
+    offer = make_offer(
+        connection="anthropic",
+        model_id="claude-opus-5-6",
+        maker="anthropic",
+    )
+    assert match_card(offer, [card]) is card
+
+    missing_provider = make_card("anthropic/claude-opus-5.6")
+    del missing_provider["provider"]
+    for bad in (
+        make_card("anthropic/claude-opus-5.6", provider="evil"),
+        missing_provider,
+        make_card("anthropic/claude-opus-5.6", provider=None),  # type: ignore[arg-type]
+        make_card("anthropic/claude-opus-5.6", provider="anthropic", variant="batch"),
+    ):
+        assert match_card(offer, [bad]) is None
+
+    evil_maker = make_offer(
+        connection="anthropic",
+        model_id="claude-opus-5-6",
+        maker="evil",
+    )
+    assert match_card(evil_maker, [card]) is None
+    evil_canonical = make_offer(
+        connection="anthropic",
+        model_id="claude-opus-5-6",
+        maker="anthropic",
+        canonical_id="evil/claude-opus-5.6",
+    )
+    assert match_card(evil_canonical, [card]) is None
+    assert match_card(offer, [card, dict(card)]) is None
+
+    dated = make_offer(
+        connection="anthropic",
+        model_id="claude-opus-5-6-20260101",
+        maker="anthropic",
+    )
+    assert match_card(dated, [card]) is None
+    batch = make_offer(
+        connection="anthropic",
+        model_id="claude-opus-5-6:batch",
+        maker="anthropic",
+    )
+    assert (
+        match_card(
+            batch,
+            [
+                card,
+                make_card("anthropic/claude-opus-5.6:batch", provider="anthropic", variant="batch"),
+            ],
+        )
+        is None
+    )
+    assert offer.id == "claude-opus-5-6"
+
+
+def test_an_explicit_offer_alias_uses_the_same_guards(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from heimdall_api import model_identity
+
+    monkeypatch.setitem(
+        model_identity.OFFER_MODEL_ALIASES,
+        ("anthropic", "reviewed-alias"),
+        "anthropic/claude-opus-5.6",
+    )
+    card = make_card("anthropic/claude-opus-5.6", provider="anthropic")
+    offer = make_offer(
+        connection="anthropic",
+        model_id="reviewed-alias",
+        maker="anthropic",
+    )
+    assert match_card(offer, [card]) is card
+    assert match_card(offer, [make_card("anthropic/claude-opus-5.6", provider="evil")]) is None
+    evil = make_offer(connection="anthropic", model_id="reviewed-alias", maker="evil")
+    assert match_card(evil, [card]) is None

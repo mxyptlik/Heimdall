@@ -7,7 +7,7 @@ and nothing here says which model an offer is.
 
 from collections.abc import Mapping
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from typing import Any
 
 from ..offer import Offer, Price, When
@@ -39,12 +39,22 @@ _USED = (
     "structured_output",
     "reasoning",
     "reasoning_options",
+    "temperature",
 )
 _USED_PARTS = {
     "modalities": ("input", "output"),
     "limit": ("context", "input", "output"),
-    "cost": ("input", "output"),
 }
+_COST_KEYS = (
+    "input",
+    "output",
+    "cache_read",
+    "cache_write",
+    "input_audio",
+    "output_audio",
+    "reasoning",
+)
+_CONDITIONAL_COST_KEYS = ("input", "output", "cache_read", "cache_write")
 NO_EFFORT = frozenset({"google-ai-studio"})
 """Its requests do not carry an effort level in a form it accepts yet."""
 
@@ -77,6 +87,31 @@ def _used(entry: Any) -> dict[str, Any]:
     for key, names in _USED_PARTS.items():
         part = mapping(model.get(key))
         found[key] = {name: part[name] for name in names if name in part}
+    cost = mapping(model.get("cost"))
+    used_cost = {name: cost[name] for name in _COST_KEYS if name in cost}
+    over = mapping(cost.get("context_over_200k"))
+    if over:
+        used_cost["context_over_200k"] = {
+            name: over[name] for name in _CONDITIONAL_COST_KEYS if name in over
+        }
+    tiers = cost.get("tiers")
+    if isinstance(tiers, list):
+        kept_tiers: list[dict[str, Any]] = []
+        for item in tiers[: model_prices.MOST_TIERS]:
+            if not isinstance(item, Mapping):
+                continue
+            kept: dict[str, Any] = {}
+            tier = item.get("tier")
+            if isinstance(tier, Mapping):
+                kept["tier"] = {key: tier[key] for key in ("type", "size") if key in tier}
+            for name in _CONDITIONAL_COST_KEYS:
+                if name in item:
+                    kept[name] = item[name]
+            kept_tiers.append(kept)
+        if kept_tiers:
+            used_cost["tiers"] = kept_tiers
+    if used_cost:
+        found["cost"] = used_cost
     return found
 
 
@@ -94,11 +129,13 @@ def fill(offer: Offer, priced: Offer | None, facts: Offer | None) -> Offer:
             raise ValueError(f"{other.id!r} does not describe {offer.connection}/{offer.id}")
     new: dict[str, Any] = {}
     sources = dict(offer.sources)
-    if priced is not None and not offer.prices and _believable(priced, facts):
-        new["prices"] = priced.prices
-        sources["prices"] = model_prices.CONNECTION
-        if (formats := FORMATS.get(offer.connection)) is not None:
-            new["doors"] = tuple(door for door in offer.doors if door.format in formats)
+    if priced is not None and not offer.prices:
+        trusted = _trusted_prices(priced, facts)
+        if trusted:
+            new["prices"] = trusted
+            sources["prices"] = model_prices.CONNECTION
+            if (formats := FORMATS.get(offer.connection)) is not None:
+                new["doors"] = tuple(door for door in offer.doors if door.format in formats)
     if facts is not None:
         for name in ("reads", "writes"):
             if getattr(offer, name) is None and getattr(facts, name) is not None:
@@ -107,7 +144,7 @@ def fill(offer: Offer, priced: Offer | None, facts: Offer | None) -> Offer:
         limits = _limits(offer, facts)
         abilities = {
             name: getattr(facts.can, name)
-            for name in ("tools", "structured_output", "reasoning", "effort")
+            for name in ("tools", "structured_output", "reasoning", "effort", "settings")
             if getattr(offer.can, name) is None
             and getattr(facts.can, name) is not None
             and not (name == "effort" and offer.connection in NO_EFFORT)
@@ -142,10 +179,47 @@ def _usual(prices: tuple[Price, ...], what: str) -> Decimal | None:
     return next((p.usd for p in prices if p.what == what and p.when == When()), None)
 
 
+def _price_key(price: Price) -> tuple[str, str, When]:
+    return (price.what, price.per, price.when)
+
+
+def _agrees(ours: Decimal, theirs: Decimal) -> bool:
+    if theirs <= 0:
+        return False
+    try:
+        with localcontext() as context:
+            context.prec = 28
+            context.Emax = 999_999
+            context.Emin = -999_999
+            return theirs / MOST_APART <= ours <= theirs * MOST_APART
+    except ArithmeticError:
+        return False
+
+
+def _trusted_prices(priced: Offer, facts: Offer | None) -> tuple[Price, ...]:
+    if facts is None:
+        return ()
+    theirs = {_price_key(price): price.usd for price in facts.prices}
+    trusted: list[Price] = []
+    for line in priced.prices:
+        other = theirs.get(_price_key(line))
+        base = (
+            line.what in ("input", "output")
+            and line.per == "million_tokens"
+            and line.when == When()
+        )
+        if other is None or not _agrees(line.usd, other):
+            if base or line.when.above_tokens is not None:
+                return ()
+            continue
+        trusted.append(line)
+    required = {("input", "million_tokens", When()), ("output", "million_tokens", When())}
+    found = {_price_key(price) for price in trusted}
+    if not required <= found:
+        return ()
+    return tuple(trusted)
+
+
 def _believable(priced: Offer, facts: Offer | None) -> bool:
-    for what in ("input", "output"):
-        ours = _usual(priced.prices, what)
-        theirs = None if facts is None else _usual(facts.prices, what)
-        if not ours or not theirs or not theirs / MOST_APART <= ours <= theirs * MOST_APART:
-            return False
-    return True
+    trusted = _trusted_prices(priced, facts)
+    return bool(priced.prices) and len(trusted) == len(priced.prices)

@@ -94,7 +94,30 @@ def price_list(**changes: Any) -> dict[str, Any]:
 
 
 def facts(**changes: Any) -> dict[str, Any]:
-    def model(name: str, context: int, usd: tuple[float, float]) -> dict[str, Any]:
+    def model(
+        name: str,
+        context: int,
+        usd: tuple[float, float],
+        cache_read: float | None = None,
+        cache_write: float | None = None,
+        tier: tuple[int, float, float, float, float] | None = None,
+    ) -> dict[str, Any]:
+        cost: dict[str, Any] = {"input": usd[0], "output": usd[1]}
+        if cache_read is not None:
+            cost["cache_read"] = cache_read
+        if cache_write is not None:
+            cost["cache_write"] = cache_write
+        if tier is not None:
+            above, tier_input, tier_output, tier_read, tier_write = tier
+            cost["tiers"] = [
+                {
+                    "input": tier_input,
+                    "output": tier_output,
+                    "cache_read": tier_read,
+                    "cache_write": tier_write,
+                    "tier": {"type": "context", "size": above},
+                }
+            ]
         return {
             "id": name,
             "name": name,
@@ -106,14 +129,24 @@ def facts(**changes: Any) -> dict[str, Any]:
             "structured_output": True,
             "modalities": {"input": ["text", "image"], "output": ["text"]},
             "limit": {"context": context, "output": 64000},
-            "cost": {"input": usd[0], "output": usd[1]},
+            "cost": cost,
         }
 
     found = {
-        "openai": {"models": {"gpt-6.3-astra": model("gpt-6.3-astra", 1050000, (8, 40))}},
-        "anthropic": {"models": {"claude-opus-5-6": model("claude-opus-5-6", 1000000, (4, 20))}},
+        "openai": {
+            "models": {
+                "gpt-6.3-astra": model(
+                    "gpt-6.3-astra", 1050000, (8, 40), 0.4, 10, (272000, 16, 60, 0.8, 20)
+                )
+            }
+        },
+        "anthropic": {
+            "models": {"claude-opus-5-6": model("claude-opus-5-6", 1000000, (4, 20), 0.2, 5)}
+        },
         # models.dev really was twice Google's own price on this day.
-        "google": {"models": {"gemini-3.8-flash": model("gemini-3.8-flash", 1048576, (1.5, 7.5))}},
+        "google": {
+            "models": {"gemini-3.8-flash": model("gemini-3.8-flash", 1048576, (1.5, 7.5), 0.15)}
+        },
     }
     return found | changes
 
@@ -297,19 +330,37 @@ def test_only_what_is_used_of_a_model_is_kept() -> None:
     data = facts()
     model = data["openai"]["models"]["gpt-6.3-astra"]
     plain = fill.read_facts(exact(data), NOW).offers
-    # Numbers that share one hash would make every later look at the offer slow.
-    sizes = [{"tier": {"size": 1000 + n * (2**61 - 1)}, "input": 1} for n in range(300)]
-    model["cost"] |= {"tiers": sizes, "context_over_200k": {"input": 1}}
+    # Numbers and fields that are not used would make every later look at the offer slow.
+    model["cost"]["tiers"][0]["junk"] = 2**61 - 1
+    model["cost"]["tiers"][0]["tier"]["junk"] = 2**61 - 1
+    model["cost"]["junk"] = 2**61 - 1
     model["experimental"] = {"modes": {"fast": {"cost": {"input": 1}}}}
     model["limit"]["other"] = model["surprise"] = {"a": 1}
     assert fill.read_facts(exact(data), NOW).offers == plain
-    assert plain[-1].limits.context and plain[-1].can.effort and len(plain[-1].prices) == 2
+    assert plain[-1].limits.context and plain[-1].can.effort and len(plain[-1].prices) > 2
 
 
-def test_old_prices_do_not_count_towards_the_limit() -> None:
-    old = [period(f"{year}-01-01T00:00:00Z", input=4.0, output=20.0) for year in range(1900, 2020)]
-    found = read(price_list(openai={f"m{n}": {"standard": old} for n in range(100)}))
-    assert found["openai/m99"].prices
+def test_past_prices_count_towards_the_period_limit() -> None:
+    within = [
+        period(f"{year}-01-01T00:00:00Z", input=4.0, output=20.0)
+        for year in range(1990, 1990 + model_prices.MOST_PERIODS)
+    ]
+    found = read(price_list(openai={f"m{n}": {"standard": within} for n in range(5)}))
+    assert found["openai/m4"].prices
+    too_many = [
+        period(f"{year}-01-01T00:00:00Z", input=4.0, output=20.0)
+        for year in range(1900, 1900 + model_prices.MOST_PERIODS + 1)
+    ]
+    data = price_list(
+        openai={
+            "m0": {"standard": too_many},
+            "good": {"standard": [period(input=8.0, output=40.0)]},
+        }
+    )
+    found = read(data)
+    assert found["openai/m0"].prices == ()
+    assert found["openai/good"].prices
+    assert "too many price periods" in dict(fill.read_prices(exact(data), NOW).skipped)["openai/m0"]
 
 
 def test_a_provider_whose_prices_are_all_unreadable_refuses_the_list() -> None:
@@ -536,6 +587,7 @@ class World:
 
     def __init__(self, pool: db.Database) -> None:
         self.now, self.prices, self.facts = NOW, price_list(), facts()
+        self.published_shift = timedelta(0)
         self.down: set[str] = set()
         self.tampered = False
         self.asked: list[httpx.Request] = []
@@ -563,7 +615,8 @@ class World:
         if host == "raw.githubusercontent.com":
             body = json.dumps(self.prices).encode()
             if path.endswith("latest.json"):
-                latest = {"sha256": sha256(body).hexdigest(), "published_at": self.now.isoformat()}
+                published = self.now + self.published_shift
+                latest = {"sha256": sha256(body).hexdigest(), "published_at": published.isoformat()}
                 return httpx.Response(200, json=latest)
             return httpx.Response(200, content=body + b" " if self.tampered else body)
         replies: dict[str, Any] = {
@@ -700,18 +753,30 @@ async def test_a_price_that_ends_or_becomes_unreadable_ends_on_time(
     assert await world.price() == ()
 
 
-@pytest.mark.parametrize("where", ["name", "cost"])
-async def test_a_list_that_cannot_be_stored_fails_alone(world: World, where: str) -> None:
+async def test_a_list_that_cannot_be_stored_fails_alone(world: World) -> None:
     model = world.facts["openai"]["models"]["gpt-6.3-astra"]
-    if where == "name":
-        model["name"] = "bad\0name"
-    else:
-        model["cost"]["input"] = "1e2000000"
+    model["name"] = "bad\0name"
     await world.run()
     state = await world.store.state("models-dev")
     assert state is not None and state.failures == 1
     assert len(world.alerts) == 1 and "models-dev" in world.alerts[0]
     assert [offer.id for offer in await world.store.present("openai")] == ["gpt-6.3-astra"]
+
+
+async def test_an_extreme_models_dev_price_is_ignored_and_refresh_continues(
+    world: World,
+) -> None:
+    model = world.facts["openai"]["models"]["gpt-6.3-astra"]
+    model["cost"]["input"] = "1e2000000"
+    await world.run()
+    state = await world.store.state("models-dev")
+    assert state is not None and state.last_error is None and state.failures == 0
+    assert world.alerts == []
+    (offer,) = await world.store.present("openai")
+    assert offer.id == "gpt-6.3-astra"
+    # models.dev's one good remaining line is never used as a price.
+    assert offer.prices == ()
+    assert offer.limits.context == 1050000
 
 
 async def test_a_list_that_is_down_for_weeks_does_not_stop_the_others(world: World) -> None:
@@ -854,3 +919,80 @@ async def test_other_connections_do_not_read_the_lists() -> None:
 def test_a_price_line_for_long_prompts_is_not_mistaken_for_the_usual_one() -> None:
     lines = (Price(what="input", usd=Decimal(9), when=When(above_tokens=1)),)
     assert fill._usual(lines, "input") is None
+
+
+async def test_both_alert_thresholds_fire_when_one_failure_jumps_past_them(
+    world: World,
+) -> None:
+    await world.run()
+    world.down = {PRICES}
+    await world.run(timedelta(days=8))
+    assert len(world.alerts) == 2
+    assert "last good copy is used for 7 days" in world.alerts[0]
+    assert "no longer used" in world.alerts[1]
+
+
+async def test_prices_stop_seven_days_after_their_publication(world: World) -> None:
+    world.published_shift = -model_prices.OLDEST
+    await world.run()
+    assert await world.price()
+    world.down = {PRICES}
+    world.now += fill.LONGEST - model_prices.OLDEST
+    assert await world.price()
+    world.now += timedelta(seconds=1)
+    assert await world.price() == ()
+
+
+async def test_a_future_dated_price_list_is_refused(world: World) -> None:
+    world.published_shift = timedelta(seconds=1)
+    await world.run()
+    state = await world.store.state("model-prices")
+    assert state is not None and state.failures == 1
+    assert "future" in (state.last_error or "")
+    assert await world.price() == ()
+
+
+async def test_a_slow_reader_is_bounded_by_the_same_time_limit(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+
+    import heimdall_api.refresh as refresh_module
+
+    def slow(data: Any, at: datetime) -> Any:
+        time.sleep(0.12)
+        return fill.read_prices(data, at)
+
+    monkeypatch.setattr(refresh_module, "TIMEOUT_S", 0.03)
+    monkeypatch.setitem(
+        world.refresher._references,
+        "model-prices",
+        REFERENCES[0]._replace(reader=slow),
+    )
+    await world.run()
+    state = await world.store.state("model-prices")
+    assert state is not None and state.failures == 1
+    assert "took longer" in (state.last_error or "")
+
+
+async def test_a_slow_follow_is_bounded_by_the_same_time_limit(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+
+    import heimdall_api.refresh as refresh_module
+
+    def slow_follow(latest: Any, now: datetime) -> tuple[str, str]:
+        time.sleep(0.12)
+        return model_prices.snapshot(latest, now)
+
+    monkeypatch.setattr(refresh_module, "TIMEOUT_S", 0.03)
+    monkeypatch.setitem(
+        world.refresher._references,
+        "model-prices",
+        REFERENCES[0]._replace(follow=slow_follow),
+    )
+    await world.run()
+    state = await world.store.state("model-prices")
+    assert state is not None and state.failures == 1
+    assert "took longer" in (state.last_error or "")

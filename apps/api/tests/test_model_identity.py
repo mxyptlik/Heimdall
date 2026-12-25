@@ -68,3 +68,7 @@ def test_offer_identity_map_is_exact_and_empty_by_default() -> None:
         validate_offer_aliases({("openai", "offer"): "gpt-6.2-sol"})
     with pytest.raises(ModelIdentityError):
         validate_offer_aliases({("", "offer"): "openai/gpt-6.2-sol"})
+    with pytest.raises(ModelIdentityError):
+        validate_offer_aliases({("openai", "offer"): "anthropic/claude-opus-5.6"})
+    with pytest.raises(ModelIdentityError):
+        validate_offer_aliases({("openai", "offer"): "openai"})

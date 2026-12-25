@@ -113,6 +113,11 @@ def validate_offer_aliases(aliases: Mapping[tuple[str, str], str]) -> None:
             raise ModelIdentityError(
                 f"offer alias {key!r} must point to a canonical model id, not alias {model_id!r}"
             )
+        owner, slash, _ = model_id.partition("/")
+        if not slash or owner != provider:
+            raise ModelIdentityError(
+                f"offer alias {key!r} must point to a model id of provider {provider!r}"
+            )
 
 
 validate_offer_aliases(OFFER_MODEL_ALIASES)
@@ -131,7 +136,8 @@ def offer_card_model(
     caller still needs exactly one card with the result.
     """
     if (provider, offer_id) in aliases:
-        return aliases[provider, offer_id]
+        target = aliases[provider, offer_id]
+        return target if target.startswith(f"{provider}/") else None
     if provider == "anthropic" and (found := _CLAUDE.fullmatch(offer_id)):
         name, major, minor = found.groups()
         return f"anthropic/claude-{name}-{major}.{minor}"
