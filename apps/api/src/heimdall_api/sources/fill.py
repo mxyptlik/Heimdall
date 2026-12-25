@@ -12,7 +12,7 @@ from typing import Any
 
 from ..offer import Offer, Price, When
 from . import model_prices, models_dev
-from ._common import Reading
+from ._common import Reading, mapping
 
 PROVIDERS: Mapping[str, str] = {
     "openai": "openai",
@@ -28,6 +28,7 @@ MOST_APART = 4
 """A price is used only if the other list has one too. Further apart, one is badly wrong."""
 FORMATS = {"openai": frozenset({"responses"})}
 """OpenAI's newer models refuse the chat requests we send today, which use `max_tokens`."""
+MOST_MODELS = 1000
 MOST_TEXT = 1_000_000
 """Several times what these providers have there. Far more would slow the whole server down."""
 NO_EFFORT = frozenset({"google-ai-studio"})
@@ -39,7 +40,10 @@ def read_facts(data: Any, read_at: datetime) -> Reading:
     if not isinstance(data, Mapping):
         raise ValueError("models.dev did not answer with an object")
     names = sorted(PROVIDERS.values())
-    needed = {name: data[name] for name in names if name in data}
+    # Only the models: whatever else a provider has there would be noted again on every model.
+    needed = {name: {"models": mapping(mapping(data.get(name)).get("models"))} for name in names}
+    if sum(len(entry["models"]) for entry in needed.values()) > MOST_MODELS:
+        raise ValueError("the list has too many entries")
     if len(repr(needed)) > MOST_TEXT:
         raise ValueError("the list is too large")
     reading = models_dev.read_models(needed, read_at)

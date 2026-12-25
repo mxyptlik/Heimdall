@@ -196,7 +196,7 @@ def _lines(provider: str, rates: Any) -> tuple[Price, ...]:
         long = _core(tier)
         if not base.keys() <= long.keys():
             raise ValueError("a long prompt price is incomplete")
-        if long["input"] < base["input"] or long["output"] < base["output"]:
+        if any(long[name] < usd for name, usd in base.items()):
             raise ValueError("a long prompt costs less than a short one")
         found += [
             Price(what=name, usd=usd, when=When(above_tokens=above)) for name, usd in long.items()

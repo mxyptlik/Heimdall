@@ -385,6 +385,8 @@ class OfferStore:
         found = {(row["connection"], row["id"]): row for row in rows}
         announced: dict[str, list[Offer]] = {}
         for row in rows:
+            if row["connection"] != model_prices.CONNECTION:
+                continue
             model, at, _ = row["id"].partition(model_prices.AT)
             today = found.get((model_prices.CONNECTION, model))
             # An announcement counts only if the latest reading still made it.

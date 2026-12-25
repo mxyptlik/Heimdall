@@ -207,6 +207,12 @@ def test_long_prompts_and_hour_long_writes_keep_their_own_prices() -> None:
             "output": 20.0,
             "tiers": [{"above": n, "input": 8.0, "output": 30.0} for n in range(1, 60)],
         },
+        {
+            "input": 4.0,
+            "output": 20.0,
+            "cache_read": 0.4,
+            "tiers": [{"above": 9, "input": 8.0, "output": 30.0, "cache_read": 0.08}],
+        },
         {"input": 4.0, "output": 20.0, "cache_read": 0},
         {"input": 4.0, "output": 20.0, "cache_write": 0.004},
         {"input": 4.0, "output": 20.0, "cache_write_1h_multiple": 0},
@@ -270,6 +276,16 @@ def test_an_endless_list_is_refused_whole() -> None:
     huge = {"gpt-6.3-astra": model | {"reasoning_options": levels}}
     with pytest.raises(ValueError, match="too large"):
         fill.read_facts(exact(facts(openai={"models": huge})), NOW)
+
+
+def test_only_the_models_of_models_dev_are_read_and_not_too_many() -> None:
+    data = facts()
+    data["openai"] |= {f"extra-{n}": n for n in range(1000)}
+    for offer in fill.read_facts(exact(data), NOW).offers:
+        assert not [name for name in offer.not_understood if "extra" in name]
+    data["openai"]["models"] = {f"m{n}": {} for n in range(1500)}
+    with pytest.raises(ValueError, match="too many"):
+        fill.read_facts(exact(data), NOW)
 
 
 def test_old_prices_do_not_count_towards_the_limit() -> None:
