@@ -27,7 +27,7 @@ from heimdall_api.ledger import (
     OverCap,
     Usage,
 )
-from heimdall_api.offer import Offer, Price
+from heimdall_api.offer import Limits, Offer, Price
 from heimdall_api.plan import PlanRules, make_plan
 from heimdall_api.pool import Choice, Model, Prices
 from heimdall_api.provider import OpenRouter
@@ -110,6 +110,9 @@ def make_offer() -> Offer:
         name="Model",
         kind="chat",
         read_at=READ_AT,
+        reads=frozenset({"text"}),
+        writes=frozenset({"text"}),
+        limits=Limits(context=1_000_000, input=1_000_000, output=100_000),
         prices=(
             Price(what="input", usd=Decimal("0.1")),
             Price(what="output", usd=Decimal("0.5")),

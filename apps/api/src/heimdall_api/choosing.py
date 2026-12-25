@@ -101,6 +101,8 @@ class RequestFacts:
     """The connection this conversation is already on, if it has one."""
     resting: frozenset[uuid.UUID] = frozenset()
     refused: frozenset[uuid.UUID] = frozenset()
+    output_default: bool = False
+    """Whether ``output_tokens`` is Heimdall's default limit rather than the caller's own."""
 
     def __post_init__(self) -> None:
         if self.format not in _FORMATS:
@@ -368,6 +370,17 @@ def price_for_request(
     return TokenPrice(input_price, output_price, cost)
 
 
+def effective_output_tokens(request: RequestFacts, offer: Offer) -> int:
+    """The output the request may ask of this offer.
+
+    When the caller did not give an output limit, the default is capped by the offer's own
+    output limit, so a model with a smaller limit is not chosen for more than it can answer.
+    """
+    if request.output_default and offer.limits.output is not None:
+        return min(request.output_tokens, offer.limits.output)
+    return request.output_tokens
+
+
 def _privacy_blocked(request: RequestFacts, offer: Offer) -> _Blocked | None:
     if not request.no_training:
         return None
@@ -422,9 +435,10 @@ def _check_offer(
         return privacy
 
     limits = offer.limits
+    output = effective_output_tokens(request, offer)
     if limits.context is None:
         return _Blocked("context_window_unknown", "The offer does not give a context window.")
-    total = request.input_tokens + request.output_tokens
+    total = request.input_tokens + output
     if total > limits.context:
         return _Blocked(
             "too_long_for_context",
@@ -438,11 +452,10 @@ def _check_offer(
         )
     if limits.output is None:
         return _Blocked("output_limit_unknown", "The offer does not give an output limit.")
-    if request.output_tokens > limits.output:
+    if output > limits.output:
         return _Blocked(
             "output_too_long",
-            f"The request asks for {request.output_tokens} output tokens but the limit is"
-            f" {limits.output}.",
+            f"The request asks for {output} output tokens but the limit is {limits.output}.",
         )
 
     if request.tools:
@@ -480,7 +493,7 @@ def _check_offer(
                 f"{_label(connection, provider)} is paid by use, its auto-switch is off and it"
                 " was not named, so it is not used automatically.",
             )
-        price = price_for_request(offer, request.input_tokens, request.output_tokens, request.now)
+        price = price_for_request(offer, request.input_tokens, output, request.now)
     return door, price
 
 

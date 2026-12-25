@@ -31,7 +31,7 @@ from .guard import read_body
 from .ledger import Balance, Hold, Ledger, Replay
 from .live import AUTO_NAMES, LiveRouter
 from .money import nanos_to_usd
-from .plan import PlanRules, make_plan, parse, serialise, work_of
+from .plan import PlanRules, make_plan, parse, serialise, serving_fields, work_of
 from .pool import Choice, Model
 from .preferences import Preferences, PreferenceStore, narrowed
 from .reader import TaskReader
@@ -57,34 +57,6 @@ def replayed(earlier: Replay, stream: bool) -> Response:
 def _shorter(names: Sequence[str]) -> list[str]:
     more = len(names) - MOST_IGNORED
     return [*names[:MOST_IGNORED], *([f"and {more} more"] if more > 0 else [])]
-
-
-def _serving_fields(serving: Serving | None) -> dict[str, Any]:
-    """Plan rule fields for a chosen connection, or the legacy defaults."""
-    if serving is None:
-        return {
-            "route": None,
-            "sent_model": None,
-            "connection_id": None,
-            "connection_provider": None,
-            "connection_reason": None,
-            "connection_paid_by": None,
-            "connection_fallback": False,
-            "offer": None,
-            "serving": None,
-        }
-    choice = serving.choice
-    return {
-        "route": serving.route,
-        "sent_model": choice.offer.id,
-        "connection_id": choice.connection_id,
-        "connection_provider": choice.provider_id,
-        "connection_reason": choice.reason,
-        "connection_paid_by": choice.paid_by,
-        "connection_fallback": serving.fallback,
-        "offer": choice.offer,
-        "serving": serving,
-    }
 
 
 async def _still_there(request: Request) -> None:
@@ -286,7 +258,7 @@ class Answers:
             fmt.media(body),
             ask.input_tokens,
             work_of(ask, pin, reading) if keys else None,
-            **_serving_fields(serving),
+            **serving_fields(serving),
         )
         plan = make_plan(fmt, body, chosen.choice, asked, rules)
 
@@ -311,13 +283,18 @@ class Answers:
                     if exc.code == NO_SUITABLE_CONNECTION:
                         return None
                     raise
-            return make_plan(
-                fmt,
-                body,
-                choice,
-                asked,
-                replace(rules, record=instead, **_serving_fields(backup_serving)),
-            )
+            try:
+                return make_plan(
+                    fmt,
+                    body,
+                    choice,
+                    asked,
+                    replace(rules, record=instead, **serving_fields(backup_serving)),
+                )
+            except ApiError as exc:
+                if exc.code == NO_SUITABLE_CONNECTION:
+                    return None
+                raise
 
         # Made only when needed, because each holds a full copy of the request.
         backups = tuple(partial(backup, choice) for choice in chosen.backups)
