@@ -170,6 +170,9 @@ class ConnectionMemory:
     write. ``snapshot_revision`` is the row's revision when read (None when there was no row),
     and ``revision`` is the revision this request currently owns after writing, or None when it
     does not own the row. ``attempted`` holds the connections actually tried in this request.
+    ``allowed_providers`` is the effective workspace+key connection allowlist (None means any),
+    ``named_connection`` is the connection the caller named, and ``ticket`` orders concurrent
+    claims so an older request never clobbers a newer one.
     """
 
     key: bytes
@@ -180,6 +183,10 @@ class ConnectionMemory:
     connection_id: uuid.UUID | None = None
     attempted: set[uuid.UUID] = field(default_factory=set)
     workspace: str = ""
+    allowed_providers: frozenset[str] | None = None
+    named_connection: uuid.UUID | None = None
+    api_key: uuid.UUID | None = None
+    ticket: int | None = None
 
     def mark_attempted(self, connection_id: uuid.UUID | None) -> None:
         if connection_id is not None:
@@ -313,6 +320,8 @@ class Ledger:
                 else None
             )
             chosen_memory = ConnectionMemory(key=session.key, before=before, workspace=workspace)
+        if chosen_memory is not None and chosen_memory.api_key is None:
+            chosen_memory.api_key = hold.api_key
         if not has_attribution and session is None and chosen_memory is None:
             row = await self._call(sql, *args)
         else:
@@ -377,6 +386,10 @@ class Ledger:
         connection_id: uuid.UUID,
     ) -> bool:
         """Write a request's optimistic connection with a CAS revision."""
+        if memory.ticket is None:
+            memory.ticket = int(
+                await conn.fetchval("SELECT nextval('core.session_connection_ticket')")
+            )
         if not memory.snapshotted:
             row = await conn.fetchrow(
                 "SELECT connection_id, written_by_request, revision"
@@ -395,20 +408,22 @@ class Ledger:
         if memory.snapshot_revision is None:
             found = await conn.fetchval(
                 "INSERT INTO core.session_connections"
-                " (workspace_id, key, connection_id, written_by_request, revision, updated_at)"
-                " SELECT $1, $2, c.id, $4, 1, now() FROM core.connections c"
+                " (workspace_id, key, connection_id, written_by_request, revision, updated_at,"
+                "  written_ticket)"
+                " SELECT $1, $2, c.id, $4, 1, now(), $5 FROM core.connections c"
                 " WHERE c.id = $3 AND c.workspace_id = $1"
                 " ON CONFLICT (workspace_id, key) DO NOTHING RETURNING revision",
                 workspace,
                 memory.key,
                 connection_id,
                 request_id,
+                memory.ticket,
             )
         else:
             found = await conn.fetchval(
                 "UPDATE core.session_connections sc"
                 " SET connection_id = $3, written_by_request = $4,"
-                " revision = sc.revision + 1, updated_at = now()"
+                " revision = sc.revision + 1, updated_at = now(), written_ticket = $6"
                 " WHERE sc.workspace_id = $1 AND sc.key = $2 AND sc.revision = $5"
                 " AND EXISTS (SELECT 1 FROM core.connections c"
                 "  WHERE c.id = $3 AND c.workspace_id = $1)"
@@ -418,12 +433,13 @@ class Ledger:
                 connection_id,
                 request_id,
                 memory.snapshot_revision,
+                memory.ticket,
             )
+        memory.connection_id = connection_id
         if found is None:
             memory.revision = None
             return False
         memory.revision = int(found)
-        memory.connection_id = connection_id
         return True
 
     async def _update_pending(
@@ -435,12 +451,16 @@ class Ledger:
         connection_id: uuid.UUID | None,
     ) -> bool:
         """Update this request's own pending connection after a same-model failover."""
-        if memory is None or memory.revision is None or connection_id is None:
+        if memory is None or connection_id is None:
+            return False
+        previous = memory.connection_id
+        memory.connection_id = connection_id
+        if memory.revision is None:
             return False
         found = await conn.fetchval(
             "UPDATE core.session_connections sc"
             " SET connection_id = $3, written_by_request = $4,"
-            " revision = sc.revision + 1, updated_at = now()"
+            " revision = sc.revision + 1, updated_at = now(), written_ticket = $6"
             " WHERE sc.workspace_id = $1 AND sc.key = $2"
             " AND sc.written_by_request = $4 AND sc.revision = $5"
             " AND EXISTS (SELECT 1 FROM core.connections c"
@@ -451,12 +471,32 @@ class Ledger:
             connection_id,
             request_id,
             memory.revision,
+            memory.ticket or 0,
         )
+        if found is None and previous is not None:
+            # The row was committed as our own last value and no newer ticket owns it;
+            # reacquire it so this still-latest request can update its session pin.
+            found = await conn.fetchval(
+                "UPDATE core.session_connections sc"
+                " SET connection_id = $3, written_by_request = $4,"
+                " revision = sc.revision + 1, updated_at = now(), written_ticket = $5"
+                " WHERE sc.workspace_id = $1 AND sc.key = $2"
+                " AND sc.written_by_request IS NULL AND sc.connection_id = $6"
+                " AND sc.written_ticket <= $5"
+                " AND EXISTS (SELECT 1 FROM core.connections c"
+                "  WHERE c.id = $3 AND c.workspace_id = $1)"
+                " RETURNING sc.revision",
+                workspace,
+                memory.key,
+                connection_id,
+                request_id,
+                memory.ticket or 0,
+                previous,
+            )
         if found is None:
             memory.revision = None
             return False
         memory.revision = int(found)
-        memory.connection_id = connection_id
         return True
 
     async def _finalize_pending_safe(
@@ -468,28 +508,136 @@ class Ledger:
         connection_id: uuid.UUID | None = None,
     ) -> bool:
         """Finalize without recreating a connection that has since been deleted."""
-        if memory is None or memory.revision is None:
+        if memory is None:
             return False
         target = memory.connection_id if connection_id is None else connection_id
+        if memory.revision is not None:
+            found = await conn.fetchval(
+                "UPDATE core.session_connections sc"
+                " SET connection_id = (SELECT c.id FROM core.connections c"
+                "  WHERE c.id = coalesce($3, sc.connection_id) AND c.workspace_id = $1),"
+                " written_by_request = NULL, revision = sc.revision + 1,"
+                " updated_at = now(), written_ticket = $6"
+                " WHERE sc.workspace_id = $1 AND sc.key = $2"
+                " AND sc.written_by_request = $4 AND sc.revision = $5"
+                " RETURNING sc.revision",
+                workspace,
+                memory.key,
+                target,
+                request_id,
+                memory.revision,
+                memory.ticket or 0,
+            )
+            if found is not None:
+                memory.revision = None
+                memory.connection_id = target
+                return True
+        return await self._commit_serving(conn, workspace, memory, target)
+
+    async def _commit_serving(
+        self,
+        conn: asyncpg.pool.PoolConnectionProxy,
+        workspace: str,
+        memory: ConnectionMemory,
+        target: uuid.UUID | None,
+    ) -> bool:
+        """Commit a successful request's serving connection without clobbering a newer success."""
+        if target is None:
+            return False
+        ticket = memory.ticket or 0
         found = await conn.fetchval(
-            "UPDATE core.session_connections sc"
-            " SET connection_id = (SELECT c.id FROM core.connections c"
-            "  WHERE c.id = coalesce($3, sc.connection_id) AND c.workspace_id = $1),"
-            " written_by_request = NULL, revision = sc.revision + 1, updated_at = now()"
-            " WHERE sc.workspace_id = $1 AND sc.key = $2"
-            " AND sc.written_by_request = $4 AND sc.revision = $5"
-            " RETURNING sc.revision",
+            "INSERT INTO core.session_connections"
+            " (workspace_id, key, connection_id, written_by_request, revision, updated_at,"
+            "  written_ticket)"
+            " SELECT $1, $2, c.id, NULL, 1, now(), $4 FROM core.connections c"
+            " WHERE c.id = $3 AND c.workspace_id = $1"
+            " ON CONFLICT (workspace_id, key) DO UPDATE"
+            " SET connection_id = excluded.connection_id, written_by_request = NULL,"
+            " revision = core.session_connections.revision + 1, updated_at = now(),"
+            " written_ticket = excluded.written_ticket"
+            " WHERE (core.session_connections.written_by_request IS NULL"
+            "        AND core.session_connections.written_ticket <= excluded.written_ticket)"
+            "    OR (core.session_connections.written_by_request IS NOT NULL"
+            "        AND core.session_connections.written_ticket < excluded.written_ticket)"
+            " RETURNING revision",
             workspace,
             memory.key,
             target,
-            request_id,
-            memory.revision,
+            ticket,
         )
         if found is None:
-            memory.revision = None
             return False
         memory.revision = None
         memory.connection_id = target
+        return True
+
+    async def _stored_allowed_providers(
+        self,
+        conn: asyncpg.pool.PoolConnectionProxy,
+        workspace: str,
+        api_key: uuid.UUID | None,
+    ) -> frozenset[str] | None:
+        """Read the stored workspace+key connection allowlist, safely defaulting to any."""
+        from .connection_policy import (
+            ConnectionMode,
+            ConnectionPolicy,
+            ConnectionTarget,
+            read_targets,
+        )
+
+        row = await conn.fetchrow(
+            "SELECT connection_mode, connection_targets"
+            " FROM core.preferences WHERE workspace_id = $1",
+            workspace,
+        )
+        mode: ConnectionMode = "any"
+        targets: tuple[ConnectionTarget, ...] = ()
+        if row is not None:
+            if row["connection_mode"] in ("any", "prefer", "only"):
+                mode = row["connection_mode"]
+            targets = read_targets(row["connection_targets"])
+        key_targets: tuple[ConnectionTarget, ...] = ()
+        if api_key is not None:
+            raw = await conn.fetchval(
+                "SELECT connection_targets FROM core.api_keys WHERE id = $1 AND workspace_id = $2",
+                api_key,
+                workspace,
+            )
+            key_targets = read_targets(raw) if raw is not None else ()
+        return ConnectionPolicy(mode, targets, key_targets).allowed_providers
+
+    async def _may_restore(
+        self,
+        conn: asyncpg.pool.PoolConnectionProxy,
+        workspace: str,
+        connection_id: uuid.UUID,
+        memory: ConnectionMemory,
+        api_key: uuid.UUID | None,
+    ) -> bool:
+        """Whether S0 may still be restored as sticky memory under current policy and settings."""
+        from .connections import BY_ID
+
+        row = await conn.fetchrow(
+            "SELECT id, provider, enabled, auto_switch FROM core.connections"
+            " WHERE id = $1 AND workspace_id = $2",
+            connection_id,
+            workspace,
+        )
+        if row is None or not row["enabled"]:
+            return False
+        allowed = memory.allowed_providers
+        stored = await self._stored_allowed_providers(conn, workspace, api_key)
+        if stored is not None:
+            allowed = stored if allowed is None else allowed & stored
+        if allowed is not None and row["provider"] not in allowed:
+            return False
+        provider = BY_ID.get(row["provider"])
+        if provider is None:
+            return False
+        if provider.paid_by == "use" and not row["auto_switch"]:
+            # An explicit name overrides auto_switch for that request only.
+            if memory.named_connection != connection_id:
+                return False
         return True
 
     async def _roll_back_pending(
@@ -500,6 +648,7 @@ class Ledger:
         memory: ConnectionMemory | None,
         *,
         ignore_attempted: bool = False,
+        api_key: uuid.UUID | None = None,
     ) -> tuple[bool, uuid.UUID | None]:
         """Restore S0 or clear, only while this request still owns the pending write.
 
@@ -511,17 +660,18 @@ class Ledger:
         if memory.before is not None and (
             ignore_attempted or memory.before not in memory.attempted
         ):
-            exists = await conn.fetchval(
-                "SELECT id FROM core.connections WHERE id = $1 AND workspace_id = $2",
-                memory.before,
+            restore = await self._may_restore(
+                conn,
                 workspace,
+                memory.before,
+                memory,
+                api_key if api_key is not None else memory.api_key,
             )
-            restore = exists is not None
         if restore:
             found = await conn.fetchval(
                 "UPDATE core.session_connections"
                 " SET connection_id = $3, written_by_request = NULL,"
-                " revision = revision + 1, updated_at = now()"
+                " revision = revision + 1, updated_at = now(), written_ticket = 0"
                 " WHERE workspace_id = $1 AND key = $2"
                 " AND written_by_request = $4 AND revision = $5"
                 " RETURNING revision",
@@ -742,20 +892,23 @@ class Ledger:
                 hold.request_id,
                 json.dumps(decision),
             )
-            if session is not None:
-                await self._stay(conn, attempt["workspace_id"], session)
+            chosen = (
+                attribution.connection_id
+                if attribution is not None and attribution.connection_id is not None
+                else session.connection_id
+                if session is not None
+                else None
+            )
             if stored is not None:
-                chosen = (
-                    attribution.connection_id
-                    if attribution is not None and attribution.connection_id is not None
-                    else session.connection_id
-                    if session is not None
-                    else None
-                )
-                if chosen is not None and await self._update_pending(
+                if await self._update_pending(
                     conn, attempt["workspace_id"], hold.request_id, stored, chosen
                 ):
-                    stored.mark_attempted(chosen)
+                    if session is not None:
+                        await self._stay(conn, attempt["workspace_id"], session)
+                    if chosen is not None:
+                        stored.mark_attempted(chosen)
+            elif session is not None:
+                await self._stay(conn, attempt["workspace_id"], session)
         if stored is not None:
             self._memories[hold.request_id] = stored
 
@@ -996,15 +1149,17 @@ class Ledger:
                 hold.request_id,
                 stored,
                 ignore_attempted=error_code == "NOT_SENT",
+                api_key=hold.api_key,
             )
             if session is not None:
-                await self._go_back(
-                    conn,
-                    attempt["workspace_id"],
-                    session,
-                    connection=restored,
-                    set_connection=owned,
-                )
+                if stored is None or owned:
+                    await self._go_back(
+                        conn,
+                        attempt["workspace_id"],
+                        session,
+                        connection=restored,
+                        set_connection=owned,
+                    )
                 if session.work is not None:
                     await self._unlog(conn, hold.request_id, session.work)
         self._memories.pop(hold.request_id, None)
@@ -1089,6 +1244,24 @@ class Ledger:
             )
             await conn.execute(
                 "DELETE FROM core.sessions WHERE used_at < now() - interval '30 days'"
+            )
+            await conn.execute(
+                "DELETE FROM core.session_connections WHERE updated_at < now() - interval '30 days'"
+            )
+            await conn.execute(
+                "DELETE FROM core.session_connections sc"
+                " WHERE sc.written_by_request IS NOT NULL"
+                " AND NOT EXISTS ("
+                "  SELECT 1 FROM core.requests r"
+                "  WHERE r.id = sc.written_by_request AND r.state IN ('running', 'unknown'))"
+            )
+            await conn.execute(
+                "UPDATE core.session_connections sc"
+                " SET written_by_request = NULL"
+                " WHERE sc.written_by_request IS NOT NULL"
+                " AND EXISTS ("
+                "  SELECT 1 FROM core.requests r"
+                "  WHERE r.id = sc.written_by_request AND r.state = 'unknown')"
             )
         return swept
 
