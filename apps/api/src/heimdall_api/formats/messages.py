@@ -1,5 +1,6 @@
 """Anthropic Messages."""
 
+from dataclasses import dataclass
 from typing import Any
 
 from .. import signs
@@ -28,6 +29,14 @@ from .base import (
     said,
     smaller_budget,
 )
+
+
+@dataclass(frozen=True)
+class _WriteCounts:
+    total: int | None
+    five: int | None
+    hour: int | None
+    malformed: bool = False
 
 
 class Messages(Format):
@@ -217,7 +226,10 @@ class Messages(Format):
             outcome.served_model = clean_text(source.get("model")) or outcome.served_model
             if isinstance(source.get("usage"), dict):
                 found = {k: v for k, v in source["usage"].items() if v is not None}
-                outcome.usage = {**outcome.usage, **found}
+                if kind == "message_start":  # a delta that came first stays the later report
+                    outcome.usage = self._merge_usage(found, outcome.usage)
+                else:
+                    outcome.usage = self._merge_usage(outcome.usage, found)
             outcome.cut_off |= source.get("stop_reason") == "max_tokens"
         delta = data.get("delta") if kind == "message_delta" else None
         if isinstance(delta, dict):
@@ -225,11 +237,181 @@ class Messages(Format):
         if kind in ("message_stop", "message"):
             outcome.finished = True
 
+    @staticmethod
+    def _merge_usage(earlier: Json, later: Json) -> Json:
+        """Fold a later stream report into an earlier one.
+
+        Counts are replaced, never maximised, so tokens revised downwards or moved between
+        fields are not billed twice. A malformed or absent count replaces nothing. A zero is
+        taken as a placeholder unless the other input counts rose, which shows that the tokens
+        moved. Output never drops to zero.
+        """
+        if not earlier:
+            return dict(later)
+        merged = {**earlier, **later}
+        inputs = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+
+        def rose(but: tuple[str, ...]) -> bool:
+            pairs = [(count(earlier.get(k)), count(later.get(k))) for k in inputs if k not in but]
+            gained = [new - (old or 0) for old, new in pairs if new is not None]
+            return sum(gained) > 0
+
+        for key in (*inputs[:2], "output_tokens"):
+            old, new = count(earlier.get(key)), count(later.get(key))
+            if key in earlier and old is not None:
+                if new is None or (new == 0 < old and (key == "output_tokens" or not rose((key,)))):
+                    merged[key] = earlier[key]
+        Messages._merge_writes(earlier, later, merged, rose(inputs[2:]))
+        return merged
+
+    @staticmethod
+    def _merge_writes(earlier: Json, later: Json, merged: Json, moved: bool) -> None:
+        """Merge the cache-write total and its lifetime breakdown as one report."""
+        total_key, split_key = "cache_creation_input_tokens", "cache_creation"
+        keys = ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens")
+        known = Messages._write_counts(earlier)
+        total = count(later.get(total_key))
+        split = later.get(split_key)
+        before = earlier.get(split_key)
+
+        def keep_earlier(key: str) -> None:
+            if key in earlier:
+                merged[key] = earlier[key]
+            else:
+                merged.pop(key, None)
+
+        if total is None and count(earlier.get(total_key)) is not None:
+            keep_earlier(total_key)
+        given = [later[total_key]] if total_key in later else []
+        if isinstance(split, dict):
+            given += [split[k] for k in keys if k in split]
+        zero_only = (split is None or isinstance(split, dict)) and all(count(v) == 0 for v in given)
+        if given and zero_only and (known.total or 0) > 0:
+            if moved:
+                merged[total_key] = 0
+                merged.pop(split_key, None)
+            else:
+                keep_earlier(total_key)
+                keep_earlier(split_key)
+            return
+
+        if split is None:
+            keep_earlier(split_key)
+            # A revised total without a breakdown: one-hour writes are the last to shrink.
+            if total is not None and known.five is not None and known.hour is not None:
+                if total != known.total:
+                    grew = total > (known.total or 0)
+                    hour = total - known.five if grew else min(known.hour, total)
+                    merged[split_key] = dict(zip(keys, (total - hour, hour), strict=True))
+            return
+        old = before if isinstance(before, dict) else {}
+        old_hour = count(old.get(keys[1])) or 0
+        if not isinstance(split, dict):
+            if old_hour > 0:
+                keep_earlier(split_key)
+            return
+
+        # A malformed value yields to an earlier positive count, and to nothing weaker.
+        found = {
+            k: old[k] if count(v) is None and (count(old.get(k)) or 0) > 0 else v
+            for k, v in split.items()
+        }
+        unreadable = any(k in found and count(found[k]) is None for k in keys)
+        explicit = sum(count(found.get(k)) or 0 for k in keys)
+        limit = total if total is not None else known.total
+        for key in keys:
+            if key in found or key not in old:
+                continue
+            value = count(old[key])
+            # Never fill a five-minute count beside an unreadable one-hour count.
+            if unreadable and key == keys[0]:
+                continue
+            if value is not None and limit is not None:
+                found[key] = min(value, max(limit - explicit, 0))
+                explicit += found[key]
+            else:
+                found[key] = old[key]
+        merged[split_key] = found
+        if total is None and all(count(split.get(k)) is not None for k in keys):
+            merged[total_key] = explicit
+
+    @staticmethod
+    def _write_counts(usage: Json) -> _WriteCounts:
+        """Total, five-minute and one-hour cache-write tokens.
+
+        An explicit `cache_creation` breakdown wins over its top-level total. If both explicit
+        fields are present and sum to less than the top-level total, the unexplained residual
+        is billed as one-hour writes, the more expensive lifetime. If only one field is
+        present, the remaining reported tokens belong to the missing lifetime. A malformed
+        explicit breakdown never falls back to pricing the whole total at the five-minute
+        price: valid siblings are kept and unresolved tokens are billed as one-hour writes.
+        A malformed breakdown with no reported total makes the cost unknown. Without any
+        breakdown, the top-level total remains a standard five-minute write.
+        """
+        reported = count(usage.get("cache_creation_input_tokens"))
+        breakdown = usage.get("cache_creation")
+        if breakdown is None:
+            return _WriteCounts(reported, None, None)
+        if not isinstance(breakdown, dict):
+            if reported is None:
+                return _WriteCounts(None, None, None, malformed=True)
+            return _WriteCounts(reported, 0, reported)
+        five_present = "ephemeral_5m_input_tokens" in breakdown
+        hour_present = "ephemeral_1h_input_tokens" in breakdown
+        if not five_present and not hour_present:
+            return _WriteCounts(reported, None, None)
+        five = count(breakdown.get("ephemeral_5m_input_tokens")) if five_present else None
+        hour = count(breakdown.get("ephemeral_1h_input_tokens")) if hour_present else None
+        five_invalid = five_present and five is None
+        hour_invalid = hour_present and hour is None
+        if five_invalid or hour_invalid:
+            if reported is None:
+                return _WriteCounts(None, None, None, malformed=True)
+            known_five = five or 0
+            known_hour = hour or 0
+            total = max(reported, known_five + known_hour)
+            residual = total - known_five - known_hour
+            return _WriteCounts(total, known_five, known_hour + residual)
+        if five_present and hour_present:
+            explicit_five = five or 0
+            explicit_hour = hour or 0
+            total = explicit_five + explicit_hour
+            if reported is not None and reported > total:
+                explicit_hour += reported - total
+                total = reported
+            return _WriteCounts(total, explicit_five, explicit_hour)
+        if five_present:
+            explicit_five = five or 0
+            explicit_hour = 0
+            if reported is not None and reported > explicit_five:
+                explicit_hour = reported - explicit_five
+                total = reported
+            else:
+                total = explicit_five
+            return _WriteCounts(total, explicit_five, explicit_hour)
+        explicit_hour = hour or 0
+        explicit_five = 0
+        if reported is not None and reported > explicit_hour:
+            explicit_five = reported - explicit_hour
+            total = reported
+        else:
+            total = explicit_hour
+        return _WriteCounts(total, explicit_five, explicit_hour)
+
+    def cache_write_lifetimes(self, outcome: Outcome) -> tuple[int | None, int | None] | None:
+        counts = self._write_counts(outcome.usage)
+        if counts.malformed or counts.five is None or counts.hour is None:
+            return None
+        return (counts.five, counts.hour)
+
     def token_usage(
         self, outcome: Outcome
     ) -> tuple[int | None, int | None, int | None, int | None] | None:
+        counts = self._write_counts(outcome.usage)
+        if counts.malformed:
+            return None
         read = count(outcome.usage.get("cache_read_input_tokens"))
-        write = count(outcome.usage.get("cache_creation_input_tokens"))
+        write = counts.total
         fresh = count(outcome.usage.get("input_tokens"))
         output_tokens = count(outcome.usage.get("output_tokens"))
         if fresh is None and output_tokens is None:

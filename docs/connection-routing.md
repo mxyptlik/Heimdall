@@ -185,9 +185,8 @@ state.
 - **Workspace-keyed refresh:** keyed model-list refresh still uses the server environment keys
   (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`/`GOOGLE_API_KEY`), not the workspace's
   stored encrypted connections.
-- **Reorder and per-model disable:** `enabled` is per connection; the routes expose no reorder
-  or per-model-off operation, although the design says a user can put connections in their own
-  order or turn one off for a model.
+- **Reorder and per-model disable:** both now have API routes (see "Connection reorder" and
+  "Turning a model off on a connection" below); the web console has no controls for them yet.
 - **Plan-renewal move-back:** a renewed plan is used by new conversations; an ongoing
   conversation moves back only if that is worth losing its cache, and that move-back is not
   implemented.
@@ -312,9 +311,8 @@ plan-usage pages.
   needs `HEIMDALL_CONNECTION_SECRET` (at least 32 characters) to use encrypted connections.
 - Keyed refresh from stored encrypted connections (it currently uses the server environment keys
   above).
-- Connection ordering and per-model disabling in the UI/API: `enabled` is per connection and the
-  routes expose no reorder or per-model-off operation, although the design says a user can put
-  connections in their own order or turn one off for a model.
+- Web console controls for connection ordering and per-model disabling. Both have API routes
+  since Tasks 5a and 5b (below).
 - Some direct-provider readers still omit facts the chooser requires for every request:
   OpenAI offers have no context/output limits, Anthropic offers have input/output limits but no
   combined context window, and Anthropic/OpenAI offers have no prices (Google offers also have
@@ -333,3 +331,63 @@ plan-usage pages.
   `Calls.observe_refusal` forwards them so automatic serving-path limit records use the full
   classifiers. Those values are never logged or stored raw; only the safe codes, kinds and
   computed renewal/backoff times are kept.
+
+## Connection reorder — 2026-12-25 (Task 5a)
+
+This closes the connection reorder gap noted above. It uses the existing encrypted connection
+table and `core.connections.position`; no schema migration is needed.
+
+- **Endpoint and payload:** `PUT /v1/workspaces/{workspace}/connections/order` replaces the
+  workspace's connection order in one request. The body must be
+  `{"connection_ids": ["<connection-id>", "..."]}`: the full list of every connection id
+  currently in the workspace, each exactly once, in the desired order. A partial list is not
+  accepted. The response is `200` with `{"connections": [...]}` in the new order, using the same
+  safe connection metadata as the list route.
+- **Roles and access:** owners and admins may reorder (`MANAGES_PEOPLE`), with the same private
+  route, sign-in, workspace isolation and suspended-workspace checks (`grants=True`, returning
+  `403 WORKSPACE_SUSPENDED`) as adding, changing or deleting a connection. Ordinary members get
+  `403 FORBIDDEN`; unauthenticated callers get `401 UNAUTHENTICATED`; non-members and unknown
+  workspaces get `404 NOT_FOUND`. Programs cannot use these signed-in routes.
+- **Refusal rules:** malformed UUIDs, non-list values, missing fields, wrong types and extra
+  fields are refused by the existing request-shape validation (`400 INVALID_REQUEST`,
+  `"The request is not in the expected form."`). Repeated ids and lists that omit a workspace
+  connection are refused with `400 INVALID_REQUEST`. An unknown id or another workspace's
+  connection id is refused with the generic `404 NOT_FOUND` (`"There is no such connection."`),
+  never revealing which workspace owns it. An empty list succeeds only when the workspace has no
+  connections.
+- **Atomicity and concurrency:** validation and update run in one transaction with the workspace
+  row locked, followed by locking the workspace's connection rows. A refused request changes no
+  positions, and concurrent connection writes for the same workspace are serialized.
+- **Ordering semantics:** positions are saved as contiguous `0..n-1` values in the supplied
+  order. `GET /v1/workspaces/{workspace}/connections` and `/connections/usage` return that order,
+  and serving/plan reads keep using `ORDER BY position, created_at, id`. New connections still
+  append at the end (`max(position) + 1`). The chooser already uses `position` to break ties
+  after renewal time/cost and before connection id, so reordering changes which equal-priority
+  connection is preferred without changing eligibility rules or sticky-conversation rules.
+
+## Turning a model off on a connection (Task 5b)
+
+A workspace can turn one model off on one connection. Migration
+`0029_connection_models_off.sql` only adds the column `core.connections.models_off`; existing
+rows start with nothing off.
+
+- **Endpoint:** `PUT /v1/workspaces/{workspace}/connections/{connection}/models-off` with
+  `{"model": "<model id>", "off": true}`; `false` turns it back on. The reply is the
+  connection's safe metadata, whose `models_off` list (also in the connections list) says what
+  is off. Repeating a request changes nothing.
+- **Roles:** the same as adding or editing a connection: owners and admins, signed in, not in a
+  suspended workspace. Another workspace's connection answers `404`.
+- **Model identity:** the model is saved as the scorecard card's `model_id`, the identity
+  routing matches offers by. An exact alias is resolved first; any other spelling, when turning
+  off, answers `404 MODEL_NOT_FOUND`. A server using a hand-written table has no card list and
+  accepts the name as given.
+- **Effect:** that connection is never used for that model, whether chosen automatically, as a
+  fallback or backup, by a sticky conversation, by the `Heimdall-Connection` header or by a
+  routing policy target. Other connections still serve the model, and the connection still
+  serves other models. With no connection left, `auto` skips the model and a request naming it
+  gets `503 NO_SUITABLE_CONNECTION`; the server's own OpenRouter key is not used instead.
+  It applies from the next connection choice; a call already sent is not stopped.
+- **Hand-written table mode** (`HEIMDALL_POOL_FILE`): the switch is enforced, but `auto` does
+  not skip to another table model; the request is refused with the `503`.
+- **Removing it:** turning the model on restores the old behaviour. Removing the connection
+  removes its switches. Nothing else (offers, sessions, history) is touched.

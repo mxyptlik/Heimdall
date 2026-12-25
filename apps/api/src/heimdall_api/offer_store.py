@@ -2,6 +2,9 @@
 
 The stored offer is in the shape `offer.Offer` describes. Its hash and comparison leave out
 `read_at`, so a new reading that changes nothing does not look like a change.
+
+What a provider leaves out is filled when offers are read, never in what is stored. So a filled
+fact cannot outlive its source or pass for the provider's own.
 """
 
 import json
@@ -9,8 +12,9 @@ import random
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from functools import lru_cache
 from hashlib import sha256
 from typing import Literal, cast
 
@@ -19,6 +23,7 @@ from pydantic import BaseModel, TypeAdapter
 
 from .db import Database
 from .offer import Offer
+from .sources import fill, model_prices, models_dev
 
 type Json = None | bool | int | float | str | list[Json] | dict[str, Json]
 type _Conn = asyncpg.pool.PoolConnectionProxy
@@ -97,12 +102,14 @@ class OfferStore:
         *,
         interval: timedelta = DEFAULT_INTERVAL,
         random_fraction: Callable[[], float] = random.random,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         if interval <= timedelta(0):
             raise ValueError("the interval must be positive")
         self._pool = pool
         self._interval = interval
         self._random_fraction = random_fraction
+        self._clock = clock
 
     async def ensure(self, connections: Sequence[str]) -> None:
         """Makes sure each connection has a reading state row."""
@@ -352,7 +359,7 @@ class OfferStore:
         return result
 
     def _failure_at(self, at: datetime, failures: int) -> datetime:
-        delay = min(self._interval * 2 ** max(0, failures - 1), MAX_FAILURE_WAIT)
+        delay = min(self._interval * 2 ** min(max(0, failures - 1), 16), MAX_FAILURE_WAIT)
         return at + delay
 
     def _jittered_interval(self) -> timedelta:
@@ -360,6 +367,53 @@ class OfferStore:
         return self._interval * (LEAST_FACTOR + 0.2 * fraction)
 
     async def present(self, connection: str) -> list[Offer]:
+        """What the connection sells now, with its gaps filled from the reference lists."""
+        provider = fill.PROVIDERS.get(connection)
+        if provider is None:
+            return await self.present_raw(connection)
+        now = self._clock()
+        rows = await self._pool.fetch(
+            "SELECT connection, id, offer::text AS offer, last_seen FROM core.offers"
+            " WHERE gone_at IS NULL AND (connection = $1 OR"
+            " (connection = ANY($2::text[]) AND starts_with(id, $3 || '/') AND last_seen >= $4))"
+            " ORDER BY id",
+            connection,
+            [model_prices.CONNECTION, models_dev.CONNECTION],
+            provider,
+            now - fill.LONGEST,
+        )
+        found = {(row["connection"], row["id"]): row for row in rows}
+        announced: dict[str, list[Offer]] = {}
+        for row in rows:
+            if row["connection"] != model_prices.CONNECTION:
+                continue
+            model, at, _ = row["id"].partition(model_prices.AT)
+            today = found.get((model_prices.CONNECTION, model))
+            # An announcement counts only if the latest reading still made it.
+            if at and today is not None and row["last_seen"] == today["last_seen"]:
+                announced.setdefault(model, []).append(_offer(row["offer"]))
+        filled: list[Offer] = []
+        for row in rows:
+            if row["connection"] != connection:
+                continue
+            name = f"{provider}/{row['id']}"
+            priced = found.get((model_prices.CONNECTION, name))
+            facts = found.get((models_dev.CONNECTION, name))
+            filled.append(
+                fill.fill(
+                    _offer(row["offer"]),
+                    None
+                    if priced is None
+                    else model_prices.in_force(
+                        _offer(priced["offer"]), announced.get(name, ()), now
+                    ),
+                    None if facts is None else _offer(facts["offer"]),
+                )
+            )
+        return filled
+
+    async def present_raw(self, connection: str) -> list[Offer]:
+        """Only what the connection itself said."""
         rows = await self._pool.fetch(
             "SELECT offer FROM core.offers WHERE connection = $1 AND gone_at IS NULL ORDER BY id",
             connection,
@@ -502,7 +556,9 @@ def _stored_offer(value: object) -> dict[str, Json]:
     return plain
 
 
-def _offer(value: object) -> Offer:
+@lru_cache(maxsize=2048)
+def _offer(value: str) -> Offer:
+    """Offers rarely change but are read for every request, so the reading of each is kept."""
     return Offer.model_validate(_stored_offer(value))
 
 

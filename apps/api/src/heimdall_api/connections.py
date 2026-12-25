@@ -4,6 +4,7 @@ import base64
 import hashlib
 import re
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
@@ -135,6 +136,8 @@ class Connection:
     enabled: bool
     position: int
     created_at: datetime
+    models_off: frozenset[str] = frozenset()
+    """Canonical model ids this connection must never serve."""
 
 
 def show_connection(connection: Connection) -> dict[str, Any]:
@@ -150,6 +153,7 @@ def show_connection(connection: Connection) -> dict[str, Any]:
         "ending": connection.ending,
         "auto_switch": connection.auto_switch,
         "enabled": connection.enabled,
+        "models_off": sorted(connection.models_off),
         "created_at": connection.created_at.isoformat(),
     }
 
@@ -170,10 +174,14 @@ def _row(row: asyncpg.Record) -> Connection:
         enabled=row["enabled"],
         position=row["position"],
         created_at=row["created_at"],
+        models_off=frozenset(row["models_off"]),
     )
 
 
-_COLUMNS = "id, workspace_id, provider, label, ending, auto_switch, enabled, position, created_at"
+_COLUMNS = (
+    "id, workspace_id, provider, label, ending, auto_switch, enabled, position, created_at,"
+    " models_off"
+)
 
 
 class ConnectionStore:
@@ -304,6 +312,33 @@ class ConnectionStore:
             raise missing("connection")
         return _row(row)
 
+    async def set_model_off(
+        self,
+        workspace: str,
+        connection_id: uuid.UUID,
+        model: str,
+        off: bool,
+        *,
+        conn: asyncpg.pool.PoolConnectionProxy | None = None,
+    ) -> Connection:
+        """Turn one model off, or back on, for one connection. Repeating it changes nothing."""
+        row = await (conn or self._pool).fetchrow(
+            "UPDATE core.connections SET"  # noqa: S608 - constant SQL, values are bound
+            " models_off = CASE WHEN $4::boolean"
+            "  THEN array_append(array_remove(models_off, $3), $3)"
+            "  ELSE array_remove(models_off, $3) END,"
+            " updated_at = now()"
+            " WHERE workspace_id = $1 AND id = $2"
+            f" RETURNING {_COLUMNS}",
+            workspace,
+            connection_id,
+            model,
+            off,
+        )
+        if row is None:
+            raise missing("connection")
+        return _row(row)
+
     async def delete(
         self,
         workspace: str,
@@ -318,6 +353,57 @@ class ConnectionStore:
         )
         if found is None:
             raise missing("connection")
+
+    async def reorder(
+        self,
+        workspace: str,
+        connection_ids: Sequence[uuid.UUID],
+        *,
+        conn: asyncpg.pool.PoolConnectionProxy | None = None,
+    ) -> list[Connection]:
+        """Put every workspace connection in this exact order, or change nothing."""
+        ordered = list(connection_ids)
+        seen: set[uuid.UUID] = set()
+        for connection_id in ordered:
+            if connection_id in seen:
+                raise invalid("Each connection can appear only once in the order.")
+            seen.add(connection_id)
+
+        async def apply(runner: asyncpg.pool.PoolConnectionProxy) -> list[Connection]:
+            found = await runner.fetchval(
+                "SELECT 1 FROM core.workspaces WHERE id = $1 FOR NO KEY UPDATE", workspace
+            )
+            if found is None:
+                raise missing("workspace")
+            rows = await runner.fetch(
+                "SELECT id FROM core.connections WHERE workspace_id = $1 FOR UPDATE",
+                workspace,
+            )
+            existing = {row["id"] for row in rows}
+            if seen - existing:
+                raise missing("connection")
+            if existing - seen:
+                raise invalid("List every connection in the workspace in the new order.")
+            if ordered:
+                await runner.execute(
+                    "UPDATE core.connections AS c"
+                    " SET position = (ordered.position - 1)::integer, updated_at = now()"
+                    " FROM unnest($2::uuid[]) WITH ORDINALITY AS ordered(id, position)"
+                    " WHERE c.workspace_id = $1 AND c.id = ordered.id",
+                    workspace,
+                    ordered,
+                )
+            updated = await runner.fetch(
+                f"SELECT {_COLUMNS} FROM core.connections WHERE workspace_id = $1"  # noqa: S608
+                " ORDER BY position, created_at, id",
+                workspace,
+            )
+            return [_row(row) for row in updated]
+
+        if conn is not None:
+            return await apply(conn)
+        async with self._pool.acquire() as own, own.transaction():
+            return await apply(own)
 
     async def secret_for(self, workspace: str, connection_id: uuid.UUID) -> str:
         """The provider key, decrypted for server use only."""

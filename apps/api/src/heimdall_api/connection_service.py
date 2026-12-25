@@ -228,6 +228,22 @@ def offers_for_model(
     return tuple(offer for group in groups if group.model_id == model for offer in group.offers)
 
 
+def _without_off(
+    stored: Sequence[Connection], model: str, offers: Sequence[Offer]
+) -> tuple[tuple[Offer, ...], str | None]:
+    """Drop offers on connections where ``model`` is turned off, and say which those were.
+
+    ``model`` is the canonical card id, never the spelling a caller sent. A workspace has at
+    most one connection per provider, so the offer's provider names its connection.
+    """
+    off = {item.provider for item in stored if model in item.models_off}
+    kept = tuple(item for item in offers if item.connection not in off)
+    dropped = sorted({item.connection for item in offers if item.connection in off})
+    if not dropped:
+        return kept, None
+    return kept, f"{model} is turned off on: {', '.join(dropped)}"
+
+
 @dataclass(frozen=True)
 class Serving:
     """One chosen connection with everything needed to fail over to another for the same model."""
@@ -361,6 +377,7 @@ class ConnectionService:
         card = self._card_for(model)
         matched = offers_for_model(await self._stored_offers(stored), model, self._cards)
         allowed = tuple(item for item in matched if policy.allows(item.connection))
+        allowed, off = _without_off(stored, model, allowed)
         usable, problems = self._usable_offers(allowed, model, card, today=today)
         plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
         snapshots: Sequence[PlanSnapshot] = ()
@@ -371,7 +388,8 @@ class ConnectionService:
         if diagnosis.choice is None:
             if problems and not usable:
                 raise _unusable_offers(model, problems)
-            raise _no_connection(model, diagnosis, problems if named_connection is not None else ())
+            shown = problems if named_connection is not None else ()
+            raise _no_connection(model, diagnosis, shown if off is None else (off, *shown))
         chosen = diagnosis.choice
         chosen_facts = replace(facts, output_tokens=effective_output_tokens(facts, chosen.offer))
         route = await self._route(workspace, chosen)
@@ -468,6 +486,7 @@ class ConnectionService:
         card = self._card_for(model)
         matched = offers_for_model(await self._stored_offers(stored), model, self._cards)
         allowed = tuple(item for item in matched if policy.allows(item.connection))
+        allowed, _ = _without_off(stored, model, allowed)
         usable, _ = self._usable_offers(allowed, model, card, today=now.date())
         plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
         if stored and self._plans is not None:
@@ -509,6 +528,7 @@ class ConnectionService:
         card = serving.card or self._card_for(serving.model)
         matched = offers_for_model(await self._stored_offers(stored), serving.model, self._cards)
         allowed = tuple(item for item in matched if policy.allows(item.connection))
+        allowed, _ = _without_off(stored, serving.model, allowed)
         usable, _ = self._usable_offers(allowed, serving.model, card, today=now.date())
         plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
         if stored and self._plans is not None:
@@ -624,14 +644,18 @@ class ConnectionService:
             if group.card is None or group.model_id is None:
                 unmatched.append(group)
                 continue
-            matched[group.model_id] = ModelOffers(group.model_id, group.card, group.offers)
-            usable, problems = self._usable_offers(
-                group.offers, group.model_id, group.card, today=day
-            )
+            offers, off = _without_off(stored, group.model_id, group.offers)
+            noted = () if off is None else (off,)
+            if off is not None:
+                problems_by_model[group.model_id] = noted
+            if not offers:
+                continue
+            matched[group.model_id] = ModelOffers(group.model_id, group.card, offers)
+            usable, problems = self._usable_offers(offers, group.model_id, group.card, today=day)
             if usable:
                 models[group.model_id] = ModelOffers(group.model_id, group.card, usable)
             if problems:
-                problems_by_model[group.model_id] = problems
+                problems_by_model[group.model_id] = (*noted, *problems)
         return OfferCatalog(
             models=models,
             unmatched=tuple(unmatched),

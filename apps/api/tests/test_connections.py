@@ -107,6 +107,11 @@ class World:
             headers=self.headers(workspace, who),
         )
 
+    async def reorder(self, workspace: str, body: Any, who: str = "owner") -> httpx.Response:
+        return await self.client.put(
+            f"{self.path(workspace)}/order", json=body, headers=self.headers(workspace, who)
+        )
+
     async def delete(
         self, workspace: str, connection: uuid.UUID | str, who: str = "owner"
     ) -> httpx.Response:
@@ -115,7 +120,12 @@ class World:
         )
 
 
-def make_app(access: Access, store: ConnectionStore, people: dict[str, Person]) -> FastAPI:
+def make_app(
+    access: Access,
+    store: ConnectionStore,
+    people: dict[str, Person],
+    known_models: frozenset[str] | None = None,
+) -> FastAPI:
     app = FastAPI()
 
     @app.exception_handler(ApiError)
@@ -132,7 +142,9 @@ def make_app(access: Access, store: ConnectionStore, people: dict[str, Person]) 
             raise ApiError(401, "UNAUTHENTICATED", "Please sign in.")
         return people[who]
 
-    app.include_router(connection_routes(me, lambda: access, lambda: store))
+    app.include_router(
+        connection_routes(me, lambda: access, lambda: store, known_models=known_models)
+    )
     return app
 
 
@@ -201,6 +213,7 @@ async def test_create_returns_metadata_and_never_the_key(world: World) -> None:
         "ending",
         "auto_switch",
         "enabled",
+        "models_off",
         "created_at",
     }
     assert made["provider"] == "openai"
@@ -538,6 +551,280 @@ async def test_serving_keeps_enabled_connections_in_position_order(world: World)
     ]
 
 
+# --- Reordering connections ---------------------------------------------------------------
+
+
+async def add_three(world: World, workspace: str) -> list[str]:
+    made: list[str] = []
+    for provider in ("openai", "anthropic", "google-ai-studio"):
+        reply = await world.post(workspace, {"provider": provider, "api_key": API_KEY})
+        assert reply.status_code == 201, reply.text
+        made.append(reply.json()["id"])
+    return made
+
+
+async def listed_ids(world: World, workspace: str) -> list[str]:
+    reply = await world.get(workspace)
+    assert reply.status_code == 200, reply.text
+    return [item["id"] for item in reply.json()["connections"]]
+
+
+async def test_reorder_saves_the_exact_order_and_get_returns_it(world: World) -> None:
+    workspace = await world.workspace()
+    ids = await add_three(world, workspace)
+    wanted = list(reversed(ids))
+    reply = await world.reorder(workspace, {"connection_ids": wanted})
+    assert reply.status_code == 200, reply.text
+    assert reply.headers["cache-control"] == "no-store"
+    assert [item["id"] for item in reply.json()["connections"]] == wanted
+    assert [item["provider"] for item in reply.json()["connections"]] == [
+        "google-ai-studio",
+        "anthropic",
+        "openai",
+    ]
+    assert await listed_ids(world, workspace) == wanted
+    every = await world.store.every(workspace)
+    assert [str(item.id) for item in every] == wanted
+    assert [item.position for item in every] == [0, 1, 2]
+    serving = await world.store.serving(workspace)
+    assert [item.provider for item, _ in serving] == [
+        "google-ai-studio",
+        "anthropic",
+        "openai",
+    ]
+    assert_no_secret(reply.text, API_KEY)
+
+    again = await world.reorder(workspace, {"connection_ids": wanted})
+    assert again.status_code == 200, again.text
+    assert await listed_ids(world, workspace) == wanted
+
+
+async def test_owner_and_admin_may_reorder_but_other_members_and_strangers_may_not(
+    world: World,
+) -> None:
+    workspace = await world.workspace()
+    ids = await add_three(world, workspace)
+    wanted = list(reversed(ids))
+
+    admin = await world.reorder(workspace, {"connection_ids": wanted}, "admin")
+    assert admin.status_code == 200, admin.text
+    assert await listed_ids(world, workspace) == wanted
+
+    owner = await world.reorder(workspace, {"connection_ids": ids}, "owner")
+    assert owner.status_code == 200, owner.text
+    assert await listed_ids(world, workspace) == ids
+
+    for who in ("developer", "viewer"):
+        refused = await world.reorder(workspace, {"connection_ids": wanted}, who)
+        assert (refused.status_code, refused.json()["code"]) == (403, "FORBIDDEN")
+        assert await listed_ids(world, workspace) == ids
+
+    stranger = await world.reorder(workspace, {"connection_ids": wanted}, "nobody")
+    assert (stranger.status_code, stranger.json()["code"]) == (401, "UNAUTHENTICATED")
+    assert await listed_ids(world, workspace) == ids
+
+    theirs = await world.workspace()
+    other_owner = world.headers(theirs, "owner")
+    other_reply = await world.client.put(
+        f"{world.path(workspace)}/order",
+        json={"connection_ids": wanted},
+        headers=other_owner,
+    )
+    assert (other_reply.status_code, other_reply.json()["code"]) == (404, "NOT_FOUND")
+    assert await listed_ids(world, workspace) == ids
+
+
+async def test_suspended_workspace_cannot_reorder_even_as_owner(world: World) -> None:
+    workspace = await world.workspace()
+    ids = await add_three(world, workspace)
+    wanted = list(reversed(ids))
+    await world.pool.execute(
+        "UPDATE core.workspaces SET status = 'suspended' WHERE id = $1", workspace
+    )
+    refused = await world.reorder(workspace, {"connection_ids": wanted})
+    assert (refused.status_code, refused.json()["code"]) == (403, "WORKSPACE_SUSPENDED")
+    assert await listed_ids(world, workspace) == ids
+    await world.pool.execute(
+        "UPDATE core.workspaces SET status = 'active' WHERE id = $1", workspace
+    )
+    allowed = await world.reorder(workspace, {"connection_ids": wanted})
+    assert allowed.status_code == 200, allowed.text
+    assert await listed_ids(world, workspace) == wanted
+
+
+async def test_reorder_refuses_missing_duplicate_unknown_and_foreign_ids_atomically(
+    world: World,
+) -> None:
+    workspace = await world.workspace()
+    ids = await add_three(world, workspace)
+    theirs = await world.workspace()
+    foreign = await world.post(
+        theirs, {"provider": "openai", "label": "Theirs", "api_key": OTHER_KEY}
+    )
+    assert foreign.status_code == 201, foreign.text
+    foreign_id = foreign.json()["id"]
+    unknown_id = str(uuid.uuid4())
+
+    partial = await world.reorder(workspace, {"connection_ids": ids[:2]})
+    assert (partial.status_code, partial.json()["code"]) == (400, "INVALID_REQUEST")
+    assert await listed_ids(world, workspace) == ids
+
+    empty = await world.reorder(workspace, {"connection_ids": []})
+    assert (empty.status_code, empty.json()["code"]) == (400, "INVALID_REQUEST")
+    assert await listed_ids(world, workspace) == ids
+
+    for duplicated in (
+        [ids[0], ids[0]],
+        [ids[0], ids[1], ids[1]],
+        [ids[0], ids[1], ids[2], ids[0]],
+    ):
+        refused = await world.reorder(workspace, {"connection_ids": duplicated})
+        assert (refused.status_code, refused.json()["code"]) == (400, "INVALID_REQUEST")
+        assert await listed_ids(world, workspace) == ids
+
+    for unknown in (
+        [unknown_id],
+        [*ids, unknown_id],
+        [ids[0], ids[1], unknown_id],
+        [ids[0], ids[1], foreign_id],
+        [foreign_id],
+    ):
+        refused = await world.reorder(workspace, {"connection_ids": unknown})
+        assert (refused.status_code, refused.json()["code"]) == (404, "NOT_FOUND")
+        assert refused.json()["message"] == "There is no such connection."
+        assert await listed_ids(world, workspace) == ids
+
+    assert await listed_ids(world, theirs) == [foreign_id]
+
+    empty_workspace = await world.workspace()
+    empty_reply = await world.reorder(empty_workspace, {"connection_ids": []})
+    assert empty_reply.status_code == 200, empty_reply.text
+    assert empty_reply.json() == {"connections": []}
+
+
+async def test_reorder_refuses_malformed_and_extra_payloads_atomically(world: World) -> None:
+    workspace = await world.workspace()
+    ids = await add_three(world, workspace)
+    cases: list[Any] = [
+        ids,
+        {"connection_ids": "not-a-list"},
+        {"connection_ids": ids[0]},
+        {"connection_ids": [ids[0], "not-a-uuid", ids[2]]},
+        {"connection_ids": [ids[0], 123, ids[2]]},
+        {"connection_ids": [ids[0], None, ids[2]]},
+        {"connections": ids},
+        {"connection_ids": ids, "extra": True},
+        {"ids": ids},
+        {},
+        {"connection_ids": None},
+    ]
+    for body in cases:
+        refused = await world.reorder(workspace, body)
+        assert (refused.status_code, refused.json()["code"]) == (400, "INVALID_REQUEST"), body
+        assert refused.json()["message"] == "The request is not in the expected form."
+        assert await listed_ids(world, workspace) == ids
+
+
+async def test_reorder_new_connection_still_appends_at_the_end(world: World) -> None:
+    workspace = await world.workspace()
+    ids = await add_three(world, workspace)
+    wanted = list(reversed(ids))
+    assert (await world.reorder(workspace, {"connection_ids": wanted})).status_code == 200
+    added = await world.post(workspace, {"provider": "vercel", "api_key": "sk-vercel-fourth-key"})
+    assert added.status_code == 201, added.text
+    new_id = added.json()["id"]
+    assert await listed_ids(world, workspace) == [*wanted, new_id]
+    every = await world.store.every(workspace)
+    assert [str(item.id) for item in every] == [*wanted, new_id]
+    assert [item.position for item in every] == [0, 1, 2, 3]
+
+
+async def test_reorder_affects_serving_order_and_chooser_position_tie_break(
+    world: World,
+) -> None:
+    from typing import cast
+
+    from heimdall_api.connection_service import ConnectionService
+    from heimdall_api.offer_store import OfferStore
+
+    from .test_connection_serving import (
+        CARDS,
+        MODEL,
+        NOW,
+        FakeOfferStore,
+        asking,
+        offer,
+        price_lines,
+    )
+
+    workspace = await world.workspace()
+    first = await world.post(
+        workspace, {"provider": "openai", "label": "First", "api_key": API_KEY}
+    )
+    second = await world.post(
+        workspace, {"provider": "openrouter", "label": "Second", "api_key": API_KEY}
+    )
+    assert first.status_code == 201 and second.status_code == 201
+    first_id = first.json()["id"]
+    second_id = second.json()["id"]
+    offers = FakeOfferStore(
+        {
+            "openai": [offer("openai", prices=price_lines("1", "2"))],
+            "openrouter": [offer("openrouter", prices=price_lines("1", "2"))],
+        }
+    )
+    service = ConnectionService(
+        world.store,
+        cast(OfferStore, offers),
+        None,
+        cards=CARDS,
+        clock=lambda: NOW,
+    )
+
+    before = await service.resolve(workspace, model=MODEL, format_name="chat", ask=asking())
+    assert before is not None
+    assert str(before.choice.connection_id) == first_id
+    assert before.choice.reason == "cheapest_paid_by_use"
+
+    reordered = await world.reorder(workspace, {"connection_ids": [second_id, first_id]})
+    assert reordered.status_code == 200, reordered.text
+    assert [conn.provider for conn, _ in await world.store.serving(workspace)] == [
+        "openrouter",
+        "openai",
+    ]
+    after = await service.resolve(workspace, model=MODEL, format_name="chat", ask=asking())
+    assert after is not None
+    assert str(after.choice.connection_id) == second_id
+    assert after.choice.reason == "cheapest_paid_by_use"
+
+
+async def test_connection_store_reorder_is_atomic_without_a_supplied_transaction(
+    world: World,
+) -> None:
+    workspace = await world.workspace()
+    first = await world.store.create(workspace, "openai", "First", API_KEY, None)
+    second = await world.store.create(workspace, "anthropic", "Second", API_KEY, None)
+    found = await world.store.reorder(workspace, [second.id, first.id])
+    assert [item.id for item in found] == [second.id, first.id]
+    assert [item.position for item in found] == [0, 1]
+
+    with pytest.raises(ApiError) as duplicate:
+        await world.store.reorder(workspace, [second.id, second.id])
+    assert (duplicate.value.status, duplicate.value.code) == (400, "INVALID_REQUEST")
+    assert [str(item.id) for item in await world.store.every(workspace)] == [
+        str(second.id),
+        str(first.id),
+    ]
+
+    with pytest.raises(ApiError) as unknown:
+        await world.store.reorder(workspace, [second.id, uuid.uuid4()])
+    assert (unknown.value.status, unknown.value.code) == (404, "NOT_FOUND")
+    assert [str(item.id) for item in await world.store.every(workspace)] == [
+        str(second.id),
+        str(first.id),
+    ]
+
+
 # --- Secret setup and configuration ------------------------------------------------------
 
 
@@ -643,3 +930,45 @@ def test_auth_headers_for_each_provider_style() -> None:
     with pytest.raises(ApiError) as refused:
         provider_of("no-such-provider")
     assert (refused.value.status, refused.value.code) == (400, "INVALID_REQUEST")
+
+
+# --- Turning a model off on one connection ------------------------------------------------
+
+
+async def test_only_owners_and_admins_of_the_workspace_switch_a_model(world: World) -> None:
+    workspace, theirs = await world.workspace(), await world.workspace()
+    made = await world.post(workspace, {"provider": "openai", "api_key": API_KEY})
+    path = f"{world.path(workspace)}/{made.json()['id']}/models-off"
+    app = make_app(world.access, world.store, world.people, frozenset({"openai/gpt-5"}))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+
+        async def put(model: str, off: bool, who: str, where: str = workspace) -> httpx.Response:
+            return await client.put(
+                path, json={"model": model, "off": off}, headers=world.headers(where, who)
+            )
+
+        for who in ("developer", "viewer"):
+            assert (await put("openai/gpt-5", True, who)).status_code == 403
+        assert (await put("openai/gpt-5", True, "nobody")).status_code == 401
+        assert (await put("openai/gpt-5", True, "owner", theirs)).status_code == 404
+        # Another workspace's owner, addressing this connection under their own workspace.
+        foreign = await client.put(
+            path.replace(workspace, theirs),
+            json={"model": "openai/gpt-5", "off": True},
+            headers=world.headers(theirs),
+        )
+        assert foreign.status_code == 404
+        unknown = await put("openai/GPT-5", True, "owner")
+        assert (unknown.status_code, unknown.json()["code"]) == (404, "MODEL_NOT_FOUND")
+        assert (await world.get(workspace)).json()["connections"][0]["models_off"] == []
+
+        # A short alias is saved as the card's own id.
+        done = await put("gpt-5", True, "admin")
+        assert done.status_code == 200, done.text
+        assert done.json()["models_off"] == ["openai/gpt-5"]
+        assert_no_secret(done.text, API_KEY)
+        assert (await put("openai/gpt-5", False, "owner")).json()["models_off"] == []
+        # A model that left the list can still be turned back on.
+        assert (await put("gone/model", False, "owner")).status_code == 200

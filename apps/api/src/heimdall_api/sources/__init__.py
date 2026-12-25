@@ -1,7 +1,7 @@
 """The reads of every provider connection's public model list.
 
-Only connections that can actually serve a request belong here. models.dev is a metadata catalog
-used by `models_dev.fill_gaps`, not a provider, so it is deliberately not a Source.
+Only connections that can actually serve a request belong here. `REFERENCES`
+are not providers: they only fill what a provider's own list leaves out, in `fill.py`.
 """
 
 from collections.abc import Callable
@@ -9,7 +9,17 @@ from datetime import datetime
 from typing import Any, Literal, NamedTuple
 
 from ..offer import Offer
-from . import anthropic, google, models_dev, openai, opencode, openrouter, vercel
+from . import (
+    anthropic,
+    fill,
+    google,
+    model_prices,
+    models_dev,
+    openai,
+    opencode,
+    openrouter,
+    vercel,
+)
 from ._common import Reading
 
 Auth = Literal["none", "bearer", "anthropic", "google"]
@@ -23,6 +33,8 @@ class Source(NamedTuple):
     """This list address needs an API key."""
     auth: Auth = "none"
     """How the key is sent when a list address needs one."""
+    follow: Callable[[Any, datetime], tuple[str, str]] | None = None
+    """Set when the address only names the real list: its address and SHA-256."""
 
     def read(self, reply: Any, read_at: datetime) -> Reading:
         return self.reader(reply, read_at)
@@ -38,6 +50,13 @@ SOURCES: tuple[Source, ...] = (
     Source("vercel", vercel.URL, vercel.read_models),
 )
 
+REFERENCES: tuple[Source, ...] = (
+    Source(
+        model_prices.CONNECTION, model_prices.URL, fill.read_prices, follow=model_prices.snapshot
+    ),
+    Source(models_dev.CONNECTION, models_dev.URL, fill.read_facts),
+)
+
 BY_CONNECTION: dict[str, Source] = {source.connection: source for source in SOURCES}
 
-__all__ = ["BY_CONNECTION", "Offer", "Reading", "SOURCES", "Source", "models_dev"]
+__all__ = ["BY_CONNECTION", "REFERENCES", "Offer", "Reading", "SOURCES", "Source", "models_dev"]
