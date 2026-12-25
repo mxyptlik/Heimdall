@@ -226,7 +226,10 @@ class Messages(Format):
             outcome.served_model = clean_text(source.get("model")) or outcome.served_model
             if isinstance(source.get("usage"), dict):
                 found = {k: v for k, v in source["usage"].items() if v is not None}
-                outcome.usage = self._merge_usage(outcome.usage, found)
+                if kind == "message_start":  # a delta that came first stays the later report
+                    outcome.usage = self._merge_usage(found, outcome.usage)
+                else:
+                    outcome.usage = self._merge_usage(outcome.usage, found)
             outcome.cut_off |= source.get("stop_reason") == "max_tokens"
         delta = data.get("delta") if kind == "message_delta" else None
         if isinstance(delta, dict):
@@ -235,41 +238,102 @@ class Messages(Format):
             outcome.finished = True
 
     @staticmethod
-    def _merge_count(before: Any, after: Any) -> Any:
-        old = count(before)
-        new = count(after)
-        if new is None:
-            return before if old is not None else after
-        if old is None:
-            return new
-        return max(old, new)
+    def _merge_usage(earlier: Json, later: Json) -> Json:
+        """Fold a later stream report into an earlier one.
+
+        Counts are replaced, never maximised, so tokens revised downwards or moved between
+        fields are not billed twice. A malformed or absent count replaces nothing. A zero is
+        taken as a placeholder unless the other input counts rose, which shows that the tokens
+        moved. Output never drops to zero.
+        """
+        if not earlier:
+            return dict(later)
+        merged = {**earlier, **later}
+        inputs = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+
+        def rose(but: tuple[str, ...]) -> bool:
+            pairs = [(count(earlier.get(k)), count(later.get(k))) for k in inputs if k not in but]
+            gained = [new - (old or 0) for old, new in pairs if new is not None]
+            return sum(gained) > 0
+
+        for key in (*inputs[:2], "output_tokens"):
+            old, new = count(earlier.get(key)), count(later.get(key))
+            if key in earlier and old is not None:
+                if new is None or (new == 0 < old and (key == "output_tokens" or not rose((key,)))):
+                    merged[key] = earlier[key]
+        Messages._merge_writes(earlier, later, merged, rose(inputs[2:]))
+        return merged
 
     @staticmethod
-    def _merge_usage(existing: Json, found: Json) -> Json:
-        merged = {**existing, **found}
-        for key in (
-            "input_tokens",
-            "output_tokens",
-            "cache_read_input_tokens",
-            "cache_creation_input_tokens",
-        ):
-            if key in found:
-                merged[key] = Messages._merge_count(existing.get(key), found[key])
-        before = existing.get("cache_creation")
-        after = found.get("cache_creation")
-        if "cache_creation" in found and isinstance(after, dict):
-            cache_creation = dict(before) if isinstance(before, dict) else {}
-            for key, value in after.items():
-                if key in cache_creation:
-                    cache_creation[key] = Messages._merge_count(cache_creation[key], value)
-                else:
-                    cache_creation[key] = value
-            merged["cache_creation"] = cache_creation
-        elif isinstance(before, dict):
-            merged["cache_creation"] = dict(before)
-        elif "cache_creation" in found and after is not None:
-            merged["cache_creation"] = after
-        return merged
+    def _merge_writes(earlier: Json, later: Json, merged: Json, moved: bool) -> None:
+        """Merge the cache-write total and its lifetime breakdown as one report."""
+        total_key, split_key = "cache_creation_input_tokens", "cache_creation"
+        keys = ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens")
+        known = Messages._write_counts(earlier)
+        total = count(later.get(total_key))
+        split = later.get(split_key)
+        before = earlier.get(split_key)
+
+        def keep_earlier(key: str) -> None:
+            if key in earlier:
+                merged[key] = earlier[key]
+            else:
+                merged.pop(key, None)
+
+        if total is None and count(earlier.get(total_key)) is not None:
+            keep_earlier(total_key)
+        given = [later[total_key]] if total_key in later else []
+        if isinstance(split, dict):
+            given += [split[k] for k in keys if k in split]
+        zero_only = (split is None or isinstance(split, dict)) and all(count(v) == 0 for v in given)
+        if given and zero_only and (known.total or 0) > 0:
+            if moved:
+                merged[total_key] = 0
+                merged.pop(split_key, None)
+            else:
+                keep_earlier(total_key)
+                keep_earlier(split_key)
+            return
+
+        if split is None:
+            keep_earlier(split_key)
+            # A revised total without a breakdown: one-hour writes are the last to shrink.
+            if total is not None and known.five is not None and known.hour is not None:
+                if total != known.total:
+                    grew = total > (known.total or 0)
+                    hour = total - known.five if grew else min(known.hour, total)
+                    merged[split_key] = dict(zip(keys, (total - hour, hour), strict=True))
+            return
+        old = before if isinstance(before, dict) else {}
+        old_hour = count(old.get(keys[1])) or 0
+        if not isinstance(split, dict):
+            if old_hour > 0:
+                keep_earlier(split_key)
+            return
+
+        # A malformed value yields to an earlier positive count, and to nothing weaker.
+        found = {
+            k: old[k] if count(v) is None and (count(old.get(k)) or 0) > 0 else v
+            for k, v in split.items()
+        }
+        unreadable = any(k in found and count(found[k]) is None for k in keys)
+        explicit = sum(count(found.get(k)) or 0 for k in keys)
+        limit = total if total is not None else known.total
+        for key in keys:
+            if key in found or key not in old:
+                continue
+            value = count(old[key])
+            # Never fill a five-minute count beside an unreadable one-hour count.
+            if unreadable and key == keys[0]:
+                continue
+            if value is not None and limit is not None:
+                found[key] = min(value, max(limit - explicit, 0))
+                explicit += found[key]
+            else:
+                found[key] = old[key]
+        merged[split_key] = found
+        if total is None and all(count(split.get(k)) is not None for k in keys):
+            merged[total_key] = explicit
 
     @staticmethod
     def _write_counts(usage: Json) -> _WriteCounts:

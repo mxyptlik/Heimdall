@@ -761,3 +761,100 @@ def test_non_anthropic_formats_never_use_the_one_hour_price(
         cache_read_tokens=200_000,
         cache_write_tokens=100_000,
     )
+
+
+CACHE_PRICES = TokenPrice(
+    input=3_000_000_000,
+    output=15_000_000_000,
+    cache_read=300_000_000,
+    cache_write=3_750_000_000,
+    cache_write_1h=6_000_000_000,
+)
+
+
+def streamed(start: dict[str, Any], *deltas: dict[str, Any]) -> Outcome:
+    fmt = Messages()
+    outcome = Outcome()
+    message = {"model": "anthropic/claude-sonnet", "usage": start}
+    fmt.read({"type": "message_start", "message": message}, outcome)
+    for usage in deltas:
+        fmt.read({"type": "message_delta", "delta": {}, "usage": usage}, outcome)
+    fmt.read({"type": "message_stop"}, outcome)
+    return outcome
+
+
+def writes(total: int, five: int, hour: int) -> dict[str, Any]:
+    return {
+        "cache_creation_input_tokens": total,
+        "cache_creation": {"ephemeral_5m_input_tokens": five, "ephemeral_1h_input_tokens": hour},
+    }
+
+
+@pytest.mark.parametrize(
+    ("start", "delta", "final"),
+    [
+        pytest.param(
+            {"input_tokens": 100_000, "output_tokens": 1},
+            {"input_tokens": 10_000, "cache_read_input_tokens": 90_000, "output_tokens": 10},
+            {"input_tokens": 10_000, "cache_read_input_tokens": 90_000, "output_tokens": 10},
+            id="input-moved-to-cache-read",
+        ),
+        pytest.param(
+            {"input_tokens": 0, "output_tokens": 1} | writes(100_000, 100_000, 0),
+            {"output_tokens": 10} | writes(100_000, 0, 100_000),
+            {"input_tokens": 0, "output_tokens": 10} | writes(100_000, 0, 100_000),
+            id="writes-moved-to-one-hour",
+        ),
+        pytest.param(
+            {"input_tokens": 100_000, "output_tokens": 50} | writes(100_000, 50_000, 50_000),
+            {"input_tokens": 40_000, "output_tokens": 10} | writes(60_000, 20_000, 40_000),
+            {"input_tokens": 40_000, "output_tokens": 10} | writes(60_000, 20_000, 40_000),
+            id="downward-revision",
+        ),
+        pytest.param(
+            {"input_tokens": 10, "output_tokens": 1} | writes(100_000, 50_000, 50_000),
+            {"output_tokens": 10, "cache_creation_input_tokens": 60_000},
+            {"input_tokens": 10, "output_tokens": 10} | writes(60_000, 10_000, 50_000),
+            id="total-only-shrinks-five-minute-first",
+        ),
+        pytest.param(
+            {"input_tokens": 10, "output_tokens": 1} | writes(100_000, 100_000, 0),
+            {
+                "output_tokens": 10,
+                "cache_creation_input_tokens": 100_000,
+                "cache_creation": {"ephemeral_1h_input_tokens": 100_000},
+            },
+            {"input_tokens": 10, "output_tokens": 10} | writes(100_000, 0, 100_000),
+            id="partial-breakdown-move",
+        ),
+        pytest.param(
+            {"input_tokens": 10, "output_tokens": 1} | writes(100_000, 0, 100_000),
+            {"input_tokens": 100_010, "output_tokens": 10, "cache_creation_input_tokens": 0},
+            {"input_tokens": 100_010, "output_tokens": 10, "cache_creation_input_tokens": 0},
+            id="writes-moved-to-input",
+        ),
+        pytest.param(
+            {"input_tokens": 10, "output_tokens": 5} | writes(100_000, 0, 100_000),
+            {"input_tokens": 0, "output_tokens": 0} | writes(0, 0, 0),
+            {"input_tokens": 10, "output_tokens": 5} | writes(100_000, 0, 100_000),
+            id="zero-placeholders",
+        ),
+    ],
+)
+def test_stream_bills_the_same_as_the_equal_normal_reply(
+    start: dict[str, Any], delta: dict[str, Any], final: dict[str, Any]
+) -> None:
+    expected = cost_of(Messages(), normal_reply(final), CACHE_PRICES)
+    assert expected is not None
+    assert cost_of(Messages(), streamed(start, delta), CACHE_PRICES) == expected
+
+
+def test_malformed_later_one_hour_count_is_not_billed_at_five_minutes() -> None:
+    outcome = streamed(
+        {"input_tokens": 0, "output_tokens": 0} | writes(100_000, 100_000, 0),
+        {"cache_creation": {"ephemeral_1h_input_tokens": "bad"}},
+    )
+    found = cost_of(Messages(), outcome, CACHE_PRICES)
+    assert found is not None
+    assert found.cost_nanos == 600_000_000
+    assert found.cache_write_tokens == 100_000
