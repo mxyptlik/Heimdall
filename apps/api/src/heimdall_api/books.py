@@ -9,7 +9,7 @@ import asyncpg
 import httpx
 
 from .access import Access, suspended, unauthenticated
-from .adapters import Adapter
+from .adapters import LOOKUP_PROVIDERS, Adapter
 from .connection_service import ConnectionService
 from .errors import ApiError
 from .leaving import erase_deleted
@@ -180,7 +180,7 @@ async def keep_books(
             swept = await ledger.sweep()
             if swept:
                 log.warning("counted %d abandoned calls as spent", swept)
-            for lookup in await ledger.due_lookups():
+            for lookup in await ledger.due_lookups(LOOKUP_PROVIDERS):
                 await _look_up(
                     ledger,
                     provider,

@@ -6,6 +6,7 @@ unknown cost keeps the whole hold as spent, because silence never proves a call 
 
 import json
 import uuid
+from collections.abc import Collection
 from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -1696,7 +1697,11 @@ class Ledger:
             raise known from exc
         self._memories.pop(hold.request_id, None)
 
-    async def due_lookups(self) -> list[Lookup]:
+    async def due_lookups(self, providers: Collection[str]) -> list[Lookup]:
+        """Unknown costs to ask about now: those of `providers`, and calls with no connection.
+
+        Others can never answer. Their rows are not touched, so the whole hold stays counted.
+        """
         rows = await self._pool.fetch(
             "SELECT id, provider_request_id,"
             " extract(epoch FROM now() - coalesce(finished_at, created_at))::float8 AS age,"
@@ -1704,8 +1709,10 @@ class Ledger:
             " FROM core.attempts"
             " WHERE state = 'unknown' AND provider_request_id IS NOT NULL"
             " AND next_lookup_at <= now()"
+            " AND (connection_id IS NULL OR connection_provider = ANY($1::text[]))"
             " AND coalesce(finished_at, created_at) > now() - interval '24 hours'"
-            " ORDER BY next_lookup_at LIMIT 20"
+            " ORDER BY next_lookup_at LIMIT 20",
+            list(providers),
         )
         return [
             Lookup(
