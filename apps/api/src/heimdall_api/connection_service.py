@@ -22,7 +22,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -289,17 +289,29 @@ class ConnectionService:
         return next((card for card in self._cards if card.get("model_id") == model), None)
 
     def _offer_problem(
-        self, offer: Offer, model: str, card: Mapping[str, Any] | None
+        self,
+        offer: Offer,
+        model: str,
+        card: Mapping[str, Any] | None,
+        *,
+        today: date | None = None,
     ) -> str | None:
-        return offer_problem(offer, card, model_id=model)
+        day = self._now().date() if today is None else today
+        return offer_problem(offer, card, model_id=model, today=day)
 
     def _usable_offers(
-        self, offers: Sequence[Offer], model: str, card: Mapping[str, Any] | None
+        self,
+        offers: Sequence[Offer],
+        model: str,
+        card: Mapping[str, Any] | None,
+        *,
+        today: date | None = None,
     ) -> tuple[tuple[Offer, ...], tuple[str, ...]]:
+        day = self._now().date() if today is None else today
         usable: list[Offer] = []
         problems: list[str] = []
         for offer in offers:
-            problem = self._offer_problem(offer, model, card)
+            problem = self._offer_problem(offer, model, card, today=day)
             if problem is None:
                 usable.append(offer)
             else:
@@ -332,6 +344,7 @@ class ConnectionService:
                 )
             return None
         now = self._now()
+        today = now.date()
         facts = facts_for_request(
             request_format=format_name,
             now=now,
@@ -345,7 +358,7 @@ class ConnectionService:
         card = self._card_for(model)
         matched = offers_for_model(await self._stored_offers(stored), model, self._cards)
         allowed = tuple(item for item in matched if policy.allows(item.connection))
-        usable, problems = self._usable_offers(allowed, model, card)
+        usable, problems = self._usable_offers(allowed, model, card, today=today)
         plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
         if stored and self._plans is not None:
             plans = plan_states(
@@ -404,33 +417,98 @@ class ConnectionService:
         )
         return live.with_offers(catalog, request=facts, connections=connections, plans=plans)
 
-    async def failover(self, serving: Serving) -> Serving | None:
+    async def can_serve(
+        self,
+        workspace: str,
+        *,
+        model: str,
+        format_name: str,
+        ask: Ask,
+        no_training: bool = False,
+        named_connection: uuid.UUID | None = None,
+        conversation_connection: uuid.UUID | None = None,
+        connection_policy: ConnectionPolicy | None = None,
+    ) -> bool:
+        """Whether any current, policy-allowed connection can serve ``model`` now.
+
+        Reads fresh connections, stored offers and plan snapshots without decrypting any key,
+        so rechecking before failover or a backup never trusts a stale Serving snapshot.
+        """
+        policy = connection_policy or ConnectionPolicy()
+        stored = tuple(await self._connections.every(workspace))
+        try:
+            _refuse_named_outside_policy(stored, policy, named_connection)
+        except ApiError:
+            return False
+        if not stored and named_connection is None:
+            return policy.allowed_providers is None
+        now = self._now()
+        facts = facts_for_request(
+            request_format=format_name,
+            now=now,
+            ask=ask,
+            no_training=no_training,
+            named_connection=named_connection,
+            conversation_connection=conversation_connection,
+            resting=self.resting_connections(),
+            connection_policy=policy,
+        )
+        card = self._card_for(model)
+        matched = offers_for_model(await self._stored_offers(stored), model, self._cards)
+        allowed = tuple(item for item in matched if policy.allows(item.connection))
+        usable, _ = self._usable_offers(allowed, model, card, today=now.date())
+        plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
+        if stored and self._plans is not None:
+            plans = plan_states(
+                await self._plans.for_workspace(workspace, at=now), now, backoff=self._backoff
+            )
+        diagnosis = diagnose_connections(facts, stored, usable, plans)
+        return diagnosis.choice is not None
+
+    async def failover(
+        self,
+        serving: Serving,
+        *,
+        connection_policy: ConnectionPolicy | None = None,
+        no_training: bool | None = None,
+    ) -> Serving | None:
         """The next eligible connection for the same model, or None.
 
         Only used for a ``ProviderRefused`` before any answer bytes arrived, so the call is
-        certainly unbilled. Never changes the model.
+        certainly unbilled. Never changes the model. Reloads fresh connections, offers, plan
+        snapshots and the supplied current policy so a tightened policy, disabled connection
+        or switched-off paid connection is respected after the first call started.
         """
+        policy = connection_policy or serving.facts.connection_policy
+        now = self._now()
+        stored = tuple(await self._connections.every(serving.workspace))
         refused = frozenset({*serving.facts.refused, *serving.tried, serving.choice.connection_id})
         facts = replace(
             serving.facts,
+            now=now,
             refused=refused,
             named_connection=None,
             resting=self.resting_connections(),
+            no_training=serving.facts.no_training if no_training is None else no_training,
+            connection_policy=policy,
         )
-        plans = serving.plans
-        if self._plans is not None:
-            now = self._now()
+        if facts.output_default:
+            facts = replace(facts, output_tokens=DEFAULT_OUTPUT_TOKENS)
+        card = serving.card or self._card_for(serving.model)
+        matched = offers_for_model(await self._stored_offers(stored), serving.model, self._cards)
+        allowed = tuple(item for item in matched if policy.allows(item.connection))
+        usable, _ = self._usable_offers(allowed, serving.model, card, today=now.date())
+        plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
+        if stored and self._plans is not None:
             plans = plan_states(
                 await self._plans.for_workspace(serving.workspace, at=now),
                 now,
                 backoff=self._backoff,
             )
-        if facts.output_default:
-            facts = replace(facts, output_tokens=DEFAULT_OUTPUT_TOKENS)
         decision = failover_decision(
             facts,
-            serving.connections,
-            serving.offers,
+            stored,
+            usable,
             failed_connection=serving.choice.connection_id,
             answer_bytes_arrived=False,
             certainly_unbilled=True,
@@ -449,12 +527,14 @@ class ConnectionService:
         return replace(
             serving,
             facts=next_facts,
+            connections=stored,
+            offers=usable,
             plans=plans,
             choice=decision.choice,
             route=route,
             tried=refused,
             fallback=fallback,
-            card=serving.card or self._card_for(serving.model),
+            card=card,
         )
 
     async def _stored_offers(self, stored: Sequence[Connection]) -> tuple[Offer, ...]:
@@ -510,27 +590,43 @@ class ConnectionService:
             plans = plan_states(
                 await self._plans.for_workspace(workspace, at=now), now, backoff=self._backoff
             )
-        catalog = await self._offer_catalog(stored, policy)
+        catalog = await self._offer_catalog(stored, policy, today=now.date())
         return catalog, stored, plans, facts
 
     async def _offer_catalog(
         self,
         stored: Sequence[Connection],
         policy: ConnectionPolicy,
+        *,
+        today: date | None = None,
     ) -> OfferCatalog:
         """Match and filter stored offers through the same per-model usability check as resolve."""
         raw = await self._stored_offers(stored)
         allowed = tuple(item for item in raw if policy.allows(item.connection))
+        day = self._now().date() if today is None else today
         models: dict[str, ModelOffers] = {}
+        matched: dict[str, ModelOffers] = {}
+        problems_by_model: dict[str, tuple[str, ...]] = {}
         unmatched = []
         for group in group_offers(allowed, self._cards):
             if group.card is None or group.model_id is None:
                 unmatched.append(group)
                 continue
-            usable, _ = self._usable_offers(group.offers, group.model_id, group.card)
+            matched[group.model_id] = ModelOffers(group.model_id, group.card, group.offers)
+            usable, problems = self._usable_offers(
+                group.offers, group.model_id, group.card, today=day
+            )
             if usable:
                 models[group.model_id] = ModelOffers(group.model_id, group.card, usable)
-        return OfferCatalog(models=models, unmatched=tuple(unmatched))
+            if problems:
+                problems_by_model[group.model_id] = problems
+        return OfferCatalog(
+            models=models,
+            unmatched=tuple(unmatched),
+            matched=matched,
+            problems=problems_by_model,
+            stored=bool(raw),
+        )
 
     async def lookup_adapter(
         self,

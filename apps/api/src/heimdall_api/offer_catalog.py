@@ -30,7 +30,7 @@ database, network, clock or randomness.
 
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any, Literal
@@ -249,12 +249,20 @@ class ModelOffers:
 class OfferCatalog:
     """Matched models by card model id, and unmatched offer groups kept apart.
 
-    ``models`` is ordered by model id. ``unmatched`` contains the card-less groups returned by
-    :func:`~heimdall_api.offer_matching.group_offers`.
+    ``models`` is ordered by model id and contains only offers found usable for selection.
+    ``unmatched`` contains the card-less groups returned by
+    :func:`~heimdall_api.offer_matching.group_offers`. ``matched`` keeps every matched offer
+    before usability filtering, and ``problems`` records per-model usability explanations, so
+    diagnostics can still explain why a model was left out. ``stored`` says whether any stored
+    offer was present before policy or usability filtering, distinguishing an empty store from
+    one whose offers were all filtered.
     """
 
     models: Mapping[str, ModelOffers]
     unmatched: tuple[OfferGroup, ...]
+    matched: Mapping[str, ModelOffers] = field(default_factory=dict)
+    problems: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    stored: bool = False
 
     @property
     def model_ids(self) -> tuple[str, ...]:
@@ -262,7 +270,7 @@ class OfferCatalog:
 
     @property
     def is_empty(self) -> bool:
-        return not self.models and not self.unmatched
+        return not self.models and not self.unmatched and not self.matched and not self.stored
 
     @property
     def has_offers(self) -> bool:
@@ -343,7 +351,8 @@ def build_offer_catalog(offers: Iterable[Offer], cards: Iterable[Card]) -> Offer
 
     A group without a card stays in ``unmatched``; it never creates a model entry.
     """
-    grouped = group_offers(list(offers), list(cards))
+    stored = list(offers)
+    grouped = group_offers(stored, list(cards))
     models: dict[str, ModelOffers] = {}
     unmatched: list[OfferGroup] = []
     for group in grouped:
@@ -351,7 +360,12 @@ def build_offer_catalog(offers: Iterable[Offer], cards: Iterable[Card]) -> Offer
             unmatched.append(group)
             continue
         models[group.model_id] = ModelOffers(group.model_id, group.card, group.offers)
-    return OfferCatalog(models=models, unmatched=tuple(unmatched))
+    return OfferCatalog(
+        models=models,
+        unmatched=tuple(unmatched),
+        matched=dict(models),
+        stored=bool(stored),
+    )
 
 
 def price_for_offer(
@@ -447,6 +461,8 @@ def diagnose_offer(
 ) -> ChoiceDiagnosis:
     """Diagnose a connection choice for one matched model, or no choice if it is unmatched."""
     group = catalog.models.get(model_id)
+    if group is None:
+        group = catalog.matched.get(model_id)
     if group is None:
         return ChoiceDiagnosis(None, ())
     return _diagnose(group, request, connections, plans)
