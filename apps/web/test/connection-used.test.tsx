@@ -52,15 +52,18 @@ describe('the connection on a receipt', () => {
     expect(text).toContain(why);
   });
 
-  it('gives no reason of its own when the server gives none', () => {
+  it('gives a neutral reason, not how it was picked, for an unflagged switch', () => {
     const text = shown(
       [attempt({ connection_id: 'a', why: null }), attempt({ why: null })],
       known,
       false,
     );
     expect(text).toBe(
-      'Which connection?Last tried: Paid (OpenRouter).Switched from My plan (OpenCode Go) to Paid (OpenRouter).',
+      'Which connection?Last tried: Paid (OpenRouter).Switched from My plan (OpenCode Go) to Paid (OpenRouter).An earlier connection did not serve this request, so another was tried.',
     );
+    cleanup();
+    const why = 'Chose this connection because it is the cheapest paid-by-use one.';
+    expect(shown([attempt({ connection_id: 'a' }), attempt({ why })])).not.toContain('cheapest');
   });
 
   it('shows a switch made before the first try', () => {
@@ -99,12 +102,26 @@ describe('the connection on the usage list', () => {
   });
 
   it('says how many requests were switched and why', () => {
-    render(<SwitchedHere group={{ ...group, fallback_requests: 2, fallback_why: 'Because.' }} />);
+    render(
+      <SwitchedHere
+        by="connection"
+        group={{ ...group, fallback_requests: 2, fallback_why: 'Because.' }}
+      />,
+    );
     expect(screen.getByText('2 requests were switched to this connection. Because.')).toBeTruthy();
   });
 
+  it.each(['model', 'key', 'person', 'task'])('says nothing when split by %s', (by) => {
+    const { container } = render(
+      <SwitchedHere by={by} group={{ ...group, fallback_requests: 2 }} />,
+    );
+    expect(container.textContent).toBe('');
+  });
+
   it('says nothing when none were switched', () => {
-    const { container } = render(<SwitchedHere group={{ ...group, fallback_requests: 0 }} />);
+    const { container } = render(
+      <SwitchedHere by="connection" group={{ ...group, fallback_requests: 0 }} />,
+    );
     expect(container.textContent).toBe('');
   });
 });

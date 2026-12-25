@@ -22,6 +22,10 @@ from .receipts import explain_connection
 type Period = Literal["day", "week", "month", "year"]
 type Group = Literal["model", "key", "person", "task", "connection"]
 MOST_GROUPS = 100
+# Split by connection, a request that no connection served stands under the last one tried, as
+# its receipt does. It adds no cost, tokens or fallback.
+_LAST_TRIED = """NOT EXISTS (SELECT 1 FROM core.attempts b WHERE b.request_id = r.id
+    AND (b.state <> 'released' OR (b.created_at, b.id) > (a.created_at, a.id)))"""
 
 _STEPS: dict[str, tuple[str, int]] = {
     "day": ("hour", 24),
@@ -52,17 +56,18 @@ SELECT bucket, part, grouping(bucket) = 0 AS is_step, grouping(part) = 0 AS is_p
   max(connection_provider) AS connection_provider,
   max(connection_reason) AS connection_reason,
   max(connection_paid_by) AS connection_paid_by,
-  max(connection_reason) FILTER (WHERE fallback) AS fallback_reason,
-  max(connection_paid_by) FILTER (WHERE fallback) AS fallback_paid_by
+  count(DISTINCT coalesce(connection_reason, '')) AS reasons,
+  array_agg(DISTINCT concat(connection_reason, '|', connection_paid_by))
+    FILTER (WHERE fallback) AS fallbacks
 FROM (
   SELECT r.id, r.api, r.state, a.input_tokens, a.output_tokens, {part} AS part,
     date_trunc('{step}', r.created_at, 'UTC') AS bucket,
     coalesce(a.cost_nanos, CASE WHEN a.state = 'unknown' THEN a.held_nanos END) AS cost,
-    coalesce(a.connection_fallback, false) AS fallback,
+    coalesce(a.connection_fallback AND a.state <> 'released', false) AS fallback,
     a.connection_id, a.connection_provider, a.connection_reason, a.connection_paid_by
   FROM core.requests r
   -- A released call was never billed, so that model did not do the work.
-  LEFT JOIN core.attempts a ON a.request_id = r.id AND a.state <> 'released'
+  LEFT JOIN core.attempts a ON a.request_id = r.id AND (a.state <> 'released' OR {refused})
   LEFT JOIN core.api_keys k ON k.id = r.api_key_id
   WHERE r.workspace_id = $1 AND r.created_at >= $3
     AND ($4::uuid IS NULL OR r.api_key_id = $4)
@@ -129,7 +134,8 @@ async def read_usage(
 ) -> dict[str, Any]:
     starts = _starts(period, datetime.now(UTC))
     step = _STEPS[period][0]
-    query = _USAGE.format(part=_GROUPS[by], step=step)  # both from the fixed tables above
+    refused = _LAST_TRIED if by == "connection" else "false"
+    query = _USAGE.format(part=_GROUPS[by], step=step, refused=refused)  # all fixed text
     rows = await pool.fetch(query, workspace, READER, starts[0], key, person)
     parts = sorted(
         (r for r in rows if r["is_part"]),
@@ -146,7 +152,8 @@ async def read_usage(
         name = names.get(r["part"], r["part"])
         if by == "connection":
             provider = r["connection_provider"]
-            reason = r["connection_reason"]
+            # A group's reason is given only when every call in it has the same one.
+            reason = r["connection_reason"] if r["reasons"] == 1 else None
             paid_by = r["connection_paid_by"]
             fallback = bool(r["fallback_requests"])
             present = (
@@ -158,12 +165,16 @@ async def read_usage(
             else:
                 shown_name = provider
             why, _ = explain_connection(reason, paid_by, False, present=present)
-            _, fallback_why = explain_connection(
-                r["fallback_reason"] or reason,
-                r["fallback_paid_by"] or paid_by,
-                fallback,
-                present=present,
-            )
+            said = set()
+            for pair in r["fallbacks"] or ():
+                stored, _, paid = pair.partition("|")
+                said.add(explain_connection(stored or None, paid or None, True)[1])
+            # Where they differ, say only what is true of all of them.
+            fallback_why = None
+            if said:
+                fallback_why = (
+                    said.pop() if len(said) == 1 else explain_connection(None, None, True)[1]
+                )
             connection = {
                 "id": r["part"],
                 "provider": provider,

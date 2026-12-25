@@ -218,8 +218,9 @@ export interface Usage {
   readonly groups: readonly (Used & {
     readonly id: string | null;
     readonly name: string | null;
-    /** Only when split by connection. */
+    /** Sent for every split. */
     readonly fallback_requests?: number;
+    /** Only when split by connection. */
     readonly fallback_why?: string | null;
   })[];
   readonly groups_left_out: number;

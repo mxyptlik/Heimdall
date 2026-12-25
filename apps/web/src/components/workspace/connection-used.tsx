@@ -35,23 +35,33 @@ export function ConnectionUsed({
       <p>
         {succeeded ? 'Answered through' : 'Last tried'}: {used}.
       </p>
-      {last.why ? <p>{last.why}</p> : null}
       {before ? (
-        <p>
-          Switched from {before} to {used}.
-        </p>
-      ) : last.connection_fallback ? (
-        <p>Switched to {used}.</p>
-      ) : null}
-      {last.fallback_why ? <p>{last.fallback_why}</p> : null}
+        <>
+          <p>
+            Switched from {before} to {used}.
+          </p>
+          {/* How a connection was first picked is not why the request moved to it. */}
+          <p>
+            {last.fallback_why ??
+              'An earlier connection did not serve this request, so another was tried.'}
+          </p>
+        </>
+      ) : (
+        <>
+          {last.connection_fallback ? <p>Switched to {used}.</p> : null}
+          {last.fallback_why ? <p>{last.fallback_why}</p> : null}
+          {last.why ? <p>{last.why}</p> : null}
+        </>
+      )}
     </section>
   );
 }
 
 /** On the usage list split by connection: how many requests were switched to this one, and why. */
-export function SwitchedHere({ group }: { group: Usage['groups'][number] }) {
+export function SwitchedHere({ by, group }: { by: string; group: Usage['groups'][number] }) {
+  // The server counts fallbacks for every split; only a connection can be switched to.
   const switched = group.fallback_requests;
-  if (!switched) return null;
+  if (by !== 'connection' || !switched) return null;
   return (
     <span className="hd-hint block">
       {switched === 1 ? '1 request was' : `${switched.toLocaleString('en')} requests were`} switched

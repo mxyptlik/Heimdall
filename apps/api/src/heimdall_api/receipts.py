@@ -44,6 +44,8 @@ _REASONS: dict[str, str] = {
     "plan_ran_out": "The plan ran out, so this request was sent through a paid connection.",
 }
 _PLAN_RAN_OUT = "A plan ran out, so this request was sent through a paid connection."
+# A plan may refuse for other causes (an outage, say), and the refusal is not stored.
+_PAID_USED = "The first connection could not serve this request, so a paid one was used."
 _BACKUP_USED = "The first connection could not serve this request, so this backup was used."
 _PLAN_REASONS = frozenset({"plan_exhausted", "plan_ran_out"})
 _BACKUP_REASONS = frozenset({"backup", "fallback"})
@@ -71,10 +73,10 @@ def explain_connection(
         why = "Chose this connection to serve this request."
     fallback_why: str | None = None
     if fallback:
-        if reason in _BACKUP_REASONS and reason not in _PLAN_REASONS:
-            fallback_why = _BACKUP_USED
-        elif reason in _PLAN_REASONS or paid_by == "use":
+        if reason in _PLAN_REASONS:
             fallback_why = _PLAN_RAN_OUT
+        elif reason not in _BACKUP_REASONS and paid_by == "use":
+            fallback_why = _PAID_USED
         else:
             fallback_why = _BACKUP_USED
     return why, fallback_why

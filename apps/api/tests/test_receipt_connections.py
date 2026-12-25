@@ -578,3 +578,72 @@ async def test_routes_show_connection_without_leaking_keys(
     for response in (reply, history, receipt):
         assert secret not in response.text
         assert key["key"] not in response.text
+
+
+async def test_a_flagged_switch_does_not_claim_the_plan_ran_out(pool: db.Database) -> None:
+    workspace = await make_workspace(pool)
+    request_id, _ = await add_attempt(
+        pool,
+        workspace,
+        connection_id=uuid.uuid4(),
+        provider="openrouter",
+        reason="cheapest_paid_by_use",
+        paid_by="use",
+        fallback=True,
+    )
+    found = await Ledger(pool, 60).receipt(workspace, request_id)
+    assert found is not None
+    (attempt,) = show_receipt(found)["attempts"]
+    assert "could not serve" in attempt["fallback_why"]
+    assert "ran out" not in attempt["fallback_why"]
+
+
+async def test_usage_gives_only_a_reason_true_for_the_whole_group(pool: db.Database) -> None:
+    workspace = await make_workspace(pool)
+    connection_id = uuid.uuid4()
+    for reason in ("plan_exhausted", "cheapest_paid_by_use"):
+        await add_attempt(
+            pool,
+            workspace,
+            connection_id=connection_id,
+            provider="openrouter",
+            reason=reason,
+            paid_by="use",
+            fallback=True,
+        )
+    (group,) = (await read_usage(pool, workspace, "month", "connection"))["groups"]
+    assert group["reason"] is None
+    assert group["why"] == "Chose this connection because it is paid by use."
+    assert "could not serve" in group["fallback_why"]
+    assert "ran out" not in group["fallback_why"]
+
+
+async def test_usage_names_the_last_connection_tried_for_a_refused_request(
+    pool: db.Database,
+) -> None:
+    workspace = await make_workspace(pool)
+    first, last = uuid.uuid4(), uuid.uuid4()
+    request_id, attempt_id = await add_attempt(
+        pool, workspace, connection_id=first, provider="opencode-go", cost_nanos=0
+    )
+    await pool.execute("UPDATE core.requests SET state = 'failed' WHERE id = $1", request_id)
+    await pool.execute("UPDATE core.attempts SET state = 'released' WHERE id = $1", attempt_id)
+    await pool.execute(
+        "INSERT INTO core.attempts (id, request_id, workspace_id, model, state, held_nanos,"
+        " cost_nanos, lease_expires_at, finished_at, connection_id, connection_provider,"
+        " connection_fallback, created_at)"
+        " SELECT $2, request_id, workspace_id, 'test/other', 'released', held_nanos, 0, now(),"
+        " now(), $3, 'openrouter', true, created_at + interval '1 second'"
+        " FROM core.attempts WHERE id = $1",
+        attempt_id,
+        uuid.uuid4(),
+        last,
+    )
+    found = await read_usage(pool, workspace, "month", "connection")
+    (group,) = found["groups"]
+    assert group["id"] == str(last)
+    assert (group["requests"], group["failed"], group["cost"]) == (1, 1, "0.000000000")
+    assert found["total"]["fallback_requests"] == 0
+    by_model = await read_usage(pool, workspace, "month", "model")
+    assert [g["id"] for g in by_model["groups"]] == [None]
+    assert by_model["total"] == found["total"]

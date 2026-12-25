@@ -148,7 +148,7 @@ export default async function UsagePage({
                       <tr key={each.id ?? ''}>
                         <td className="[overflow-wrap:anywhere]">
                           {to ? <Link href={to}>{name}</Link> : name}
-                          <SwitchedHere group={each} />
+                          <SwitchedHere by={by} group={each} />
                         </td>
                         <td>{dollars(each.cost)}</td>
                         <td>{each.id === 'task-reader' ? '—' : count(each.requests)}</td>
