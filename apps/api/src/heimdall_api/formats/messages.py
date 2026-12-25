@@ -1,5 +1,6 @@
 """Anthropic Messages."""
 
+from dataclasses import dataclass
 from typing import Any
 
 from .. import signs
@@ -28,6 +29,14 @@ from .base import (
     said,
     smaller_budget,
 )
+
+
+@dataclass(frozen=True)
+class _WriteCounts:
+    total: int | None
+    five: int | None
+    hour: int | None
+    malformed: bool = False
 
 
 class Messages(Format):
@@ -226,59 +235,119 @@ class Messages(Format):
             outcome.finished = True
 
     @staticmethod
+    def _merge_count(before: Any, after: Any) -> Any:
+        old = count(before)
+        new = count(after)
+        if new is None:
+            return before if old is not None else after
+        if old is None:
+            return new
+        return max(old, new)
+
+    @staticmethod
     def _merge_usage(existing: Json, found: Json) -> Json:
         merged = {**existing, **found}
+        for key in (
+            "input_tokens",
+            "output_tokens",
+            "cache_read_input_tokens",
+            "cache_creation_input_tokens",
+        ):
+            if key in found:
+                merged[key] = Messages._merge_count(existing.get(key), found[key])
         before = existing.get("cache_creation")
         after = found.get("cache_creation")
-        if isinstance(before, dict) or isinstance(after, dict):
+        if "cache_creation" in found and isinstance(after, dict):
             cache_creation = dict(before) if isinstance(before, dict) else {}
-            if isinstance(after, dict):
-                cache_creation.update({k: v for k, v in after.items() if v is not None})
-            if cache_creation:
-                merged["cache_creation"] = cache_creation
+            for key, value in after.items():
+                if key in cache_creation:
+                    cache_creation[key] = Messages._merge_count(cache_creation[key], value)
+                else:
+                    cache_creation[key] = value
+            merged["cache_creation"] = cache_creation
+        elif isinstance(before, dict):
+            merged["cache_creation"] = dict(before)
+        elif "cache_creation" in found and after is not None:
+            merged["cache_creation"] = after
         return merged
 
     @staticmethod
-    def _write_counts(usage: Json) -> tuple[int | None, int | None, int | None]:
+    def _write_counts(usage: Json) -> _WriteCounts:
         """Total, five-minute and one-hour cache-write tokens.
 
-        An explicit `cache_creation` breakdown wins over its top-level total. If the explicit
-        counts sum to less than the top-level total, the unexplained residual is billed as a
-        one-hour write, the more expensive lifetime, so a partial breakdown never undercharges.
-        Without a usable breakdown, the top-level total remains a standard five-minute write.
+        An explicit `cache_creation` breakdown wins over its top-level total. If both explicit
+        fields are present and sum to less than the top-level total, the unexplained residual
+        is billed as one-hour writes, the more expensive lifetime. If only one field is
+        present, the remaining reported tokens belong to the missing lifetime. A malformed
+        explicit breakdown never falls back to pricing the whole total at the five-minute
+        price: valid siblings are kept and unresolved tokens are billed as one-hour writes.
+        A malformed breakdown with no reported total makes the cost unknown. Without any
+        breakdown, the top-level total remains a standard five-minute write.
         """
         reported = count(usage.get("cache_creation_input_tokens"))
         breakdown = usage.get("cache_creation")
+        if breakdown is None:
+            return _WriteCounts(reported, None, None)
         if not isinstance(breakdown, dict):
-            return (reported, None, None)
-        raw_five = breakdown.get("ephemeral_5m_input_tokens")
-        raw_hour = breakdown.get("ephemeral_1h_input_tokens")
-        five = count(raw_five)
-        hour = count(raw_hour)
-        if (
-            (five is None and hour is None)
-            or (raw_five is not None and five is None)
-            or (raw_hour is not None and hour is None)
-        ):
-            return (reported, None, None)
-        five = five or 0
-        hour = hour or 0
-        explicit = five + hour
-        if reported is not None and reported > explicit:
-            hour += reported - explicit
-        return (five + hour, five, hour)
+            if reported is None:
+                return _WriteCounts(None, None, None, malformed=True)
+            return _WriteCounts(reported, 0, reported)
+        five_present = "ephemeral_5m_input_tokens" in breakdown
+        hour_present = "ephemeral_1h_input_tokens" in breakdown
+        if not five_present and not hour_present:
+            return _WriteCounts(reported, None, None)
+        five = count(breakdown.get("ephemeral_5m_input_tokens")) if five_present else None
+        hour = count(breakdown.get("ephemeral_1h_input_tokens")) if hour_present else None
+        five_invalid = five_present and five is None
+        hour_invalid = hour_present and hour is None
+        if five_invalid or hour_invalid:
+            if reported is None:
+                return _WriteCounts(None, None, None, malformed=True)
+            known_five = five or 0
+            known_hour = hour or 0
+            total = max(reported, known_five + known_hour)
+            residual = total - known_five - known_hour
+            return _WriteCounts(total, known_five, known_hour + residual)
+        if five_present and hour_present:
+            explicit_five = five or 0
+            explicit_hour = hour or 0
+            total = explicit_five + explicit_hour
+            if reported is not None and reported > total:
+                explicit_hour += reported - total
+                total = reported
+            return _WriteCounts(total, explicit_five, explicit_hour)
+        if five_present:
+            explicit_five = five or 0
+            explicit_hour = 0
+            if reported is not None and reported > explicit_five:
+                explicit_hour = reported - explicit_five
+                total = reported
+            else:
+                total = explicit_five
+            return _WriteCounts(total, explicit_five, explicit_hour)
+        explicit_hour = hour or 0
+        explicit_five = 0
+        if reported is not None and reported > explicit_hour:
+            explicit_five = reported - explicit_hour
+            total = reported
+        else:
+            total = explicit_hour
+        return _WriteCounts(total, explicit_five, explicit_hour)
 
     def cache_write_lifetimes(self, outcome: Outcome) -> tuple[int | None, int | None] | None:
-        _total, five, hour = self._write_counts(outcome.usage)
-        if five is None or hour is None:
+        counts = self._write_counts(outcome.usage)
+        if counts.malformed or counts.five is None or counts.hour is None:
             return None
-        return (five, hour)
+        return (counts.five, counts.hour)
 
     def token_usage(
         self, outcome: Outcome
     ) -> tuple[int | None, int | None, int | None, int | None] | None:
+        counts = self._write_counts(outcome.usage)
+        if counts.malformed:
+            return None
         read = count(outcome.usage.get("cache_read_input_tokens"))
-        write = self._write_counts(outcome.usage)[0]
+        write = counts.total
         fresh = count(outcome.usage.get("input_tokens"))
         output_tokens = count(outcome.usage.get("output_tokens"))
         if fresh is None and output_tokens is None:

@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from heimdall_api.costs import TokenPrice, cost_of, price_from_offer
+from heimdall_api.costs import TokenPrice, cost_of, price_from_model, price_from_offer
 from heimdall_api.formats.base import Outcome
 from heimdall_api.formats.chat import Chat
 from heimdall_api.formats.messages import Messages
@@ -14,6 +14,7 @@ from heimdall_api.formats.responses import Responses
 from heimdall_api.ledger import Usage
 from heimdall_api.money import token_cost_ceiling
 from heimdall_api.offer import Offer, Price, When
+from heimdall_api.pool import Model, Prices
 
 READ_AT = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
 BASE = TokenPrice(
@@ -198,7 +199,7 @@ def test_prompt_length_tier_applies_to_sixty_minute_price() -> None:
             Price(what="output", usd=Decimal("0.5")),
             Price(what="cache_read", usd=Decimal("0.01")),
             Price(what="cache_write", usd=Decimal("0.125")),
-            Price(what="cache_write", usd=Decimal("0.2"), when=When(kept_minutes=60)),
+            Price(what="cache_write", usd=Decimal("0.15"), when=When(kept_minutes=60)),
             Price(
                 what="input",
                 usd=Decimal("0.5"),
@@ -221,15 +222,15 @@ def test_prompt_length_tier_applies_to_sixty_minute_price() -> None:
             ),
             Price(
                 what="cache_write",
-                usd=Decimal("1"),
+                usd=Decimal("0.9"),
                 when=When(above_tokens=100_000, kept_minutes=60),
             ),
         )
     )
     short = price_from_offer(offer, 100_000)
     long = price_from_offer(offer, 100_001)
-    assert short is not None and short.cache_write_1h == 200_000_000
-    assert long is not None and long.cache_write_1h == 1_000_000_000
+    assert short is not None and short.cache_write_1h == 150_000_000
+    assert long is not None and long.cache_write_1h == 900_000_000
 
     usage = {
         "input_tokens": 200_000,
@@ -242,11 +243,196 @@ def test_prompt_length_tier_applies_to_sixty_minute_price() -> None:
     }
     outcome = normal_reply(usage)
     assert cost_of(Messages(), outcome, offer) == Usage(
-        cost_nanos=187_500_000,
+        cost_nanos=181_500_000,
         served_model="anthropic/claude-sonnet",
         input_tokens=300_000,
         output_tokens=1_000,
         cache_write_tokens=100_000,
+    )
+
+
+def test_offer_sixty_minute_price_wins_over_twice_input() -> None:
+    offer = priced_offer(hour_price="0.3")
+    prices = price_from_offer(offer, 1_000_000)
+    assert prices is not None
+    assert prices.cache_write_1h == 300_000_000
+    assert prices.cache_write_1h != 2 * prices.input
+    usage = {
+        "input_tokens": 700_000,
+        "output_tokens": 500_000,
+        "cache_read_input_tokens": 200_000,
+        "cache_creation_input_tokens": 200_000,
+        "cache_creation": {
+            "ephemeral_5m_input_tokens": 0,
+            "ephemeral_1h_input_tokens": 200_000,
+        },
+    }
+    outcome = normal_reply(usage)
+    assert cost_of(Messages(), outcome, offer) == Usage(
+        cost_nanos=382_000_000,
+        served_model="anthropic/claude-sonnet",
+        input_tokens=1_100_000,
+        output_tokens=500_000,
+        cache_read_tokens=200_000,
+        cache_write_tokens=200_000,
+    )
+
+
+def test_unrepresentable_offer_sixty_minute_price_is_unavailable() -> None:
+    assert price_from_offer(priced_offer(hour_price="10000000000"), 1_000_000) is None
+
+
+def test_model_price_falls_back_to_twice_input_for_one_hour_writes() -> None:
+    model = Model(
+        id="maker/model",
+        prices=(
+            Prices(
+                above_tokens=0,
+                input=BASE.input,
+                output=BASE.output,
+                cache_read=BASE.cache_read,
+                cache_write=BASE.cache_write,
+            ),
+        ),
+        context_tokens=1_000_000,
+        max_output_tokens=10_000,
+        tools=True,
+        json_schema=True,
+        efforts=frozenset(),
+    )
+    prices = price_from_model(model, 1_200_000)
+    assert prices is not None
+    assert prices.cache_write_1h is None
+    outcome = normal_reply(mixed_usage())
+    assert cost_of(Messages(), outcome, model) == Usage(
+        cost_nanos=MIXED_WRITE,
+        served_model="anthropic/claude-sonnet",
+        input_tokens=1_200_000,
+        output_tokens=500_000,
+        cache_read_tokens=200_000,
+        cache_write_tokens=300_000,
+    )
+
+
+def test_token_price_without_one_hour_price_falls_back_to_twice_input() -> None:
+    assert BASE.cache_write_1h is None
+    outcome = normal_reply(mixed_usage())
+    assert cost_of(Messages(), outcome, BASE) == Usage(
+        cost_nanos=MIXED_WRITE,
+        served_model="anthropic/claude-sonnet",
+        input_tokens=1_200_000,
+        output_tokens=500_000,
+        cache_read_tokens=200_000,
+        cache_write_tokens=300_000,
+    )
+
+
+@pytest.mark.parametrize(
+    ("breakdown", "expected_cost"),
+    [
+        (
+            {"ephemeral_5m_input_tokens": "100000", "ephemeral_1h_input_tokens": 200_000},
+            382_000_000,
+        ),
+        (
+            {
+                "ephemeral_5m_input_tokens": Decimal("100000"),
+                "ephemeral_1h_input_tokens": 200_000,
+            },
+            382_000_000,
+        ),
+        (
+            {"ephemeral_5m_input_tokens": 100000.0, "ephemeral_1h_input_tokens": 200_000},
+            382_000_000,
+        ),
+        (
+            {"ephemeral_5m_input_tokens": -1, "ephemeral_1h_input_tokens": 200_000},
+            382_000_000,
+        ),
+        (
+            {"ephemeral_5m_input_tokens": True, "ephemeral_1h_input_tokens": 200_000},
+            382_000_000,
+        ),
+        (
+            {"ephemeral_5m_input_tokens": None, "ephemeral_1h_input_tokens": 200_000},
+            382_000_000,
+        ),
+        (
+            {"ephemeral_5m_input_tokens": 100_000, "ephemeral_1h_input_tokens": "200000"},
+            MIXED_WRITE,
+        ),
+        (
+            {"ephemeral_5m_input_tokens": 100_000, "ephemeral_1h_input_tokens": -1},
+            MIXED_WRITE,
+        ),
+        (
+            {"ephemeral_5m_input_tokens": 100_000, "ephemeral_1h_input_tokens": True},
+            MIXED_WRITE,
+        ),
+        (
+            {"ephemeral_5m_input_tokens": 100_000, "ephemeral_1h_input_tokens": None},
+            MIXED_WRITE,
+        ),
+        (
+            {
+                "ephemeral_5m_input_tokens": 100_000,
+                "ephemeral_1h_input_tokens": Decimal("200000"),
+            },
+            MIXED_WRITE,
+        ),
+        (
+            {"ephemeral_5m_input_tokens": "100000", "ephemeral_1h_input_tokens": "200000"},
+            382_000_000,
+        ),
+        ("bad", 382_000_000),
+        (["bad"], 382_000_000),
+        (123, 382_000_000),
+    ],
+)
+def test_malformed_explicit_breakdown_never_downgrades_to_five_minute(
+    breakdown: Any, expected_cost: int
+) -> None:
+    usage = mixed_usage()
+    usage["cache_creation"] = breakdown
+    outcome = normal_reply(usage)
+    assert cost_of(Messages(), outcome, priced_offer()) == Usage(
+        cost_nanos=expected_cost,
+        served_model="anthropic/claude-sonnet",
+        input_tokens=1_200_000,
+        output_tokens=500_000,
+        cache_read_tokens=200_000,
+        cache_write_tokens=300_000,
+    )
+
+
+@pytest.mark.parametrize(
+    "breakdown",
+    [
+        {"ephemeral_5m_input_tokens": "100000"},
+        {"ephemeral_1h_input_tokens": None},
+        {"ephemeral_5m_input_tokens": 100_000, "ephemeral_1h_input_tokens": "bad"},
+        "bad",
+    ],
+)
+def test_malformed_breakdown_without_reported_total_is_unknown(breakdown: Any) -> None:
+    usage = {
+        key: value for key, value in mixed_usage().items() if key != "cache_creation_input_tokens"
+    }
+    usage["cache_creation"] = breakdown
+    outcome = normal_reply(usage)
+    assert cost_of(Messages(), outcome, priced_offer()) is None
+
+
+def test_null_cache_creation_falls_back_to_total_as_five_minute_writes() -> None:
+    usage = mixed_usage() | {"cache_creation": None}
+    outcome = Outcome(served_model="anthropic/claude-sonnet", usage=usage)
+    assert cost_of(Messages(), outcome, priced_offer()) == Usage(
+        cost_nanos=359_500_000,
+        served_model="anthropic/claude-sonnet",
+        input_tokens=1_200_000,
+        output_tokens=500_000,
+        cache_read_tokens=200_000,
+        cache_write_tokens=300_000,
     )
 
 
@@ -288,6 +474,155 @@ def test_streaming_message_merges_cache_creation_breakdown_across_events() -> No
     fmt.read({"type": "message_stop"}, outcome)
 
     assert outcome.finished
+    assert outcome.usage["cache_creation_input_tokens"] == 300_000
+    assert outcome.usage["cache_creation"] == {
+        "ephemeral_5m_input_tokens": 100_000,
+        "ephemeral_1h_input_tokens": 200_000,
+    }
+    assert cost_of(fmt, outcome, priced_offer()) == Usage(
+        cost_nanos=MIXED_WRITE,
+        served_model="anthropic/claude-sonnet",
+        input_tokens=1_200_000,
+        output_tokens=500_000,
+        cache_read_tokens=200_000,
+        cache_write_tokens=300_000,
+    )
+
+
+def test_streaming_out_of_order_delta_then_start_keeps_final_usage() -> None:
+    fmt = Messages()
+    outcome = Outcome()
+    fmt.read(
+        {
+            "type": "message_delta",
+            "delta": {"stop_reason": "end_turn"},
+            "usage": {
+                "output_tokens": 500_000,
+                "cache_creation_input_tokens": 300_000,
+                "cache_creation": {"ephemeral_1h_input_tokens": 200_000},
+            },
+        },
+        outcome,
+    )
+    fmt.read(
+        {
+            "type": "message_start",
+            "message": {
+                "id": "msg_1",
+                "type": "message",
+                "role": "assistant",
+                "model": "anthropic/claude-sonnet",
+                "content": [],
+                "stop_reason": None,
+                "usage": {
+                    "input_tokens": 700_000,
+                    "output_tokens": 1,
+                    "cache_read_input_tokens": 200_000,
+                    "cache_creation_input_tokens": 300_000,
+                    "cache_creation": {
+                        "ephemeral_5m_input_tokens": 100_000,
+                        "ephemeral_1h_input_tokens": 0,
+                    },
+                },
+            },
+        },
+        outcome,
+    )
+    fmt.read({"type": "message_stop"}, outcome)
+    assert outcome.finished
+    assert outcome.usage["output_tokens"] == 500_000
+    assert outcome.usage["cache_creation_input_tokens"] == 300_000
+    assert outcome.usage["cache_creation"] == {
+        "ephemeral_5m_input_tokens": 100_000,
+        "ephemeral_1h_input_tokens": 200_000,
+    }
+    assert cost_of(fmt, outcome, priced_offer()) == Usage(
+        cost_nanos=MIXED_WRITE,
+        served_model="anthropic/claude-sonnet",
+        input_tokens=1_200_000,
+        output_tokens=500_000,
+        cache_read_tokens=200_000,
+        cache_write_tokens=300_000,
+    )
+
+
+def test_streaming_zero_delta_total_does_not_erase_reported_writes() -> None:
+    fmt = Messages()
+    outcome = Outcome()
+    fmt.read(
+        {
+            "type": "message_start",
+            "message": {
+                "id": "msg_1",
+                "type": "message",
+                "role": "assistant",
+                "model": "anthropic/claude-sonnet",
+                "content": [],
+                "stop_reason": None,
+                "usage": {
+                    "input_tokens": 700_000,
+                    "output_tokens": 1,
+                    "cache_read_input_tokens": 200_000,
+                    "cache_creation_input_tokens": 300_000,
+                    "cache_creation": {"ephemeral_1h_input_tokens": 200_000},
+                },
+            },
+        },
+        outcome,
+    )
+    fmt.read(
+        {
+            "type": "message_delta",
+            "delta": {"stop_reason": "end_turn"},
+            "usage": {"output_tokens": 500_000, "cache_creation_input_tokens": 0},
+        },
+        outcome,
+    )
+    fmt.read({"type": "message_stop"}, outcome)
+    assert outcome.finished
+    assert outcome.usage["output_tokens"] == 500_000
+    assert outcome.usage["cache_creation_input_tokens"] == 300_000
+    assert outcome.usage["cache_creation"] == {"ephemeral_1h_input_tokens": 200_000}
+    assert cost_of(fmt, outcome, priced_offer()) == Usage(
+        cost_nanos=MIXED_WRITE,
+        served_model="anthropic/claude-sonnet",
+        input_tokens=1_200_000,
+        output_tokens=500_000,
+        cache_read_tokens=200_000,
+        cache_write_tokens=300_000,
+    )
+
+
+def test_streaming_common_start_full_breakdown_then_delta_output_only() -> None:
+    fmt = Messages()
+    outcome = Outcome()
+    usage = mixed_usage() | {"output_tokens": 1}
+    fmt.read(
+        {
+            "type": "message_start",
+            "message": {
+                "id": "msg_1",
+                "type": "message",
+                "role": "assistant",
+                "model": "anthropic/claude-sonnet",
+                "content": [],
+                "stop_reason": None,
+                "usage": usage,
+            },
+        },
+        outcome,
+    )
+    fmt.read(
+        {
+            "type": "message_delta",
+            "delta": {"stop_reason": "end_turn"},
+            "usage": {"output_tokens": 500_000},
+        },
+        outcome,
+    )
+    fmt.read({"type": "message_stop"}, outcome)
+    assert outcome.finished
+    assert outcome.usage["output_tokens"] == 500_000
     assert outcome.usage["cache_creation_input_tokens"] == 300_000
     assert outcome.usage["cache_creation"] == {
         "ephemeral_5m_input_tokens": 100_000,

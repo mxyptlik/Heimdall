@@ -5,7 +5,7 @@ them that way. An offer from a provider gives decimal US dollars per million tok
 converted exactly with Decimal and rounded up, so a calculated cost is never too small.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from decimal import Decimal
 
 from .formats.base import Format, Outcome
@@ -28,7 +28,7 @@ class TokenPrice:
     output: int
     cache_read: int
     cache_write: int
-    cache_write_1h: int | None = field(default=None, compare=False)
+    cache_write_1h: int | None = None
 
     def __post_init__(self) -> None:
         values: tuple[int, ...] = (self.input, self.output, self.cache_read, self.cache_write)
@@ -145,7 +145,9 @@ def price_from_offer(offer: Offer, input_tokens: int) -> TokenPrice | None:
     Returns None when the input or output price is unavailable or cannot be represented.
     A missing cache-read or cache-write price falls back to the input price, as in `pool.py`.
     A one-hour cache write uses the offer's 60-minute price, or twice the input price when the
-    offer has none, never the standard five-minute cache-write price.
+    offer has none, never the standard five-minute cache-write price. If an explicit
+    60-minute price exists but cannot be represented in nanos, the offer price is unavailable
+    (None) rather than silently falling back to twice the input price.
     """
     if input_tokens < 0:
         return None
