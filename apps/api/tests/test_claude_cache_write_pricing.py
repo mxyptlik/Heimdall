@@ -227,8 +227,8 @@ def test_prompt_length_tier_applies_to_sixty_minute_price() -> None:
             ),
         )
     )
-    short = price_from_offer(offer, 100_000)
-    long = price_from_offer(offer, 100_001)
+    short = price_from_offer(offer, 99_999)
+    long = price_from_offer(offer, 100_000)
     assert short is not None and short.cache_write_1h == 150_000_000
     assert long is not None and long.cache_write_1h == 900_000_000
 

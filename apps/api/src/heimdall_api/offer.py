@@ -55,7 +55,7 @@ class When(Part):
     """When a price applies. All that is set must hold; nothing set means always."""
 
     above_tokens: Count | None = None
-    """Prompts longer than this."""
+    """The provider's own number. Read it with `shortest_long_prompt`, never compare it directly."""
     hours: tuple[Hours, ...] = ()
     """Any one of these."""
     tier: Word | None = None
@@ -66,6 +66,21 @@ class When(Part):
     """How long a cache write lasts."""
     detail: Word | None = None
     """Any other condition, such as a video's resolution."""
+
+
+_COUNTS_THE_THRESHOLD = frozenset({"openrouter", "vercel"})
+"""Connections whose number is the shortest prompt paying the price, not the longest before it.
+
+OpenRouter sends min_prompt_tokens and Vercel a tier's min. The others (OpenCode's context.gt,
+models.dev) mean strictly above. A stored offer keeps the provider's number, so this is applied
+when it is read. Vercel's service tier "threshold" does not say which it means; counting it in
+can only charge the dearer price one token sooner.
+"""
+
+
+def shortest_long_prompt(connection: str, above_tokens: int) -> int:
+    """The fewest input tokens that pay a long-prompt price on this connection."""
+    return above_tokens if connection in _COUNTS_THE_THRESHOLD else above_tokens + 1
 
 
 class Price(Part):

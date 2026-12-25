@@ -113,7 +113,7 @@ class Lineups:
             found |= {p.above_tokens for p in model.prices}
         for card in self._cards.values():
             longer = card["price_usd_per_million"]["long_prompt"]
-            found |= {int(p["above_tokens"]) for p in longer}
+            found |= {int(p["above_tokens"]) - 1 for p in longer}
         return sorted(found) or [0]
 
     def _cannot(self, model: str, kind: Kind, *, too_dear: bool) -> tuple[Reason, ...]:

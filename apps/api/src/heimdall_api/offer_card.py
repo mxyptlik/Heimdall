@@ -3,13 +3,15 @@
 Identity and scores come from the card (or from the offer when there is no card); limits,
 abilities and prices come from the offer. Prices under a tier, batch or region that Heimdall
 never asks for are left out. Hour and prompt-length prices are kept in by_time and long_prompt.
+In a card, long_prompt's above_tokens is the shortest prompt that pays that price, whatever the
+provider counts, as in the scorecard.
 """
 
 from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any
 
-from .offer import Hours, Offer, Price
+from .offer import Hours, Offer, Price, shortest_long_prompt
 
 _MILLION = Decimal(1_000_000)
 _CORE = frozenset({"input", "output", "cache_read", "cache_write", "cache_write_1h"})
@@ -86,7 +88,8 @@ def _prices(offer: Offer) -> dict[str, Any]:
         value = float(price.usd) if name in _CORE else _for_others(price)
         when = price.when
         if when.above_tokens is not None:
-            entry = long_prompt.setdefault(when.above_tokens, {"above_tokens": when.above_tokens})
+            shortest = shortest_long_prompt(offer.connection, when.above_tokens)
+            entry = long_prompt.setdefault(shortest, {"above_tokens": shortest})
             _keep_dearest(entry, name, value)
         elif when.hours:
             for hours in when.hours:

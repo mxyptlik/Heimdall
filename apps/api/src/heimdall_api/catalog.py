@@ -120,7 +120,7 @@ def make_prices(price: Mapping[str, Any]) -> tuple[Prices, ...]:
     write = _dearest(usual, "cache_write")
     tiers = [_tier(0, usual, write, image)]
     for longer in sorted(price["long_prompt"], key=lambda p: int(p["above_tokens"])):
-        # OpenRouter gives the shortest prompt that pays this price, so count that one too.
+        # A card gives the shortest prompt that pays this price; Prices wants the one before.
         above = int(longer["above_tokens"]) - 1
         if above < 1:
             raise Unusable("odd_prompt_length")

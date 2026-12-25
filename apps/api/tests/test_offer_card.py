@@ -276,7 +276,8 @@ def test_models_dev_tier_prices_are_left_out_and_context_prices_kept() -> None:
     offer = by_id(models_dev.read_models(MODELS_DEV, READ_AT), "openai/gpt-6-sol")
     prices = as_card(offer, None)["price_usd_per_million"]
     assert prices["input"] == 2.0
-    assert [entry["above_tokens"] for entry in prices["long_prompt"]] == [200_000, 272_000]
+    # models.dev means strictly above, and a card holds the shortest prompt that pays.
+    assert [entry["above_tokens"] for entry in prices["long_prompt"]] == [200_001, 272_001]
     assert all(entry["output"] == 15.0 for entry in prices["long_prompt"])
     assert prices["by_time"] == []
 
