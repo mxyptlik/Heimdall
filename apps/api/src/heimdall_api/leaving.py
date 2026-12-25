@@ -17,6 +17,7 @@ _ERASE = (
     "DELETE FROM core.sessions WHERE workspace_id = $1",
     "DELETE FROM core.tasks WHERE workspace_id = $1",
     "DELETE FROM core.key_events WHERE workspace_id = $1",
+    "DELETE FROM core.connections WHERE workspace_id = $1",
     "DELETE FROM core.api_keys WHERE workspace_id = $1",
     "DELETE FROM core.preferences WHERE workspace_id = $1",
     "DELETE FROM core.invitations WHERE workspace_id = $1",
@@ -83,6 +84,7 @@ async def delete_account(access: Access, pool: Database, person: Person, typed: 
         for workspace in ids:
             await access.take_out(conn, workspace, me, by=me)
         for forget in (
+            "UPDATE core.connections SET created_by = NULL WHERE created_by = $1",
             "UPDATE core.api_keys SET created_by = NULL WHERE created_by = $1",
             "UPDATE core.key_events SET account_id = NULL WHERE account_id = $1",
             "UPDATE core.preferences SET updated_by = NULL WHERE updated_by = $1",
