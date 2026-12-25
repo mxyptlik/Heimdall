@@ -64,7 +64,7 @@ def read_prices(data: Any, providers: frozenset[str], read_at: datetime) -> Read
     for provider in sorted(providers):
         priced = False
         for name, entry in mapping(mapping(data.get("prices")).get(provider)).items():
-            if len(offers) + len(skipped) > MOST_ENTRIES:
+            if len(offers) + len(skipped) >= MOST_ENTRIES:
                 raise ValueError("the list has too many entries")
             item_id = f"{provider}/{name}"
             if (

@@ -94,7 +94,7 @@ def price_list(**changes: Any) -> dict[str, Any]:
 
 
 def facts(**changes: Any) -> dict[str, Any]:
-    def model(name: str, context: int, usd: tuple[float, float]) -> dict[str, Any]:
+    def model(name: str, context: int, usd: tuple[float, ...]) -> dict[str, Any]:
         return {
             "id": name,
             "name": name,
@@ -106,14 +106,18 @@ def facts(**changes: Any) -> dict[str, Any]:
             "structured_output": True,
             "modalities": {"input": ["text", "image"], "output": ["text"]},
             "limit": {"context": context, "output": 64000},
-            "cost": {"input": usd[0], "output": usd[1]},
+            "cost": dict(zip(("input", "output", "cache_read", "cache_write"), usd, strict=False)),
         }
 
     found = {
-        "openai": {"models": {"gpt-6.3-astra": model("gpt-6.3-astra", 1050000, (8, 40))}},
-        "anthropic": {"models": {"claude-opus-5-6": model("claude-opus-5-6", 1000000, (4, 20))}},
+        "openai": {"models": {"gpt-6.3-astra": model("gpt-6.3-astra", 1050000, (8, 40, 0.4, 10))}},
+        "anthropic": {
+            "models": {"claude-opus-5-6": model("claude-opus-5-6", 1000000, (4, 20, 0.2, 5))}
+        },
         # models.dev really was twice Google's own price on this day.
-        "google": {"models": {"gemini-3.8-flash": model("gemini-3.8-flash", 1048576, (1.5, 7.5))}},
+        "google": {
+            "models": {"gemini-3.8-flash": model("gemini-3.8-flash", 1048576, (1.5, 7.5, 0.15))}
+        },
     }
     return found | changes
 
@@ -267,6 +271,10 @@ def test_an_endless_list_is_refused_whole() -> None:
     good = price_list()["prices"]["openai"]["gpt-6.3-astra"]
     with pytest.raises(ValueError, match="too many"):
         read(price_list(openai={f"m{n}": good for n in range(3000)}))
+    only, full = frozenset({"openai"}), {f"m{n}": good for n in range(1000)}
+    assert len(model_prices.read_prices(exact(price_list(openai=full)), only, NOW).offers) == 1000
+    with pytest.raises(ValueError, match="too many"):
+        model_prices.read_prices(exact(price_list(openai=full | {"more": good})), only, NOW)
     later = [
         period(f"{year}-01-01T00:00:00Z", input=8.0, output=40.0) for year in range(2027, 2035)
     ]
@@ -303,7 +311,7 @@ def test_only_what_is_used_of_a_model_is_kept() -> None:
     model["experimental"] = {"modes": {"fast": {"cost": {"input": 1}}}}
     model["limit"]["other"] = model["surprise"] = {"a": 1}
     assert fill.read_facts(exact(data), NOW).offers == plain
-    assert plain[-1].limits.context and plain[-1].can.effort and len(plain[-1].prices) == 2
+    assert plain[-1].limits.context and plain[-1].can.effort and len(plain[-1].prices) == 4
 
 
 def test_old_prices_do_not_count_towards_the_limit() -> None:
@@ -424,6 +432,37 @@ def test_lists_that_are_far_apart_give_no_price(factor: Decimal) -> None:
     priced, known = pair(offer)
     wrong = tuple(p.model_copy(update={"usd": p.usd * factor}) for p in priced.prices)
     assert fill.fill(offer, priced.model_copy(update={"prices": wrong}), known).prices == ()
+
+
+@pytest.mark.parametrize(
+    ("cost", "used"),
+    [
+        ({"cache_read": 1.7}, False),
+        ({"cache_read": 0.09}, False),
+        ({"cache_write": 41}, False),
+        ({"cache_read": 0.8, "cache_write": 5}, True),
+        # Without the other list's word, only a price near that of new text is believed.
+        ({"cache_read": None}, False),
+        ({"cache_write": None}, True),
+    ],
+)
+def test_the_price_of_stored_text_is_checked_too(cost: dict[str, Any], used: bool) -> None:
+    data = facts()
+    data["openai"]["models"]["gpt-6.3-astra"]["cost"] |= cost
+    other = {o.id: o for o in fill.read_facts(exact(data), NOW).offers}["openai/gpt-6.3-astra"]
+    offer = openai.read(OPENAI_LIST, NOW).offers[0]
+    filled = fill.fill(offer, read(price_list())["openai/gpt-6.3-astra"], other)
+    assert bool(filled.prices) is used
+
+
+@pytest.mark.parametrize("huge", ["1e2000000", "1e30", 1e300])
+def test_an_absurd_second_opinion_loses_only_its_own_model(huge: Any) -> None:
+    data = facts()
+    models = data["openai"]["models"]
+    models["odd"] = models["gpt-6.3-astra"] | {"id": "odd", "cost": {"input": huge, "output": 40}}
+    found = {offer.id: offer for offer in fill.read_facts(exact(data), NOW).offers}
+    assert found["openai/odd"].prices == ()
+    assert found["openai/gpt-6.3-astra"].prices
 
 
 def test_a_price_without_a_second_opinion_is_not_used() -> None:
@@ -700,13 +739,8 @@ async def test_a_price_that_ends_or_becomes_unreadable_ends_on_time(
     assert await world.price() == ()
 
 
-@pytest.mark.parametrize("where", ["name", "cost"])
-async def test_a_list_that_cannot_be_stored_fails_alone(world: World, where: str) -> None:
-    model = world.facts["openai"]["models"]["gpt-6.3-astra"]
-    if where == "name":
-        model["name"] = "bad\0name"
-    else:
-        model["cost"]["input"] = "1e2000000"
+async def test_a_list_that_cannot_be_stored_fails_alone(world: World) -> None:
+    world.facts["openai"]["models"]["gpt-6.3-astra"]["name"] = "bad\0name"
     await world.run()
     state = await world.store.state("models-dev")
     assert state is not None and state.failures == 1

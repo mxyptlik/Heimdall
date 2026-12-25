@@ -43,7 +43,7 @@ _USED = (
 _USED_PARTS = {
     "modalities": ("input", "output"),
     "limit": ("context", "input", "output"),
-    "cost": ("input", "output"),
+    "cost": ("input", "output", "cache_read", "cache_write"),
 }
 NO_EFFORT = frozenset({"google-ai-studio"})
 """Its requests do not carry an effort level in a form it accepts yet."""
@@ -67,7 +67,13 @@ def read_facts(data: Any, read_at: datetime) -> Reading:
     for name in names:
         if not any(offer.id.startswith(f"{name}/") for offer in reading.offers):
             raise ValueError(f"models.dev lists no models for {name}")
-    return reading
+    offers = (
+        offer.model_copy(update={"prices": ()})
+        if any(price.usd > model_prices.HIGHEST_USD for price in offer.prices)
+        else offer
+        for offer in reading.offers
+    )
+    return Reading(tuple(offers), reading.skipped)
 
 
 def _used(entry: Any) -> dict[str, Any]:
@@ -143,9 +149,21 @@ def _usual(prices: tuple[Price, ...], what: str) -> Decimal | None:
 
 
 def _believable(priced: Offer, facts: Offer | None) -> bool:
+    if facts is None:
+        return False
     for what in ("input", "output"):
         ours = _usual(priced.prices, what)
-        theirs = None if facts is None else _usual(facts.prices, what)
-        if not ours or not theirs or not theirs / MOST_APART <= ours <= theirs * MOST_APART:
+        theirs = _usual(facts.prices, what)
+        if not ours or not theirs or not _close(ours, theirs):
+            return False
+    # Long prompts need no check of their own: they never cost less than these.
+    for what in ("cache_read", "cache_write"):
+        ours = _usual(priced.prices, what)
+        theirs = _usual(facts.prices, what) or _usual(facts.prices, "input")
+        if ours is not None and theirs is not None and not _close(ours, theirs):
             return False
     return True
+
+
+def _close(ours: Decimal, theirs: Decimal) -> bool:
+    return theirs / MOST_APART <= ours <= theirs * MOST_APART
