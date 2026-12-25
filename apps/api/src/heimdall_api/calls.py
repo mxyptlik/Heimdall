@@ -136,6 +136,11 @@ class Call:
         }
 
 
+def _carried(plan: Plan) -> dict[str, Any]:
+    """What a later try must keep knowing about the ones before it."""
+    return {"plan_ran_out": True} if plan.decision.get("plan_ran_out") else {}
+
+
 def _refused(exc: ProviderRefused, plan: Plan) -> ApiError:
     if exc.privacy and plan.no_training:
         return ApiError(
@@ -180,7 +185,8 @@ async def _caller_gone(request: Request) -> None:
         pass
 
 
-RefusalObserver = Callable[[Plan, ProviderRefused], Awaitable[None]]
+# Answers True when the refusal shows the connection's plan ran out.
+RefusalObserver = Callable[[Plan, ProviderRefused], Awaitable[bool | None]]
 SuccessObserver = Callable[[Plan], Awaitable[None]]
 
 
@@ -215,7 +221,10 @@ class Calls:
         if self._observe_refusal is None:
             return
         try:
-            await self._observe_refusal(call.plan, exc)
+            ran_out = await self._observe_refusal(call.plan, exc)
+            if ran_out and call.plan.connection_paid_by == "plan":
+                # Kept with the decision, so the receipt can say why a paid one was tried.
+                call.plan.decision["plan_ran_out"] = True
         except asyncio.CancelledError:
             raise
         except Exception as error:
@@ -511,7 +520,9 @@ class Calls:
                 plan = replace(plan, connection_memory=call.plan.connection_memory)
             if not (call.allowed is None or await call.allowed(plan.model)):
                 continue
-            plan = replace(plan, decision={**plan.decision, "instead_of": first})
+            plan = replace(
+                plan, decision={**plan.decision, **_carried(call.plan), "instead_of": first}
+            )
             fallback = (
                 plan.connection_fallback
                 or call.plan.connection_fallback
@@ -604,7 +615,7 @@ class Calls:
                 or next_serving.fallback
                 or (call.plan.connection_paid_by == "plan" and next_serving.choice.paid_by == "use")
             )
-            decision = dict(candidate.decision)
+            decision = {**candidate.decision, **_carried(call.plan)}
             if "instead_of" in call.plan.decision and "instead_of" not in decision:
                 decision["instead_of"] = call.plan.decision["instead_of"]
             new_plan = replace(

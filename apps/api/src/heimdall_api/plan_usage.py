@@ -674,6 +674,21 @@ available_at = is_available_at
 effective_availability = availability_at
 
 
+_RAN_OUT_KINDS = frozenset({"spend_limit", "quota", "credits"})
+
+
+def proves_used_up(snapshot: PlanSnapshot | None) -> bool:
+    """Whether this shows a plan ran out, not merely that it could not be used just now.
+
+    Rate limits, unclassified limits and missing entitlements prove nothing of the kind.
+    """
+    if snapshot is None or not snapshot.limit_reached:
+        return False
+    if snapshot.kind is not None:
+        return snapshot.kind in _RAN_OUT_KINDS
+    return snapshot.state is PlanState.EXHAUSTED or any(map(_window_used_up, snapshot.windows))
+
+
 def effective_state(snapshot: PlanSnapshot, at: datetime) -> PlanState:
     return effective_at(snapshot, at).state
 

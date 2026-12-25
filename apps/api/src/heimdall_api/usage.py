@@ -57,14 +57,15 @@ SELECT bucket, part, grouping(bucket) = 0 AS is_step, grouping(part) = 0 AS is_p
   max(connection_reason) AS connection_reason,
   max(connection_paid_by) AS connection_paid_by,
   count(DISTINCT coalesce(connection_reason, '')) AS reasons,
-  array_agg(DISTINCT concat(connection_reason, '|', connection_paid_by))
+  array_agg(DISTINCT concat(connection_reason, '|', connection_paid_by, '|', ran_out))
     FILTER (WHERE fallback) AS fallbacks
 FROM (
   SELECT r.id, r.api, r.state, a.input_tokens, a.output_tokens, {part} AS part,
     date_trunc('{step}', r.created_at, 'UTC') AS bucket,
     coalesce(a.cost_nanos, CASE WHEN a.state = 'unknown' THEN a.held_nanos END) AS cost,
     coalesce(a.connection_fallback AND a.state <> 'released', false) AS fallback,
-    a.connection_id, a.connection_provider, a.connection_reason, a.connection_paid_by
+    a.connection_id, a.connection_provider, a.connection_reason, a.connection_paid_by,
+    CASE WHEN r.decision->>'plan_ran_out' = 'true' THEN 'ran_out' END AS ran_out
   FROM core.requests r
   -- A released call was never billed, so that model did not do the work.
   LEFT JOIN core.attempts a ON a.request_id = r.id AND (a.state <> 'released' OR {refused})
@@ -167,8 +168,10 @@ async def read_usage(
             why, _ = explain_connection(reason, paid_by, False, present=present)
             said = set()
             for pair in r["fallbacks"] or ():
-                stored, _, paid = pair.partition("|")
-                said.add(explain_connection(stored or None, paid or None, True)[1])
+                stored, paid, ran_out = pair.split("|")
+                said.add(
+                    explain_connection(stored or None, paid or None, True, ran_out=bool(ran_out))[1]
+                )
             # Where they differ, say only what is true of all of them.
             fallback_why = None
             if said:

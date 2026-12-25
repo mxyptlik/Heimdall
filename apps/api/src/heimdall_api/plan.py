@@ -207,6 +207,8 @@ def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules:
         decision["offer"] = evidence
         decision["offer_id"] = rules.offer.id
         decision["offer_read_at"] = rules.offer.read_at.isoformat()
+    if getattr(rules.serving, "plan_ran_out", False):
+        decision["plan_ran_out"] = True
     session = None
     if rules.session_key is not None:
         was = rules.before

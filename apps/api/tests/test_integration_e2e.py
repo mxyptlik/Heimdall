@@ -2011,3 +2011,53 @@ async def test_deleting_a_connection_nulls_memory_and_rollback_does_not_recreate
             "SELECT 1 FROM core.session_connections WHERE connection_id = $1", prior.id
         )
         assert not await world.pool.fetch("SELECT 1 FROM core.connections WHERE id = $1", prior.id)
+
+
+@pytest.mark.parametrize(
+    ("status", "message", "ran_out"),
+    [
+        (402, "no balance", True),
+        (429, "usage limit reached", True),
+        (429, "too many requests", False),
+        (401, "bad key", False),
+    ],
+)
+async def test_a_switch_says_a_plan_ran_out_only_when_the_refusal_shows_it(
+    database_url: str, tmp_path: Path, status: int, message: str, ran_out: bool
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        await world.connect(
+            "opencode-go",
+            KEYS["opencode-go"],
+            label="Plan",
+            offers=[offer("opencode-go", usd_in="1", usd_out="2")],
+        )
+        paid = await world.connect(
+            "openai",
+            KEYS["openai"],
+            label="Paid",
+            offers=[offer("openai", usd_in="5", usd_out="10")],
+        )
+
+        def refuse_plan(request: httpx.Request) -> httpx.Response:
+            if request.url.path.startswith("/opencode-go/"):
+                return httpx.Response(status, json={"error": {"message": message}})
+            return httpx.Response(200, json=reply_for(request.url.path))
+
+        world.upstream.respond = refuse_plan
+        sent = await world.client.post(
+            "/v1/chat/completions",
+            json={
+                "model": MODEL,
+                "max_tokens": 10,
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
+        found, _ = await receipt_for(world, sent)
+        attempt = found["attempts"][-1]
+        assert attempt["connection_id"] == str(paid.id)
+        said = "plan ran out" if ran_out else "could not serve"
+        assert said in attempt["fallback_why"].lower()
+        usage = await world.client.get("/v1/usage/history", params={"by": "connection"})
+        groups = {group["id"]: group for group in usage.json()["groups"]}
+        assert said in groups[str(paid.id)]["fallback_why"].lower()

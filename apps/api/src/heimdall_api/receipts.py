@@ -57,6 +57,7 @@ def explain_connection(
     fallback: bool,
     *,
     present: bool = False,
+    ran_out: bool = False,
 ) -> tuple[str | None, str | None]:
     """Plain-English reasons for a connection's selection and any fallback.
 
@@ -73,7 +74,7 @@ def explain_connection(
         why = "Chose this connection to serve this request."
     fallback_why: str | None = None
     if fallback:
-        if reason in _PLAN_REASONS:
+        if reason in _PLAN_REASONS or (ran_out and paid_by == "use"):
             fallback_why = _PLAN_RAN_OUT
         elif reason not in _BACKUP_REASONS and paid_by == "use":
             fallback_why = _PAID_TRIED
@@ -85,7 +86,7 @@ def explain_connection(
 _explain_connection = explain_connection
 
 
-def _attempt(row: Any) -> dict[str, Any]:
+def _attempt(row: Any, ran_out: bool = False) -> dict[str, Any]:
     connection_id = _field(row, "connection_id")
     provider = _field(row, "connection_provider")
     reason = _field(row, "connection_reason")
@@ -104,7 +105,7 @@ def _attempt(row: Any) -> dict[str, Any]:
         else None
     )
     why, fallback_why = explain_connection(
-        reason, paid_by, fallback, present=connection is not None
+        reason, paid_by, fallback, present=connection is not None, ran_out=ran_out
     )
     return {
         "model": row["model"],
@@ -136,7 +137,9 @@ def _attempt(row: Any) -> dict[str, Any]:
 
 def show_receipt(found: dict[str, Any]) -> dict[str, Any]:
     request = found["request"]
-    attempts = [_attempt(a) for a in found["attempts"]]
+    decision = None if request["decision"] is None else json.loads(request["decision"])
+    ran_out = bool((decision or {}).get("plan_ran_out"))
+    attempts = [_attempt(a, ran_out) for a in found["attempts"]]
     known = [_field(a, "cost_nanos") for a in found["attempts"]]
     finished = request["finished_at"]
     return {
@@ -148,7 +151,7 @@ def show_receipt(found: dict[str, Any]) -> dict[str, Any]:
         "error": request["error_code"],
         "created_at": request["created_at"].isoformat(),
         "finished_at": None if finished is None else finished.isoformat(),
-        "decision": None if request["decision"] is None else json.loads(request["decision"]),
+        "decision": decision,
         "attempts": attempts,
         "currency": "USD",
         "cost": None if None in known else _money(sum(known)),
