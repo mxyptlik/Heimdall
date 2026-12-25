@@ -4,7 +4,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 import httpx
 import pytest
@@ -13,7 +13,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from heimdall_api import db, model_tree
-from heimdall_api.access import Access, Limits, Person
+from heimdall_api.access import Access, Key, Limits, Person
 from heimdall_api.connection_policy import (
     ConnectionTarget,
     public_provider_groups,
@@ -29,6 +29,7 @@ from heimdall_api.model_tree import (
     expand_selection,
 )
 from heimdall_api.people import Wishes
+from heimdall_api.policy import key_narrowing
 from heimdall_api.preferences import (
     Preferences,
     PreferenceStore,
@@ -534,6 +535,49 @@ async def test_connection_policy_validation(world: World) -> None:
     ]
 
 
+async def test_connection_mode_any_alone_auto_clears_saved_targets(world: World) -> None:
+    for stored_mode in ("only", "prefer"):
+        workspace = await world.workspace()
+        saved = await world.put(
+            workspace,
+            {
+                "setting": "save",
+                "models": [OPUS, GPT],
+                "connection_mode": stored_mode,
+                "connection_targets": [{"kind": "provider", "id": "openai"}],
+            },
+        )
+        assert saved.status_code == 200, saved.text
+        cleared = await world.put(workspace, {"connection_mode": "any"})
+        assert cleared.status_code == 200, cleared.text
+        body = cleared.json()
+        assert body["connection_mode"] == "any"
+        assert body["connection_targets"] == []
+        assert body["setting"] == "save"
+        assert body["models"] == sorted([OPUS, GPT])
+
+    explicit = await world.put(
+        workspace,
+        {
+            "connection_mode": "any",
+            "connection_targets": [{"kind": "provider", "id": "openai"}],
+        },
+    )
+    assert explicit.status_code == 400, explicit.text
+
+
+async def test_key_narrowing_rejects_malformed_stored_targets() -> None:
+    bad = Key(
+        uuid.uuid4(),
+        "ws-malformed",
+        connection_targets=cast(Any, ("not valid",)),
+    )
+    with pytest.raises(ApiError) as refused:
+        key_narrowing(bad)
+    assert (refused.value.status, refused.value.code) == (403, "KEY_HAS_NO_CONNECTION")
+    assert "connection targets" in refused.value.message
+
+
 async def test_parent_expansion_persists_leaves_and_later_children_are_not_allowed(
     world: World,
 ) -> None:
@@ -875,6 +919,11 @@ async def test_key_connection_mode_only_needs_targets_and_any_clears_them(
     key_id = key["id"]
     assert key["connection_mode"] == "only"
     assert key["connection_targets"] == [{"kind": "provider", "id": "openai"}]
+
+    kept = await world.patch_key(workspace, key_id, {"connection_mode": "only"})
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["connection_mode"] == "only"
+    assert kept.json()["connection_targets"] == [{"kind": "provider", "id": "openai"}]
 
     cleared = await world.patch_key(workspace, key_id, {"connection_mode": "any"})
     assert cleared.status_code == 200, cleared.text

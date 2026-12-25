@@ -24,7 +24,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, ClassVar
 
 import httpx
 
@@ -166,6 +166,11 @@ def show_connection_plan(connection: Connection, snapshot: PlanSnapshot | None) 
 class PlanUsageRefresher:
     """Fetches plan usage for enabled connections whose provider documents it."""
 
+    _no_snapshot_retries: ClassVar[dict[uuid.UUID, tuple[datetime, int]]] = {}
+    """Failed first refreshes, keyed by connection, shared across refresher instances in a
+    process. A connection with no plan_usage row yet would otherwise be retried on every loop
+    tick. Entries follow the configured backoff and are cleared on success or removal."""
+
     def __init__(
         self,
         connections: ConnectionStore,
@@ -259,6 +264,20 @@ class PlanUsageRefresher:
             next_check_at=self._backoff.next_check_at(moment, attempt),
         )
 
+    def _retry_pending(self, connection_id: uuid.UUID, moment: datetime) -> bool:
+        retry = self._no_snapshot_retries.get(connection_id)
+        return retry is not None and retry[0] > moment
+
+    def _delay_without_snapshot(self, connection_id: uuid.UUID, moment: datetime) -> None:
+        """Remember a failed first refresh and schedule its next attempt with backoff."""
+        retry = self._no_snapshot_retries.get(connection_id)
+        attempts = 0 if retry is None else retry[1]
+        next_at = self._backoff.next_check_at(moment, attempts)
+        self._no_snapshot_retries[connection_id] = (next_at, attempts + 1)
+
+    def _clear_no_snapshot_retry(self, connection_id: uuid.UUID) -> None:
+        self._no_snapshot_retries.pop(connection_id, None)
+
     async def _delay_after_failure(
         self, connection: Connection, previous: PlanSnapshot, moment: datetime
     ) -> None:
@@ -284,14 +303,20 @@ class PlanUsageRefresher:
         """Checks due connections and stores their latest snapshots.
 
         A failure for one connection is logged (without its key) and never stops the others.
-        A failed refresh for an existing snapshot follows the same backoff instead of retrying
-        every loop tick.
+        A failed refresh follows the configured backoff instead of retrying every loop tick,
+        using the snapshot row's CAS when one exists and a process-shared retry schedule when
+        the first refresh for a connection fails with no row yet.
         """
         moment = self._now() if at is None else _aware(at)
         if not self._connections.available:
             return []
         stored: list[PlanSnapshot] = []
-        for connection in await self._connections.enabled():
+        enabled = await self._connections.enabled()
+        enabled_ids = {connection.id for connection in enabled}
+        for connection_id in list(self._no_snapshot_retries):
+            if connection_id not in enabled_ids:
+                self._clear_no_snapshot_retry(connection_id)
+        for connection in enabled:
             if not supports_plan_usage(connection.provider):
                 continue
             previous: PlanSnapshot | None = None
@@ -305,12 +330,18 @@ class PlanUsageRefresher:
                         at=moment,
                         raw=True,
                     )
-                    if previous is not None and not self._due(previous, moment):
-                        continue
+                    if previous is None:
+                        if self._retry_pending(connection.id, moment):
+                            continue
+                    else:
+                        self._clear_no_snapshot_retry(connection.id)
+                        if not self._due(previous, moment):
+                            continue
                     key = await self._connections.secret_for(connection.workspace, connection.id)
                     snapshot = await self._fetch(connection, key, moment)
                     snapshot = self._schedule_unknown(snapshot, previous, moment)
                     written = await self._plans.record_refresh(snapshot, previous=previous)
+                    self._clear_no_snapshot_retry(connection.id)
                     if written is not None:
                         stored.append(written)
             except asyncio.CancelledError:
@@ -324,6 +355,8 @@ class PlanUsageRefresher:
                 )
                 if previous is not None:
                     await self._delay_after_failure(connection, previous, moment)
+                else:
+                    self._delay_without_snapshot(connection.id, moment)
                 continue
         return stored
 

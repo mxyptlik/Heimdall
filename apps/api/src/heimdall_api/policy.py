@@ -4,7 +4,8 @@ from typing import Any
 
 from .access import Key
 from .choosing import ConnectionChoice
-from .connection_policy import ConnectionPolicy, read_targets
+from .connection_policy import ConnectionPolicy, ConnectionTargetError, read_targets
+from .errors import ApiError
 from .model_identity import canonical_model_id
 from .preferences import Preferences
 
@@ -22,7 +23,13 @@ def _targets_text(targets: list[dict[str, str]]) -> str:
 def key_narrowing(key: Key) -> dict[str, Any]:
     """The flags showing whether and how a key narrowed the workspace policy."""
     model_ids = sorted(canonical_model_id(model) for model in key.models)
-    targets = [target.as_dict() for target in read_targets(key.connection_targets)]
+    try:
+        connected = read_targets(key.connection_targets)
+    except ConnectionTargetError as exc:
+        raise ApiError(
+            403, "KEY_HAS_NO_CONNECTION", "This key's saved connection targets are not valid."
+        ) from exc
+    targets = [target.as_dict() for target in connected]
     return {
         "narrowed": bool(model_ids or targets),
         "models": bool(model_ids),

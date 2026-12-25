@@ -81,7 +81,12 @@ class Replacement(BaseModel):
     expires_in_days: Annotated[int, Field(ge=1, le=365)] | None = USUAL_DAYS
 
 
-def _columns(asked: _Limits, known: frozenset[str] | None) -> dict[str, Any]:
+def _columns(
+    asked: _Limits,
+    known: frozenset[str] | None,
+    *,
+    stored_has_targets: bool = False,
+) -> dict[str, Any]:
     """The given settings, as they are stored. The expiry is worked out by the database."""
     given = asked.model_dump(
         exclude={
@@ -116,8 +121,11 @@ def _columns(asked: _Limits, known: frozenset[str] | None) -> dict[str, Any]:
             if asked.connection_targets:
                 raise invalid("A key cannot use connection_mode 'any' with connection_targets.")
             given["connection_targets"] = []
-        elif asked.connection_mode == "only" and not asked.connection_targets:
-            raise invalid("A key needs connection_targets when connection_mode is 'only'.")
+        elif asked.connection_mode == "only":
+            supplied = "connection_targets" in asked.model_fields_set
+            has_targets = bool(asked.connection_targets) if supplied else stored_has_targets
+            if not has_targets:
+                raise invalid("A key needs connection_targets when connection_mode is 'only'.")
     if "limit_usd" in asked.model_fields_set:
         given["limit_nanos"] = None if asked.limit_usd is None else _amount(asked.limit_usd)
     return given
@@ -310,9 +318,26 @@ class Keys:
         asked: KeyChange,
         known: frozenset[str] | None,
     ) -> dict[str, Any]:
-        columns = _columns(asked, known)
         async with self._access.as_member(person, workspace, MANAGES_KEYS) as (conn, role):
             await _mine(conn, person, role, workspace, key)
+            stored_has_targets = False
+            if (
+                "connection_mode" in asked.model_fields_set
+                and asked.connection_mode == "only"
+                and "connection_targets" not in asked.model_fields_set
+            ):
+                raw_targets = await conn.fetchval(
+                    "SELECT connection_targets FROM core.api_keys WHERE id = $1", key
+                )
+                try:
+                    stored_has_targets = bool(read_targets(raw_targets))
+                except ConnectionTargetError as exc:
+                    raise ApiError(
+                        500,
+                        "KEY_TARGETS_INVALID",
+                        "This key's saved connection targets are not valid.",
+                    ) from exc
+            columns = _columns(asked, known, stored_has_targets=stored_has_targets)
             await self._check_workspace(conn, workspace, asked)
             await _set(conn, key, columns)
             if "expires_in_days" in asked.model_fields_set:

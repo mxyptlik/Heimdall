@@ -127,7 +127,7 @@ A model at `low` and the same model at `max` are two different choices. Heimdall
 
 Reading also returns a `version`. Send it back when saving, and the save is refused with 409 if someone else changed the choices in between.
 
-Saving preserves every field the request omits instead of resetting it to a default: omitted `setting`, `models` (and `makers`/`families`), `blocked`, `no_training`, `pinned_model`, `connection_mode` and `connection_targets` keep their stored values. Any field that is sent replaces the stored value (`null` clears `pinned_model`; `[]` clears `connection_targets`).
+Saving preserves every field the request omits instead of resetting it to a default: omitted `setting`, `models` (and `makers`/`families`), `blocked`, `no_training`, `pinned_model`, `connection_mode` and `connection_targets` keep their stored values. Any field that is sent replaces the stored value (`null` clears `pinned_model`; `[]` clears `connection_targets`). Because `connection_targets` must be empty when `connection_mode` is `any`, clearing targets from a stored `only` or `prefer` policy needs a compatible mode in the same request: send `connection_mode: "any"`. Sending `connection_mode: "any"` alone also clears the saved `connection_targets` automatically while preserving other omitted fields; explicit `"any"` with non-empty targets is still refused.
 
 - **My models:** `models` is the list to choose from. Empty means any model. `makers` and `families` expand to current leaves when saved.
 - **Pinned model:** `pinned_model` uses that one model for every request and never fails over to another. It wins over `models` and is reported as `model_mode: "pinned"`.

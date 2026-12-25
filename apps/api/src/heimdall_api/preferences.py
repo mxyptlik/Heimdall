@@ -545,6 +545,8 @@ class Choice(BaseModel):
                 targets = parse_targets(self.connection_targets)
             except ConnectionTargetError as exc:
                 raise invalid(str(exc)) from exc
+        elif "connection_mode" in given and self.connection_mode == "any":
+            targets = ()
         else:
             targets = saved.connection_targets
         return Preferences(
