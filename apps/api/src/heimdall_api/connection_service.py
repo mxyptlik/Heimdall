@@ -415,7 +415,10 @@ class ConnectionService:
             conversation_connection=conversation_connection,
             connection_policy=connection_policy,
         )
-        return live.with_offers(catalog, request=facts, connections=connections, plans=plans)
+        day = facts.now.astimezone(UTC).date()
+        return live.with_offers(
+            catalog, request=facts, connections=connections, plans=plans, today=day
+        )
 
     async def can_serve(
         self,

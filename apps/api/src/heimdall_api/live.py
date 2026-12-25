@@ -168,7 +168,7 @@ class LiveRouter:
             plans=plans,
             today=day,
         )
-        view = LiveRouter(catalog, clock=self._clock, today=self._today)
+        view = LiveRouter(catalog, clock=self._clock, today=lambda: day)
         view._resting = dict(self._resting)
         view._not_private = dict(self._not_private)
         view._offer_context = _OfferContext(
@@ -443,17 +443,34 @@ class LiveRouter:
 
     def _no_best(self, view: _View) -> ApiError:
         """Explain a missing choice, preferring offer/connection reasons over the model list."""
+        if _only_over_cap(view):
+            return _nothing(view)
         context = self._offer_context
         if context is not None:
-            known = (
-                set(self._catalog.known) | set(context.offers.matched) | set(context.offers.models)
+            offered = (
+                set(context.offers.matched)
+                | set(context.offers.models)
+                | set(context.offers.problems)
             )
-            allowed = [
-                model for model in sorted(known) if customer_refuses(model, view.rules) is None
-            ]
-            missing = [model for model in allowed if model not in self._catalog.models]
+            allowed_offered = sorted(
+                (model for model in offered if customer_refuses(model, view.rules) is None),
+                key=lambda model: (model not in context.offers.problems, model),
+            )
+            missing = [model for model in allowed_offered if model not in self._catalog.models]
             if missing:
                 return self._unavailable_models(missing)
+            if not allowed_offered:
+                known = self._catalog.known
+                if view.rules.models:
+                    known = known & view.rules.models
+                missing_known = [
+                    model
+                    for model in sorted(known)
+                    if customer_refuses(model, view.rules) is None
+                    and model not in self._catalog.models
+                ]
+                if missing_known:
+                    return self._unavailable_models(missing_known)
         return _nothing(view)
 
     def _unavailable(self, model: str) -> ApiError:
@@ -473,7 +490,7 @@ class LiveRouter:
         )
 
     def _unavailable_models(self, models: Sequence[str]) -> ApiError:
-        chosen = sorted(set(models))
+        chosen = list(dict.fromkeys(models))
         if len(chosen) == 1:
             return self._unavailable(chosen[0])
         explanations: list[str] = []
@@ -504,27 +521,6 @@ class LiveRouter:
                 f"No connection can serve any of the allowed models ({sample}{more}). {joined}"
             ),
         )
-
-    def _no_offer_models(self, models: Sequence[str] | None = None) -> ApiError:
-        context = self._offer_context
-        if context is None:
-            return ApiError(
-                503,
-                "NO_SUITABLE_CONNECTION",
-                _bounded("No connection can serve this request."),
-            )
-        chosen = (
-            list(models)
-            if models is not None
-            else sorted(set(context.offers.matched) | set(context.offers.models))
-        )
-        if not chosen:
-            return ApiError(
-                503,
-                "NO_SUITABLE_CONNECTION",
-                _bounded("No connection can serve this request."),
-            )
-        return self._unavailable_models(chosen)
 
     def _done(self, view: _View, to: Candidate, reason: str, session: SessionState) -> Decision:
         best = view.best
@@ -595,6 +591,15 @@ def _bounded(text: str, limit: int = MOST_EXPLANATION) -> str:
     return text[: limit - 3].rstrip() + "..."
 
 
+def _only_over_cap(view: _View) -> bool:
+    allowed = (
+        found
+        for found in view.lineup.found.out.values()
+        if not any(r.name in CUSTOMER for r in found)
+    )
+    return any({r.name for r in found if r.strength == "never"} == {OVER_CAP} for found in allowed)
+
+
 def _nothing(view: _View) -> ApiError:
     """Say what stood in the way of the models the customer does allow."""
     allowed = {
@@ -602,8 +607,7 @@ def _nothing(view: _View) -> ApiError:
         for model, found in view.lineup.found.out.items()
         if not any(r.name in CUSTOMER for r in found)
     }
-    only = ({r.name for r in found if r.strength == "never"} for found in allowed.values())
-    if {OVER_CAP} in only:  # Some model could do it, and only the money is missing.
+    if _only_over_cap(view):  # Some model could do it, and only the money is missing.
         message = "What is left under the spending cap is too little for this request."
         return ApiError(402, "BUDGET_EXCEEDED", message)
     blame = Shortlist((), allowed or view.lineup.found.out).rules_to_blame()[:3]
