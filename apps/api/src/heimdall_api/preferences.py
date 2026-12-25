@@ -1,21 +1,36 @@
 """What a workspace chose: a setting, the models it allows, and those it never wants."""
 
+import json
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import asyncpg
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
 
 from .access import MANAGES_PEOPLE, Access, Key, Person, missing
+from .connection_policy import (
+    ConnectionMode,
+    ConnectionPolicy,
+    ConnectionTarget,
+    ConnectionTargetError,
+    connection_target_choices,
+    parse_targets,
+    public_groups_for,
+    public_providers_for,
+    read_targets,
+    validate_workspace_policy,
+)
 from .db import Database
 from .errors import ApiError, invalid
 from .gates import Needs, Rules, State, company, customer_refuses, how_far_back, reasons
 from .ledger import Balance
+from .model_identity import canonical_model_id
+from .model_tree import ModelTreeError, build_tree, expand_selection, parent_warnings
 from .routing import Pin
 from .value import DEFAULT, Setting
 
@@ -24,6 +39,7 @@ if TYPE_CHECKING:
 
 type Card = Mapping[str, Any]
 type Warnings = list[dict[str, str]]
+ModelMode = Literal["auto", "only", "pinned"]
 
 MOST_ENTRIES = 200
 FEWEST_MODELS = 2
@@ -32,7 +48,8 @@ SAME_PRICE = 1.5
 
 _WITH_BALANCE = (
     "SELECT w.cap_nanos, w.held_nanos, w.spent_nanos,"
-    " p.setting, p.models, p.blocked, p.no_training, p.updated_at,"
+    " p.setting, p.models, p.blocked, p.no_training, p.pinned_model,"
+    " p.connection_mode, p.connection_targets, p.updated_at,"
     " k.limit_nanos, k.held_nanos AS key_held,"
     " CASE WHEN k.period_start < core.period_start(k.limit_period)"
     "  THEN 0 ELSE k.spent_nanos END AS key_spent,"
@@ -65,34 +82,91 @@ class Preferences:
     """Use only hosts that do not store prompts or train on them."""
     version: str | None = field(default=None, compare=False)
     """Which save this is. None if nothing was saved."""
+    pinned_model: str | None = None
+    """When set, every request uses this one model and never fails over to another."""
+    connection_mode: ConnectionMode = "any"
+    """any, prefer (ordered targets first) or only (hard allowlist)."""
+    connection_targets: tuple[ConnectionTarget, ...] = ()
+    """Ordered provider/provider_group targets, never connection ids or model makers."""
+
+    def __post_init__(self) -> None:
+        if any(not isinstance(item, ConnectionTarget) for item in self.connection_targets):
+            object.__setattr__(
+                self, "connection_targets", read_targets(list(self.connection_targets))
+            )
+
+    @property
+    def model_mode(self) -> ModelMode:
+        """Derived policy: pin wins, then a non-empty list, else automatic."""
+        if self.pinned_model is not None:
+            return "pinned"
+        return "only" if self.models else "auto"
 
     @property
     def limited(self) -> bool:
-        return bool(self.models or self.blocked)
+        return bool(self.models or self.blocked or self.pinned_model)
 
     @property
     def rules(self) -> Rules:
+        if self.pinned_model is not None:
+            return Rules(frozenset({self.pinned_model}), self.blocked, no_training=self.no_training)
         return Rules(self.models, self.blocked, no_training=self.no_training)
+
+    @property
+    def connection_policy(self) -> ConnectionPolicy:
+        return ConnectionPolicy(self.connection_mode, self.connection_targets)
 
 
 def narrowed(chosen: Preferences, key: Key) -> Preferences:
     """What the workspace allows, kept to the models this key may use."""
-    if not key.models:
+    allowed_by_key = frozenset(canonical_model_id(model) for model in key.models)
+    if not allowed_by_key:
         return chosen
-    both = key.models & chosen.models if chosen.models else key.models
+    if chosen.pinned_model is not None:
+        if chosen.pinned_model not in allowed_by_key:
+            message = "This key's models are not on the workspace's list, so it can use none."
+            raise ApiError(403, "KEY_HAS_NO_MODEL", message)
+        return chosen
+    both = allowed_by_key & chosen.models if chosen.models else allowed_by_key
     if not both:  # An empty list would mean any model.
         message = "This key's models are not on the workspace's list, so it can use none."
         raise ApiError(403, "KEY_HAS_NO_MODEL", message)
     return replace(chosen, models=both)
 
 
+def connection_policy_for(chosen: Preferences, key: Key) -> ConnectionPolicy:
+    """The workspace policy intersected with a key's hard connection allowlist."""
+    workspace = chosen.connection_policy
+    key_targets = read_targets(key.connection_targets)
+    if not key_targets:
+        return workspace
+    key_allowed = frozenset(provider for target in key_targets for provider in _providers(target))
+    workspace_allowed = workspace.allowed_providers
+    if not key_allowed or (workspace_allowed is not None and not (workspace_allowed & key_allowed)):
+        raise ApiError(
+            403,
+            "KEY_HAS_NO_CONNECTION",
+            "This key's connections are not allowed by this workspace's connection policy.",
+        )
+    return ConnectionPolicy(chosen.connection_mode, chosen.connection_targets, key_targets)
+
+
+def _providers(target: ConnectionTarget) -> tuple[str, ...]:
+    from .connection_policy import target_providers
+
+    return target_providers(target)
+
+
 def _read(row: asyncpg.Record) -> Preferences:
     return Preferences(
-        row["setting"],
-        frozenset(row["models"]),
-        frozenset(row["blocked"]),
-        row["no_training"],
-        row["updated_at"].isoformat(),
+        setting=row["setting"],
+        models=frozenset(row["models"]),
+        blocked=frozenset(row["blocked"]),
+        no_training=row["no_training"],
+        version=row["updated_at"].isoformat(),
+        pinned_model=row["pinned_model"],
+        connection_mode=row["connection_mode"],
+        connection_targets=read_targets(row["connection_targets"]),
     )
 
 
@@ -108,8 +182,8 @@ class PreferenceStore:
         Give `conn` inside a transaction, which must not wait for a second connection.
         """
         row = await (conn or self._pool).fetchrow(
-            "SELECT setting, models, blocked, no_training, updated_at"
-            " FROM core.preferences WHERE workspace_id = $1",
+            "SELECT setting, models, blocked, no_training, pinned_model, connection_mode,"
+            " connection_targets, updated_at FROM core.preferences WHERE workspace_id = $1",
             workspace,
         )
         return Preferences() if row is None else _read(row)
@@ -168,19 +242,28 @@ class PreferenceStore:
 
         Give `conn` to save inside its transaction.
         """
+        targets = json.dumps([target.as_dict() for target in chosen.connection_targets])
         try:
             saved = await (conn or self._pool).fetchval(
                 "INSERT INTO core.preferences"
-                " (workspace_id, setting, models, blocked, no_training, updated_by)"
-                " VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (workspace_id) DO UPDATE"
+                " (workspace_id, setting, models, blocked, no_training, pinned_model,"
+                "  connection_mode, connection_targets, updated_by)"
+                " VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)"
+                " ON CONFLICT (workspace_id) DO UPDATE"
                 " SET setting = excluded.setting, models = excluded.models,"
                 " blocked = excluded.blocked, no_training = excluded.no_training,"
+                " pinned_model = excluded.pinned_model,"
+                " connection_mode = excluded.connection_mode,"
+                " connection_targets = excluded.connection_targets,"
                 " updated_by = excluded.updated_by, updated_at = now() RETURNING updated_at",
                 workspace,
                 chosen.setting,
                 sorted(chosen.models),
                 sorted(chosen.blocked),
                 chosen.no_training,
+                chosen.pinned_model,
+                chosen.connection_mode,
+                targets,
                 by,
             )
         except asyncpg.ForeignKeyViolationError as exc:
@@ -188,10 +271,11 @@ class PreferenceStore:
         return str(saved.isoformat())
 
     async def anyone_limits(self) -> bool:
-        """Whether any workspace has a list or a block that has to be kept."""
+        """Whether any workspace has a list, a block or a pin that has to be kept."""
         found = await self._pool.fetchval(
             "SELECT 1 FROM core.preferences"
-            " WHERE cardinality(models) + cardinality(blocked) > 0 LIMIT 1"
+            " WHERE cardinality(models) + cardinality(blocked) > 0"
+            " OR pinned_model IS NOT NULL LIMIT 1"
         )
         return found is not None
 
@@ -225,15 +309,30 @@ def check(
     for name, entries in (
         ("models", chosen.models),
         ("blocked", chosen.blocked),
+        ("connection_targets", chosen.connection_targets),
     ):
         if len(entries) > MOST_ENTRIES:
             raise invalid(f"{name} can have at most {MOST_ENTRIES} entries.")
+    try:
+        validate_workspace_policy(chosen.connection_mode, chosen.connection_targets)
+    except ConnectionTargetError as exc:
+        raise invalid(str(exc)) from exc
     models = _names(cards)
     _refuse_unknown(chosen.models - models - before.models)
+    if chosen.pinned_model is not None:
+        pin = chosen.pinned_model
+        if pin not in models and pin != before.pinned_model:
+            raise invalid(f"The pinned model is not in the catalog: {pin[:100]}.")
+        if chosen.models and chosen.models != frozenset({pin}):
+            raise invalid("A pinned model cannot be combined with other models.")
+        if customer_refuses(pin, Rules(blocked=chosen.blocked)) is not None:
+            raise invalid("A pinned model cannot also be blocked.")
+        if pin in models and not usable(chosen, cards):
+            raise invalid("The pinned model cannot be used.")
     _refuse_unknown(chosen.blocked - models - others - before.blocked)
     left = usable(chosen, cards)
     different = _different(left)
-    if chosen.limited and different < FEWEST_MODELS:
+    if chosen.limited and chosen.pinned_model is None and different < FEWEST_MODELS:
         raise invalid(
             f"Your choices leave {different} usable model{'' if different == 1 else 's'}."
             f" Leave at least {FEWEST_MODELS}, so there is a backup."
@@ -251,7 +350,10 @@ def no_longer_available(
 ) -> list[str]:
     """Saved models that have since left the catalog."""
     models = _names(cards)
-    return sorted((chosen.models - models) | (chosen.blocked - models - others))
+    found = (chosen.models - models) | (chosen.blocked - models - others)
+    if chosen.pinned_model is not None and chosen.pinned_model not in models:
+        found |= {chosen.pinned_model}
+    return sorted(found)
 
 
 def _names(cards: Iterable[Card]) -> set[str]:
@@ -268,7 +370,10 @@ def _refuse_unknown(unknown: frozenset[str]) -> None:
 def _overruled(chosen: Preferences) -> bool:
     """Whether a model on the list is also blocked, in any way it is sold."""
     only_blocked = Rules(blocked=chosen.blocked)
-    return any(customer_refuses(model, only_blocked) is not None for model in chosen.models)
+    names = {chosen.pinned_model} if chosen.pinned_model else chosen.models
+    return any(
+        name is not None and customer_refuses(name, only_blocked) is not None for name in names
+    )
 
 
 def _warnings(chosen: Preferences, cards: Iterable[Card], left: Sequence[Card]) -> Warnings:
@@ -286,6 +391,13 @@ def _warnings(chosen: Preferences, cards: Iterable[Card], left: Sequence[Card]) 
         "LISTED_AND_BLOCKED",
         "A model on your list is also under never use. Never use wins.",
     )
+    if chosen.pinned_model is not None:
+        warn(
+            not left,
+            "TOO_FEW_MODELS",
+            f"The pinned model {chosen.pinned_model} is no longer available.",
+        )
+        return found
     # Such a choice cannot be saved, but models can leave the catalog later.
     warn(
         (different := _different(left)) < FEWEST_MODELS,
@@ -318,11 +430,15 @@ def _warnings(chosen: Preferences, cards: Iterable[Card], left: Sequence[Card]) 
     return found
 
 
-# --- Routes -----------------------------------------------------------------------------------
+# --- Routes and options ---------------------------------------------------------------------
 
 
 class Choice(BaseModel):
-    """Everything a workspace chooses. Anything left out goes back to its default."""
+    """Everything a workspace chooses.
+
+    Old fields keep replacing what was saved; omitted new fields (pin and connection policy)
+    preserve stored values, and an omitted `models` also keeps the saved list.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -332,19 +448,70 @@ class Choice(BaseModel):
     no_training: bool = False
     version: str | None = None
     """The version this change started from, as shown. If given, a newer one is not overwritten."""
+    pinned_model: str | None = None
+    connection_mode: ConnectionMode = "any"
+    connection_targets: list[dict[str, Any]] = []
+    makers: list[str] = []
+    """Maker parent names, expanded to current leaves before saving."""
+    families: list[str] = []
+    """Family parent names, expanded to current leaves before saving."""
 
     def refuse_if_stale(self, saved: Preferences) -> None:
         if "version" in self.model_fields_set and self.version != saved.version:
             message = "Someone else has changed these settings since. Read them again first."
             raise ApiError(409, "CHANGED_MEANWHILE", message)
 
+    def resolve(self, saved: Preferences, cards: Sequence[Card]) -> Preferences:
+        """Combine this request with what was saved, preserving omitted new fields."""
+        has_selection = bool({"models", "makers", "families"} & set(self.model_fields_set))
+        if has_selection:
+            try:
+                expanded = expand_selection(
+                    cards, self.models, makers=self.makers, families=self.families
+                )
+            except ModelTreeError as exc:
+                raise invalid(str(exc)) from exc
+            models = expanded.leaves
+        else:
+            models = saved.models
+        if "pinned_model" in self.model_fields_set:
+            pinned = None if self.pinned_model is None else canonical_model_id(self.pinned_model)
+        else:
+            pinned = saved.pinned_model
+        if "connection_mode" in self.model_fields_set:
+            mode = self.connection_mode
+        else:
+            mode = saved.connection_mode
+        if "connection_targets" in self.model_fields_set:
+            try:
+                targets = parse_targets(self.connection_targets)
+            except ConnectionTargetError as exc:
+                raise invalid(str(exc)) from exc
+        else:
+            targets = saved.connection_targets
+        return Preferences(
+            setting=self.setting,
+            models=models,
+            blocked=frozenset(canonical_model_id(name) for name in self.blocked),
+            no_training=self.no_training,
+            pinned_model=pinned,
+            connection_mode=mode,
+            connection_targets=targets,
+        )
+
     @property
     def preferences(self) -> Preferences:
+        """This body on its own, without stored values. Kept for callers and tests."""
         return Preferences(
             self.setting,
-            frozenset(self.models),
-            frozenset(self.blocked),
+            frozenset(canonical_model_id(name) for name in self.models),
+            frozenset(canonical_model_id(name) for name in self.blocked),
             self.no_training,
+            pinned_model=(
+                None if self.pinned_model is None else canonical_model_id(self.pinned_model)
+            ),
+            connection_mode=self.connection_mode,
+            connection_targets=parse_targets(self.connection_targets),
         )
 
 
@@ -359,6 +526,60 @@ def _show(chosen: Preferences, cards: Sequence[Card], others: frozenset[str]) ->
         "models_left": _different(left),
         "warnings": _warnings(chosen, cards, left),
         "no_longer_available": no_longer_available(chosen, cards, others),
+        "model_mode": chosen.model_mode,
+        "pinned_model": chosen.pinned_model,
+        "connection_mode": chosen.connection_mode,
+        "connection_targets": [target.as_dict() for target in chosen.connection_targets],
+    }
+
+
+def allowed_cards(chosen: Preferences, cards: Sequence[Card]) -> list[Card]:
+    """Catalog leaves allowed by this workspace's effective model policy and blocks."""
+    rules = chosen.rules
+    return [card for card in cards if customer_refuses(card["model_id"], rules) is None]
+
+
+def policy_options(
+    chosen: Preferences,
+    cards: Sequence[Card],
+    others: frozenset[str] = frozenset(),
+    *,
+    allowed_connection_providers: frozenset[str] | None = None,
+) -> dict[str, Any]:
+    """The effective tree, leaves, connection target choices and policy for endpoints."""
+    allowed = allowed_cards(chosen, cards)
+    tree = build_tree(allowed)
+    left = usable(chosen, cards)
+    selected = set(chosen.models)
+    if chosen.pinned_model is not None:
+        selected.add(chosen.pinned_model)
+    warnings = [
+        *_warnings(chosen, cards, left),
+        *parent_warnings(cards, selected, pinned=chosen.pinned_model),
+    ]
+    policy_allowed = chosen.connection_policy.allowed_providers
+    return {
+        "setting": chosen.setting,
+        "model_mode": chosen.model_mode,
+        "pinned_model": chosen.pinned_model,
+        "models": sorted(chosen.models),
+        "blocked": sorted(chosen.blocked),
+        "no_training": chosen.no_training,
+        "version": chosen.version,
+        "models_left": _different(left),
+        "leaf_ids": tree["leaf_ids"],
+        "allowed_models": tree["leaf_ids"],
+        "tree": tree,
+        "no_longer_available": no_longer_available(chosen, cards, others),
+        "warnings": warnings,
+        "connection_mode": chosen.connection_mode,
+        "connection_targets": [target.as_dict() for target in chosen.connection_targets],
+        "allowed_connection_providers": (
+            None if policy_allowed is None else sorted(policy_allowed)
+        ),
+        "provider_groups": public_groups_for(allowed_connection_providers),
+        "providers": public_providers_for(allowed_connection_providers),
+        "available_connection_targets": connection_target_choices(allowed_connection_providers),
     }
 
 
@@ -384,12 +605,19 @@ def preference_routes(
             chosen = await store().get(workspace)
         return _show(chosen, cards, others)
 
+    @routes.get("/options")
+    async def options(workspace: str, me: Me) -> dict[str, Any]:
+        async with database():
+            await access().workspace(me, workspace)
+            chosen = await store().get(workspace)
+        return {"workspace": workspace, **policy_options(chosen, cards, others)}
+
     @routes.put("")
     async def save(workspace: str, body: Choice, me: Me) -> dict[str, Any]:
-        chosen = body.preferences
         async with database(), access().as_member(me, workspace, MANAGES_PEOPLE) as (conn, _):
             saved = await store().get(workspace, conn)
             body.refuse_if_stale(saved)
+            chosen = body.resolve(saved, cards)
             check(chosen, cards, others, saved)
             version = await store().save(workspace, chosen, me.account_id, conn)
             chosen = replace(chosen, version=version)
@@ -424,10 +652,10 @@ def operator_preference_routes(
 
     @routes.put("")
     async def save(workspace: str, body: Choice) -> dict[str, Any]:
-        chosen = body.preferences
         async with database(), store().changing(workspace) as conn:
             saved = await store().get(workspace, conn)
             body.refuse_if_stale(saved)
+            chosen = body.resolve(saved, cards)
             check(chosen, cards, others, saved)
             version = await store().save(workspace, chosen, None, conn)
             chosen = replace(chosen, version=version)

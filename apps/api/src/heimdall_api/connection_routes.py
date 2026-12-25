@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
 from .access import MANAGES_PEOPLE, Access, Person
+from .connection_policy import public_provider_groups
 from .connections import ConnectionStore, public_providers, show_connection
 from .plan_routes import show_connection_plan
 from .plan_usage import PlanUsageStore
@@ -51,6 +52,7 @@ def connection_routes(
         return {
             "connections": [show_connection(each) for each in found],
             "providers": public_providers(),
+            "provider_groups": public_provider_groups(),
             "available": store().available,
         }
 

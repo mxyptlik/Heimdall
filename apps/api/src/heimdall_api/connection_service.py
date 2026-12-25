@@ -39,6 +39,7 @@ from .choosing import (
 from .choosing import (
     PlanState as ChoosingPlanState,
 )
+from .connection_policy import ConnectionPolicy
 from .connections import BY_ID, Connection, ConnectionStore, FormatName
 from .errors import ApiError, invalid
 from .live import LiveRouter
@@ -53,6 +54,7 @@ from .routing import Ask
 NAMED_CONNECTION_HEADER = "Heimdall-Connection"
 """Optional header naming one connection by its UUID. A malformed value is a 400."""
 NO_SUITABLE_CONNECTION = "NO_SUITABLE_CONNECTION"
+CONNECTION_NOT_ALLOWED = "CONNECTION_NOT_ALLOWED"
 MOST_EXPLANATION = 1000
 
 _FORMATS: Mapping[str, FormatName] = {
@@ -116,6 +118,7 @@ def facts_for_request(
     conversation_connection: uuid.UUID | None = None,
     refused: frozenset[uuid.UUID] = frozenset(),
     resting: frozenset[uuid.UUID] = frozenset(),
+    connection_policy: ConnectionPolicy | None = None,
 ) -> RequestFacts:
     """What the chooser knows about one request."""
     return RequestFacts(
@@ -132,6 +135,7 @@ def facts_for_request(
         conversation_connection=conversation_connection,
         refused=refused,
         resting=resting,
+        connection_policy=connection_policy or ConnectionPolicy(),
     )
 
 
@@ -277,10 +281,20 @@ class ConnectionService:
         no_training: bool = False,
         named_connection: uuid.UUID | None = None,
         conversation_connection: uuid.UUID | None = None,
+        connection_policy: ConnectionPolicy | None = None,
     ) -> Serving | None:
         """The connection to serve ``model``, or None when the workspace has none stored."""
+        policy = connection_policy or ConnectionPolicy()
         stored = tuple(await self._connections.every(workspace))
+        _refuse_named_outside_policy(stored, policy, named_connection)
         if not stored and named_connection is None:
+            if policy.allowed_providers is not None:
+                raise ApiError(
+                    503,
+                    NO_SUITABLE_CONNECTION,
+                    f"No connection can serve {model}: no stored connection is allowed by the"
+                    " connection policy.",
+                )
             return None
         now = self._now()
         facts = facts_for_request(
@@ -290,6 +304,7 @@ class ConnectionService:
             no_training=no_training,
             named_connection=named_connection,
             conversation_connection=conversation_connection,
+            connection_policy=policy,
         )
         offers = await self._offers_of_workspace(stored, model)
         plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
@@ -324,13 +339,16 @@ class ConnectionService:
         no_training: bool = False,
         named_connection: uuid.UUID | None = None,
         conversation_connection: uuid.UUID | None = None,
+        connection_policy: ConnectionPolicy | None = None,
     ) -> LiveRouter:
         """The router view for this workspace's connections, or ``live`` when it has none.
 
         Stored offers are matched to catalog cards by exact identity, so a model's cost and
         eligibility are those of its best eligible connection.
         """
+        policy = connection_policy or ConnectionPolicy()
         stored = tuple(await self._connections.every(workspace))
+        _refuse_named_outside_policy(stored, policy, named_connection)
         if not stored:
             return live
         now = self._now()
@@ -341,6 +359,7 @@ class ConnectionService:
             no_training=no_training,
             named_connection=named_connection,
             conversation_connection=conversation_connection,
+            connection_policy=policy,
         )
         offers = await self._stored_offers(stored)
         catalog = build_offer_catalog(offers, self._cards)
@@ -412,6 +431,7 @@ class ConnectionService:
         no_training: bool = False,
         named_connection: uuid.UUID | None = None,
         conversation_connection: uuid.UUID | None = None,
+        connection_policy: ConnectionPolicy | None = None,
     ) -> tuple[
         OfferCatalog,
         tuple[Connection, ...],
@@ -419,7 +439,9 @@ class ConnectionService:
         RequestFacts,
     ]:
         """Every stored offer and plan state, with this request's facts, for model choice."""
+        policy = connection_policy or ConnectionPolicy()
         stored = tuple(await self._connections.every(workspace))
+        _refuse_named_outside_policy(stored, policy, named_connection)
         now = self._now()
         facts = facts_for_request(
             request_format=format_name,
@@ -428,6 +450,7 @@ class ConnectionService:
             no_training=no_training,
             named_connection=named_connection,
             conversation_connection=conversation_connection,
+            connection_policy=policy,
         )
         plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
         if stored and self._plans is not None:
@@ -475,6 +498,34 @@ class ConnectionService:
             base_url=provider.base_url,
             api_key=secret,
         )
+
+
+def _refuse_named_outside_policy(
+    stored: Sequence[Connection],
+    policy: ConnectionPolicy,
+    named_connection: uuid.UUID | None,
+) -> None:
+    """Refuse an explicit header outside the workspace/key connection policy.
+
+    Unknown or foreign ids are not in ``stored`` and keep the normal not-found diagnosis, so
+    another workspace's existence is never leaked.
+    """
+    if named_connection is None:
+        return
+    allowed = policy.allowed_providers
+    if allowed is None:
+        return
+    found = next((item for item in stored if item.id == named_connection), None)
+    if found is None or found.provider in allowed:
+        return
+    provider = BY_ID.get(found.provider)
+    label = provider.name if provider is not None else found.provider
+    raise ApiError(
+        403,
+        CONNECTION_NOT_ALLOWED,
+        f"The named connection ({label}) is not allowed by the connection policy in force"
+        " for this request.",
+    )
 
 
 def _no_connection(model: str, diagnosis: ChoiceDiagnosis) -> ApiError:

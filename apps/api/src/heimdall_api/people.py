@@ -25,6 +25,7 @@ from .leaving import delete_account, delete_workspace
 from .ledger import Ledger
 from .logs import log_routes
 from .mail import Mailer
+from .model_tree import catalog_tree_route
 from .money import MAX_CAP_NANOS, nanos_to_usd, usd_to_nanos
 from .plan_usage import PlanUsageStore
 from .preferences import PreferenceStore, operator_preference_routes, preference_routes
@@ -278,13 +279,23 @@ def sign_in_routes(
             await access().cancel_invitation(me, workspace, _email(email))
 
     known = None if wishes is None else frozenset(str(c["model_id"]) for c in wishes.cards)
-    routes.include_router(key_routes(signed_in, access, known))
+    routes.include_router(
+        key_routes(
+            signed_in,
+            access,
+            known,
+            preferences=None if wishes is None else wishes.store,
+            cards=() if wishes is None else wishes.cards,
+        )
+    )
     routes.include_router(log_routes(signed_in, access, ledger))
     routes.include_router(usage_routes(signed_in, access, ledger))
     if wishes is not None:
         routes.include_router(preference_routes(signed_in, access, wishes))
     if connections is not None:
         routes.include_router(connection_routes(signed_in, access, connections, plans))
+
+    routes.include_router(catalog_tree_route(signed_in, () if wishes is None else wishes.cards))
     return routes
 
 

@@ -30,10 +30,12 @@ from .gates import customer_refuses
 from .guard import read_body
 from .ledger import Balance, Hold, Ledger, Replay
 from .live import AUTO_NAMES, LiveRouter
+from .model_identity import resolve_model_id
 from .money import nanos_to_usd
 from .plan import PlanRules, make_plan, parse, serialise, work_of
+from .policy import policy_snapshot, policy_why
 from .pool import Choice, Model
-from .preferences import Preferences, PreferenceStore, narrowed
+from .preferences import Preferences, PreferenceStore, connection_policy_for, narrowed
 from .reader import TaskReader
 from .routing import AUTO, Ask, Pin, Router, session_keys
 
@@ -206,9 +208,14 @@ class Answers:
 
         asked = fmt.take_limit(body)
         turns = fmt.turns(body)
-        wanted, setting = body["model"], None
-        if live is not None and wanted in AUTO_NAMES:
-            wanted, setting = AUTO, AUTO_NAMES[wanted]
+        requested_model = body["model"]
+        wanted, setting, alias_used = requested_model, None, None
+        if wanted in AUTO_NAMES:
+            if live is not None:
+                wanted, setting = AUTO, AUTO_NAMES[wanted]
+        elif wanted != AUTO:
+            resolved = resolve_model_id(wanted)
+            wanted, alias_used = resolved.resolved, resolved.alias_used
         # The same text can be written as is or escaped, which makes it up to six times longer.
         size = (len(serialise(body)) if b"\\u" in raw else len(raw)) - turns.media_bytes
         hour_cache = b'"1h"' in raw
@@ -222,6 +229,7 @@ class Answers:
         asking_about = keys if looks else []
         reading: Json = {}
         wishes, balance, saved = await self.preferences_and_balance(api_key, asking_about)
+        connection_policy = connection_policy_for(wishes, api_key)
         if saved is not None:
             pin, under = saved
             before = pin if under == keys[0] else None
@@ -231,6 +239,7 @@ class Answers:
             ask, reading = await self._read_task(live, api_key, ask, wishes, before_task)
             if reading.get("reader"):  # Reading took a while, and the rules may have changed.
                 wishes, balance, _ = await self.preferences_and_balance(api_key)
+                connection_policy = connection_policy_for(wishes, api_key)
             left, held = balance.left_nanos, balance.held_nanos
             routing = live
             if self._connections is not None:
@@ -241,6 +250,7 @@ class Answers:
                     no_training=wishes.no_training,
                     named_connection=named_connection,
                     conversation_connection=pin.connection_id if pin is not None else None,
+                    connection_policy=connection_policy,
                 )
                 routing = live.with_offers(
                     catalog, request=facts, connections=connections, plans=plans
@@ -273,7 +283,25 @@ class Answers:
                 no_training=wishes.no_training,
                 named_connection=named_connection,
                 conversation_connection=pin.connection_id if pin is not None else None,
+                connection_policy=connection_policy,
             )
+        snapshot = policy_snapshot(
+            wishes,
+            api_key,
+            requested_model=requested_model,
+            resolved_model=chosen.choice.model,
+            alias_used=alias_used,
+            connection_policy=connection_policy,
+            connection_choice=None if serving is None else serving.choice,
+        )
+        record = {
+            **record,
+            "policy": snapshot,
+            "policy_why": policy_why(snapshot),
+            "requested_model": requested_model,
+            "resolved_model": chosen.choice.model,
+            "alias_used": alias_used,
+        }
         rules = PlanRules(
             models,
             wishes.no_training,
@@ -306,6 +334,7 @@ class Answers:
                         no_training=wishes.no_training,
                         named_connection=named_connection,
                         conversation_connection=pin.connection_id if pin is not None else None,
+                        connection_policy=connection_policy,
                     )
                 except ApiError as exc:
                     if exc.code == NO_SUITABLE_CONNECTION:

@@ -50,6 +50,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from .model_identity import offer_card_model
 from .offer import Offer
 
 type Card = Mapping[str, Any]
@@ -158,7 +159,13 @@ def match_card(offer: Offer, cards: Iterable[Card]) -> Card | None:
         return None
     if len(_stated_providers(offer)) != 1:
         return None
-    matches = [card for card in cards if _candidate(offer, card)]
+    # Strict identity rules apply everywhere. Only a reviewed exact
+    # (connection provider, offer id) -> card model id entry may override the spelling.
+    override = offer_card_model(offer.connection, offer.id)
+    if override is not None:
+        matches = [card for card in cards if _card_model_id(card) == override]
+    else:
+        matches = [card for card in cards if _candidate(offer, card)]
     return matches[0] if len(matches) == 1 else None
 
 
