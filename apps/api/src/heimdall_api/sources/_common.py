@@ -271,7 +271,7 @@ def dedupe_prices(lines: Iterable[Price]) -> tuple[Price, ...]:
 def effort_from_options(options: Any) -> Effort | None:
     if not isinstance(options, list) or not options:
         return None
-    levels: list[str] = []
+    levels: dict[str, None] = {}
     least: int | None = None
     most: int | None = None
     toggle = False
@@ -282,8 +282,8 @@ def effort_from_options(options: Any) -> Effort | None:
         if kind == "effort":
             for value in listing(option.get("values")):
                 cleaned = word(value)
-                if cleaned is not None and cleaned not in levels:
-                    levels.append(cleaned)
+                if cleaned is not None:
+                    levels[cleaned] = None
         elif kind == "toggle":
             toggle = True
         elif kind == "budget_tokens":

@@ -34,6 +34,8 @@ DOORS = (
     Door(format="chat_completions", base_url=BASE_URL),
     Door(format="responses", base_url=BASE_URL),
 )
+OWN_NAMES = frozenset({"system", "openai-internal"})
+"""Other names it uses for itself in `owned_by`."""
 
 
 def _kind(item_id: str) -> Kind:
@@ -64,13 +66,14 @@ def _one(entry: Mapping[str, Any], read_at: datetime) -> Offer:
     ):
         raise Skip(item_id, "embedding and reranking models are not supported")
     reject_removed_kind(item_id, entry.get("type"))
+    owner = word(entry.get("owned_by"))
     return Offer(
         connection=CONNECTION,
         id=item_id,
         name=item_id,
         kind=_kind(item_id),
         read_at=read_at,
-        maker=word(entry.get("owned_by")),
+        maker="openai" if owner in OWN_NAMES else owner,
         released=unix_day(entry.get("created")),
         retires=day(entry.get("shutdown_date")),
         doors=DOORS,
