@@ -42,12 +42,13 @@ used only when named or when no known-price paid connection is available.
 
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal, localcontext
 from typing import Literal
 from urllib.parse import SplitResult, urlsplit
 
+from .connection_policy import ConnectionPolicy, PolicyMatch
 from .connections import BY_ID, Connection, FormatName, PaidBy, Provider
 from .offer import Door, Hours, Media, Offer, Price
 
@@ -103,6 +104,7 @@ class RequestFacts:
     refused: frozenset[uuid.UUID] = frozenset()
     output_default: bool = False
     """Whether ``output_tokens`` is Heimdall's default limit rather than the caller's own."""
+    connection_policy: ConnectionPolicy = field(default_factory=ConnectionPolicy)
 
     def __post_init__(self) -> None:
         if self.format not in _FORMATS:
@@ -164,6 +166,9 @@ class ConnectionChoice:
     reason: ChoiceReason
     paid_by: PaidBy
     why: str
+    policy_effect: str | None = None
+    policy_rank: int | None = None
+    policy_target: dict[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -676,7 +681,22 @@ def _usd(amount: Decimal) -> str:
     return format(amount.normalize(), "f")
 
 
-def _choice(candidate: _Candidate, reason: ChoiceReason, why: str) -> ConnectionChoice:
+def _choice(
+    candidate: _Candidate,
+    reason: ChoiceReason,
+    why: str,
+    policy: ConnectionPolicy | None = None,
+    *,
+    named: bool = False,
+) -> ConnectionChoice:
+    effect: str | None = None
+    rank: int | None = None
+    target: dict[str, str] | None = None
+    if policy is not None:
+        found = policy.match(candidate.provider.id)
+        if named:
+            found = PolicyMatch("named", found.rank, found.target)
+        effect, rank, target = found.effect, found.rank, found.target
     return ConnectionChoice(
         connection_id=candidate.connection.id,
         provider_id=candidate.provider.id,
@@ -685,6 +705,9 @@ def _choice(candidate: _Candidate, reason: ChoiceReason, why: str) -> Connection
         reason=reason,
         paid_by=candidate.paid_by,
         why=why,
+        policy_effect=effect,
+        policy_rank=rank,
+        policy_target=target,
     )
 
 
@@ -706,9 +729,25 @@ def diagnose_connections(
     if len(workspaces) > 1:
         raise ValueError("connections must all belong to one workspace")
     plan_states: Mapping[uuid.UUID, PlanState] = plans or {}
+    policy = request.connection_policy
+    allowed = policy.allowed_providers
     excluded: list[ExcludedConnection] = []
     candidates: list[_Candidate] = []
+    policy_blocked: set[uuid.UUID] = set()
     for connection in connections:
+        if allowed is not None and connection.provider not in allowed:
+            provider = BY_ID.get(connection.provider)
+            label = provider.name if provider is not None else connection.provider
+            excluded.append(
+                ExcludedConnection(
+                    connection_id=connection.id,
+                    provider_id=connection.provider,
+                    reason="connection_policy",
+                    why=f"{label} is not allowed by the workspace's connection policy.",
+                )
+            )
+            policy_blocked.add(connection.id)
+            continue
         found = _candidate_for(request, connection, offers, plan_states)
         if isinstance(found, ExcludedConnection):
             excluded.append(found)
@@ -725,15 +764,30 @@ def diagnose_connections(
                 why="The named connection is not one of this workspace's connections.",
             )
         )
+    if named_id is not None and named_id in policy_blocked:
+        # An explicit name outside the policy is never silently replaced by another connection.
+        return ChoiceDiagnosis(None, tuple(excluded))
 
     if named_id is not None:
         named = [c for c in candidates if c.connection.id == named_id]
         if named:
             best = min(named, key=_connection_key)
             return ChoiceDiagnosis(
-                _choice(best, "named_connection", _why_named(best)),
+                _choice(best, "named_connection", _why_named(best), policy, named=True),
                 tuple(excluded),
             )
+
+    # prefer is a ranking tier, not an allowlist. If any preferred connection is eligible, only
+    # the best preferred rank competes; otherwise every eligible connection is the fallback tier.
+    if policy.mode == "prefer":
+        preferred = [
+            (policy.preferred[c.provider.id][0], c)
+            for c in candidates
+            if c.provider.id in policy.preferred
+        ]
+        if preferred:
+            best_rank = min(rank for rank, _ in preferred)
+            candidates = [candidate for rank, candidate in preferred if rank == best_rank]
 
     conversation_id = request.conversation_connection
     if conversation_id is not None:
@@ -741,7 +795,7 @@ def diagnose_connections(
         if sticky:
             best = min(sticky, key=_connection_key)
             return ChoiceDiagnosis(
-                _choice(best, "same_conversation", _why_conversation(best)),
+                _choice(best, "same_conversation", _why_conversation(best), policy),
                 tuple(excluded),
             )
 
@@ -749,7 +803,7 @@ def diagnose_connections(
     if plan_candidates:
         best_plan = min(plan_candidates, key=_plan_key)
         return ChoiceDiagnosis(
-            _choice(best_plan, "plan_renews_soonest", _why_plan(best_plan)),
+            _choice(best_plan, "plan_renews_soonest", _why_plan(best_plan), policy),
             tuple(excluded),
         )
 
@@ -757,7 +811,7 @@ def diagnose_connections(
     if paid_candidates:
         best_paid = min(paid_candidates, key=_paid_key)
         return ChoiceDiagnosis(
-            _choice(best_paid, "cheapest_paid_by_use", _why_paid(best_paid)),
+            _choice(best_paid, "cheapest_paid_by_use", _why_paid(best_paid), policy),
             tuple(excluded),
         )
 

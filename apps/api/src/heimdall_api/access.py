@@ -14,6 +14,7 @@ from typing import Any, Literal
 
 import asyncpg
 
+from .connection_policy import ConnectionTarget, read_targets
 from .db import Database
 from .errors import ApiError
 from .secret import mistyped
@@ -59,6 +60,8 @@ class Key:
     models: frozenset[str] = frozenset()
     """The only models it may use. Empty means whatever its workspace allows."""
     requests_per_minute: int | None = None
+    connection_targets: tuple[ConnectionTarget, ...] = ()
+    """The only provider/provider_group targets it may use. Empty means inherit."""
 
     @property
     def sees(self) -> uuid.UUID | None:
@@ -142,7 +145,8 @@ class Access:
         if mistyped(api_key):
             raise unauthenticated()
         row = await self._pool.fetchrow(
-            "SELECT k.id, k.workspace_id, k.access, k.models, k.requests_per_minute, w.status,"
+            "SELECT k.id, k.workspace_id, k.access, k.models, k.requests_per_minute,"
+            " k.connection_targets, w.status,"
             " k.paused_at IS NOT NULL AS paused,"
             " coalesce(k.last_used_at < now() - interval '1 minute', true) AS stale"
             " FROM core.api_keys k JOIN core.workspaces w ON w.id = k.workspace_id"
@@ -167,6 +171,7 @@ class Access:
             row["access"],
             frozenset(row["models"]),
             row["requests_per_minute"],
+            read_targets(row["connection_targets"]),
         )
 
     async def admit_key(self, api_key: str) -> Key:
@@ -199,6 +204,7 @@ class Access:
             row["access"],
             frozenset(row["models"]),
             row["requests_per_minute"],
+            read_targets(row["connection_targets"]),
         )
 
     # --- People ----------------------------------------------------------------------------

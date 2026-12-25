@@ -6,7 +6,7 @@ The limits themselves are kept by the ledger, in the same step that holds the mo
 
 import json
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -15,9 +15,18 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .access import MANAGES_KEYS, MANAGES_PEOPLE, Access, Person, digest, missing
+from .connection_policy import (
+    ConnectionTargetError,
+    parse_targets,
+    read_targets,
+    target_providers,
+)
+from .connections import PROVIDERS
 from .db import Database
 from .errors import ApiError, invalid
+from .model_identity import canonical_model_id
 from .money import MAX_CAP_NANOS, nanos_to_usd, usd_to_nanos
+from .preferences import Preferences, PreferenceStore, policy_options
 from .secret import make_secret
 
 USUAL_DAYS = 90
@@ -36,6 +45,9 @@ class _Limits(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     models: Annotated[list[str], Field(max_length=MOST_MODELS)] = []
+    connection_targets: Annotated[list[dict[str, Any]], Field(max_length=MOST_MODELS)] = []
+    connection_mode: str | None = None
+    """Keys can only narrow; 'prefer' is refused. Non-empty targets are an only-mode allowlist."""
     limit_usd: str | None = None
     """The most it may spend. None for no limit of its own."""
     limit_period: Period | None = None
@@ -71,16 +83,61 @@ class Replacement(BaseModel):
 
 def _columns(asked: _Limits, known: frozenset[str] | None) -> dict[str, Any]:
     """The given settings, as they are stored. The expiry is worked out by the database."""
-    given = asked.model_dump(exclude={"expires_in_days", "limit_usd"}, exclude_unset=True)
-    if asked.models:
-        if known is None:
+    given = asked.model_dump(
+        exclude={
+            "expires_in_days",
+            "limit_usd",
+            "connection_targets",
+            "connection_mode",
+        },
+        exclude_unset=True,
+    )
+    if "models" in asked.model_fields_set:
+        if asked.models and known is None:
             raise invalid("This server cannot keep a key to a list of models.")
-        if unknown := sorted(set(asked.models) - known):
+        resolved = sorted({canonical_model_id(model) for model in asked.models})
+        if known is not None and (unknown := sorted(set(resolved) - known)):
             raise invalid(f"These models are not in the catalog: {', '.join(unknown[:3])[:300]}.")
-        given["models"] = sorted(set(asked.models))
+        given["models"] = resolved
+    if "connection_targets" in asked.model_fields_set:
+        try:
+            parsed = parse_targets(asked.connection_targets)
+        except ConnectionTargetError as exc:
+            raise invalid(str(exc)) from exc
+        given["connection_targets"] = [target.as_dict() for target in parsed]
+    if "connection_mode" in asked.model_fields_set:
+        if asked.connection_mode == "prefer":
+            raise invalid(
+                "A key cannot prefer or order connections; connection_targets can only narrow them."
+            )
+        if asked.connection_mode not in (None, "any", "only"):
+            raise invalid("A key connection_mode can only be 'only' or 'any'.")
+        if asked.connection_mode == "any" and asked.connection_targets:
+            raise invalid("A key cannot use connection_mode 'any' with connection_targets.")
     if "limit_usd" in asked.model_fields_set:
         given["limit_nanos"] = None if asked.limit_usd is None else _amount(asked.limit_usd)
     return given
+
+
+def allowed_workspace_models(
+    chosen: Preferences, known: frozenset[str] | None = None
+) -> frozenset[str]:
+    """The model leaves a key may be narrowed to by this workspace's effective policy."""
+    if chosen.pinned_model is not None:
+        allowed = frozenset({chosen.pinned_model})
+    elif chosen.models:
+        allowed = chosen.models
+    else:
+        allowed = frozenset() if known is None else known
+    return allowed if known is None else allowed & known
+
+
+def allowed_workspace_providers(chosen: Preferences) -> frozenset[str]:
+    """Provider ids allowed by the workspace connection policy (all when any/prefer)."""
+    allowed = chosen.connection_policy.allowed_providers
+    if allowed is None:
+        return frozenset(provider.id for provider in PROVIDERS)
+    return allowed
 
 
 def _amount(given: str) -> int:
@@ -110,6 +167,7 @@ def _iso(when: datetime | None) -> str | None:
 
 def show_key(row: asyncpg.Record) -> dict[str, Any]:
     limit = row["limit_nanos"]
+    targets = read_targets(row["connection_targets"])
     status = (
         "revoked"
         if row["revoked_at"]
@@ -133,6 +191,8 @@ def show_key(row: asyncpg.Record) -> dict[str, Any]:
         "old_key_works_until": _iso(row["old_until"]) if row["old_works"] else None,
         "access": row["access"],
         "models": sorted(row["models"]),
+        "connection_targets": [target.as_dict() for target in targets],
+        "connection_mode": "only" if targets else "inherit",
         "limit": None if limit is None else nanos_to_usd(limit),
         "limit_period": row["limit_period"],
         # Since the limit last started again.
@@ -154,8 +214,48 @@ async def key_usage(pool: Database, key: uuid.UUID) -> dict[str, Any] | None:
 
 
 class Keys:
-    def __init__(self, access: Access) -> None:
+    def __init__(
+        self,
+        access: Access,
+        *,
+        preferences: PreferenceStore | None = None,
+        known: frozenset[str] | None = None,
+    ) -> None:
         self._access = access
+        self._preferences = preferences
+        self._known = known
+
+    async def _check_workspace(
+        self,
+        conn: asyncpg.pool.PoolConnectionProxy,
+        workspace: str,
+        asked: _Limits,
+    ) -> None:
+        """Keep a key's narrowing inside what its workspace currently allows at save time."""
+        if self._preferences is None:
+            return
+        if not {"models", "connection_targets"} & set(asked.model_fields_set):
+            return
+        chosen = await self._preferences.get(workspace, conn)
+        if "models" in asked.model_fields_set and asked.models:
+            allowed = allowed_workspace_models(chosen, self._known)
+            outside = sorted({canonical_model_id(model) for model in asked.models} - allowed)
+            if outside:
+                raise invalid(
+                    "These models are outside the workspace's allowed models: "
+                    + ", ".join(outside[:3])[:300]
+                )
+        if "connection_targets" in asked.model_fields_set and asked.connection_targets:
+            allowed_providers = allowed_workspace_providers(chosen)
+            outside_targets: list[str] = []
+            for target in parse_targets(asked.connection_targets):
+                if not set(target_providers(target)) <= allowed_providers:
+                    outside_targets.append(f"{target.kind}:{target.id}")
+            if outside_targets:
+                raise invalid(
+                    "These connection targets are outside the workspace's connection policy: "
+                    + ", ".join(outside_targets[:3])[:300]
+                )
 
     async def every(self, person: Person, workspace: str) -> list[dict[str, Any]]:
         """Owners and admins see all keys. Developers see those they made."""
@@ -176,6 +276,7 @@ class Keys:
         columns, secret = _columns(asked, known), make_secret()
         member = self._access.as_member(person, workspace, MANAGES_KEYS, grants=True)
         async with member as (conn, _):
+            await self._check_workspace(conn, workspace, asked)
             key = await conn.fetchval(
                 "INSERT INTO core.api_keys"
                 " (workspace_id, name, digest, ending, created_by, expires_at)"
@@ -203,6 +304,7 @@ class Keys:
         columns = _columns(asked, known)
         async with self._access.as_member(person, workspace, MANAGES_KEYS) as (conn, role):
             await _mine(conn, person, role, workspace, key)
+            await self._check_workspace(conn, workspace, asked)
             await _set(conn, key, columns)
             if "expires_in_days" in asked.model_fields_set:
                 await conn.execute(
@@ -314,6 +416,13 @@ async def _set(conn: _Conn, key: uuid.UUID, columns: Mapping[str, Any]) -> None:
         )
     for name, value in values.items():
         # The names come from the fields above, never from a request.
+        if name == "connection_targets":
+            await conn.execute(
+                "UPDATE core.api_keys SET connection_targets = $2::jsonb WHERE id = $1",
+                key,
+                json.dumps(value),
+            )
+            continue
         await conn.execute(f"UPDATE core.api_keys SET {name} = $2 WHERE id = $1", key, value)  # noqa: S608
 
 
@@ -356,7 +465,12 @@ async def _note(
 
 
 def key_routes(
-    me: Callable[..., Any], access: Callable[[], Access], models: frozenset[str] | None
+    me: Callable[..., Any],
+    access: Callable[[], Access],
+    models: frozenset[str] | None,
+    *,
+    preferences: Callable[[], PreferenceStore] | None = None,
+    cards: Sequence[Mapping[str, Any]] = (),
 ) -> APIRouter:
     """`me` is the dependency that finds the signed-in person. `models` are those a key may be
     kept to, or None when this server cannot do that."""
@@ -365,25 +479,49 @@ def key_routes(
     routes = APIRouter(prefix="/v1/workspaces/{workspace}", dependencies=[Depends(_private)])
     Me = Annotated[Person, Depends(me)]
 
+    def keys() -> Keys:
+        return Keys(
+            access(),
+            preferences=None if preferences is None else preferences(),
+            known=models,
+        )
+
     @routes.get("/keys")
     async def every(workspace: str, me: Me) -> dict[str, Any]:
         async with database():
-            return {"keys": await Keys(access()).every(me, workspace)}
+            return {"keys": await keys().every(me, workspace)}
+
+    @routes.get("/keys/options")
+    async def options(workspace: str, me: Me) -> dict[str, Any]:
+        async with database():
+            async with access().as_member(me, workspace, MANAGES_KEYS) as (conn, _):
+                chosen = (
+                    await preferences().get(workspace, conn)
+                    if preferences is not None
+                    else Preferences()
+                )
+        allowed = allowed_workspace_providers(chosen)
+        return {
+            "workspace": workspace,
+            "workspace_version": chosen.version,
+            **policy_options(chosen, cards, allowed_connection_providers=allowed),
+            "allowed_connection_providers": sorted(allowed),
+        }
 
     @routes.post("/keys", status_code=201)
     async def create(workspace: str, body: NewKey, me: Me) -> dict[str, Any]:
         async with database():
-            return await Keys(access()).create(me, workspace, body, models)
+            return await keys().create(me, workspace, body, models)
 
     @routes.get("/key-events")
     async def events(workspace: str, me: Me) -> dict[str, Any]:
         async with database():
-            return {"events": await Keys(access()).events(me, workspace)}
+            return {"events": await keys().events(me, workspace)}
 
     @routes.patch("/keys/{key}")
     async def change(workspace: str, key: uuid.UUID, body: KeyChange, me: Me) -> dict[str, Any]:
         async with database():
-            return await Keys(access()).change(me, workspace, key, body, models)
+            return await keys().change(me, workspace, key, body, models)
 
     @routes.post("/keys/{key}/replace")
     async def replace(workspace: str, key: uuid.UUID, body: Replacement, me: Me) -> dict[str, Any]:

@@ -23,8 +23,9 @@ from .choosing import PlanState, RequestFacts
 from .connections import Connection
 from .effort import FULL_THINKING, ROOM_TO_THINK, likely_output
 from .errors import ApiError
-from .gates import Needs, Rules
+from .gates import Needs, Rules, customer_refuses
 from .lineup import OVER_CAP, Kind, Lineup, Lineups
+from .model_identity import resolve_model_id
 from .money import nanos_to_usd
 from .offer_catalog import OfferCatalog, offer_backed_catalog
 from .pool import Choice
@@ -168,7 +169,18 @@ class LiveRouter:
         """`left_nanos` is what the workspace may still spend, if that should count, and
         `busy_nanos` what its other running requests hold for the moment."""
         if ask.model != AUTO:
-            return self._named(ask, chosen.rules)
+            resolved = resolve_model_id(ask.model)
+            if resolved.aliased:
+                ask = replace(ask, model=resolved.resolved)
+            return self._named(
+                ask, chosen.rules, requested=resolved.requested, alias_used=resolved.alias_used
+            )
+        if chosen.pinned_model is not None and chosen.pinned_model not in self._catalog.models:
+            raise ApiError(
+                404,
+                "MODEL_NOT_FOUND",
+                f"The pinned model {chosen.pinned_model} is no longer available.",
+            )
         if not ask.turns.assistant_turns or pin is None or pin.model not in self._catalog.models:
             pin = None
         said = ask.task
@@ -326,9 +338,21 @@ class LiveRouter:
                 return "cache_expired" if idle else "cheaper_for_this_task"
         return None
 
-    def _named(self, ask: Ask, rules: Rules) -> Decision:
+    def _named(
+        self,
+        ask: Ask,
+        rules: Rules,
+        *,
+        requested: str | None = None,
+        alias_used: str | None = None,
+    ) -> Decision:
         model = self._catalog.models.get(ask.model)
         if model is None:
+            # A known model that this policy forbids is a policy refusal, even when the
+            # offer-backed view left it out because no allowed connection could serve it.
+            if ask.model in self._catalog.known and customer_refuses(ask.model, rules):
+                message = f"This workspace does not allow {ask.model}."
+                raise ApiError(403, "MODEL_NOT_ALLOWED", message)
             raise ApiError(404, "MODEL_NOT_FOUND", "That model is not available.")
         if self._lineups.forbidden(ask.model, rules):
             message = f"This workspace does not allow {ask.model}."
@@ -340,6 +364,9 @@ class LiveRouter:
             **self._basics(ask, Candidate(ask.model, ask.effort), "named_by_caller", "none"),
             "considered": [],
             "chosen_from": "named",
+            "requested_model": requested or ask.model,
+            "resolved_model": ask.model,
+            "alias_used": alias_used,
         }
         return Decision(Choice(ask.model, None), "named_by_caller", "none", (), record)
 
@@ -348,7 +375,10 @@ class LiveRouter:
         others = [] if best is None else [best.place, *best.backups]
         base = to.model.split(":")[0]
         backups = [
-            Choice(p.who.model, p.who.effort) for p in others if p.who.model.split(":")[0] != base
+            Choice(p.who.model, p.who.effort)
+            for p in others
+            if p.who.model.split(":")[0] != base
+            and customer_refuses(p.who.model, view.rules) is None
         ]
         record = {
             **self._basics(view.ask, to, reason, session),
