@@ -14,7 +14,7 @@ from typing import Any, Literal
 
 import asyncpg
 
-from .connection_policy import ConnectionTarget, read_targets
+from .connection_policy import ConnectionTarget, ConnectionTargetError, read_targets
 from .db import Database
 from .errors import ApiError
 from .secret import mistyped
@@ -96,6 +96,15 @@ def unauthenticated() -> ApiError:
     return ApiError(401, "UNAUTHENTICATED", "A valid API key is required.")
 
 
+def _key_targets(value: Any) -> tuple[ConnectionTarget, ...]:
+    try:
+        return read_targets(value)
+    except ConnectionTargetError as exc:
+        raise ApiError(
+            403, "KEY_HAS_NO_CONNECTION", "This key's saved connection targets are not valid."
+        ) from exc
+
+
 class Access:
     def __init__(self, pool: Database) -> None:
         self._pool = pool
@@ -171,7 +180,7 @@ class Access:
             row["access"],
             frozenset(row["models"]),
             row["requests_per_minute"],
-            read_targets(row["connection_targets"]),
+            _key_targets(row["connection_targets"]),
         )
 
     async def admit_key(self, api_key: str) -> Key:
@@ -204,7 +213,7 @@ class Access:
             row["access"],
             frozenset(row["models"]),
             row["requests_per_minute"],
-            read_targets(row["connection_targets"]),
+            _key_targets(row["connection_targets"]),
         )
 
     # --- People ----------------------------------------------------------------------------

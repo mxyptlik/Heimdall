@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from heimdall_api import db
 from heimdall_api.access import Access, Key, Limits, Person, digest
 from heimdall_api.books import DB_ERRORS
+from heimdall_api.connection_policy import ConnectionTarget
 from heimdall_api.errors import ApiError
 from heimdall_api.gates import Rules
 from heimdall_api.people import Wishes
@@ -170,7 +171,9 @@ async def test_the_default_is_any_model_and_balanced(world: World) -> None:
     }
 
 
-async def test_a_put_replaces_everything(world: World) -> None:
+async def test_a_put_preserves_omitted_fields_and_replaces_given_ones(
+    world: World,
+) -> None:
     workspace = await world.workspace()
     body = {
         "setting": "save",
@@ -197,16 +200,63 @@ async def test_a_put_replaces_everything(world: World) -> None:
     )
     assert row["updated_by"] == world.people[f"owner-{workspace}"].account_id
 
-    # An omitted models list keeps the saved list; an explicit empty list clears it.
+    # A policy-only PUT keeps the setting, models, never-use list and privacy rule.
+    policy_only = await world.put(
+        workspace,
+        {
+            "connection_mode": "only",
+            "connection_targets": [{"kind": "provider", "id": "openai"}],
+        },
+    )
+    assert policy_only.status_code == 200, policy_only.text
+    kept = await world.store.get(workspace)
+    assert kept == Preferences(
+        setting="save",
+        models=frozenset({"bolt/fast", "acme/big", "acme/small"}),
+        blocked=frozenset({"cube/plain"}),
+        no_training=True,
+        connection_mode="only",
+        connection_targets=(ConnectionTarget("provider", "openai"),),
+    )
+
+    # An explicit blocked list still replaces the saved one; omitted fields stay.
     assert (await world.put(workspace, {"blocked": ["acme/big"]})).status_code == 200
-    assert await world.store.get(workspace) == chosen(
-        models={"bolt/fast", "acme/big", "acme/small"}, blocked={"acme/big"}
+    assert await world.store.get(workspace) == Preferences(
+        setting="save",
+        models=frozenset({"bolt/fast", "acme/big", "acme/small"}),
+        blocked=frozenset({"acme/big"}),
+        no_training=True,
+        connection_mode="only",
+        connection_targets=(ConnectionTarget("provider", "openai"),),
     )
     assert (await world.put(workspace, {})).status_code == 200
-    assert await world.store.get(workspace) == chosen(
-        models={"bolt/fast", "acme/big", "acme/small"}
+    assert await world.store.get(workspace) == Preferences(
+        setting="save",
+        models=frozenset({"bolt/fast", "acme/big", "acme/small"}),
+        blocked=frozenset({"acme/big"}),
+        no_training=True,
+        connection_mode="only",
+        connection_targets=(ConnectionTarget("provider", "openai"),),
     )
     assert (await world.put(workspace, {"models": []})).status_code == 200
+    cleared = await world.store.get(workspace)
+    assert cleared.models == frozenset()
+    assert cleared.blocked == frozenset({"acme/big"})
+    assert cleared.no_training is True and cleared.setting == "save"
+
+    # Clearing every explicit restriction is possible by naming them all.
+    reset = await world.put(
+        workspace,
+        {
+            "setting": "balanced",
+            "models": [],
+            "blocked": [],
+            "no_training": False,
+            "connection_mode": "any",
+            "connection_targets": [],
+        },
+    )
+    assert reset.status_code == 200, reset.text
     assert await world.store.get(workspace) == Preferences()
 
 

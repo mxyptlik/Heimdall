@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import asyncpg
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from .access import MANAGES_PEOPLE, Access, Key, Person, missing
 from .connection_policy import (
@@ -137,7 +137,12 @@ def narrowed(chosen: Preferences, key: Key) -> Preferences:
 def connection_policy_for(chosen: Preferences, key: Key) -> ConnectionPolicy:
     """The workspace policy intersected with a key's hard connection allowlist."""
     workspace = chosen.connection_policy
-    key_targets = read_targets(key.connection_targets)
+    try:
+        key_targets = read_targets(key.connection_targets)
+    except ConnectionTargetError as exc:
+        raise ApiError(
+            403, "KEY_HAS_NO_CONNECTION", "This key's saved connection targets are not valid."
+        ) from exc
     if not key_targets:
         return workspace
     key_allowed = frozenset(provider for target in key_targets for provider in _providers(target))
@@ -158,6 +163,12 @@ def _providers(target: ConnectionTarget) -> tuple[str, ...]:
 
 
 def _read(row: asyncpg.Record) -> Preferences:
+    try:
+        targets = read_targets(row["connection_targets"])
+    except ConnectionTargetError as exc:
+        raise ApiError(
+            500, "POLICY_INVALID", "This workspace's saved connection policy is not valid."
+        ) from exc
     return Preferences(
         setting=row["setting"],
         models=frozenset(row["models"]),
@@ -166,7 +177,7 @@ def _read(row: asyncpg.Record) -> Preferences:
         version=row["updated_at"].isoformat(),
         pinned_model=row["pinned_model"],
         connection_mode=row["connection_mode"],
-        connection_targets=read_targets(row["connection_targets"]),
+        connection_targets=targets,
     )
 
 
@@ -466,24 +477,24 @@ def _warnings(chosen: Preferences, cards: Iterable[Card], left: Sequence[Card]) 
 class Choice(BaseModel):
     """Everything a workspace chooses.
 
-    Old fields keep replacing what was saved; omitted new fields (pin and connection policy)
-    preserve stored values, and an omitted `models` also keeps the saved list.
+    Omitted fields keep their saved values, including `setting`, `models`, `blocked`,
+    `no_training`, the pin and the connection policy. An explicit field replaces the saved one.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     setting: Setting = DEFAULT
-    models: list[str] = []
-    blocked: list[str] = []
+    models: Annotated[list[str], Field(max_length=MOST_ENTRIES)] = []
+    blocked: Annotated[list[str], Field(max_length=MOST_ENTRIES)] = []
     no_training: bool = False
     version: str | None = None
     """The version this change started from, as shown. If given, a newer one is not overwritten."""
     pinned_model: str | None = None
     connection_mode: ConnectionMode = "any"
-    connection_targets: list[dict[str, Any]] = []
-    makers: list[str] = []
+    connection_targets: Annotated[list[dict[str, Any]], Field(max_length=MOST_ENTRIES)] = []
+    makers: Annotated[list[str], Field(max_length=MOST_ENTRIES)] = []
     """Maker parent names, expanded to current leaves before saving."""
-    families: list[str] = []
+    families: Annotated[list[str], Field(max_length=MOST_ENTRIES)] = []
     """Family parent names, expanded to current leaves before saving."""
 
     def refuse_if_stale(self, saved: Preferences) -> None:
@@ -492,27 +503,44 @@ class Choice(BaseModel):
             raise ApiError(409, "CHANGED_MEANWHILE", message)
 
     def resolve(self, saved: Preferences, cards: Sequence[Card]) -> Preferences:
-        """Combine this request with what was saved, preserving omitted new fields."""
-        has_selection = bool({"models", "makers", "families"} & set(self.model_fields_set))
+        """Combine this request with what was saved, preserving omitted fields."""
+        given = self.model_fields_set
+        has_selection = bool({"models", "makers", "families"} & set(given))
         if has_selection:
             try:
                 expanded = expand_selection(
-                    cards, self.models, makers=self.makers, families=self.families
+                    cards,
+                    self.models,
+                    makers=self.makers,
+                    families=self.families,
+                    limit=MOST_ENTRIES,
                 )
             except ModelTreeError as exc:
                 raise invalid(str(exc)) from exc
             models = expanded.leaves
         else:
             models = saved.models
-        if "pinned_model" in self.model_fields_set:
+        if "blocked" in given:
+            blocked = frozenset(canonical_model_id(name) for name in self.blocked)
+        else:
+            blocked = saved.blocked
+        if "no_training" in given:
+            no_training = self.no_training
+        else:
+            no_training = saved.no_training
+        if "setting" in given:
+            setting = self.setting
+        else:
+            setting = saved.setting
+        if "pinned_model" in given:
             pinned = None if self.pinned_model is None else canonical_model_id(self.pinned_model)
         else:
             pinned = saved.pinned_model
-        if "connection_mode" in self.model_fields_set:
+        if "connection_mode" in given:
             mode = self.connection_mode
         else:
             mode = saved.connection_mode
-        if "connection_targets" in self.model_fields_set:
+        if "connection_targets" in given:
             try:
                 targets = parse_targets(self.connection_targets)
             except ConnectionTargetError as exc:
@@ -520,10 +548,10 @@ class Choice(BaseModel):
         else:
             targets = saved.connection_targets
         return Preferences(
-            setting=self.setting,
+            setting=setting,
             models=models,
-            blocked=frozenset(canonical_model_id(name) for name in self.blocked),
-            no_training=self.no_training,
+            blocked=blocked,
+            no_training=no_training,
             pinned_model=pinned,
             connection_mode=mode,
             connection_targets=targets,
@@ -563,10 +591,14 @@ def _show(chosen: Preferences, cards: Sequence[Card], others: frozenset[str]) ->
     }
 
 
+def model_allowed(chosen: Preferences, model_id: str) -> bool:
+    """Whether this workspace's effective model policy and blocks allow this model leaf."""
+    return customer_refuses(model_id, chosen.rules) is None
+
+
 def allowed_cards(chosen: Preferences, cards: Sequence[Card]) -> list[Card]:
     """Catalog leaves allowed by this workspace's effective model policy and blocks."""
-    rules = chosen.rules
-    return [card for card in cards if customer_refuses(card["model_id"], rules) is None]
+    return [card for card in cards if model_allowed(chosen, card["model_id"])]
 
 
 def policy_options(

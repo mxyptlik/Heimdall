@@ -455,7 +455,7 @@ async def test_two_admins_cannot_undo_each_others_choice(
     reply = await live.client.put(path, json=late, headers=head)
     assert (reply.status_code, reply.json()["error"]["code"]) == (409, "CHANGED_MEANWHILE")
     # A server that uses a table refuses to start while anyone has a list.
-    assert (await live.client.put(path, json={}, headers=head)).status_code == 200
+    assert (await live.client.put(path, json={"blocked": []}, headers=head)).status_code == 200
 
 
 # --- Money --------------------------------------------------------------------------------
