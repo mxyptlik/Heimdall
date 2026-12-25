@@ -1,0 +1,27 @@
+﻿You are one coding engineer on Heimdall, working in your own git worktree in the GitHub Codespace. Do not commit or push. Do not read `.env` or print secret values. Do not run the full test suite; run only your targeted tests and checks.
+
+Repo layout: Python/FastAPI backend in `apps/api`. From `apps/api`, use `.venv/bin/python`, `.venv/bin/ruff`, `.venv/bin/mypy`. PostgreSQL is running and `TEST_DATABASE_URL` is set for DB tests. Run targeted tests with `.venv/bin/python -m pytest -q --tb=short -p no:cacheprovider tests/<your file>.py`. Run `.venv/bin/ruff format <files>`, `.venv/bin/ruff check <files>`, and `.venv/bin/mypy <files>` (strict config). Keep edits focused on files listed in your task; if you must edit another file, make the smallest change and report it. Preserve unrelated work. Check official provider documentation with web search/fetch where available; do not guess provider behavior, and record assumptions.
+
+In your final report state: files changed, exact test/ruff/mypy result lines, design choices, and gaps/blockers.
+
+Task: connection routes/store + keyed refresh verification and fixes. Own these files:
+- `apps/api/tests/test_connections.py` (new)
+- `apps/api/tests/test_keyed_refresh.py` (new)
+You may also make small bug fixes in:
+- `apps/api/src/heimdall_api/connections.py`
+- `apps/api/src/heimdall_api/connection_routes.py`
+- `apps/api/src/heimdall_api/refresh.py`
+- `apps/api/src/heimdall_api/config.py`
+- `apps/api/src/heimdall_api/app.py`
+Only if a failing test proves a bug; keep fixes minimal and report them.
+
+Read first: `connections.py`, `connection_routes.py`, `migrations/0016_connections.sql`, `people.py`, `tests/test_preferences.py`, `tests/conftest.py`, `refresh.py`, `sources/__init__.py`, `sources/anthropic.py`, `sources/openai.py`, `sources/google.py`, `tests/test_refresh.py`.
+
+Write thorough tests:
+1. Connection store/routes (DB-backed against TEST_DATABASE_URL; follow people/sign-in test patterns in `tests/test_preferences.py` and `tests/conftest.py`):
+   - create requires owner/admin; any member can list; non-member/other workspace cannot see/change/delete; connection/provider metadata returned; API key never appears in response or list; ciphertext is encrypted at rest (read raw `credential` from DB and assert it is not the key and decrypts only server-side); duplicate provider returns 409; invalid provider/key/label/auto_switch; delete/rename/enable/disable; 503 `CONNECTIONS_UNAVAILABLE` when secret absent; missing secret config validation (min 32 chars); provider list includes all providers including google-ai-studio; disabled connections excluded from `serving`; listed order by position.
+   - Ensure no secret values in error messages/log output.
+2. Keyed refresh:
+   - Refresher sends `Authorization: Bearer` for openai, `x-api-key` + `anthropic-version` for anthropic, `x-goog-api-key` (and header style chosen in refresh.py) for google-ai-studio; no auth header for public sources; missing key yields a failed reading without crash; keys never logged; redirects preserve safety (no cross-host key leak if redirects are followed? check existing download policy).
+   - Test OpenAI source through `Refresher` using MockTransport, plus missing-key behavior and `app` source gating if feasible.
+Run targeted tests, ruff, mypy. Do not run container tests.
