@@ -3,7 +3,7 @@
 import asyncio
 import uuid
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 
@@ -487,7 +487,9 @@ async def test_late_deleted_target_after_sweep_restores_s0_with_ticket_barrier()
 
 
 @pytest.mark.parametrize("newer", [False, True])
-async def test_late_settle_unknown_after_sweep_follows_ticket_rule(newer: bool) -> None:
+async def test_late_non_success_settle_unknown_after_sweep_preserves_or_keeps_newer(
+    newer: bool,
+) -> None:
     async with new_database() as database:
         pool = await db.connect(database.url)
         await db.migrate(pool)
@@ -499,12 +501,12 @@ async def test_late_settle_unknown_after_sweep_follows_ticket_rule(newer: bool) 
             await insert_connection(pool, workspace, later, "opencode-zen")
             ledger, store = Ledger(pool, 60), PreferenceStore(pool)
             key = b"4" * 32
-            task0, memory, hold, ticket, task1 = await _swept_pending(
+            task0, memory, hold, ticket, _ = await _swept_pending(
                 pool, ledger, store, workspace, key, prior, chosen
             )
-            expected_connection = chosen
-            expected_model = "model/one"
-            expected_task = task1
+            expected_connection = prior
+            expected_model = "model/zero"
+            expected_task = task0
             if newer:
                 m2 = await store.connection_for(workspace, [key])
                 assert m2 is not None
@@ -1586,5 +1588,352 @@ async def test_legacy_null_committed_task_id_never_promotes_pending_task(
             )
             # The pending task is never promoted into the committed pin.
             assert row["task_id"] != task1
+        finally:
+            await pool.close()
+
+
+# --- Deleted target committed-only update with a newer pending owner -------------------------
+
+
+@pytest.mark.parametrize("settle_unknown", [False, True])
+@pytest.mark.parametrize("newer_settles", [True, False])
+async def test_deleted_old_target_older_committed_only_with_newer_pending(
+    settle_unknown: bool, newer_settles: bool
+) -> None:
+    async with new_database() as database:
+        pool = await db.connect(database.url)
+        await db.migrate(pool)
+        try:
+            workspace = await make_workspace(pool)
+            prior, old_connection, new_connection = cid(1), cid(2), cid(3)
+            await insert_connection(pool, workspace, prior, "openai")
+            await insert_connection(pool, workspace, old_connection, "openrouter")
+            await insert_connection(pool, workspace, new_connection, "opencode-zen")
+            ledger, store = Ledger(pool, 60), PreferenceStore(pool)
+            key = b"d" * 32
+            task0, s0 = await commit_task_pin(
+                pool,
+                ledger,
+                store,
+                workspace,
+                key,
+                prior,
+                "openai",
+                model="model/zero",
+                effort="low",
+                task="zero",
+            )
+            m_old = await store.connection_for(workspace, [key])
+            assert m_old is not None and m_old.before == prior
+            h_old, _ = await reserve_task_session(
+                ledger,
+                workspace,
+                m_old,
+                old_connection,
+                "openrouter",
+                model="model/old",
+                effort="low",
+                task="old",
+                before=s0,
+                work=Work(task0, True, "old", "next", None, True),
+            )
+            task_old = await pool.fetchval(
+                "SELECT task_id FROM core.requests WHERE id = $1", h_old.request_id
+            )
+            assert isinstance(task_old, uuid.UUID) and task_old != task0
+            m_new = await store.connection_for(workspace, [key])
+            assert m_new is not None and m_new.before == prior
+            h_new, s_new = await reserve_task_session(
+                ledger,
+                workspace,
+                m_new,
+                new_connection,
+                "opencode-zen",
+                model="model/new",
+                effort="high",
+                task="new",
+                before=s0,
+                work=Work(task0, True, "new", "next", None, True),
+            )
+            task_new = await pool.fetchval(
+                "SELECT task_id FROM core.requests WHERE id = $1", h_new.request_id
+            )
+            assert isinstance(task_new, uuid.UUID) and task_new != task0
+            ticket_old, ticket_new = m_old.ticket, m_new.ticket
+            assert ticket_old is not None and ticket_new is not None
+            assert ticket_new > ticket_old
+            before_memory = await connection_memory(pool, workspace, key)
+            before_session = await session_row(pool, workspace, key)
+            assert before_memory is not None and before_session is not None
+            assert before_memory["connection_id"] == new_connection
+            assert before_memory["written_by_request"] == h_new.request_id
+            memory_revision = before_memory["revision"]
+            pin_revision = before_session["revision"]
+
+            await pool.execute("DELETE FROM core.connections WHERE id = $1", old_connection)
+
+            if settle_unknown:
+                await ledger.settle_unknown(h_old, Ending("succeeded"), memory=m_old)
+            else:
+                await ledger.settle(h_old, Usage(1), Ending("succeeded"), memory=m_old)
+
+            assert await connection_memory(pool, workspace, key) == before_memory
+            row = await session_row(pool, workspace, key)
+            assert row is not None
+            assert row["revision"] == pin_revision
+            assert (
+                row["committed_model"],
+                row["committed_effort"],
+                row["committed_task"],
+                row["committed_task_id"],
+            ) == ("model/old", "low", "old", task_old)
+            assert row["committed_connection_id"] == prior
+            assert row["committed_ticket"] == before_session["committed_ticket"]
+            assert (row["model"], row["effort"], row["task"], row["task_id"]) == (
+                "model/new",
+                "high",
+                "new",
+                task_new,
+            )
+            assert row["connection_id"] == new_connection
+            assert row["written_by_request"] == h_new.request_id
+            assert row["written_ticket"] == ticket_new
+
+            if newer_settles:
+                await ledger.settle(h_new, Usage(1), Ending("succeeded"), memory=m_new)
+                raw = await connection_memory(pool, workspace, key)
+                assert raw is not None
+                assert (
+                    raw["connection_id"],
+                    raw["committed_connection_id"],
+                    raw["written_by_request"],
+                ) == (new_connection, new_connection, None)
+                assert raw["revision"] == memory_revision + 1
+                final = await session_row(pool, workspace, key)
+                assert final is not None
+                assert (final["model"], final["task_id"], final["connection_id"]) == (
+                    "model/new",
+                    task_new,
+                    new_connection,
+                )
+                assert final["committed_task_id"] == task_new
+                assert final["written_by_request"] is None
+            else:
+                await ledger.release(h_new, "PROVIDER_REFUSED", s_new, memory=m_new)
+                raw = await connection_memory(pool, workspace, key)
+                assert raw is not None
+                assert (
+                    raw["connection_id"],
+                    raw["committed_connection_id"],
+                    raw["written_by_request"],
+                ) == (prior, prior, None)
+                assert raw["revision"] == memory_revision + 1
+                final = await session_row(pool, workspace, key)
+                assert final is not None
+                assert final["connection_id"] == prior
+                assert final["written_by_request"] is None
+        finally:
+            await pool.close()
+
+
+# --- Late non-success settle never resurrects swept pending state -----------------------------
+
+
+@pytest.mark.parametrize("settle_unknown", [False, True])
+@pytest.mark.parametrize("state", ["cancelled", "unknown"])
+async def test_late_non_success_settle_after_sweep_preserves_restored_baseline(
+    settle_unknown: bool, state: Literal["cancelled", "unknown"]
+) -> None:
+    async with new_database() as database:
+        pool = await db.connect(database.url)
+        await db.migrate(pool)
+        try:
+            workspace = await make_workspace(pool)
+            prior, chosen = cid(1), cid(2)
+            await insert_connection(pool, workspace, prior, "openai")
+            await insert_connection(pool, workspace, chosen, "openrouter")
+            ledger, store = Ledger(pool, 60), PreferenceStore(pool)
+            key = b"s" * 32
+            task0, memory, hold, _, _ = await _swept_pending(
+                pool, ledger, store, workspace, key, prior, chosen
+            )
+            baseline_memory = await connection_memory(pool, workspace, key)
+            baseline_session = await session_row(pool, workspace, key)
+            assert baseline_memory is not None and baseline_session is not None
+            assert (
+                baseline_memory["connection_id"],
+                baseline_memory["committed_connection_id"],
+                baseline_memory["written_by_request"],
+                baseline_memory["written_ticket"],
+            ) == (prior, prior, None, 0)
+            assert (
+                baseline_session["connection_id"],
+                baseline_session["written_by_request"],
+                baseline_session["written_ticket"],
+            ) == (prior, None, 0)
+
+            if settle_unknown:
+                await ledger.settle_unknown(hold, Ending(state), memory=memory)
+            else:
+                await ledger.settle(hold, Usage(1), Ending(state), memory=memory)
+
+            assert await connection_memory(pool, workspace, key) == baseline_memory
+            assert await session_row(pool, workspace, key) == baseline_session
+            restored = await store.connection_for(workspace, [key])
+            assert restored is not None and restored.before == prior
+            saved = await saved_pin(store, workspace, key)
+            assert saved is not None and saved[0].connection_id == prior
+            assert saved[0].task_id == task0
+            assert (
+                await pool.fetchval(
+                    "SELECT state FROM core.requests WHERE id = $1", hold.request_id
+                )
+                == state
+            )
+        finally:
+            await pool.close()
+
+
+@pytest.mark.parametrize("settle_unknown", [False, True])
+@pytest.mark.parametrize("state", ["cancelled", "unknown"])
+async def test_late_non_success_settle_after_sweep_keeps_fresh_row_deleted(
+    settle_unknown: bool, state: Literal["cancelled", "unknown"]
+) -> None:
+    async with new_database() as database:
+        pool = await db.connect(database.url)
+        await db.migrate(pool)
+        try:
+            workspace = await make_workspace(pool)
+            chosen = cid(1)
+            await insert_connection(pool, workspace, chosen, "openrouter")
+            ledger, store = Ledger(pool, 60), PreferenceStore(pool)
+            key = b"f" * 32
+            memory = await store.connection_for(workspace, [key])
+            assert memory is not None
+            hold, _ = await reserve_task_session(
+                ledger,
+                workspace,
+                memory,
+                chosen,
+                "openrouter",
+                model="model/one",
+                effort="high",
+                task="one",
+                before=None,
+                work=Work(None, True, "one", "first", None, True),
+            )
+            await pool.execute(
+                "UPDATE core.attempts SET lease_expires_at = now() - interval '1 second'"
+                " WHERE request_id = $1",
+                hold.request_id,
+            )
+            assert await ledger.sweep() == 1
+            assert await connection_memory(pool, workspace, key) is None
+            assert await session_row(pool, workspace, key) is None
+            assert await saved_pin(store, workspace, key) is None
+
+            if settle_unknown:
+                await ledger.settle_unknown(hold, Ending(state), memory=memory)
+            else:
+                await ledger.settle(hold, Usage(1), Ending(state), memory=memory)
+
+            assert await connection_memory(pool, workspace, key) is None
+            assert await session_row(pool, workspace, key) is None
+            assert await saved_pin(store, workspace, key) is None
+            restored = await store.connection_for(workspace, [key])
+            assert restored is not None and restored.before is None
+            assert (
+                await pool.fetchval(
+                    "SELECT state FROM core.requests WHERE id = $1", hold.request_id
+                )
+                == state
+            )
+        finally:
+            await pool.close()
+
+
+@pytest.mark.parametrize("settle_unknown", [False, True])
+@pytest.mark.parametrize("state", ["cancelled", "unknown"])
+async def test_live_owned_non_success_settle_retains_pending_connection(
+    settle_unknown: bool, state: Literal["cancelled", "unknown"]
+) -> None:
+    async with new_database() as database:
+        pool = await db.connect(database.url)
+        await db.migrate(pool)
+        try:
+            workspace = await make_workspace(pool)
+            prior, chosen = cid(1), cid(2)
+            await insert_connection(pool, workspace, prior, "openai")
+            await insert_connection(pool, workspace, chosen, "openrouter")
+            ledger, store = Ledger(pool, 60), PreferenceStore(pool)
+            key = b"l" * 32
+            task0, s0 = await commit_task_pin(
+                pool,
+                ledger,
+                store,
+                workspace,
+                key,
+                prior,
+                "openai",
+                model="model/zero",
+                effort="low",
+                task="zero",
+            )
+            memory = await store.connection_for(workspace, [key])
+            assert memory is not None and memory.before == prior
+            hold, _ = await reserve_task_session(
+                ledger,
+                workspace,
+                memory,
+                chosen,
+                "openrouter",
+                model="model/one",
+                effort="high",
+                task="one",
+                before=s0,
+                work=Work(task0, True, "one", "next", None, True),
+            )
+            ticket = memory.ticket
+            assert ticket is not None
+            task1 = await pool.fetchval(
+                "SELECT task_id FROM core.requests WHERE id = $1", hold.request_id
+            )
+            assert isinstance(task1, uuid.UUID) and task1 != task0
+
+            if settle_unknown:
+                await ledger.settle_unknown(hold, Ending(state), memory=memory)
+            else:
+                await ledger.settle(hold, Usage(1), Ending(state), memory=memory)
+
+            raw = await connection_memory(pool, workspace, key)
+            assert raw is not None
+            assert (
+                raw["connection_id"],
+                raw["committed_connection_id"],
+                raw["committed_ticket"],
+                raw["written_ticket"],
+                raw["written_by_request"],
+            ) == (chosen, chosen, ticket, ticket, None)
+            row = await session_row(pool, workspace, key)
+            assert row is not None
+            assert (
+                row["committed_model"],
+                row["committed_effort"],
+                row["committed_task"],
+                row["committed_task_id"],
+                row["committed_connection_id"],
+                row["written_by_request"],
+            ) == ("model/one", "high", "one", task1, chosen, None)
+            assert (row["model"], row["task_id"], row["connection_id"]) == (
+                "model/one",
+                task1,
+                chosen,
+            )
+            assert (
+                await pool.fetchval(
+                    "SELECT state FROM core.requests WHERE id = $1", hold.request_id
+                )
+                == state
+            )
         finally:
             await pool.close()

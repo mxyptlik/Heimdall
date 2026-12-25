@@ -139,10 +139,12 @@ migrations for this state are `0022_routing_policy.sql`, `0023_session_connectio
   identity is unrecoverable. This is a documented upgrade edge; no workflow is inferred for it.
   Committed session reads skip fresh pending rows. Age pruning never removes pending rows; a
   non-running owner's pending write is restored to its committed baseline or cleared. A surviving
-  request's late settle or uncertain settle may still commit under ticket ordering, and a
-  successful settle whose serving connection was deleted falls back to the last committed live
-  same-workspace connection without rechecking routing policy (or clears the connection and
-  deletes the empty connection-memory row), keeping the request ticket as an ordering barrier.
+  request's late confirmed success (or a live-owned uncertain settle that still owns its pending
+  row) may still commit under ticket ordering, while a late non-success settle whose pending
+  ownership was lost or swept preserves the restored baseline or deleted row. A successful settle
+  whose serving connection was deleted falls back to the last committed live same-workspace
+  connection without rechecking routing policy (or clears the connection and deletes the empty
+  connection-memory row), keeping the request ticket as an ordering barrier.
 - **1d — routing policy controls and identity/key controls:** migration
   `0022_routing_policy.sql` adds `pinned_model`, `connection_mode` (`any`, `prefer`, `only`)
   and ordered `connection_targets` (provider or provider group; `opencode` is the static

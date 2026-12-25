@@ -521,6 +521,8 @@ class Ledger:
         workspace: str,
         request_id: uuid.UUID,
         memory: ConnectionMemory,
+        *,
+        allow_fallback: bool = False,
     ) -> bool:
         """Commit a successful request's auto pin unless a newer success already won."""
         if not memory.pin_desired or memory.ticket is None:
@@ -602,6 +604,8 @@ class Ledger:
             f" committed_ticket = {committed_ticket_sql}"
         )
         if row is None:
+            if not allow_fallback:
+                return False
             resolved_task = pin_task if pin_task is not None else preserved_task
             await conn.execute(
                 "INSERT INTO core.sessions"
@@ -648,7 +652,7 @@ class Ledger:
             return True
         pending = writer is not None
         if pending:
-            if ticket < committed_ticket:
+            if ticket < committed_ticket or not allow_fallback:
                 return False
             if active_ticket < ticket:
                 updated = await conn.fetchval(
@@ -661,7 +665,7 @@ class Ledger:
                     writer,
                     revision,
                 )
-            else:
+            elif advance_ticket:
                 updated = await conn.fetchval(
                     "UPDATE core.sessions SET"
                     + committed_set
@@ -672,8 +676,32 @@ class Ledger:
                     writer,
                     revision,
                 )
+            else:
+                updated = await conn.fetchval(
+                    "UPDATE core.sessions SET"
+                    " committed_model = $3, committed_effort = $4,"
+                    " committed_task = coalesce($5, committed_task),"
+                    " committed_task_id = coalesce($6::uuid, $8::uuid),"
+                    " committed_connection_id = $7::uuid,"
+                    " committed_ticket = committed_ticket"
+                    " WHERE workspace_id = $1 AND key = $2"
+                    " AND written_by_request = $9 AND revision = $10"
+                    " RETURNING revision",
+                    workspace,
+                    memory.key,
+                    model,
+                    effort,
+                    task,
+                    pin_task,
+                    connection,
+                    preserved_task,
+                    writer,
+                    revision,
+                )
             return updated is not None
         if active_ticket > ticket or committed_ticket > ticket:
+            return False
+        if not allow_fallback:
             return False
         updated = await conn.fetchval(
             "UPDATE core.sessions SET" + commit_set + " WHERE workspace_id = $1 AND key = $2"
@@ -818,6 +846,8 @@ class Ledger:
         request_id: uuid.UUID,
         memory: ConnectionMemory | None,
         connection_id: uuid.UUID | None = None,
+        *,
+        allow_fallback: bool = False,
     ) -> bool:
         """Finalize without recreating a connection that has since been deleted."""
         if memory is None:
@@ -900,6 +930,8 @@ class Ledger:
                         return True
                 return False
             memory.revision = None
+            if not allow_fallback:
+                return False
             if row["written_by_request"] is None and baseline_valid is not None:
                 memory.connection_id = baseline_valid
                 if ticket > int(row["written_ticket"]) and ticket >= int(row["committed_ticket"]):
@@ -954,6 +986,8 @@ class Ledger:
                 memory.connection_id = target_valid
                 return True
             memory.revision = None
+        if not allow_fallback:
+            return False
         return await self._commit_serving(conn, workspace, memory, target_valid)
 
     async def _commit_serving(
@@ -1591,11 +1625,24 @@ class Ledger:
         if stored is None:
             await self._call(sql, *args)
             return
+        confirmed_success = ending.state == "succeeded"
         try:
             async with self._pool.acquire(timeout=10) as conn, conn.transaction():
                 await conn.fetchrow(sql, *args)
-                await self._finalize_pending_safe(conn, stored.workspace, hold.request_id, stored)
-                await self._commit_session_pin(conn, stored.workspace, hold.request_id, stored)
+                await self._finalize_pending_safe(
+                    conn,
+                    stored.workspace,
+                    hold.request_id,
+                    stored,
+                    allow_fallback=confirmed_success,
+                )
+                await self._commit_session_pin(
+                    conn,
+                    stored.workspace,
+                    hold.request_id,
+                    stored,
+                    allow_fallback=confirmed_success,
+                )
         except asyncpg.PostgresError as exc:
             known = self._refusal(exc)
             if known is None:
@@ -1624,11 +1671,24 @@ class Ledger:
         if stored is None:
             await self._call(sql, *args)
             return
+        confirmed_success = ending.state == "succeeded"
         try:
             async with self._pool.acquire(timeout=10) as conn, conn.transaction():
                 await conn.fetchrow(sql, *args)
-                await self._finalize_pending_safe(conn, stored.workspace, hold.request_id, stored)
-                await self._commit_session_pin(conn, stored.workspace, hold.request_id, stored)
+                await self._finalize_pending_safe(
+                    conn,
+                    stored.workspace,
+                    hold.request_id,
+                    stored,
+                    allow_fallback=confirmed_success,
+                )
+                await self._commit_session_pin(
+                    conn,
+                    stored.workspace,
+                    hold.request_id,
+                    stored,
+                    allow_fallback=confirmed_success,
+                )
         except asyncpg.PostgresError as exc:
             known = self._refusal(exc)
             if known is None:
