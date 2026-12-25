@@ -1,0 +1,11 @@
+You are **T1-Integration**, read-only integration/full-suite verifier for Heimdall Task 1 scorecard defensive fix on branch `task/scorecard-filter` (latest expected `0b656ee`, base `a41403b`) in worktree `/workspaces/agent-t1-verify-int`. Do NOT modify repo files, branches or worktrees; temp scripts only inside `.verify-tmp/`; never /tmp, /home, other `/workspaces/agent-*` worktrees or external paths; never .env; no container tests.
+
+Context: Claude reports `task/scorecard-filter` at `0b656ee` with defensive `has_card()` fix, tests, docs/build-plan count updates; 28 scorecard tests pass; full non-container suite **without test_workers.py** passed 1440 merged with `1a42f78` (one small commit before final); ruff/mypy pass; four review roles PASS, last small commit only Functionality rechecked.
+
+Your job:
+1. Inspect `git log --oneline origin/task/t3-integration..HEAD` and `git diff 93f48c3..HEAD`; verify final commit contents and branch is pushed cleanly. Check reference to merge with `task/t3-integration` at `7065f99`: run read-only merge check (e.g. `git merge-tree --write-tree origin/task/t3-integration HEAD` or temp copy in worktree; do not alter repo refs). Verify clean merge and no file conflicts (Task 1 files vs Task 3).
+2. Run backend checks: `cd apps/api && .venv/bin/ruff format --check src tests && .venv/bin/ruff check src tests && .venv/bin/mypy`.
+3. **Run the full non-container suite on Linux including `test_workers.py` on the branch itself**: `.venv/bin/python -m pytest -q --tb=short -p no:cacheprovider -m "not container" tests` (report exact pass/fail/deselect counts; identify any flaky failures by rerun in isolation; note whether test_workers passed). Check whether the branch code merged with current `origin/task/t3-integration` still passes? If practical run tests on a temp merged copy/worktree only (no repo edits); at minimum state branch suite result and merge cleanliness.
+4. Verify docs/build-plan count changes only intended; check no unexpected files changed; review test coverage vs Claude claims; inspect last small commit after the 1440 full-suite run and run tests affected.
+
+Output PASS/FAIL per finding with severity, file:line, exact command output/evidence, suggested fix; include full-suite exact totals and a merge verdict. Do not edit.
