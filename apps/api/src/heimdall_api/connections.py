@@ -236,13 +236,13 @@ class ConnectionStore:
         credential = self._cipher().encrypt(clean_key.encode("utf-8")).decode("ascii")
         try:
             row = await (conn or self._pool).fetchrow(
-                "INSERT INTO core.connections"
+                "INSERT INTO core.connections"  # noqa: S608 - constant SQL, values are bound
                 " (workspace_id, provider, label, credential, ending, auto_switch, created_by,"
                 "  position)"
                 " VALUES ($1, $2, $3, $4, $5, $6, $7,"
                 "  (SELECT coalesce(max(position) + 1, 0) FROM core.connections"
                 "   WHERE workspace_id = $1))"
-                f" RETURNING {_COLUMNS}",  # noqa: S608 - fixed column list
+                f" RETURNING {_COLUMNS}",
                 workspace,
                 provider.id,
                 clean_label,
@@ -277,13 +277,13 @@ class ConnectionStore:
             if not label or len(label) > 100:
                 raise invalid("A connection name must be 1 to 100 characters.")
         row = await (conn or self._pool).fetchrow(
-            "UPDATE core.connections SET"
+            "UPDATE core.connections SET"  # noqa: S608 - constant SQL, values are bound
             " label = COALESCE($3, label),"
             " enabled = COALESCE($4, enabled),"
             " auto_switch = COALESCE($5, auto_switch),"
             " updated_at = now()"
             " WHERE workspace_id = $1 AND id = $2"
-            f" RETURNING {_COLUMNS}",  # noqa: S608 - fixed column list
+            f" RETURNING {_COLUMNS}",
             workspace,
             connection_id,
             label,
