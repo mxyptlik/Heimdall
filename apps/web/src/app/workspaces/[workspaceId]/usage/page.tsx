@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { SwitchedHere } from '@/components/workspace/connection-used';
 import { PageHead, Shell } from '@/components/workspace/shell';
 import { UsageChart, UsageTotals } from '@/components/workspace/usage-chart';
 import { api, type Key, type People, type Usage } from '@/lib/workspace-api';
@@ -14,7 +15,7 @@ const HELP = [
   'Days and hours are in UTC.',
 ];
 
-/** What was spent over time, and by which model, key, person or kind of work. */
+/** What was spent over time, and by which model, key, person, kind of work or connection. */
 export default async function UsagePage({
   params,
   searchParams,
@@ -71,9 +72,9 @@ export default async function UsagePage({
       ],
     },
   ];
-  /** The requests behind one row. The list of requests cannot be narrowed to a kind of work. */
+  /** The requests behind one row. The list cannot be narrowed to a kind of work or a connection. */
   function requests(id: string | null): string | null {
-    if (!id || by === 'task' || id === 'task-reader') return null;
+    if (!id || by === 'task' || by === 'connection' || id === 'task-reader') return null;
     const narrowed = new URLSearchParams(query);
     narrowed.delete('by');
     if (period === 'year') narrowed.delete('period');
@@ -147,6 +148,7 @@ export default async function UsagePage({
                       <tr key={each.id ?? ''}>
                         <td className="[overflow-wrap:anywhere]">
                           {to ? <Link href={to}>{name}</Link> : name}
+                          <SwitchedHere group={each} />
                         </td>
                         <td>{dollars(each.cost)}</td>
                         <td>{each.id === 'task-reader' ? '—' : count(each.requests)}</td>

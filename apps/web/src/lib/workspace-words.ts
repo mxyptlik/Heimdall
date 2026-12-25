@@ -22,6 +22,7 @@ export const USAGE_BY: Record<string, { name: string; none: string }> = {
   key: { name: 'Key', none: 'No key' },
   person: { name: 'Person', none: 'Not a current member, or the server’s own key' },
   task: { name: 'Kind of work', none: 'Not recognised' },
+  connection: { name: 'Connection', none: 'No connection recorded' },
 };
 export function usageGroupName(by: string, group: Usage['groups'][number]): string {
   if (group.id === 'task-reader') return 'Recognising tasks';
