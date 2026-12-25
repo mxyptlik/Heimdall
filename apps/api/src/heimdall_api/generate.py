@@ -210,6 +210,10 @@ class Answers:
             async with ledger_errors():
                 store: PreferenceStore = self._preferences
                 memory = await store.connection_for(workspace_id, keys)
+            if memory is not None:
+                memory.allowed_providers = connection_policy.allowed_providers
+                memory.named_connection = named_connection
+                memory.api_key = api_key.id
         if before is not None and memory is not None:
             before = replace(before, connection_id=memory.before)
         sticky_connection = (
@@ -222,6 +226,8 @@ class Answers:
             if reading.get("reader"):  # Reading took a while, and the rules may have changed.
                 wishes, balance, _ = await self.preferences_and_balance(api_key)
                 connection_policy = connection_policy_for(wishes, api_key)
+                if memory is not None:
+                    memory.allowed_providers = connection_policy.allowed_providers
             left, held = balance.left_nanos, balance.held_nanos
             routing = live
             if self._connections is not None:

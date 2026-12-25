@@ -1668,7 +1668,7 @@ async def test_named_model_falls_back_and_saves_its_serving_connection(
         assert again_found["attempts"][0]["connection_reason"] == "same_conversation"
 
 
-async def test_tightening_auto_switch_still_excludes_restored_sticky_connection(
+async def test_tightening_auto_switch_prevents_restoring_sticky_connection(
     database_url: str, tmp_path: Path
 ) -> None:
     async with running_app(database_url, tmp_path) as world:
@@ -1702,6 +1702,7 @@ async def test_tightening_auto_switch_still_excludes_restored_sticky_connection(
         assert seeded.status_code == 200, seeded.text
         assert await remembered_connections(world) == [prior.id]
 
+        await world.app.state.connections.update(world.workspace, prior.id, auto_switch=False)
         world.upstream.respond = lambda request: httpx.Response(
             400, json={"error": {"message": "bad request"}}
         )
@@ -1711,9 +1712,8 @@ async def test_tightening_auto_switch_still_excludes_restored_sticky_connection(
             headers={**headers, "Heimdall-Connection": str(named_failure.id)},
         )
         assert failed.status_code >= 400
-        assert await remembered_connections(world) == [prior.id]
+        assert await remembered_connections(world) == []
 
-        await world.app.state.connections.update(world.workspace, prior.id, auto_switch=False)
         world.upstream.respond = None
         later = await world.client.post(
             "/v1/chat/completions",
