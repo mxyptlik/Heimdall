@@ -42,3 +42,49 @@ Decided by the user on 2026-12-24: **switching to a paid connection is on by def
 - The spending cap always holds, switched on or not.
 - The usage page and the receipt show when a request went to a paid connection because a plan had run out.
 - When the plan renews, new conversations use it again. One already under way moves back only if that is worth losing its cache.
+
+## Status report — 2026-12-25
+
+**This design is not built yet.** The branch `feat/connection-routing` exists from
+`feat/friendlier-workspace` (at `0b12877`), pushed to GitHub, with no implementation commits yet.
+The foundation it depends on is built and verified; the connection-routing layer itself is next.
+
+### Proven so far
+
+- **Cards and offers:** the schema (`offer.py`, `docs/model-schema.md`), `offer_card.as_card`, and
+  six provider readers (OpenRouter, OpenCode Go, OpenCode Zen, Anthropic, OpenAI, Vercel) are on
+  `feat/friendlier-workspace`. `models.dev` is metadata only, used by `fill_gaps`, never stored as
+  a provider connection.
+- **Model lists and refresh:** four public connections are live-verified and stored exactly:
+  OpenRouter 489, OpenCode Go 42, OpenCode Zen 145, Vercel 575 offers (1,251 total); every stored
+  offer round-tripped its fields, and background refresh is wired hourly (`keep_offers`,
+  `HEIMDALL_OFFER_INTERVAL_S`). Anthropic and OpenAI readers are unit-tested but need API keys for
+  live list reads (`x-api-key` / `Authorization: Bearer`).
+- **Real workflow:** a real two-worker server, real Postgres, real OpenRouter account and the
+  OpenCode 1.3.4 agent completed a live task through Heimdall with `auto`: the free decision model
+  read the task, Heimdall chose models, fell back twice on 429 refusals, kept the conversation's
+  model for the tool call, and recorded attempts, tokens and receipts. The total cost was $0 on
+  free models. Paid GPT (`openai/gpt-6.2-sol`) was cleanly refused with 402 (no OpenRouter
+  credits), `billed: no`.
+- **Another real connection works directly:** OpenCode Go with the existing `OPENCODE_API_KEY`
+  returned real answers from `deepseek-v4.1-flash` and `claude-haiku-5-5` (plan billing
+  `billing_source: go`), using `x-opencode-session`. It is not wired into Heimdall's dispatcher.
+- **System checks:** 648 non-container tests passed on the last full run before the OpenAI reader;
+  the OpenAI addition passed its 34 source/card tests, ruff and strict mypy clean. Reader/card/
+  refresh live checks pass, and a two-worker server stored 1,251 live offers with no error lines.
+
+### Still to build for this design
+
+- Provider adapters for serving: OpenAI, OpenCode Go, OpenCode Zen, Vercel, Anthropic (only
+  OpenRouter dispatches requests today); keyed connection storage (encrypted) and keyed refresh.
+- Matching an offer to a scorecard card (only a provisional id/canonical check exists; no
+  wrong-match guard yet) and joining offers into the router's model choice.
+- Connection choice: rule out unusable connections, cost through the best connection, preference
+  order (sticky conversation → plan renewal soonest → cheapest paid), and failover only before
+  answer bytes arrive when certainly unbilled.
+- Plan usage/renewal tracking (OpenCode Go usage endpoint, OpenRouter credits, error-based limits),
+  a per-paid-connection switch on by default with the documented message, and receipts/usage
+  showing the connection used and why.
+- Live verification for every provider; keys/access still needed: `OPENAI_API_KEY`,
+  `ANTHROPIC_API_KEY`, Vercel AI Gateway key, OpenCode Zen credit/access, and OpenRouter credits
+  for paid model tests. OpenCode Go key works.
