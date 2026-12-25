@@ -139,3 +139,54 @@ At last check (before this handover):
 5. Cache fix: resolve Cache-Bug High malformed breakdown + Medium streaming merge + add missing offer-60m test (possibly Claude/agent fix branch), verify; after Task 2 show results + OK; merge. Before people use own Claude keys this must be in.
 6. Gemini billing: after agents finish, restart codespace to load `GOOGLE_API_KEY`, confirm env, run cheap real call, implement output = total - prompt if confirmed, tests, verify; gate/merge before own Google keys. Then OpenAI chat format fix (after Task 2) with real-key test requirements; then 5a (verify/finish/review branch) → 5b per-model disable; P2-9 any time after Task 3; keep periodic status reports/automation updated (manager automation `aut_2adea5c6f001FcG3iwuR3NNFwZ` was set every 5 min with old queue instructions; update or delete it when whole task completes).
 7. Never auto-merge without showing results and getting owner's explicit OK; never merge into `feat/connection-routing`/`master` without separate OK.
+
+## 7. FINAL UPDATE (after last parallel agent set — takeover complete)
+
+Three final agents were launched and all exited 0:
+1. **Fix4c-Verify** — read-only, exit 0, **PASS — `task/t3-fix4c-sticky` @ `7146087` ready for owner Task 3 merge gate**.
+   - Both original failures reproduced on `857057b` (old: 13 failed/5 passed across 18 regressions) and pass on `7146087` (18/18): deleted-target no-advance SQL removes untyped `$8`; late non-success after sweep preserves restored baseline/deleted rows; live-owned non-success retains T.
+   - Targeted sticky/migration/task/serving suites `158 passed`; e2e `47 passed`; ruff format/check/mypy clean (`169 files`); full non-container suite incl `test_workers.py`: **`1522 passed, 26 deselected` in 483.67s**.
+   - `git merge-tree --write-tree HEAD origin/task/t3-integration` exit 0 (clean merge); D1/D2/D3 intact; 0027/0028 immutable, no 0029; scope exactly `ledger.py`, `tests/test_sticky_final.py`, `docs/connection-routing.md`.
+   - Log `/workspaces/fix4c-verify.log`, done `/workspaces/fix4c-verify-done.txt`.
+
+2. **Task 2 fixes** — exit 0, pushed **`task/t2-fixes` @ `3e28f05`** (from `afc93bb`) with all 12 findings addressed:
+   - (`389` lines summary) cache/tier/context-over-200k retained in models.dev `_used()` and cross-checked line-by-line by `(what, per, when)` 4×/absence; unverified cache lines dropped, unverified base/tier prices make model unusable; models.dev prices bounded finite/sane with guarded Decimal; periods capped before processing + future overflow rejected; override/Anthropic matching requires provider agreement/variant/suffix guards/exact-one-card/alias target keyed provider; future timestamps rejected, freshness bounded by pub time + 7 days, shared explicit deadline for download/parse/follow/read; `_overdue` emits every crossed alert threshold; `MOST_ENTRIES` exactly 1000/refuses 1001; missing modalities unknown vs known-empty; temperature retained & fills `can.settings`; duplicate period starts rejected; legacy `models_dev.fill_gaps` no longer sets prices; reference miss tolerance documented; updated `docs/connection-routing.md` + `apps/api/README.md`.
+   - Files: `sources/{fill,model_prices,models_dev,__init__}.py`, `refresh.py`, `offer_store.py`, `offer_matching.py`, `model_identity.py`, affected tests + new `tests/test_offer_fact_enrichment_fixes.py`, docs/README.
+   - ruff format/check/mypy clean; affected suites `323 passed`; full non-container suite `1581 passed, 26 deselected`; follow-timeout regression passed.
+   - Remaining risks: no live provider/model-prices fetch verification; timed-out thread work bounded from caller but threads not force-killed; reference rows keep intentional one-reading miss tolerance.
+   - **Needs independent re-verification before Task 2 merge** (new commit; Task 2 original `afc93bb` superseded by `3e28f05`; merge base `1a42f78` vs target `7065f99` — merge cleanly against `7065f99`, verify combined tree).
+   - Log `/workspaces/t2-fixes.log`, done `/workspaces/t2-fixes-done.txt`, worktree `/workspaces/agent-t2-fixes`.
+
+3. **Cache pricing fixes** — exit 0, pushed **`task/cache-pricing-fixes` @ `af55c32`** (from `351a2b8`):
+   - High fixed: `_write_counts` validates explicit breakdown fields independently; malformed fields never fall back to 5m pricing; valid siblings preserved; unresolved/residual billed conservatively at 1h; malformed breakdowns with no reported total return unknown cost `None`.
+   - Medium fixed: streaming merge preserves cumulative maximum and per-key breakdown counts (out-of-order and zero resets cannot erase final usage/overwrite non-zero lifetime counts).
+   - Low fixed: removed `compare=False` for `TokenPrice.cache_write_1h` + updated fixtures; tests added for offer 60m price winning over 2× input, malformed breakdown types, both streaming repros, common start-full/delta-output-only shape, `Model`/`price_from_model` fallback, direct `TokenPrice.cache_write_1h is None` fallback; unrepresentable offer 60m price returns `None` fail-safe documented/locked.
+   - Files: `costs.py`, `formats/messages.py`, `tests/test_claude_cache_write_pricing.py`, `tests/test_costs.py`, `tests/test_offer_catalog.py`.
+   - ruff format/check/mypy clean; targeted related suite `142 passed`; full non-container suite `1522 passed, 26 deselected`.
+   - Remaining risk: pre-existing bigint/hold-cap edge around `gates.most_it_could_cost` left out of scope.
+   - **Needs independent re-verification before cache merge** (new commit `af55c32` supersedes `351a2b8`; merge after Task 2).
+   - Log `/workspaces/cache-fixes.log`, done `/workspaces/cache-fixes-done.txt`, worktree `/workspaces/agent-cache-fixes`.
+
+**Current branch/state summary at takeover:**
+- `task/t3-integration` @ `7065f99` — untouched, no merges performed by DeepSeek.
+- `task/t3-fix4c-sticky` @ `7146087` — verified PASS, ready for Task 3 merge gate (still needs candidate-tip web checks + owner explicit OK).
+- `task/scorecard-filter` @ `0b656ee` — Task 1 verified PASS with Functionality caveat; queued after Task 3.
+- `task/t2-fixes` @ `3e28f05` — Task 2 fixes, needs re-verification + owner OK; supersedes `afc93bb` for merge.
+- `task/cache-pricing-fixes` @ `af55c32` — cache fix repairs, needs re-verification + owner OK; after Task 2.
+- `task/connections-reorder` @ `4a696fd` — 5a implemented/pushed, needs review/verification; merge after Task 3 per queue.
+- `task/t3-prompts` @ latest (this file) — all prompts/launchers.
+- Codespace: `jubilant-adventure-x5wxgq6pq76w26xpj`; 0 agent processes running; ~4.0 GB free (87% used); terminal tab `584516361`, file server tab `584516367` port 33923; keepalive `echo keepalive > /workspaces/keepalive.txt`.
+- All agent logs/done files remain in `/workspaces/` (`fix4c-verify*`, `t2-fixes*`, `cache-fixes*`, earlier `*-verify*`, `5a-*`, etc.).
+- **Automations:** 5-minute manager automation `aut_2adea5c6f001FcG3iwuR3NNFwZ` shut down/deleted at takeover; alert watcher deleted earlier. No automations should remain.
+
+**Next actions for Claude:**
+1. Run Task 3 candidate-tip web checks (pnpm docs/ui/web: install if needed, docs build, ui typecheck, web test/typecheck/lint) on `7146087` and show exact results + ask owner OK → merge Task 3 into `task/t3-integration`.
+2. Task 1: verify merge + full merged Linux suite incl `test_workers.py` (+ container tests if Docker available); surface Functionality malformed-fields/logging caveat to owner; show results + OK → merge `0b656ee`.
+3. Task 2: independently re-verify `task/t2-fixes` `3e28f05` (diff vs `afc93bb`, tests/full suite/static/diff review, merge-tree vs `7065f99`) → show results + owner OK → merge `task/t2-fixes` (not old `afc93bb`).
+4. Cache fix: independently re-verify `task/cache-pricing-fixes` `af55c32` → show results + owner OK → merge after Task 2 (before own Claude keys).
+5. Gemini billing: owner added Codespaces secret `GOOGLE_API_KEY`; restart codespace (now safe: 0 agents running) to inject it; confirm env present without printing value; run one cheap real Google call to confirm thinking tokens excluded from `completion_tokens`/included in `total_tokens`, then implement Google output = `total_tokens - prompt_tokens` + tests; show results + OK before use of own Google keys.
+6. 5a review/verify `task/connections-reorder` `4a696fd`; show results + OK → merge after Task 3; then 5b per-model disable straight after.
+7. OpenAI chat-format fix after Task 2 merged (`max_completion_tokens` + `reasoning_effort`; keep Responses-only models on Responses; remove restriction in `sources/fill.py` FORMATS only after real-key test).
+8. P2-9 any time after Task 3 (usage list + receipt connection fields incl switched connection + reason if API provides; no policy/tree/options/key/try-now controls; no redesign). Item 4 after Task 2.
+9. Later non-blocking: admin price alert beyond error log, full provider model lists with own key (Claude/Google first page only), lower 32 MB download limit for two price files.
+10. Keep codespace alive, watch disk (was 100% full earlier), update/delete any remaining automation; never auto-merge without results + explicit owner OK; never merge `feat/connection-routing`/`master` without separate OK.
