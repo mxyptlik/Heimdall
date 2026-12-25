@@ -28,8 +28,23 @@ MOST_APART = 4
 FORMATS = {"openai": frozenset({"responses"})}
 """OpenAI's newer models refuse the chat requests we send today, which use `max_tokens`."""
 MOST_MODELS = 1000
-MOST_TEXT = 1_000_000
+MOST_TEXT = 500_000
 """Several times what these providers have there. Far more would slow the whole server down."""
+_USED = (
+    "id",
+    "name",
+    "type",
+    "attachment",
+    "tool_call",
+    "structured_output",
+    "reasoning",
+    "reasoning_options",
+)
+_USED_PARTS = {
+    "modalities": ("input", "output"),
+    "limit": ("context", "input", "output"),
+    "cost": ("input", "output"),
+}
 NO_EFFORT = frozenset({"google-ai-studio"})
 """Its requests do not carry an effort level in a form it accepts yet."""
 
@@ -39,10 +54,13 @@ def read_facts(data: Any, read_at: datetime) -> Reading:
     if not isinstance(data, Mapping):
         raise ValueError("models.dev did not answer with an object")
     names = sorted(PROVIDERS.values())
-    # Only the models: whatever else a provider has there would be noted again on every model.
-    needed = {name: {"models": mapping(mapping(data.get(name)).get("models"))} for name in names}
-    if sum(len(entry["models"]) for entry in needed.values()) > MOST_MODELS:
+    models = {name: mapping(mapping(data.get(name)).get("models")) for name in names}
+    if sum(len(entries) for entries in models.values()) > MOST_MODELS:
         raise ValueError("the list has too many entries")
+    needed = {
+        name: {"models": {key: _used(entry) for key, entry in entries.items()}}
+        for name, entries in models.items()
+    }
     if len(repr(needed)) > MOST_TEXT:
         raise ValueError("the list is too large")
     reading = models_dev.read_models(needed, read_at)
@@ -50,6 +68,16 @@ def read_facts(data: Any, read_at: datetime) -> Reading:
         if not any(offer.id.startswith(f"{name}/") for offer in reading.offers):
             raise ValueError(f"models.dev lists no models for {name}")
     return reading
+
+
+def _used(entry: Any) -> dict[str, Any]:
+    """The part of a models.dev model that `fill` uses. The rest could only slow us down."""
+    model = mapping(entry)
+    found = {key: model[key] for key in _USED if key in model}
+    for key, names in _USED_PARTS.items():
+        part = mapping(model.get(key))
+        found[key] = {name: part[name] for name in names if name in part}
+    return found
 
 
 def read_prices(data: Any, read_at: datetime) -> Reading:

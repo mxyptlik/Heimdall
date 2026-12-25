@@ -293,6 +293,19 @@ def test_only_the_models_of_models_dev_are_read_and_not_too_many() -> None:
         fill.read_facts(exact(data), NOW)
 
 
+def test_only_what_is_used_of_a_model_is_kept() -> None:
+    data = facts()
+    model = data["openai"]["models"]["gpt-6.3-astra"]
+    plain = fill.read_facts(exact(data), NOW).offers
+    # Numbers that share one hash would make every later look at the offer slow.
+    sizes = [{"tier": {"size": 1000 + n * (2**61 - 1)}, "input": 1} for n in range(300)]
+    model["cost"] |= {"tiers": sizes, "context_over_200k": {"input": 1}}
+    model["experimental"] = {"modes": {"fast": {"cost": {"input": 1}}}}
+    model["limit"]["other"] = model["surprise"] = {"a": 1}
+    assert fill.read_facts(exact(data), NOW).offers == plain
+    assert plain[-1].limits.context and plain[-1].can.effort and len(plain[-1].prices) == 2
+
+
 def test_old_prices_do_not_count_towards_the_limit() -> None:
     old = [period(f"{year}-01-01T00:00:00Z", input=4.0, output=20.0) for year in range(1900, 2020)]
     found = read(price_list(openai={f"m{n}": {"standard": old} for n in range(100)}))
