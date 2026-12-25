@@ -1,0 +1,19 @@
+You are the **security reviewer** for Heimdall Task 3 on branch `task/t3-integration` in read-only worktree `/workspaces/agent-t3-review-sec`.
+
+The branch merges four Task 3 workstreams on top of `origin/feat/connection-routing` (`f77775a`): 1a offer-backed hold/failover repricing, 1b plan-limit backoff + try-now, 1c sticky named-model connections + selective rollback, 1d canonical identity + routing/key controls. Read `AGENTS.md`, `brain.md`, `docs/architecture-v2.md`, and `docs/connection-routing.md` first, then inspect `git log --oneline origin/feat/connection-routing..HEAD` and the full diff.
+
+Rules: do not modify repository files, do not commit or push, do not merge, do not touch other worktrees. You may create/drop temporary PostgreSQL databases and write temporary Python scripts outside the repo for reproduction. Never read `.env` or print real secrets; use synthetic keys only. Do not run container-marked tests.
+
+Your job: **security audit** of the integrated Task 3 changes, including interaction with existing code. Check specifically:
+- Secret hygiene: connection keys and workspace API keys never logged, returned in JSON/errors/decision/receipt/headers, included in repr, stored in transient objects safely; key decryption/use narrowed to the correct workspace/connection; no secrets from another workspace reachable via named connection header or key options.
+- Authorization and workspace isolation: plan usage/refresh/mutation routes, try-now endpoint, preferences policy routes, tree/options/keys-options/routing options endpoints, connection routes; who may read vs write (owner/admin/member/key), cross-workspace IDs, foreign/unknown connection IDs not leaked in errors, `403 CONNECTION_NOT_ALLOWED` instead of silent fallback, key narrowing cannot be bypassed by explicit header, key model/connection subset enforcement at save and runtime, `no_training` privacy, `auto_switch=off`.
+- Input validation and limits: provider_group/provider target parsing, model tree expansion, alias resolution, pinned/only/auto policy, JSON column parsing, unbounded recursion/cycles, unbounded body/list sizes, SQL parameterization (especially new SQL in `ledger.py`, `preferences.py`, `keys.py`, `plan_usage.py`, `connection_policy.py`), transaction isolation/CAS bypasses.
+- Sticky memory leakage: can one workspace/key/session read or write another's connection memory? Does pending/revision logic leak prior state? Does rollback restore something policy-disallowed? Does failover bypass sticky policy?
+- Information disclosure: error messages, `policy_why`, `decision` JSON, receipts, usage reporting, diagnostics, offer/plan responses, logs; ensure no secrets and no cross-workspace identifiers.
+- Migrations `0022`–`0025`: new SQL functions/grants, defaults, RLS/privileges if any, check `core.admit_key` replacement does not weaken auth or leak data; upgrade safety.
+- Denial of service / resource: weird backoff/retry cycles, try-now spam, expensive tree/options operations, connection probing, infinite failover loop, large headers/sessions.
+- Existing security tests still pass and cover the new paths; look for missing negative tests.
+
+Run targeted security-related suites from `apps/api` (at least `tests/test_security_connections.py`, `tests/test_policy_serving.py`, `tests/test_routing_controls.py`, `tests/test_connection_policy.py`, `tests/test_preferences.py`, `tests/test_plan_usage_integration.py`, `tests/test_migrations.py`, `tests/test_connection_serving.py`, `tests/test_integration_e2e.py`) and `ruff check src tests` + `mypy` if useful. Where feasible, reproduce suspected vulnerabilities with synthetic data and temp databases.
+
+Finish with a prioritized report: **Critical / High / Medium / Low**, each finding with file:line, concrete evidence/repro, impact, and suggested fix. List areas verified as safe too. Do not fix code yourself.

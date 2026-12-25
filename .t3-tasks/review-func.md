@@ -1,0 +1,25 @@
+You are the **functionality reviewer** for Heimdall Task 3 on branch `task/t3-integration` in read-only worktree `/workspaces/agent-t3-review-func`.
+
+The branch merges four Task 3 workstreams on top of `origin/feat/connection-routing` (`f77775a`): 1a offer-backed hold/failover repricing, 1b plan-limit backoff + try-now, 1c sticky named-model connections + selective rollback, 1d canonical identity + routing/key controls. Read `AGENTS.md`, `brain.md`, `docs/architecture-v2.md`, and `docs/connection-routing.md` first, then inspect `git log --oneline origin/feat/connection-routing..HEAD` and the full diff.
+
+Rules: do not modify repository files, do not commit or push, do not merge, do not touch other worktrees. You may create/drop temporary PostgreSQL databases and write temporary Python scripts outside the repo for reproduction. Never read `.env` or print secrets. Do not run container-marked tests.
+
+Locked design constraints to verify:
+- Named model = explicit model identifier in request body (not display names like "Claude"); reviewed exact aliases resolve before policy; no fuzzy matching.
+- Key narrowing: dynamic options endpoints + save-time full-subset validation of workspace-allowed models/connections; runtime workspace∩key intersection stays as defense-in-depth; targets are provider/provider_group IDs (not connection UUIDs).
+- Unknown-renewal backoff is large configurable exponential chunks `15m → 30m → 1h → 2h → 4h → 8h` cap; manual "try now" bypass; never guess renewal time; renewal only from explicit provider reset/Retry-After.
+- Embedders/rerankers stay out of pools, offers, and recommendations.
+- Sticky memory is a cache/stickiness preference, not health. Snapshot pre-request S0; track actually attempted connections T. Success (including failover) commits serving connection. Uncertain billing / timeout / mid-stream / bytes arrived / cancel after send: no rollback, retain last written/attempted state. Final failure all certainly unbilled: restore S0 only if S0 existed, S0 ∉ T, and still policy-allowed; otherwise clear connection memory (never restore failed A, never save failed B); preserve pre-request auto model/effort/task; named-only row removed if empty. Request fault (400/413/422) counts as attempted ⇒ clear sticky if it was S0. Pre-dispatch failures (validation, policy denial, ledger failure, cancel before send) leave memory untouched. CAS guarded by request token + revision; newer request never clobbered; sibling pending value never restored.
+- Health/limit state separate: plan limits persist via observations/backoff; auth/transient short shared cooldown; request faults do not globally rest the connection.
+- Card `model_id` canonical; small code-reviewed static alias map; prefer tier above sticky; leaf-only policy persistence; pinned mode has no model backups while only mode keeps backups; explicit `Heimdall-Connection` outside workspace/key allowlist fails `403 CONNECTION_NOT_ALLOWED` with no silent fallback; sticky connection shared for named-model requests when eligible for the named model; saved model never overrides a named model; `auto_switch=off` is hard for auto/failover but an explicit allowed header may override.
+- Task 3 scope: workstreams 1a–1d + minimal canonical identity + key subset/tree API; offer-fact enrichment, workspace-keyed refresh, reorder/per-model disable, plan-renewal move-back are deferred.
+
+Your job: verify the **functional completeness and correctness of every required behavior** across the four workstreams in the integrated branch. For each requirement above, inspect code and tests, run existing tests, and write temporary reproduction scripts/requests for behaviors not covered. Check endpoint contracts (`try-now`, tree/options/keys-options, routing policy routes), policy precedence, sticky rollback/CAS flows, offer-backed plan/failover math, plan backoff and `Retry-After`, model alias resolution, and receipts/decision fields. Look for missing features, incorrect behavior, tests that assert the wrong thing, and gaps between docs and code.
+
+Run at least, from `apps/api`:
+`.venv/bin/ruff check src tests && .venv/bin/mypy`
+`.venv/bin/python -m pytest -q --tb=short -p no:cacheprovider tests/test_offer_plan_hold.py tests/test_plan_usage.py tests/test_plan_usage_integration.py tests/test_connection_serving.py tests/test_integration_e2e.py tests/test_policy_serving.py tests/test_routing_controls.py tests/test_connection_policy.py tests/test_preferences.py tests/test_migrations.py tests/test_model_identity.py tests/test_live.py tests/test_offer_catalog.py tests/test_security_connections.py`
+and the full non-container suite if time allows:
+`.venv/bin/python -m pytest -q --tb=short -p no:cacheprovider -m "not container" tests`
+
+Finish with a prioritized report: **Critical / High / Medium / Low** findings, each with file:line, concrete evidence or repro output, why it matters, and suggested fix. Also list requirements you verified as working and note any remaining risk. Do not fix code yourself.
