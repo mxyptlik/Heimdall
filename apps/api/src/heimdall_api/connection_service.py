@@ -39,10 +39,12 @@ from .choosing import (
 )
 from .connections import BY_ID, Connection, ConnectionStore, FormatName
 from .errors import ApiError, invalid
+from .live import LiveRouter
 from .offer import Media, Offer
+from .offer_catalog import build_offer_catalog
 from .offer_matching import group_offers
 from .offer_store import OfferStore
-from .plan_usage import PlanSnapshot, PlanUsageStore, availability_at
+from .plan_usage import PlanSnapshot, PlanUsageStore, availability_at, effective_at
 from .plan_usage import PlanState as UsagePlanState
 from .routing import Ask
 
@@ -163,7 +165,7 @@ def plan_states(
             continue
         found[connection_id] = ChoosingPlanState(
             used_up=used_up,
-            remaining=snapshot.remaining,
+            remaining=effective_at(snapshot, now).remaining,
             renews_at=availability.renews_at,
         )
     return found
@@ -313,6 +315,41 @@ class ConnectionService:
             fallback=fallback,
         )
 
+    async def with_offers(
+        self,
+        live: LiveRouter,
+        workspace: str,
+        *,
+        format_name: str,
+        ask: Ask,
+        no_training: bool = False,
+        named_connection: uuid.UUID | None = None,
+        conversation_connection: uuid.UUID | None = None,
+    ) -> LiveRouter:
+        """The router view for this workspace's connections, or ``live`` when it has none.
+
+        Stored offers are matched to catalog cards by exact identity, so a model's cost and
+        eligibility are those of its best eligible connection.
+        """
+        stored = tuple(await self._connections.every(workspace))
+        if not stored:
+            return live
+        now = self._now()
+        facts = facts_for_request(
+            request_format=format_name,
+            now=now,
+            ask=ask,
+            no_training=no_training,
+            named_connection=named_connection,
+            conversation_connection=conversation_connection,
+        )
+        offers = await self._all_offers_of_workspace(stored)
+        catalog = build_offer_catalog(offers, self._cards)
+        plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
+        if self._plans is not None:
+            plans = plan_states(await self._plans.for_workspace(workspace, at=now), now)
+        return live.with_offers(catalog, request=facts, connections=stored, plans=plans)
+
     async def failover(self, serving: Serving) -> Serving | None:
         """The next eligible connection for the same model, or None.
 
@@ -335,9 +372,7 @@ class ConnectionService:
         route = await self._route(serving.workspace, decision.choice)
         return replace(serving, facts=facts, choice=decision.choice, route=route, tried=refused)
 
-    async def _offers_of_workspace(
-        self, stored: Sequence[Connection], model: str
-    ) -> tuple[Offer, ...]:
+    async def _all_offers_of_workspace(self, stored: Sequence[Connection]) -> tuple[Offer, ...]:
         if self._offers is None:
             return ()
         seen: set[str] = set()
@@ -347,13 +382,18 @@ class ConnectionService:
             if provider in seen or provider not in BY_ID:
                 continue
             seen.add(provider)
-            offers = [
+            found.extend(
                 found_offer
                 for found_offer in await self._offers.present(provider)
                 if found_offer.connection == provider
-            ]
-            found.extend(offers_for_model(offers, model, self._cards))
+            )
         return tuple(found)
+
+    async def _offers_of_workspace(
+        self, stored: Sequence[Connection], model: str
+    ) -> tuple[Offer, ...]:
+        offers = await self._all_offers_of_workspace(stored)
+        return offers_for_model(offers, model, self._cards)
 
     async def _route(self, workspace: str, choice: ConnectionChoice) -> Route:
         provider = BY_ID.get(choice.provider_id)
