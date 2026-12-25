@@ -15,6 +15,7 @@ from heimdall_api.sources import (
     SOURCES,
     anthropic,
     models_dev,
+    openai,
     opencode,
     openrouter,
     vercel,
@@ -576,6 +577,21 @@ ANTHROPIC = load(
     r"""true, "last_id": "last_id"}"""
 )
 
+OPENAI = load(
+    r"""{"object": "list", "first_id": "gpt-6.3-astra", "last_id": "text-embedding-3-large", """
+    r""""has_more": false, "data": ["""
+    r"""{"id": "gpt-6.3-astra", "object": "model", "created": 1686935002, "owned_by": """
+    r""""openai", "shutdown_date": null}, """
+    r"""{"id": "gpt-6.2-sol", "object": "model", "created": 1686935002, "owned_by": """
+    r""""openai", "shutdown_date": "2026-10-23"}, """
+    r"""{"id": "gpt-6-luna", "object": "model", "created": 1686935002, "owned_by": """
+    r""""openai", "shutdown_date": null}, """
+    r"""{"id": "text-embedding-3-large", "object": "model", "created": 1690000000, """
+    r""""owned_by": "openai", "shutdown_date": null}, """
+    r"""{"id": "custom-fine-tune", "object": "model", "created": 1690000000, "owned_by": """
+    r""""organization-owner", "shutdown_date": null}]}"""
+)
+
 MODELS_DEV = load(
     r"""{"anthropic": {"id": "anthropic", "env": ["ANTHROPIC_API_KEY"], "npm": """
     r""""@ai-sdk/anthropic", "name": "Anthropic", "doc": """
@@ -659,17 +675,19 @@ def price_at(offer: Offer, what: str, when: When | None = None) -> Price:
     raise AssertionError(f"{offer.id}: no {what} price at {wanted}")
 
 
-def test_the_source_table_has_one_entry_per_connection_and_only_anthropic_needs_a_key() -> None:
+def test_the_source_table_has_one_entry_per_connection_and_keyed_sources_need_a_key() -> None:
     assert [source.connection for source in SOURCES] == [
         "openrouter",
         "opencode-go",
         "opencode-zen",
         "anthropic",
+        "openai",
         "vercel",
     ]
     assert "models-dev" not in BY_CONNECTION
-    assert [source.connection for source in SOURCES if source.needs_key] == ["anthropic"]
+    assert [source.connection for source in SOURCES if source.needs_key] == ["anthropic", "openai"]
     assert BY_CONNECTION["anthropic"].url == "https://api.anthropic.com/v1/models"
+    assert BY_CONNECTION["openai"].url == "https://api.openai.com/v1/models"
     assert BY_CONNECTION["openrouter"].url == "https://openrouter.ai/api/v1/models"
     assert all(source.reader is not None for source in SOURCES)
 
@@ -1134,6 +1152,32 @@ def test_anthropic_uses_lifecycle_when_present_and_deprecated_at_otherwise() -> 
     assert reading.offers[0].stage is None
 
 
+def test_openai_reads_the_documented_example() -> None:
+    reading = openai.read_models(OPENAI, READ_AT)
+    assert len(reading.offers) == 5
+    assert reading.skipped == ()
+    assert all(offer.not_understood == () for offer in reading.offers)
+    by_name = {offer.id: offer for offer in reading.offers}
+
+    gpt = by_name["gpt-6.2-sol"]
+    assert (gpt.connection, gpt.name, gpt.kind) == ("openai", "gpt-6.2-sol", "chat")
+    assert gpt.maker == "openai"
+    assert gpt.released == "2023-06-16"
+    assert gpt.retires == "2026-10-23"
+    assert gpt.paid_by == "use"
+    assert gpt.prices == ()
+    assert [(door.format, door.base_url) for door in gpt.doors] == [
+        ("chat_completions", "https://api.openai.com/v1"),
+        ("responses", "https://api.openai.com/v1"),
+    ]
+    assert gpt.limits.context is None and gpt.can.tools is None
+
+    assert by_name["gpt-6.3-astra"].retires is None
+    assert by_name["text-embedding-3-large"].kind == "embedding"
+    assert by_name["custom-fine-tune"].kind == "other"
+    assert by_name["custom-fine-tune"].maker == "organization-owner"
+
+
 @pytest.mark.parametrize(
     ("connection", "payload", "reader"),
     [
@@ -1141,6 +1185,7 @@ def test_anthropic_uses_lifecycle_when_present_and_deprecated_at_otherwise() -> 
         ("opencode-go", OPENCODE_GO, opencode.read_go),
         ("opencode-zen", OPENCODE_ZEN, opencode.read_zen),
         ("anthropic", ANTHROPIC, anthropic.read_models),
+        ("openai", OPENAI, openai.read_models),
         ("vercel", VERCEL, vercel.read_models),
     ],
 )
@@ -1210,6 +1255,7 @@ def test_bad_entries_are_skipped_and_the_others_are_kept() -> None:
         openrouter.read_models,
         opencode.read_go,
         anthropic.read_models,
+        openai.read_models,
         vercel.read_models,
     ):
         assert reader({"data": {}}, READ_AT).skipped == (("<unknown>", "data is not a list"),)
