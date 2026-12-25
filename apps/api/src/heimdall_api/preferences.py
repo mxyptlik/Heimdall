@@ -15,7 +15,7 @@ from .access import MANAGES_PEOPLE, Access, Key, Person, missing
 from .db import Database
 from .errors import ApiError, invalid
 from .gates import Needs, Rules, State, company, customer_refuses, how_far_back, reasons
-from .ledger import Balance
+from .ledger import Balance, ConnectionMemory
 from .routing import Pin
 from .value import DEFAULT, Setting
 
@@ -145,6 +145,36 @@ class PreferenceStore:
                 row["session_key"],
             )
         return chosen, balance, saved
+
+    async def connection_for(
+        self, workspace: str, sessions: Sequence[bytes]
+    ) -> ConnectionMemory | None:
+        """The conversation's connection memory for the first known key, if any.
+
+        Another request's pending write is ignored as S0. The revision is kept so this
+        request's own write can be a CAS update.
+        """
+        keys = list(sessions)
+        if not keys:
+            return None
+        row = await self._pool.fetchrow(
+            "SELECT key, connection_id, written_by_request, revision"
+            " FROM core.session_connections"
+            " WHERE workspace_id = $1 AND key = ANY($2::bytea[])"
+            " ORDER BY array_position($2::bytea[], key) LIMIT 1",
+            workspace,
+            keys,
+        )
+        if row is None:
+            return ConnectionMemory(key=keys[0], snapshotted=True, workspace=workspace)
+        before = row["connection_id"] if row["written_by_request"] is None else None
+        return ConnectionMemory(
+            key=row["key"],
+            before=before,
+            snapshot_revision=int(row["revision"]),
+            snapshotted=True,
+            workspace=workspace,
+        )
 
     @asynccontextmanager
     async def changing(self, workspace: str) -> AsyncIterator[asyncpg.pool.PoolConnectionProxy]:

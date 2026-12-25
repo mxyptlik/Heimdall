@@ -39,7 +39,7 @@ from heimdall_api.formats.base import Media as RequestMedia
 from heimdall_api.formats.base import Turns
 from heimdall_api.formats.chat import Chat
 from heimdall_api.generate import Answers
-from heimdall_api.ledger import Hold, Ledger, Session
+from heimdall_api.ledger import Attribution, Ending, Hold, Ledger, Session, Usage
 from heimdall_api.live import LiveRouter
 from heimdall_api.offer import Abilities, Door, Offer, Price, Privacy
 from heimdall_api.offer import Limits as OfferLimits
@@ -1751,5 +1751,264 @@ async def test_session_persists_connection_and_rolls_back_with_preferences() -> 
                 session_key,
             )
             assert cleared is None
+        finally:
+            await pool.close()
+
+
+# --- Session connection memory and CAS -------------------------------------------------------
+
+
+async def insert_connection(
+    pool: db.Database, workspace: str, connection_id: uuid.UUID, provider: str
+) -> None:
+    await pool.execute(
+        "INSERT INTO core.connections"
+        " (id, workspace_id, provider, label, credential, ending)"
+        " VALUES ($1, $2, $3, $3, 'ciphertext', '0001')",
+        connection_id,
+        workspace,
+        provider,
+    )
+
+
+async def memory_row(
+    pool: db.Database, workspace: str, key: bytes
+) -> tuple[uuid.UUID | None, uuid.UUID | None, int] | None:
+    row = await pool.fetchrow(
+        "SELECT connection_id, written_by_request, revision"
+        " FROM core.session_connections WHERE workspace_id = $1 AND key = $2",
+        workspace,
+        key,
+    )
+    if row is None:
+        return None
+    return row["connection_id"], row["written_by_request"], row["revision"]
+
+
+async def start_marked_request(
+    ledger: Ledger,
+    store: PreferenceStore,
+    workspace: str,
+    key: bytes,
+    connection_id: uuid.UUID,
+    provider: str,
+) -> tuple[Hold, Any]:
+    memory = await store.connection_for(workspace, [key])
+    assert memory is not None
+    hold = Hold(uuid.uuid4(), uuid.uuid4())
+    await ledger.reserve(
+        workspace,
+        MODEL,
+        1_000,
+        uuid.uuid4().bytes,
+        None,
+        "chat",
+        "auto",
+        {},
+        None,
+        hold=hold,
+        attribution=Attribution(connection_id, provider, "test", "use"),
+        memory=memory,
+    )
+    return hold, memory
+
+
+async def test_cas_older_failure_after_newer_success_is_a_noop() -> None:
+    async with new_database() as database:
+        pool = await db.connect(database.url)
+        await db.migrate(pool)
+        try:
+            workspace = await make_workspace(pool)
+            first, second = cid(1), cid(2)
+            await insert_connection(pool, workspace, first, "openai")
+            await insert_connection(pool, workspace, second, "openrouter")
+            ledger = Ledger(pool, 60)
+            store = PreferenceStore(pool)
+            key = b"c" * 32
+
+            old_hold, old_memory = await start_marked_request(
+                ledger, store, workspace, key, first, "openai"
+            )
+            new_hold, new_memory = await start_marked_request(
+                ledger, store, workspace, key, second, "openrouter"
+            )
+            assert new_memory.before is None  # the earlier request's pending value is ignored
+            await ledger.settle(new_hold, Usage(1), Ending("succeeded"), memory=new_memory)
+            assert await memory_row(pool, workspace, key) == (second, None, 3)
+
+            await ledger.release(old_hold, "PROVIDER_REFUSED", memory=old_memory)
+            assert await memory_row(pool, workspace, key) == (second, None, 3)
+        finally:
+            await pool.close()
+
+
+async def test_cas_older_success_after_newer_success_leaves_the_newer_connection() -> None:
+    async with new_database() as database:
+        pool = await db.connect(database.url)
+        await db.migrate(pool)
+        try:
+            workspace = await make_workspace(pool)
+            first, second = cid(1), cid(2)
+            await insert_connection(pool, workspace, first, "openai")
+            await insert_connection(pool, workspace, second, "openrouter")
+            ledger = Ledger(pool, 60)
+            store = PreferenceStore(pool)
+            key = b"d" * 32
+
+            old_hold, old_memory = await start_marked_request(
+                ledger, store, workspace, key, first, "openai"
+            )
+            new_hold, new_memory = await start_marked_request(
+                ledger, store, workspace, key, second, "openrouter"
+            )
+            await ledger.settle(new_hold, Usage(1), Ending("succeeded"), memory=new_memory)
+            await ledger.settle(old_hold, Usage(1), Ending("succeeded"), memory=old_memory)
+            assert await memory_row(pool, workspace, key) == (second, None, 3)
+        finally:
+            await pool.close()
+
+
+async def test_cas_sibling_pending_connection_is_never_an_s0_restore_target() -> None:
+    async with new_database() as database:
+        pool = await db.connect(database.url)
+        await db.migrate(pool)
+        try:
+            workspace = await make_workspace(pool)
+            first, second = cid(1), cid(2)
+            await insert_connection(pool, workspace, first, "openai")
+            await insert_connection(pool, workspace, second, "openrouter")
+            ledger = Ledger(pool, 60)
+            store = PreferenceStore(pool)
+            key = b"e" * 32
+
+            first_hold, first_memory = await start_marked_request(
+                ledger, store, workspace, key, first, "openai"
+            )
+            sibling_hold, sibling_memory = await start_marked_request(
+                ledger, store, workspace, key, second, "openrouter"
+            )
+            assert sibling_memory.before is None
+            await ledger.release(sibling_hold, "PROVIDER_REFUSED", memory=sibling_memory)
+            assert await memory_row(pool, workspace, key) is None
+            await ledger.release(first_hold, "PROVIDER_REFUSED", memory=first_memory)
+            assert await memory_row(pool, workspace, key) is None
+        finally:
+            await pool.close()
+
+
+async def test_rollback_does_not_recreate_a_connection_deleted_after_the_snapshot() -> None:
+    async with new_database() as database:
+        pool = await db.connect(database.url)
+        await db.migrate(pool)
+        try:
+            workspace = await make_workspace(pool)
+            prior, chosen = cid(1), cid(2)
+            await insert_connection(pool, workspace, prior, "openai")
+            await insert_connection(pool, workspace, chosen, "openrouter")
+            ledger = Ledger(pool, 60)
+            store = PreferenceStore(pool)
+            key = b"f" * 32
+
+            committed_hold, committed_memory = await start_marked_request(
+                ledger, store, workspace, key, prior, "openai"
+            )
+            await ledger.settle(
+                committed_hold, Usage(1), Ending("succeeded"), memory=committed_memory
+            )
+            assert await memory_row(pool, workspace, key) == (prior, None, 2)
+
+            hold, memory = await start_marked_request(
+                ledger, store, workspace, key, chosen, "openrouter"
+            )
+            assert memory.before == prior
+            await pool.execute("DELETE FROM core.connections WHERE id = $1", prior)
+            await ledger.release(hold, "PROVIDER_REFUSED", memory=memory)
+            assert await memory_row(pool, workspace, key) is None
+            assert not await pool.fetch(
+                "SELECT 1 FROM core.session_connections WHERE connection_id = $1", prior
+            )
+        finally:
+            await pool.close()
+
+
+async def test_cancel_before_send_restores_the_prior_connection() -> None:
+    async with new_database() as database:
+        pool = await db.connect(database.url)
+        await db.migrate(pool)
+        try:
+            workspace = await make_workspace(pool)
+            prior, next_connection = cid(1), cid(2)
+            await insert_connection(pool, workspace, prior, "openai")
+            await insert_connection(pool, workspace, next_connection, "openrouter")
+            ledger = Ledger(pool, 60)
+            store = PreferenceStore(pool)
+            key = b"g" * 32
+
+            committed_hold, committed_memory = await start_marked_request(
+                ledger, store, workspace, key, prior, "openai"
+            )
+            await ledger.settle(
+                committed_hold, Usage(1), Ending("succeeded"), memory=committed_memory
+            )
+
+            hold, memory = await start_marked_request(
+                ledger, store, workspace, key, next_connection, "openrouter"
+            )
+            plan = Plan(
+                model=MODEL,
+                effort=None,
+                payload=b"{}",
+                held_nanos=1_000,
+                decision={"data_collection": "allow", "reason": "test"},
+                session=None,
+                connection_id=next_connection,
+                connection_provider="openrouter",
+                connection_reason="test",
+                connection_paid_by="use",
+                connection_memory=memory,
+            )
+
+            class StalledProvider:
+                async def open(
+                    self,
+                    fmt: Any,
+                    body: bytes,
+                    *,
+                    stream: bool,
+                    sent: asyncio.Event | None = None,
+                ) -> Any:
+                    await asyncio.Event().wait()
+
+            async def receive() -> Message:
+                return {"type": "http.disconnect"}
+
+            request = Request(
+                {
+                    "type": "http",
+                    "method": "POST",
+                    "path": "/v1/chat/completions",
+                    "headers": [],
+                    "query_string": b"",
+                    "http_version": "1.1",
+                    "scheme": "http",
+                    "server": ("test", 80),
+                    "client": ("127.0.0.1", 1234),
+                },
+                receive,
+            )
+            calls = Calls(
+                ledger,
+                cast(OpenRouter, StalledProvider()),
+                NoRest(),
+                5.0,
+                spawn,
+            )
+            with pytest.raises(ApiError) as stopped:
+                await calls.stream(
+                    Call(fmt=Chat(), hold=hold, plan=plan, backups=(), keep_reply=True),
+                    request,
+                )
+            assert stopped.value.status == 499
+            assert await memory_row(pool, workspace, key) == (prior, None, 4)
         finally:
             await pool.close()

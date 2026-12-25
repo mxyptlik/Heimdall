@@ -29,6 +29,7 @@ from .errors import ApiError
 from .formats import Format, Outcome
 from .ledger import (
     Attribution,
+    ConnectionMemory,
     CostSource,
     Ending,
     FinalState,
@@ -88,6 +89,8 @@ class Plan:
     """The connection service's resolution, kept for same-model failover."""
     replan: Callable[[Any], "Plan"] | None = field(default=None, repr=False, compare=False)
     """Rebuilds this plan for another connection, when one is chosen."""
+    connection_memory: ConnectionMemory | None = field(default=None, repr=False, compare=False)
+    """The conversation's sticky connection memory for this request, if any."""
 
     @property
     def no_training(self) -> bool:
@@ -225,6 +228,16 @@ class Calls:
         except Exception as error:
             log.warning("plan usage success observation failed: %s", type(error).__name__)
 
+    @staticmethod
+    def _mark_attempted(plan: Plan) -> None:
+        if plan.connection_memory is not None:
+            plan.connection_memory.mark_attempted(plan.connection_id)
+
+    @staticmethod
+    def _not_attempted(plan: Plan) -> None:
+        if plan.connection_memory is not None and plan.connection_id is not None:
+            plan.connection_memory.attempted.discard(plan.connection_id)
+
     def _sender(self, plan: Plan) -> Sender:
         """The adapter for this plan: its route's own adapter, or the legacy provider."""
         if plan.route is None:
@@ -249,8 +262,10 @@ class Calls:
                 try:
                     sender = self._sender(call.plan)
                 except ApiError as exc:
+                    self._not_attempted(call.plan)
                     await self._release(call, exc.code)
                     raise
+                self._mark_attempted(call.plan)
                 upstream = await sender.open(call.fmt, call.plan.payload, stream=False)
                 try:
                     self._note(call, upstream)
@@ -303,6 +318,7 @@ class Calls:
         try:
             sender = self._sender(call.plan)
         except ApiError as exc:
+            self._not_attempted(call.plan)
             await self._release(call, exc.code)
             raise
         opening = asyncio.create_task(
@@ -320,13 +336,16 @@ class Calls:
             state: FinalState = "cancelled" if left else "unknown"
             code = "CANCELLED" if left else "PROVIDER_FAILED"
             if not sent.is_set():
+                self._not_attempted(call.plan)
                 await self._release(call, code)
                 raise ApiError(499 if left else 502, code, "The call was stopped.")
+            self._mark_attempted(call.plan)
             await self._finish(call, Outcome(), state, code, None)
             raise ApiError(499 if left else 502, code, "The call was stopped.", billed="maybe")
         try:
             upstream = opening.result()
         except ProviderRefused as exc:
+            self._mark_attempted(call.plan)
             await self._observe(call, exc)
             try:
                 backup = None if gone.done() else await self._fall_back(call, exc)
@@ -339,15 +358,19 @@ class Calls:
             await self._release(call, "NO_PRIVATE_HOST" if exc.privacy else "PROVIDER_REFUSED")
             raise _refused(exc, call.plan) from exc
         except ProviderUncertain as exc:
+            self._mark_attempted(call.plan)
             await self._note_id(call, exc.generation_id)
             await self._finish(call, Outcome(), "unknown", "PROVIDER_FAILED", None)
             raise ApiError(502, "PROVIDER_FAILED", _FAILED, billed="maybe") from exc
         except ApiError as exc:
+            self._not_attempted(call.plan)
             await self._release(call, exc.code)
             raise
         except (TimeoutError, ValueError, ArithmeticError, RecursionError) as exc:
+            self._mark_attempted(call.plan)
             await self._finish(call, Outcome(), "unknown", "PROVIDER_FAILED", None)
             raise ApiError(502, "PROVIDER_FAILED", _FAILED, billed="maybe") from exc
+        self._mark_attempted(call.plan)
         self._note(call, upstream)
         return call, upstream
 
@@ -445,6 +468,8 @@ class Calls:
             if made is None:
                 continue
             plan = made
+            if plan.connection_memory is None and call.plan.connection_memory is not None:
+                plan = replace(plan, connection_memory=call.plan.connection_memory)
             if not (call.allowed is None or await call.allowed(plan.model)):
                 continue
             plan = replace(plan, decision={**plan.decision, "instead_of": first})
@@ -457,22 +482,44 @@ class Calls:
                 plan = replace(plan, connection_fallback=True)
             fresh = replace(call.hold, attempt_id=uuid.uuid4())
             try:
-                await self._ledger.replace(
-                    call.hold,
-                    plan.model,
-                    plan.held_nanos,
-                    plan.decision,
-                    plan.session,
-                    fresh=fresh,
-                    attribution=plan.attribution,
-                )
+                if plan.connection_memory is None:
+                    await self._ledger.replace(
+                        call.hold,
+                        plan.model,
+                        plan.held_nanos,
+                        plan.decision,
+                        plan.session,
+                        fresh=fresh,
+                        attribution=plan.attribution,
+                    )
+                else:
+                    await self._ledger.replace(
+                        call.hold,
+                        plan.model,
+                        plan.held_nanos,
+                        plan.decision,
+                        plan.session,
+                        fresh=fresh,
+                        attribution=plan.attribution,
+                        memory=plan.connection_memory,
+                    )
             except OverCap:
                 continue  # A cheaper one may still fit.
             except (Suspended, KeyRevoked, TooManyRunning, LookupError):
                 return None
             except DB_ERRORS:
                 # It may have been saved all the same, and will not be sent.
-                await book(partial(self._ledger.undo, fresh, plan.session))
+                if plan.connection_memory is None:
+                    await book(partial(self._ledger.undo, fresh, plan.session))
+                else:
+                    await book(
+                        partial(
+                            self._ledger.undo,
+                            fresh,
+                            plan.session,
+                            memory=plan.connection_memory,
+                        )
+                    )
                 return None
             log.warning("%s unavailable (%s); using backup", call.plan.model, _why(exc))
             return replace(call, hold=fresh, plan=plan, backups=call.backups[tried:])
@@ -515,30 +562,61 @@ class Calls:
                 connection_fallback=fallback,
                 decision=decision,
             )
+            if new_plan.connection_memory is None and call.plan.connection_memory is not None:
+                new_plan = replace(new_plan, connection_memory=call.plan.connection_memory)
             fresh = replace(call.hold, attempt_id=uuid.uuid4())
             try:
-                await self._ledger.replace(
-                    call.hold,
-                    new_plan.model,
-                    new_plan.held_nanos,
-                    new_plan.decision,
-                    new_plan.session,
-                    fresh=fresh,
-                    attribution=new_plan.attribution,
-                )
+                if new_plan.connection_memory is None:
+                    await self._ledger.replace(
+                        call.hold,
+                        new_plan.model,
+                        new_plan.held_nanos,
+                        new_plan.decision,
+                        new_plan.session,
+                        fresh=fresh,
+                        attribution=new_plan.attribution,
+                    )
+                else:
+                    await self._ledger.replace(
+                        call.hold,
+                        new_plan.model,
+                        new_plan.held_nanos,
+                        new_plan.decision,
+                        new_plan.session,
+                        fresh=fresh,
+                        attribution=new_plan.attribution,
+                        memory=new_plan.connection_memory,
+                    )
             except OverCap:
                 serving = next_serving
                 continue
             except (Suspended, KeyRevoked, TooManyRunning, LookupError):
                 return None
             except DB_ERRORS:
-                await book(partial(self._ledger.undo, fresh, new_plan.session))
+                if new_plan.connection_memory is None:
+                    await book(partial(self._ledger.undo, fresh, new_plan.session))
+                else:
+                    await book(
+                        partial(
+                            self._ledger.undo,
+                            fresh,
+                            new_plan.session,
+                            memory=new_plan.connection_memory,
+                        )
+                    )
                 return None
             log.warning("%s refused on one connection; using another", call.plan.model)
             return replace(call, hold=fresh, plan=new_plan)
 
     async def _release(self, call: Call, code: str) -> None:
-        await book(lambda: self._ledger.release(call.hold, code, call.plan.session))
+        if call.plan.connection_memory is None:
+            await book(lambda: self._ledger.release(call.hold, code, call.plan.session))
+        else:
+            await book(
+                lambda: self._ledger.release(
+                    call.hold, code, call.plan.session, memory=call.plan.connection_memory
+                )
+            )
 
     async def _finish(
         self,
@@ -565,11 +643,25 @@ class Calls:
         if usage is not None and usage.cost_nanos == 0 and not outcome.finished:
             usage = None  # An early zero is not the bill of a call that was cut short.
         if usage is None:
-            await book(lambda: self._ledger.settle_unknown(call.hold, ending))
+            if call.plan.connection_memory is None:
+                await book(lambda: self._ledger.settle_unknown(call.hold, ending))
+            else:
+                await book(
+                    lambda: self._ledger.settle_unknown(
+                        call.hold, ending, memory=call.plan.connection_memory
+                    )
+                )
             return
         if usage.cost_nanos > call.plan.held_nanos:
             log.error("provider billed more than the hold for attempt %s", call.hold.attempt_id)
-        await book(lambda: self._ledger.settle(call.hold, usage, ending, source))
+        if call.plan.connection_memory is None:
+            await book(lambda: self._ledger.settle(call.hold, usage, ending, source))
+        else:
+            await book(
+                lambda: self._ledger.settle(
+                    call.hold, usage, ending, source, memory=call.plan.connection_memory
+                )
+            )
 
 
 class _Relay(Response):
