@@ -1,0 +1,1265 @@
+"""Cross-layer end-to-end checks through the real FastAPI app and a stand-in upstream."""
+
+import json
+import uuid
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import httpx
+import pytest
+
+from heimdall_api import app as app_module
+from heimdall_api import config as config_module
+from heimdall_api import db
+from heimdall_api.adapters import Route
+from heimdall_api.catalog import Catalog
+from heimdall_api.config import Settings, load_settings
+from heimdall_api.connections import BY_ID, Connection
+from heimdall_api.offer import Abilities, Door, Limits, Offer, Price, Privacy
+from heimdall_api.offer import Media as OfferMedia
+from heimdall_api.plan_usage import PlanSnapshot, PlanState, PlanWindow
+
+from .conftest import POOL, new_database
+
+READ_AT = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
+MODEL = "test/model"
+SECRET = "e2e-connection-secret-that-is-long-enough"
+API_KEY = "e2e-api-key-that-is-long-enough-0001"
+KEYS = {
+    "openrouter": "sk-openrouter-e2e-secret-0001",
+    "openai": "sk-openai-e2e-secret-0002",
+    "anthropic": "sk-anthropic-e2e-secret-0003",
+    "opencode-go": "sk-opencode-go-e2e-secret-0004",
+}
+TEXT: frozenset[OfferMedia] = frozenset({"text"})
+
+
+def offer(
+    provider: str,
+    *,
+    model: str = MODEL,
+    maker: str = "test",
+    usd_in: str = "1",
+    usd_out: str = "2",
+) -> Offer:
+    known = BY_ID[provider]
+    return Offer(
+        connection=provider,
+        id=model,
+        name="Model",
+        kind="chat",
+        read_at=READ_AT,
+        maker=maker,
+        reads=TEXT,
+        writes=TEXT,
+        limits=Limits(context=200_000, input=100_000, output=16_000),
+        can=Abilities(tools=True, structured_output=True),
+        doors=tuple(Door(format=fmt, base_url=known.base_url) for fmt in known.formats),
+        privacy=Privacy(trains_on_data="none", keeps_data="none"),
+        prices=(
+            Price(what="input", usd=Decimal(usd_in)),
+            Price(what="output", usd=Decimal(usd_out)),
+        ),
+    )
+
+
+def reply_for(path: str) -> dict[str, Any]:
+    if path.endswith("/messages"):
+        return {
+            "id": "msg-1",
+            "type": "message",
+            "role": "assistant",
+            "model": MODEL,
+            "content": [{"type": "text", "text": "hello"}],
+            "stop_reason": "end_turn",
+            "stop_sequence": None,
+            "usage": {"input_tokens": 9, "output_tokens": 3},
+        }
+    if path.endswith("/responses"):
+        return {
+            "id": "resp-1",
+            "object": "response",
+            "created_at": 1,
+            "model": MODEL,
+            "status": "completed",
+            "output": [],
+            "usage": {
+                "input_tokens": 9,
+                "output_tokens": 3,
+                "total_tokens": 12,
+            },
+        }
+    return {
+        "id": "gen-1",
+        "model": MODEL,
+        "object": "chat.completion",
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": "hello"},
+                "finish_reason": "stop",
+            }
+        ],
+        "usage": {
+            "prompt_tokens": 9,
+            "completion_tokens": 3,
+            "total_tokens": 12,
+        },
+    }
+
+
+class StandIn:
+    """A stand-in upstream that records every request and answers each format."""
+
+    def __init__(self) -> None:
+        self.requests: list[httpx.Request] = []
+        self.bodies: list[dict[str, Any]] = []
+        self.respond: Callable[[httpx.Request], httpx.Response] | None = None
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        try:
+            self.bodies.append(json.loads(request.content))
+        except ValueError:
+            self.bodies.append({})
+        if self.respond is not None:
+            return self.respond(request)
+        return httpx.Response(200, json=reply_for(request.url.path))
+
+
+class Client:
+    """The running FastAPI app, its database, and the stand-in upstream it calls."""
+
+    def __init__(
+        self,
+        app: Any,
+        client: httpx.AsyncClient,
+        pool: db.Database,
+        upstream: StandIn,
+        workspace: str,
+    ) -> None:
+        self.app = app
+        self.client = client
+        self.pool = pool
+        self.upstream = upstream
+        self.workspace = workspace
+
+    async def connect(
+        self,
+        provider: str,
+        key: str,
+        *,
+        label: str = "",
+        auto_switch: bool = True,
+        offers: list[Offer] | None = None,
+    ) -> Connection:
+        made: Connection = await self.app.state.connections.create(
+            self.workspace, provider, label, key, None, auto_switch=auto_switch
+        )
+        if offers:
+            await self.store_offers(provider, offers)
+        return made
+
+    async def store_offers(self, provider: str, offers: list[Offer]) -> None:
+        store = self.app.state.offers
+        await store.ensure([provider])
+        now = datetime.now(UTC)
+        token = uuid.uuid4()
+        claimed = await store.claim(provider, token, now, now + timedelta(seconds=30))
+        assert claimed
+        result = await store.apply_reading(provider, token, now, offers)
+        assert result.ok, result
+
+    async def plan(
+        self,
+        connection_id: uuid.UUID,
+        *,
+        provider: str = "opencode-go",
+        state: PlanState = PlanState.OK,
+        remaining: Decimal | None = Decimal(50),
+        renews_at: datetime | None = None,
+    ) -> None:
+        windows: tuple[PlanWindow, ...] = ()
+        if remaining is not None or renews_at is not None:
+            windows = (
+                PlanWindow(
+                    name="monthly",
+                    remaining=remaining,
+                    limit=Decimal(100) if remaining is not None else None,
+                    renews_at=renews_at,
+                    status="rate-limited" if state is not PlanState.OK else "ok",
+                ),
+            )
+        await self.app.state.plan_usage.record(
+            PlanSnapshot(
+                connection_id=connection_id,
+                provider=provider,
+                windows=windows,
+                observed_at=datetime.now(UTC),
+                state=state,
+                limit_reached=state is not PlanState.OK,
+                renews_at=renews_at,
+            )
+        )
+
+
+@asynccontextmanager
+async def running_app(
+    database_url: str,
+    tmp_path: Path,
+    *,
+    pool_file: bool = True,
+    env: dict[str, str] | None = None,
+    catalog: Catalog | None = None,
+) -> AsyncIterator[Client]:
+    workspace = f"ws-{uuid.uuid4().hex[:8]}"
+    values = {
+        "HEIMDALL_DATABASE_URL": database_url,
+        "HEIMDALL_API_KEY": API_KEY,
+        "OPENROUTER_API_KEY": "stand-in",
+        "HEIMDALL_WORKSPACE_ID": workspace,
+        "HEIMDALL_CAP_USD": "100",
+        "HEIMDALL_OFFER_INTERVAL_S": "0",
+        "HEIMDALL_PROVIDER_URL": "https://stand-in/openrouter",
+        "HEIMDALL_PROVIDER_TIMEOUT_S": "20",
+        "HEIMDALL_CONNECTION_SECRET": SECRET,
+        "HEIMDALL_REQUESTS_PER_MINUTE": "10000",
+        "HEIMDALL_CONCURRENT_REQUESTS": "1000",
+    }
+    if pool_file:
+        path = tmp_path / f"pool-{workspace}.json"
+        path.write_text(json.dumps(POOL))
+        values["HEIMDALL_POOL_FILE"] = str(path)
+    values.update(env or {})
+    if catalog is None:
+        settings: Settings = load_settings(values)
+    else:
+        with patch.object(config_module, "load_catalog", return_value=catalog):
+            settings = load_settings(values)
+    app = app_module.create_app(settings)
+    upstream = StandIn()
+    async with app.router.lifespan_context(app):
+        pool = app.state.ledger.pool
+        service = app.state.connection_service
+
+        async def local_route(workspace_id: str, choice: Any) -> Route:
+            provider = BY_ID[choice.provider_id]
+            secret = await app.state.connections.secret_for(workspace_id, choice.connection_id)
+            return Route(
+                connection_id=choice.connection_id,
+                provider=provider.id,
+                base_url=f"https://stand-in/{provider.id}",
+                api_key=secret,
+            )
+
+        object.__setattr__(service, "_route", local_route)
+        upstream_client = httpx.AsyncClient(transport=httpx.MockTransport(upstream.handler))
+        calls = app.state.answers._calls
+        original_client = calls._client
+        calls._client = upstream_client
+        original_provider_client = calls._provider._client
+        calls._provider._client = upstream_client
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport,
+            base_url="http://heimdall",
+            headers={"Authorization": f"Bearer {API_KEY}"},
+        ) as client:
+            try:
+                yield Client(app, client, pool, upstream, workspace)
+            finally:
+                calls._client = original_client
+                calls._provider._client = original_provider_client
+                await upstream_client.aclose()
+
+
+@pytest.fixture
+async def database_url() -> AsyncIterator[str]:
+    async with new_database() as database:
+        pool = await db.connect(database.url)
+        try:
+            await db.migrate(pool)
+        finally:
+            await pool.close()
+        yield database.url
+
+
+async def test_named_model_through_stored_connection_all_formats_with_calculated_cost(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        connection = await world.connect(
+            "openrouter", KEYS["openrouter"], label="OpenRouter", offers=[offer("openrouter")]
+        )
+        stored = await world.pool.fetchval(
+            "SELECT credential FROM core.connections WHERE id = $1", connection.id
+        )
+        assert isinstance(stored, str)
+        assert KEYS["openrouter"] not in stored
+        assert (
+            await world.app.state.connections.secret_for(world.workspace, connection.id)
+            == KEYS["openrouter"]
+        )
+        for path, body in (
+            (
+                "/v1/chat/completions",
+                {
+                    "model": MODEL,
+                    "max_tokens": 10,
+                    "messages": [{"role": "user", "content": "hi"}],
+                },
+            ),
+            (
+                "/v1/messages",
+                {
+                    "model": MODEL,
+                    "max_tokens": 10,
+                    "messages": [{"role": "user", "content": "hi"}],
+                },
+            ),
+            (
+                "/v1/responses",
+                {"model": MODEL, "max_output_tokens": 10, "input": "hi"},
+            ),
+        ):
+            response = await world.client.post(path, json=body)
+            assert response.status_code == 200, response.text
+            request_id = response.headers["heimdall-request-id"]
+            receipt = await world.client.get(f"/v1/requests/{request_id}")
+            assert receipt.status_code == 200, receipt.text
+            found = receipt.json()
+            (attempt,) = found["attempts"]
+            assert attempt["connection_id"] == str(connection.id)
+            assert attempt["connection_provider"] == "openrouter"
+            assert attempt["connection_reason"] == "cheapest_paid_by_use"
+            assert attempt["connection_paid_by"] == "use"
+            assert attempt["connection_fallback"] is False
+            assert attempt["cost_source"] == "calculated"
+            assert attempt["cost"] == "0.000015000"
+            assert KEYS["openrouter"] not in response.text
+            assert KEYS["openrouter"] not in receipt.text
+        assert [r.url.path for r in world.upstream.requests] == [
+            "/openrouter/chat/completions",
+            "/openrouter/messages",
+            "/openrouter/responses",
+        ]
+        rows = await world.pool.fetch(
+            "SELECT connection_id, connection_provider, connection_reason,"
+            " connection_paid_by, connection_fallback, cost_source, cost_nanos"
+            " FROM core.attempts WHERE workspace_id = $1",
+            world.workspace,
+        )
+        assert len(rows) == 3
+        for row in rows:
+            assert row["connection_id"] == connection.id
+            assert row["connection_provider"] == "openrouter"
+            assert row["connection_reason"] == "cheapest_paid_by_use"
+            assert row["connection_paid_by"] == "use"
+            assert row["connection_fallback"] is False
+            assert row["cost_source"] == "calculated"
+            assert row["cost_nanos"] == 15_000
+        usage = await world.client.get("/v1/usage/history", params={"by": "connection"})
+        assert usage.status_code == 200, usage.text
+        shown_usage = usage.json()
+        assert shown_usage["total"]["requests"] == 3
+        assert shown_usage["total"]["cost"] == "0.000045000"
+        assert shown_usage["total"]["fallback_requests"] == 0
+        (group,) = shown_usage["groups"]
+        assert group["id"] == str(connection.id)
+        assert group["name"] == "OpenRouter"
+        assert group["provider"] == "openrouter"
+        assert group["reason"] == "cheapest_paid_by_use"
+        assert group["paid_by"] == "use"
+        assert group["fallback"] is False
+        assert KEYS["openrouter"] not in usage.text
+
+
+async def receipt_for(
+    world: Client, response: httpx.Response
+) -> tuple[dict[str, Any], httpx.Response]:
+    assert response.status_code == 200, response.text
+    request_id = response.headers["heimdall-request-id"]
+    shown = await world.client.get(f"/v1/requests/{request_id}")
+    assert shown.status_code == 200, shown.text
+    return shown.json(), shown
+
+
+async def test_every_provider_adapter_dispatches_through_the_app(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        connected = {
+            "openrouter": await world.connect(
+                "openrouter", KEYS["openrouter"], label="OpenRouter", offers=[offer("openrouter")]
+            ),
+            "openai": await world.connect(
+                "openai", KEYS["openai"], label="OpenAI", offers=[offer("openai")]
+            ),
+            "anthropic": await world.connect(
+                "anthropic", KEYS["anthropic"], label="Anthropic", offers=[offer("anthropic")]
+            ),
+            "opencode-go": await world.connect(
+                "opencode-go",
+                KEYS["opencode-go"],
+                label="OpenCode Go",
+                offers=[offer("opencode-go")],
+            ),
+            "opencode-zen": await world.connect(
+                "opencode-zen",
+                "sk-opencode-zen-e2e-secret-0005",
+                label="OpenCode Zen",
+                offers=[offer("opencode-zen")],
+            ),
+            "google-ai-studio": await world.connect(
+                "google-ai-studio",
+                "sk-google-e2e-secret-0006",
+                label="Google",
+                offers=[offer("google-ai-studio")],
+            ),
+            "vercel": await world.connect(
+                "vercel",
+                "sk-vercel-e2e-secret-0007",
+                label="Vercel",
+                offers=[offer("vercel")],
+            ),
+        }
+        cases = [
+            ("openrouter", "/v1/chat/completions", "chat"),
+            ("openai", "/v1/chat/completions", "chat"),
+            ("anthropic", "/v1/messages", "messages"),
+            ("opencode-go", "/v1/chat/completions", "chat"),
+            ("opencode-zen", "/v1/chat/completions", "chat"),
+            ("google-ai-studio", "/v1/chat/completions", "chat"),
+            ("vercel", "/v1/responses", "responses"),
+        ]
+        for provider, path, fmt in cases:
+            body: dict[str, Any]
+            if fmt == "responses":
+                body = {"model": MODEL, "max_output_tokens": 10, "input": "hi"}
+            else:
+                body = {
+                    "model": MODEL,
+                    "max_tokens": 10,
+                    "messages": [{"role": "user", "content": "hi"}],
+                }
+            headers = {
+                "Heimdall-Connection": str(connected[provider].id),
+                "Authorization": f"Bearer {API_KEY}",
+            }
+            response = await world.client.post(path, json=body, headers=headers)
+            found, shown = await receipt_for(world, response)
+            (attempt,) = found["attempts"]
+            assert attempt["connection_id"] == str(connected[provider].id)
+            assert attempt["connection_provider"] == provider
+            assert attempt["connection_reason"] == "named_connection"
+            assert attempt["connection_paid_by"] == ("plan" if provider == "opencode-go" else "use")
+            assert attempt["connection_fallback"] is False
+            assert attempt["cost_source"] == "calculated"
+            assert attempt["cost"] == "0.000015000"
+            sent = world.upstream.requests[-1]
+            assert sent.url.path.startswith(f"/{provider}/")
+            key = connected[provider]
+            secret = await world.app.state.connections.secret_for(world.workspace, key.id)
+            assert secret not in response.text
+            assert secret not in shown.text
+            if provider == "anthropic":
+                assert sent.headers["x-api-key"] == secret
+                assert "authorization" not in sent.headers
+            elif provider == "google-ai-studio":
+                assert sent.headers["x-goog-api-key"] == secret
+                assert sent.headers["authorization"] == f"Bearer {secret}"
+            else:
+                assert sent.headers["authorization"] == f"Bearer {secret}"
+            if provider in {"opencode-go", "opencode-zen"}:
+                assert sent.headers["x-opencode-session"].startswith("heimdall-")
+            assert sent.headers.get("x-heimdall-connection") is None
+
+        bad = await world.client.post(
+            "/v1/chat/completions",
+            json={
+                "model": MODEL,
+                "max_tokens": 10,
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+            headers={"Heimdall-Connection": "not-a-connection-id"},
+        )
+        assert bad.status_code == 400
+        assert bad.json()["error"]["code"] == "INVALID_REQUEST"
+
+
+async def test_legacy_zero_connections_keeps_the_environment_openrouter_path(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        await world.store_offers("openrouter", [offer("openrouter")])
+        for path, body in (
+            (
+                "/v1/chat/completions",
+                {"model": MODEL, "max_tokens": 10, "messages": [{"role": "user", "content": "hi"}]},
+            ),
+            (
+                "/v1/messages",
+                {"model": MODEL, "max_tokens": 10, "messages": [{"role": "user", "content": "hi"}]},
+            ),
+            ("/v1/responses", {"model": MODEL, "max_output_tokens": 10, "input": "hi"}),
+        ):
+            response = await world.client.post(path, json=body)
+            found, shown = await receipt_for(world, response)
+            (attempt,) = found["attempts"]
+            assert attempt["connection"] is None
+            assert attempt["connection_id"] is None
+            assert attempt["connection_fallback"] is False
+            assert attempt["cost_source"] == "calculated"
+            assert "stand-in" not in shown.text
+            sent = world.upstream.requests[-1]
+            assert sent.url.host == "stand-in"
+            assert sent.url.path.startswith("/openrouter/")
+            assert sent.headers["authorization"] == "Bearer stand-in"
+        assert [r.url.path for r in world.upstream.requests] == [
+            "/openrouter/chat/completions",
+            "/openrouter/messages",
+            "/openrouter/responses",
+        ]
+        assert len(world.upstream.requests) == 3
+        named = await world.client.post(
+            "/v1/chat/completions",
+            json={
+                "model": MODEL,
+                "max_tokens": 10,
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+            headers={"Heimdall-Connection": str(uuid.uuid4())},
+        )
+        assert named.status_code == 503
+        assert named.json()["error"]["code"] == "NO_SUITABLE_CONNECTION"
+        assert "named_connection_not_found" in named.json()["error"]["message"]
+
+
+async def test_plan_connection_then_exhausted_plan_falls_back_to_paid_and_usage_shows_it(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        plan_connection = await world.connect(
+            "opencode-go",
+            KEYS["opencode-go"],
+            label="Plan",
+            offers=[offer("opencode-go", usd_in="1", usd_out="2")],
+        )
+        paid_connection = await world.connect(
+            "openai",
+            KEYS["openai"],
+            label="Paid",
+            offers=[offer("openai", usd_in="5", usd_out="10")],
+        )
+        renews = datetime.now(UTC) + timedelta(hours=2)
+        await world.plan(
+            plan_connection.id,
+            provider="opencode-go",
+            remaining=Decimal(50),
+            renews_at=renews,
+        )
+        body = {
+            "model": MODEL,
+            "max_tokens": 10,
+            "messages": [{"role": "user", "content": "hi"}],
+        }
+        first = await world.client.post("/v1/chat/completions", json=body)
+        found, shown = await receipt_for(world, first)
+        (attempt,) = found["attempts"]
+        assert attempt["connection_id"] == str(plan_connection.id)
+        assert attempt["connection_provider"] == "opencode-go"
+        assert attempt["connection_reason"] == "plan_renews_soonest"
+        assert attempt["connection_paid_by"] == "plan"
+        assert attempt["connection_fallback"] is False
+        assert attempt["cost_source"] == "calculated"
+        assert attempt["cost"] == "0.000015000"
+        assert attempt["why"] and "renews soonest" in attempt["why"].lower()
+        assert attempt["fallback_why"] is None
+        assert KEYS["opencode-go"] not in shown.text
+
+        await world.plan(
+            plan_connection.id,
+            provider="opencode-go",
+            state=PlanState.EXHAUSTED,
+            remaining=Decimal(0),
+            renews_at=renews,
+        )
+        second = await world.client.post("/v1/chat/completions", json=body)
+        fallback_found, fallback_shown = await receipt_for(world, second)
+        (fallback_attempt,) = fallback_found["attempts"]
+        assert fallback_attempt["connection_id"] == str(paid_connection.id)
+        assert fallback_attempt["connection_provider"] == "openai"
+        assert fallback_attempt["connection_reason"] == "cheapest_paid_by_use"
+        assert fallback_attempt["connection_paid_by"] == "use"
+        assert fallback_attempt["connection_fallback"] is True
+        assert fallback_attempt["cost_source"] == "calculated"
+        assert fallback_attempt["cost"] == "0.000075000"
+        assert fallback_attempt["fallback_why"] is not None
+        assert "plan ran out" in fallback_attempt["fallback_why"].lower()
+        assert KEYS["openai"] not in fallback_shown.text
+        assert [r.url.path for r in world.upstream.requests] == [
+            "/opencode-go/chat/completions",
+            "/openai/chat/completions",
+        ]
+
+        usage = await world.client.get("/v1/usage/history", params={"by": "connection"})
+        assert usage.status_code == 200, usage.text
+        data = usage.json()
+        assert data["total"]["requests"] == 2
+        assert data["total"]["fallback_requests"] == 1
+        assert data["total"]["fallback_cost"] == "0.000075000"
+        groups = {group["id"]: group for group in data["groups"]}
+        assert set(groups) == {str(plan_connection.id), str(paid_connection.id)}
+        assert groups[str(plan_connection.id)]["paid_by"] == "plan"
+        assert groups[str(plan_connection.id)]["fallback_requests"] == 0
+        paid_group = groups[str(paid_connection.id)]
+        assert paid_group["name"] == "Paid"
+        assert paid_group["provider"] == "openai"
+        assert paid_group["reason"] == "cheapest_paid_by_use"
+        assert paid_group["paid_by"] == "use"
+        assert paid_group["fallback"] is True
+        assert paid_group["fallback_requests"] == 1
+        assert paid_group["fallback_cost"] == "0.000075000"
+        assert "plan ran out" in paid_group["fallback_why"].lower()
+        assert KEYS["openai"] not in usage.text
+        assert KEYS["opencode-go"] not in usage.text
+
+
+async def test_auto_switch_off_blocks_until_named_and_no_eligible_connection_is_clear(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        paid = await world.connect(
+            "openai",
+            KEYS["openai"],
+            label="Paid",
+            auto_switch=False,
+            offers=[offer("openai")],
+        )
+        body = {
+            "model": MODEL,
+            "max_tokens": 10,
+            "messages": [{"role": "user", "content": "hi"}],
+        }
+        blocked = await world.client.post("/v1/chat/completions", json=body)
+        assert blocked.status_code == 503
+        error = blocked.json()["error"]
+        assert error["code"] == "NO_SUITABLE_CONNECTION"
+        assert "auto_switch_off" in error["message"]
+        assert KEYS["openai"] not in blocked.text
+        assert world.upstream.requests == []
+
+        named = await world.client.post(
+            "/v1/chat/completions", json=body, headers={"Heimdall-Connection": str(paid.id)}
+        )
+        found, _ = await receipt_for(world, named)
+        assert found["attempts"][0]["connection_reason"] == "named_connection"
+        assert found["attempts"][0]["connection_paid_by"] == "use"
+
+        # The provider only serves chat; a Messages request is refused clearly, never sent.
+        before = len(world.upstream.requests)
+        messages = await world.client.post(
+            "/v1/messages",
+            json={
+                "model": MODEL,
+                "max_tokens": 10,
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
+        assert messages.status_code == 503
+        assert messages.json()["error"]["code"] == "NO_SUITABLE_CONNECTION"
+        assert "format_not_supported" in messages.json()["error"]["message"]
+        assert len(world.upstream.requests) == before
+
+
+async def test_sticky_conversation_connection_persists_and_named_model_does_not(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        plan_connection = await world.connect(
+            "opencode-go",
+            KEYS["opencode-go"],
+            label="Plan",
+            offers=[offer("opencode-go")],
+        )
+        paid_connection = await world.connect(
+            "openai", KEYS["openai"], label="Paid", offers=[offer("openai")]
+        )
+        await world.plan(
+            plan_connection.id,
+            provider="opencode-go",
+            remaining=Decimal(50),
+            renews_at=datetime.now(UTC) + timedelta(hours=2),
+        )
+        body = {
+            "model": "auto",
+            "max_tokens": 10,
+            "messages": [{"role": "user", "content": "hi"}],
+        }
+        sticky_headers = {"Heimdall-Session": "sticky-conversation-1"}
+        first = await world.client.post(
+            "/v1/chat/completions",
+            json=body,
+            headers={**sticky_headers, "Heimdall-Connection": str(paid_connection.id)},
+        )
+        first_found, _ = await receipt_for(world, first)
+        assert first_found["attempts"][0]["connection_id"] == str(paid_connection.id)
+        assert first_found["attempts"][0]["connection_reason"] == "named_connection"
+
+        next_messages = [
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "hello"},
+            {"role": "user", "content": "again"},
+        ]
+        second = await world.client.post(
+            "/v1/chat/completions",
+            json={**body, "messages": next_messages},
+            headers=sticky_headers,
+        )
+        second_found, _ = await receipt_for(world, second)
+        attempt = second_found["attempts"][0]
+        assert attempt["connection_id"] == str(paid_connection.id)
+        assert attempt["connection_reason"] == "same_conversation"
+        assert attempt["connection_paid_by"] == "use"
+        assert world.upstream.requests[-1].url.path == "/openai/chat/completions"
+
+        # Named model requests do not use or save the conversation's connection pin.
+        named_body = {**body, "model": MODEL}
+        named_headers = {"Heimdall-Session": "named-model-conversation-1"}
+        named_first = await world.client.post(
+            "/v1/chat/completions",
+            json=named_body,
+            headers={**named_headers, "Heimdall-Connection": str(paid_connection.id)},
+        )
+        named_first_found, _ = await receipt_for(world, named_first)
+        assert named_first_found["attempts"][0]["connection_id"] == str(paid_connection.id)
+        saved = await world.pool.fetchval(
+            "SELECT count(*) FROM core.sessions WHERE workspace_id = $1",
+            world.workspace,
+        )
+        assert saved == 1  # only the auto conversation above was saved
+        named_second = await world.client.post(
+            "/v1/chat/completions",
+            json={**named_body, "messages": next_messages},
+            headers=named_headers,
+        )
+        named_second_found, _ = await receipt_for(world, named_second)
+        assert named_second_found["attempts"][0]["connection_id"] == str(plan_connection.id)
+        assert named_second_found["attempts"][0]["connection_reason"] == "plan_renews_soonest"
+
+
+async def test_same_model_failover_only_before_bytes_and_when_certainly_unbilled(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        plan_connection = await world.connect(
+            "opencode-go",
+            KEYS["opencode-go"],
+            label="Plan",
+            offers=[offer("opencode-go", usd_in="1", usd_out="2")],
+        )
+        paid_connection = await world.connect(
+            "openai",
+            KEYS["openai"],
+            label="Paid",
+            offers=[offer("openai", usd_in="5", usd_out="10")],
+        )
+        await world.plan(
+            plan_connection.id,
+            provider="opencode-go",
+            remaining=Decimal(50),
+            renews_at=datetime.now(UTC) + timedelta(hours=2),
+        )
+        body = {
+            "model": MODEL,
+            "max_tokens": 10,
+            "messages": [{"role": "user", "content": "hi"}],
+        }
+
+        def refuse_first(request: httpx.Request) -> httpx.Response:
+            if request.url.path.startswith("/opencode-go/"):
+                return httpx.Response(402, json={"error": {"message": "plan limit"}})
+            return httpx.Response(200, json=reply_for(request.url.path))
+
+        world.upstream.respond = refuse_first
+        response = await world.client.post("/v1/chat/completions", json=body)
+        found, _ = await receipt_for(world, response)
+        attempts = {
+            a["connection_id"]: (
+                a["state"],
+                a["connection_provider"],
+                a["connection_paid_by"],
+                a["connection_fallback"],
+                a["cost"],
+            )
+            for a in found["attempts"]
+        }
+        assert attempts == {
+            str(plan_connection.id): (
+                "released",
+                "opencode-go",
+                "plan",
+                False,
+                "0.000000000",
+            ),
+            str(paid_connection.id): ("settled", "openai", "use", True, "0.000075000"),
+        }
+        assert [r.url.path for r in world.upstream.requests] == [
+            "/opencode-go/chat/completions",
+            "/openai/chat/completions",
+        ]
+
+        # An uncertain 5xx must not move the request to another connection.
+        world.upstream.requests.clear()
+
+        def uncertain(request: httpx.Request) -> httpx.Response:
+            if request.url.path.startswith("/opencode-go/"):
+                return httpx.Response(500, json={"error": {"message": "boom"}})
+            return httpx.Response(200, json=reply_for(request.url.path))
+
+        world.upstream.respond = uncertain
+        failed = await world.client.post("/v1/chat/completions", json=body)
+        assert failed.status_code == 502
+        assert failed.json()["error"]["code"] == "PROVIDER_FAILED"
+        assert [r.url.path for r in world.upstream.requests] == ["/opencode-go/chat/completions"]
+        (row,) = await world.pool.fetch(
+            "SELECT connection_id, state FROM core.attempts ORDER BY created_at DESC LIMIT 1"
+        )
+        assert (row["connection_id"], row["state"]) == (plan_connection.id, "unknown")
+
+
+async def test_cross_workspace_connections_are_never_used(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        other_workspace = f"ws-other-{uuid.uuid4().hex[:8]}"
+        await world.pool.execute(
+            "INSERT INTO core.workspaces (id, cap_nanos) VALUES ($1, $2)",
+            other_workspace,
+            1_000_000_000_000,
+        )
+        theirs = await world.app.state.connections.create(
+            other_workspace, "openai", "Theirs", KEYS["openai"], None
+        )
+        await world.store_offers("openai", [offer("openai")])
+        body = {
+            "model": MODEL,
+            "max_tokens": 10,
+            "messages": [{"role": "user", "content": "hi"}],
+        }
+        # This workspace has no connections, so it must use its legacy env path, not theirs.
+        legacy = await world.client.post("/v1/chat/completions", json=body)
+        found, _ = await receipt_for(world, legacy)
+        assert found["attempts"][0]["connection_id"] is None
+        assert world.upstream.requests[-1].url.path == "/openrouter/chat/completions"
+        assert world.upstream.requests[-1].headers["authorization"] == "Bearer stand-in"
+        # Naming another workspace's connection is not found, and never sends anything.
+        before = len(world.upstream.requests)
+        named = await world.client.post(
+            "/v1/chat/completions", json=body, headers={"Heimdall-Connection": str(theirs.id)}
+        )
+        assert named.status_code == 503
+        assert named.json()["error"]["code"] == "NO_SUITABLE_CONNECTION"
+        assert "named_connection_not_found" in named.json()["error"]["message"]
+        assert KEYS["openai"] not in named.text
+        assert len(world.upstream.requests) == before
+
+
+def custom_catalog(
+    *cards: dict[str, Any],
+) -> Catalog:
+    from heimdall_api.catalog import make_model
+    from heimdall_api.ranking import Ranker
+
+    today = datetime.now(UTC).date()
+    return Catalog(
+        version="test-scorecard",
+        cards=tuple(cards),
+        models={card["model_id"]: make_model(card, today) for card in cards},
+        ranker=Ranker([], {}),
+        tasks={},
+        replaced={},
+        known=frozenset(card["model_id"] for card in cards),
+    )
+
+
+def card(model_id: str, *, input_price: int, output_price: int) -> dict[str, Any]:
+    from .test_offer_catalog import make_card
+
+    return make_card(model_id, provider="maker", input_price=input_price, output_price=output_price)
+
+
+async def test_auto_model_choice_uses_the_best_stored_offer_cost(
+    database_url: str, tmp_path: Path
+) -> None:
+    catalog = custom_catalog(
+        card("maker/a", input_price=1, output_price=2),
+        card("maker/b", input_price=100, output_price=200),
+    )
+    async with running_app(database_url, tmp_path, pool_file=False, catalog=catalog) as world:
+        await world.connect(
+            "openrouter",
+            KEYS["openrouter"],
+            label="OpenRouter",
+            offers=[
+                offer("openrouter", model="maker/a", maker="maker", usd_in="100", usd_out="200"),
+                offer("openrouter", model="maker/b", maker="maker", usd_in="0.01", usd_out="0.02"),
+            ],
+        )
+        response = await world.client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "auto",
+                "max_tokens": 10,
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
+        found, shown = await receipt_for(world, response)
+        assert found["decision"]["model"] == "maker/b"
+        (attempt,) = found["attempts"]
+        assert attempt["model"] == "maker/b"
+        assert attempt["connection_provider"] == "openrouter"
+        assert attempt["cost_source"] == "calculated"
+        assert attempt["cost"] == "0.000000150"
+        assert world.upstream.bodies[-1]["model"] == "maker/b"
+        assert KEYS["openrouter"] not in shown.text
+
+
+async def test_stored_offer_resolves_only_by_proven_card_identity(
+    database_url: str, tmp_path: Path
+) -> None:
+    catalog = custom_catalog(card("maker/card", input_price=1, output_price=2))
+    async with running_app(database_url, tmp_path, pool_file=False, catalog=catalog) as world:
+        await world.connect(
+            "openai",
+            KEYS["openai"],
+            label="OpenAI",
+            offers=[
+                offer("openai", model="maker/card:free", maker="maker", usd_in="0.01"),
+            ],
+        )
+        # The lookalike carries the canonical id but is a free variant: no card match.
+        response = await world.client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "maker/card",
+                "max_tokens": 10,
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
+        assert response.status_code == 404
+        error = response.json()["error"]
+        assert error["code"] == "MODEL_NOT_FOUND"
+        assert world.upstream.requests == []
+        assert KEYS["openai"] not in response.text
+
+
+CHAT_STREAM = (
+    b'data: {"id":"chat-1","object":"chat.completion.chunk","created":1,"model":"test/model",'
+    b'"choices":[{"index":0,"delta":{"role":"assistant","content":"hello"},'
+    b'"finish_reason":null}]}\n\n'
+    b'data: {"id":"chat-1","object":"chat.completion.chunk","created":1,"model":"test/model",'
+    b'"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],'
+    b'"usage":{"prompt_tokens":9,"completion_tokens":3,"total_tokens":12}}\n\n'
+    b"data: [DONE]\n\n"
+)
+
+
+class CutStream(httpx.AsyncByteStream):
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield (
+            b'data: {"id":"chat-1","object":"chat.completion.chunk","created":1,'
+            b'"model":"test/model","choices":[{"index":0,"delta":{"role":"assistant",'
+            b'"content":"hello"},"finish_reason":null}]}\n\n'
+        )
+        raise httpx.ReadError("cut")
+
+    async def aclose(self) -> None:
+        return None
+
+
+class StreamBody(httpx.AsyncByteStream):
+    def __init__(self, content: bytes) -> None:
+        self._content = content
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield self._content
+
+    async def aclose(self) -> None:
+        return None
+
+
+async def test_streaming_connection_settles_calculated_cost(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        await world.connect(
+            "openrouter", KEYS["openrouter"], label="OpenRouter", offers=[offer("openrouter")]
+        )
+        world.upstream.respond = lambda request: httpx.Response(200, stream=StreamBody(CHAT_STREAM))
+        response = await world.client.post(
+            "/v1/chat/completions",
+            json={
+                "model": MODEL,
+                "max_tokens": 10,
+                "stream": True,
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert b"hello" in response.content
+        found, shown = await receipt_for(world, response)
+        (attempt,) = found["attempts"]
+        assert attempt["state"] == "settled"
+        assert attempt["connection_provider"] == "openrouter"
+        assert attempt["connection_reason"] == "cheapest_paid_by_use"
+        assert attempt["cost_source"] == "calculated"
+        assert attempt["cost"] == "0.000015000"
+        assert KEYS["openrouter"] not in shown.text
+
+
+async def test_answer_bytes_arrived_does_not_fail_over_connections(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        plan_connection = await world.connect(
+            "opencode-go",
+            KEYS["opencode-go"],
+            label="Plan",
+            offers=[offer("opencode-go")],
+        )
+        paid_connection = await world.connect(
+            "openai", KEYS["openai"], label="Paid", offers=[offer("openai")]
+        )
+        await world.plan(
+            plan_connection.id,
+            provider="opencode-go",
+            remaining=Decimal(50),
+            renews_at=datetime.now(UTC) + timedelta(hours=2),
+        )
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path.startswith("/opencode-go/"):
+                return httpx.Response(200, stream=CutStream())
+            return httpx.Response(200, json=reply_for(request.url.path))
+
+        world.upstream.respond = handler
+        response = await world.client.post(
+            "/v1/chat/completions",
+            json={
+                "model": MODEL,
+                "max_tokens": 10,
+                "stream": True,
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
+        assert [r.url.path for r in world.upstream.requests] == ["/opencode-go/chat/completions"]
+        request_id = response.headers["heimdall-request-id"]
+        shown = await world.client.get(f"/v1/requests/{request_id}")
+        assert shown.status_code == 200, shown.text
+        (attempt,) = shown.json()["attempts"]
+        assert attempt["connection_id"] == str(plan_connection.id)
+        assert attempt["state"] == "unknown"
+        assert attempt["connection_id"] != str(paid_connection.id)
+
+
+async def test_pre_byte_stream_refusal_fails_over_and_records_plan_usage(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        plan_connection = await world.connect(
+            "opencode-go",
+            KEYS["opencode-go"],
+            label="Plan",
+            offers=[offer("opencode-go", usd_in="1", usd_out="2")],
+        )
+        paid_connection = await world.connect(
+            "openai",
+            KEYS["openai"],
+            label="Paid",
+            offers=[offer("openai", usd_in="5", usd_out="10")],
+        )
+        await world.plan(
+            plan_connection.id,
+            provider="opencode-go",
+            remaining=Decimal(50),
+            renews_at=datetime.now(UTC) + timedelta(hours=2),
+        )
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path.startswith("/opencode-go/"):
+                return httpx.Response(402, json={"error": {"message": "plan limit"}})
+            return httpx.Response(200, stream=StreamBody(CHAT_STREAM))
+
+        world.upstream.respond = handler
+        body = {
+            "model": MODEL,
+            "max_tokens": 10,
+            "stream": True,
+            "messages": [{"role": "user", "content": "hi"}],
+        }
+        first = await world.client.post("/v1/chat/completions", json=body)
+        assert first.status_code == 200, first.text
+        assert b"hello" in first.content
+        found, _ = await receipt_for(world, first)
+        assert [a["connection_provider"] for a in found["attempts"]] == [
+            "opencode-go",
+            "openai",
+        ]
+        assert found["attempts"][1]["connection_fallback"] is True
+        assert found["attempts"][1]["cost"] == "0.000075000"
+
+        # The refusal was observed and stored as plan usage.
+        stored = await world.pool.fetchrow(
+            "SELECT state, limit_reached FROM core.plan_usage WHERE connection_id = $1",
+            plan_connection.id,
+        )
+        assert stored is not None
+        assert stored["limit_reached"] is True
+        # An exhausted snapshot with a known renewal keeps the next request off the plan.
+        await world.plan(
+            plan_connection.id,
+            provider="opencode-go",
+            state=PlanState.EXHAUSTED,
+            remaining=Decimal(0),
+            renews_at=datetime.now(UTC) + timedelta(hours=1),
+        )
+        world.upstream.requests.clear()
+        world.upstream.respond = handler
+        second = await world.client.post("/v1/chat/completions", json=body)
+        assert second.status_code == 200, second.text
+        assert [r.url.path for r in world.upstream.requests] == ["/openai/chat/completions"]
+        second_found, _ = await receipt_for(world, second)
+        (attempt,) = second_found["attempts"]
+        assert attempt["connection_id"] == str(paid_connection.id)
+        assert attempt["connection_fallback"] is True
+
+
+async def test_messages_failover_across_adapters_sends_the_next_offers_model_name(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        await world.connect(
+            "openrouter",
+            KEYS["openrouter"],
+            label="OpenRouter",
+            offers=[offer("openrouter", usd_in="1", usd_out="2")],
+        )
+        await world.connect(
+            "anthropic",
+            KEYS["anthropic"],
+            label="Anthropic",
+            offers=[offer("anthropic", model="model", usd_in="3", usd_out="4")],
+        )
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path.startswith("/openrouter/"):
+                return httpx.Response(429, json={"error": {"message": "busy"}})
+            return httpx.Response(200, json=reply_for(request.url.path))
+
+        world.upstream.respond = handler
+        response = await world.client.post(
+            "/v1/messages",
+            json={
+                "model": MODEL,
+                "max_tokens": 10,
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
+        found, shown = await receipt_for(world, response)
+        assert [r.url.path for r in world.upstream.requests] == [
+            "/openrouter/messages",
+            "/anthropic/messages",
+        ]
+        assert world.upstream.bodies[0]["model"] == MODEL
+        assert world.upstream.bodies[1]["model"] == "model"
+        assert world.upstream.requests[1].headers["x-api-key"] == KEYS["anthropic"]
+        attempts = [
+            (a["connection_provider"], a["state"], a["connection_paid_by"], a["cost"])
+            for a in found["attempts"]
+        ]
+        assert attempts == [
+            ("openrouter", "released", "use", "0.000000000"),
+            ("anthropic", "settled", "use", "0.000039000"),
+        ]
+        assert KEYS["openrouter"] not in shown.text
+        assert KEYS["anthropic"] not in shown.text
+
+
+def test_plan_states_clears_remaining_after_renewal() -> None:
+    from heimdall_api.connection_service import plan_states
+
+    now = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
+    connection_id = uuid.uuid4()
+    snapshot = PlanSnapshot(
+        connection_id=connection_id,
+        provider="opencode-go",
+        windows=(
+            PlanWindow(
+                name="monthly",
+                remaining=Decimal(0),
+                limit=Decimal(100),
+                renews_at=now - timedelta(minutes=1),
+                status="rate-limited",
+            ),
+        ),
+        observed_at=now - timedelta(minutes=2),
+        state=PlanState.EXHAUSTED,
+        limit_reached=True,
+        renews_at=now - timedelta(minutes=1),
+    )
+    states = plan_states([snapshot], now)
+    assert states[connection_id].used_up is False
+    assert states[connection_id].remaining == Decimal(100)
+    assert states[connection_id].exhausted is False
+
+
+async def test_exhausted_paid_connection_is_excluded(database_url: str, tmp_path: Path) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        openrouter = await world.connect(
+            "openrouter",
+            KEYS["openrouter"],
+            label="OpenRouter",
+            offers=[offer("openrouter", usd_in="1", usd_out="2")],
+        )
+        openai = await world.connect(
+            "openai",
+            KEYS["openai"],
+            label="OpenAI",
+            offers=[offer("openai", usd_in="5", usd_out="10")],
+        )
+        await world.plan(
+            openrouter.id,
+            provider="openrouter",
+            state=PlanState.EXHAUSTED,
+            remaining=Decimal(0),
+            renews_at=datetime.now(UTC) + timedelta(hours=1),
+        )
+        body = {
+            "model": MODEL,
+            "max_tokens": 10,
+            "messages": [{"role": "user", "content": "hi"}],
+        }
+        response = await world.client.post("/v1/chat/completions", json=body)
+        found, _ = await receipt_for(world, response)
+        (attempt,) = found["attempts"]
+        assert (attempt["connection_id"], attempt["connection_provider"]) == (
+            str(openai.id),
+            "openai",
+        )
+        assert attempt["cost"] == "0.000075000"
+        assert [r.url.path for r in world.upstream.requests] == ["/openai/chat/completions"]
+
+        await world.app.state.connections.update(world.workspace, openai.id, enabled=False)
+        refused = await world.client.post("/v1/chat/completions", json=body)
+        assert refused.status_code == 503
+        error = refused.json()["error"]
+        assert error["code"] == "NO_SUITABLE_CONNECTION"
+        assert "connection_used_up" in error["message"]
+        assert "no allowance left" in error["message"]
+        assert len(world.upstream.requests) == 1

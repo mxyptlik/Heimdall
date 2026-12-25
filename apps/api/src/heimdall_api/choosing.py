@@ -544,13 +544,21 @@ def _candidate_for(
         )
 
     plan = plans.get(connection.id, PlanState())
-    if provider.paid_by == "plan" and plan.exhausted:
+    if plan.exhausted:
         when = "" if plan.renews_at is None else f" until {_utc(plan.renews_at).isoformat()}"
+        if provider.paid_by == "plan":
+            return _excluded(
+                connection,
+                _Blocked(
+                    "plan_used_up",
+                    f"{label} has no plan allowance left{when}.",
+                ),
+            )
         return _excluded(
             connection,
             _Blocked(
-                "plan_used_up",
-                f"{label} has no plan allowance left{when}.",
+                "connection_used_up",
+                f"{label} has no allowance left{when}.",
             ),
         )
 

@@ -461,6 +461,7 @@ class Calls:
             connection_reason=choice.reason,
             connection_paid_by=choice.paid_by,
             connection_fallback=fallback,
+            pricing=choice.offer,
             session=(
                 None
                 if call.plan.session is None

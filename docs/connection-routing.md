@@ -73,7 +73,65 @@ Decided from the completed local feasibility report (2026-12-25):
   report `429` with `retry-after` for a rate limit and no reset time for a spend cap. OpenRouter
   credits come from `GET https://openrouter.ai/api/v1/credits`.
 
-## Status report — 2026-12-25
+## Status report — 2026-12-25 (integration verified)
+
+Checked on the integration branch after the builder and verifier commits through `3e49120`.
+**The request-serving path is wired through workspace connections and the adapter registry.**
+This section supersedes the earlier foundation report below.
+
+### Verified in the merged request path
+
+- `Answers` resolves each chosen model through `ConnectionService`, which reads stored
+  encrypted connections, stored offers matched by card identity, and stored plan snapshots,
+  then asks `choosing` for the connection. `Plan` carries the ephemeral route, connection
+  attribution and the chosen offer for pricing. `Calls` dispatches through `adapter_for`, uses
+  the calculated-cost fallback when a provider reports tokens without a dollar cost, and marks
+  plan-to-paid fallbacks.
+- `Answers` now builds the per-request `LiveRouter` view with `LiveRouter.with_offers` from the
+  workspace's stored offers, so automatic model choice uses the best eligible connection's
+  price instead of only the scorecard's price. A workspace with no stored connections still
+  uses the original environment-configured OpenRouter path.
+- Stored offers resolve only by proven card identity; free/variant lookalikes stay unmatched.
+- Sticky conversation connections persist across turns for `auto` routing. Named-model requests
+  do not read or save the conversation connection pin. A named connection header overrides
+  `auto_switch` for that connection; a disabled or ineligible connection is still refused. A
+  conversation on another workspace's connection id never reaches that workspace's connection.
+- Same-model failover is attempted only for a certain pre-byte refusal (`ProviderRefused`).
+  Uncertain 5xx responses and streams that already sent answer bytes do not fail over.
+- A calculated cost after same-model failover now uses the next connection's offer pricing
+  (previously it kept the first connection's offer).
+- A renewed plan window no longer keeps a stale `remaining = 0` in `plan_states`.
+- Paid connections whose stored plan state is exhausted or limited are now ruled out by
+  `choosing` as well as plan connections.
+
+### Verification run
+
+New `apps/api/tests/test_integration_e2e.py` drives a real FastAPI app created by
+`create_app` (real lifespan, routes, middleware, adapters) against a stand-in upstream for all
+three request formats, all seven provider adapters, plan fallback, sticky conversations,
+streaming, failover, plan-usage observation, legacy zero-connection routing and cross-workspace
+isolation. Required targeted run: `134 passed` across `test_integration_e2e.py`,
+`test_connection_serving.py`, `test_cost_fallback.py`, `test_receipt_usage_wiring.py`,
+`test_plan_usage_integration.py`, `test_usage_and_leaving.py`, `test_step1.py` and
+`test_step2.py`. An additional run across `test_offer_catalog.py`, `test_live.py`,
+`test_adapter_registry.py`, `test_choosing_connections.py`, `test_offer_matching.py`,
+`test_leaving_connections.py`, `test_one_trip.py`, `test_plan_usage.py`,
+`test_connections.py`, `test_sources.py` and `test_google_source.py` gave `188 passed`.
+
+### Remaining gaps
+
+- `ConnectionService._route` leaves `Route.session` unset, so OpenCode Go/Zen generate a fresh
+  `x-opencode-session` for each call rather than reusing one per conversation.
+- `make_plan` still takes hold amounts and output limits from the catalog/pool model; the chosen
+  offer is used for calculated cost and attribution, not for the worst-case hold. Same-model
+  failover keeps the original hold amount.
+- `/v1/models` still lists the full router catalog, not the offer-backed view.
+- The web pages for connecting accounts, showing plan usage and the auto-switch switch remain
+  frontend work; the API routes exist.
+- Live provider verification of direct adapters and plan usage endpoints still needs the
+  provider keys listed in the earlier report below.
+
+## Earlier status report — 2026-12-25 (foundation, before integration)
 
 Checked at `feat/connection-routing` commit `e679b24`. **The foundation and the routing logic
 are built and unit-tested; the live request-serving path still runs through OpenRouter only.**
