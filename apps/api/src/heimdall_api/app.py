@@ -134,9 +134,7 @@ def create_app(settings: Settings) -> FastAPI:
                 if key is not None
             }
             sources = [
-                source
-                for source in SOURCES
-                if not source.needs_key or source.connection in keys
+                source for source in SOURCES if not source.needs_key or source.connection in keys
             ]
             refresher = Refresher(
                 pool,

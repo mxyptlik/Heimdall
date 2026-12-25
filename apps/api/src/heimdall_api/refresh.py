@@ -238,6 +238,8 @@ async def _body(
                 target = urlsplit(wanted)
                 if target.scheme != "https":
                     raise FetchError("The provider redirected to an address that is not https.")
+                if target.username is not None or target.password is not None:
+                    raise FetchError("The address must not contain a username or password.")
                 if target.hostname != origin.hostname or _port(target) != _port(origin):
                     raise FetchError("The provider redirected to another host, which is refused.")
                 current = wanted
