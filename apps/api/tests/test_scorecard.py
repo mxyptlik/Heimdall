@@ -212,3 +212,150 @@ def test_copied_scores_reach_every_variant_once() -> None:
         [{"source": "board", "value": 5}],
         [],
     ]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        None,
+        "a/text",
+        ["a/list"],
+        {},
+        model("a/odd", id=7),
+        model("a/odd", id=""),
+        model("a/odd", name=None),
+        model("a/odd", name=5),
+        model("a/odd", name="\ud800"),
+        model("a/odd", canonical_slug=None),
+        model("a/odd", canonical_slug=3),
+        model("a/odd", created="yesterday"),
+        model("a/odd", created=10**30),
+        model("a/odd", is_open_weight="no"),
+        model("a/odd", context_length="1000"),
+        model("a/odd", top_provider=None),
+        model("a/odd", top_provider={"max_completion_tokens": "100"}),
+        model("a/odd", pricing=None),
+        model("a/odd", pricing={}),
+        model("a/odd", pricing={"prompt": "free"}),
+        model("a/odd", pricing={"prompt": "NaN"}),
+        model("a/odd", pricing={"prompt": "0", "web_search": None}),
+        model("a/odd", pricing={"prompt": "0", "overrides": ["x"]}),
+        model("a/odd", pricing={"prompt": "0", "overrides": [{"min_prompt_tokens": "9"}]}),
+        model("a/odd", supported_parameters="tools"),
+        model("a/odd", reasoning="high"),
+        model("a/odd", expiration_date=2027),
+        model("no-slash"),
+        model("a/b/c"),
+        model("a/.."),
+        model("../b"),
+        model("a/chat", name="Maker: Again"),
+    ],
+)
+def test_a_malformed_model_is_skipped_and_logged(
+    bad: object, caplog: pytest.LogCaptureFixture
+) -> None:
+    good = model("a/chat")
+    hosts: dict[str, list[Any]] = {"a/chat": []}
+    cards = scorecard.build([good, bad], [], hosts, DAY)  # type: ignore[list-item]
+    assert cards == scorecard.build([good], [], hosts, DAY)
+    assert "skipped model 1" in caplog.text
+
+
+@pytest.mark.parametrize("field", ["name", "canonical_slug", "created", "pricing", "id"])
+def test_a_model_missing_a_field_is_skipped(field: str, caplog: pytest.LogCaptureFixture) -> None:
+    odd = model("a/odd")
+    del odd[field]
+    cards = scorecard.build([odd, model("a/chat")], [], {"a/chat": []}, DAY)
+    assert [c["model_id"] for c in cards] == ["a/chat"]
+    assert "skipped model 0" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        None,
+        "row",
+        {},
+        {**index("a/chat", 1), "model_permaslug": ["a/chat"]},
+        {**index("a/chat", 1), "display_name": None},
+        {**index("a/chat", 1), "legal_index": "high"},
+        {**index("a/chat", 1), "source": "unheard-of"},
+        {**index("a/chat", 1), "source": "design-arena"},
+        {**index("a/chat", 1), "source": "openrouter"},
+    ],
+)
+def test_a_malformed_result_is_skipped_and_logged(
+    bad: object, caplog: pytest.LogCaptureFixture
+) -> None:
+    results = [index("a/chat", 41), bad]
+    (card,) = scorecard.build([model("a/chat")], results, {"a/chat": []}, DAY)  # type: ignore[arg-type]
+    assert [s["value"] for s in card["scores"]] == [41]
+    assert "skipped result 1" in caplog.text
+
+
+def test_bad_host_and_agent_rows_are_skipped_but_the_model_is_kept(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    rows = [
+        {"arena": "agents", "category": "web", "elo": 1200},
+        None,
+        {"category": "web"},
+        {"arena": "agents", "category": "web"},
+    ]
+    listed = model("a/chat", benchmarks={"design_arena": rows})
+    hosts: list[Any] = [None, {}, {"provider_name": "H", "uptime_last_1d": "up"}]
+    hosts.append({"provider_name": "Good"})
+    (card,) = scorecard.build([listed], [], {"a/chat": hosts}, DAY)
+    assert [h["name"] for h in card["hosts"]] == ["Good"]
+    assert [s["value"] for s in card["scores"]] == [1200]
+    assert caplog.text.count("skipped host ") == 3
+    assert caplog.text.count("skipped benchmark of") == 3
+
+
+def serve(monkeypatch: pytest.MonkeyPatch, answer: Any) -> None:
+    client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **settings: client(transport=httpx.MockTransport(answer), **settings),
+    )
+
+
+async def test_ids_are_escaped_and_bad_replies_do_not_stop_the_run(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    ids = ["a/chat:free", "a/q?x=1#f", "a/%2e%2e", "a/..", "a/b/../../key", "a/broken"]
+    asked: list[bytes] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        path = request.url.raw_path.removeprefix(b"/api/v1")
+        if path.startswith(b"/models?"):
+            return httpx.Response(200, json={"data": [None, *map(model, ids)]})
+        if path == b"/benchmarks":
+            return httpx.Response(200, json={"data": []})
+        asked.append(path)
+        if b"broken" in path:
+            return httpx.Response(200, json={"data": {}})
+        return httpx.Response(200, json={"data": {"endpoints": []}})
+
+    serve(monkeypatch, answer)
+    cards = await scorecard.fetch("test-key")
+    assert sorted(asked) == [
+        b"/models/a/%252e%252e/endpoints",
+        b"/models/a/broken/endpoints",
+        b"/models/a/chat:free/endpoints",
+        b"/models/a/q%3Fx%3D1%23f/endpoints",
+    ]
+    assert {c["model_id"]: c["hosts"] for c in cards}["a/broken"] is None
+    assert len(cards) == 4
+    assert caplog.text.count("skipped model") == 3
+    assert "test-key" not in caplog.text
+
+
+@pytest.mark.parametrize("listed", [{"error": "x"}, [], [None]])
+async def test_a_reply_with_no_readable_models_stops_the_run(
+    monkeypatch: pytest.MonkeyPatch, listed: object
+) -> None:
+    serve(monkeypatch, lambda request: httpx.Response(200, json={"data": listed}))
+    with pytest.raises(ValueError, match="OpenRouter"):
+        await scorecard.fetch("test-key")
