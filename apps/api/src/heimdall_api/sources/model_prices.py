@@ -70,27 +70,24 @@ def read_prices(data: Any, providers: frozenset[str], read_at: datetime) -> Read
             for start, rates in later.items():
                 new_id = f"{item_id}{AT}{start.isoformat()}"
                 try:
-                    lines = _lines(provider, rates)
+                    offers.append(_offer(new_id, _lines(provider, rates), read_at))
                 except ValueError as exc:
                     # Today's price still ends then, so from that day there is none.
-                    lines = ()
+                    offers.append(_offer(new_id, (), read_at))
                     skipped.append((new_id, " ".join(str(exc).split())[:200]))
-                offers.append(_offer(new_id, lines, read_at))
         if len(offers) == before:
             raise ValueError(f"the price list has no prices for {provider}")
     return Reading(tuple(offers), tuple(skipped))
 
 
-def in_force(
-    priced: Offer | None, seen: datetime | None, announced: Iterable[Offer], now: datetime
-) -> Offer | None:
-    """The price that applies now: an announced one that began after the list was last read."""
-    if priced is None or seen is None:
+def in_force(priced: Offer | None, announced: Iterable[Offer], now: datetime) -> Offer | None:
+    """The price that applies now, given what the same reading announced for later."""
+    if priced is None:
         return None
     begun = [
         (start, offer)
         for offer in announced
-        if (start := _time(offer.id.rpartition(AT)[2])) is not None and seen < start <= now
+        if (start := _time(offer.id.rpartition(AT)[2])) is not None and start <= now
     ]
     if not begun:
         return priced
@@ -113,9 +110,9 @@ def _time(value: Any) -> datetime | None:
         return None
     try:
         found = datetime.fromisoformat(value)
-    except ValueError:
+        return found.astimezone(UTC) if found.tzinfo else None
+    except (ValueError, OverflowError):
         return None
-    return found.astimezone(UTC) if found.tzinfo else None
 
 
 def _periods(periods: Any, now: datetime) -> tuple[Any, dict[datetime, Any]]:
@@ -167,6 +164,8 @@ def _lines(provider: str, rates: Any) -> tuple[Price, ...]:
     times = _usd(rates, "cache_write_1h_multiple")
     # The list gives every provider this multiple, but only Anthropic sells hour-long writes.
     if times is not None and provider == "anthropic":
+        if times < 1:
+            raise ValueError("an hour-long cache write costs less than new text")
         found.append(
             Price(what="cache_write", usd=base["input"] * times, when=When(kept_minutes=60))
         )
@@ -178,6 +177,8 @@ def _lines(provider: str, rates: Any) -> tuple[Price, ...]:
         if above is None:
             raise ValueError("a long prompt price does not say when it applies")
         long = _core(tier)
+        if not base.keys() <= long.keys():
+            raise ValueError("a long prompt price is incomplete")
         if long["input"] < base["input"] or long["output"] < base["output"]:
             raise ValueError("a long prompt costs less than a short one")
         found += [

@@ -359,7 +359,7 @@ class OfferStore:
         return result
 
     def _failure_at(self, at: datetime, failures: int) -> datetime:
-        delay = min(self._interval * 2 ** max(0, failures - 1), MAX_FAILURE_WAIT)
+        delay = min(self._interval * 2 ** min(max(0, failures - 1), 16), MAX_FAILURE_WAIT)
         return at + delay
 
     def _jittered_interval(self) -> timedelta:
@@ -373,10 +373,13 @@ class OfferStore:
             return await self.present_raw(connection)
         now = self._clock()
         rows = await self._pool.fetch(
-            "SELECT o.offer, p.offer AS priced, p.last_seen AS seen, f.offer AS facts,"
-            " ARRAY(SELECT n.offer::text FROM core.offers n WHERE n.connection = $3"
-            " AND starts_with(n.id, $2 || '/' || o.id || $6)"
-            " AND n.gone_at IS NULL AND n.last_seen >= $5) AS announced"
+            # An announcement counts only if the latest reading still made it.
+            "WITH announced AS MATERIALIZED ("
+            " SELECT split_part(id, $6, 1) AS model, last_seen, offer::text FROM core.offers"
+            " WHERE connection = $3 AND strpos(id, $6) > 0 AND gone_at IS NULL)"
+            " SELECT o.offer, p.offer AS priced, f.offer AS facts,"
+            " ARRAY(SELECT n.offer FROM announced n"
+            " WHERE n.model = p.id AND n.last_seen = p.last_seen) AS announced"
             " FROM core.offers o"
             " LEFT JOIN core.offers p ON p.connection = $3 AND p.id = $2 || '/' || o.id"
             " AND p.gone_at IS NULL AND p.last_seen >= $5"
@@ -395,7 +398,6 @@ class OfferStore:
                 _offer(row["offer"]),
                 model_prices.in_force(
                     None if row["priced"] is None else _offer(row["priced"]),
-                    row["seen"],
                     [_offer(text) for text in row["announced"]],
                     now,
                 ),

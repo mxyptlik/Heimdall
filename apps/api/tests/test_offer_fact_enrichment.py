@@ -52,7 +52,15 @@ def price_list(**changes: Any) -> dict[str, Any]:
                         cache_read=0.4,
                         cache_write=10.0,
                         cache_write_1h_multiple=2.5,
-                        tiers=[{"above": 272000, "input": 16.0, "output": 60.0}],
+                        tiers=[
+                            {
+                                "above": 272000,
+                                "input": 16.0,
+                                "output": 60.0,
+                                "cache_read": 0.8,
+                                "cache_write": 20.0,
+                            }
+                        ],
                     )
                 ]
             }
@@ -186,8 +194,15 @@ def test_long_prompts_and_hour_long_writes_keep_their_own_prices() -> None:
         {"input": 4.0, "output": 20.0, "tiers": [{"above": 9, "input": 0, "output": 0}]},
         {"input": 4.0, "output": 20.0, "tiers": [{"above": 9, "input": 0.4, "output": 20.0}]},
         {"input": 4.0, "output": 20.0, "tiers": {"above": 9, "input": 8.0, "output": 30.0}},
+        {
+            "input": 4.0,
+            "output": 20.0,
+            "cache_read": 0.4,
+            "tiers": [{"above": 9, "input": 8.0, "output": 30.0}],
+        },
         {"input": 4.0, "output": 20.0, "cache_read": 0},
         {"input": 4.0, "output": 20.0, "cache_write": 0.004},
+        {"input": 4.0, "output": 20.0, "cache_write_1h_multiple": 0},
     ],
 )
 def test_a_price_that_cannot_be_right_is_left_out(rates: dict[str, Any]) -> None:
@@ -196,6 +211,28 @@ def test_a_price_that_cannot_be_right_is_left_out(rates: dict[str, Any]) -> None
     reading = fill.read_prices(exact(data), NOW)
     assert "anthropic/claude-odd-1" in dict(reading.skipped)
     assert "anthropic/claude-opus-5-6" in {offer.id for offer in reading.offers}
+
+
+def test_a_start_date_that_cannot_exist_loses_only_that_model() -> None:
+    odd = {"standard": [period("0001-01-01T00:00:00+05:00", input=4.0, output=20.0)]}
+    good = price_list()["prices"]["anthropic"]
+    found = read(price_list(anthropic=good | {"odd": odd}))
+    assert "anthropic/odd" not in found and "anthropic/claude-opus-5-6" in found
+
+
+def test_an_announced_price_that_makes_no_sense_ends_todays_and_nothing_else() -> None:
+    twice = [{"above": 9, "input": 8.0, "output": 40.0}] * 2
+    odd = {
+        "standard": [
+            period(input=4.0, output=20.0),
+            period("2027-01-01T00:00:00Z", input=4.0, output=20.0, tiers=twice),
+        ]
+    }
+    good = price_list()["prices"]["anthropic"]
+    found = read(price_list(anthropic=good | {"odd": odd}))
+    assert found["anthropic/odd"].prices != ()
+    assert found["anthropic/odd@2027-01-01T00:00:00+00:00"].prices == ()
+    assert "anthropic/claude-opus-5-6" in found
 
 
 def test_an_ended_price_is_not_used() -> None:
@@ -548,6 +585,24 @@ async def test_an_announced_price_begins_on_time_while_the_list_is_down(world: W
     assert (await world.price("google-ai-studio"))[0].usd == Decimal("1.25")
 
 
+@pytest.mark.parametrize("moved_to", [None, "2027-02-01T00:00:00Z"])
+async def test_an_announcement_that_is_called_off_or_moved_does_not_begin(
+    world: World, moved_to: str | None
+) -> None:
+    world.now = datetime(2026, 12, 31, 20, tzinfo=UTC)
+    await world.run()
+    periods = world.prices["prices"]["google"]["gemini-3.8-flash"]["standard"]
+    if moved_to is None:
+        periods.pop()
+    else:
+        periods[-1]["start"] = moved_to
+    await world.run(timedelta(hours=2))
+    world.down = {PRICES}
+    for day in (1, 5):
+        world.now = datetime(2027, 1, day, tzinfo=UTC)
+        assert (await world.price("google-ai-studio"))[0].usd == Decimal("0.75")
+
+
 @pytest.mark.parametrize("rates", [None, {"input": 0, "output": 0}])
 async def test_a_price_that_ends_or_becomes_unreadable_ends_on_time(
     world: World, rates: Any
@@ -572,6 +627,17 @@ async def test_a_list_that_cannot_be_stored_fails_alone(world: World, where: str
     assert state is not None and state.failures == 1
     assert len(world.alerts) == 1 and "models-dev" in world.alerts[0]
     assert [offer.id for offer in await world.store.present("openai")] == ["gpt-6.3-astra"]
+
+
+async def test_a_list_that_is_down_for_weeks_does_not_stop_the_others(world: World) -> None:
+    await world.run()
+    world.down = {PRICES}
+    await world.store._pool.execute(
+        "UPDATE core.offer_readings SET failures = 5000 WHERE connection = 'model-prices'"
+    )
+    await world.run(timedelta(hours=2))
+    state = await world.store.state("openai")
+    assert state is not None and state.last_success == world.now
 
 
 async def test_a_lost_lease_does_not_stop_the_other_connections(
