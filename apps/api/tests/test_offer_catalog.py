@@ -35,8 +35,10 @@ from heimdall_api.offer_catalog import (
     cost_for_offer,
     cost_nanos_for_offer,
     diagnose_offer,
+    model_for_offer,
     nanos_for_offer,
     offer_backed_catalog,
+    offer_problem,
     price_for_model_offer,
     price_for_offer,
     select_offer,
@@ -811,3 +813,38 @@ def test_shipped_scorecard_and_openrouter_fixture_match_and_price() -> None:
     assert price_for_offer(offer, 1_000, 1_000, SOURCE_READ_AT) == TokenPrice(
         Decimal("0.1"), Decimal("0.5"), Decimal("0.0006")
     )
+
+
+@pytest.mark.parametrize(
+    "kind", ["decision", "image", "video", "speech", "transcription", "realtime"]
+)
+def test_a_non_chat_offer_is_never_chosen_and_says_why(kind: str) -> None:
+    card = make_card()
+    big = Limits(context=1_000_000, input=1_000_000, output=100_000)
+    cheap_provider = connection("openrouter", id=cid(1), position=0)
+    dear_provider = connection("openai", id=cid(2), position=1)
+    both = [cheap_provider, dear_provider]
+    # Text in and out, cheaper than the chat offer: only the kind rules it out.
+    other_kind = make_offer("openrouter", limits=big, prices=price_lines("0.1", "0.2")).model_copy(
+        update={"kind": kind}
+    )
+    chat = make_offer("openai", limits=big, prices=price_lines("1", "2"))
+    facts = make_request()
+
+    selected = select_offer(build_offer_catalog([other_kind, chat], [card]), MODEL, facts, both)
+    assert selected is not None
+    assert selected.offer is chat
+
+    alone = build_offer_catalog([other_kind], [card])
+    assert select_offer(alone, MODEL, facts, both) is None
+    view = offer_backed_catalog(make_base_catalog(card), alone, request=facts, connections=both)
+    assert not view.models
+    assert offer_problem(other_kind, card) == (f"openrouter/{MODEL}: {kind}_is_not_a_chat_model")
+    with pytest.raises(Unusable, match=f"{kind}_is_not_a_chat_model"):
+        model_for_offer(other_kind, card)
+
+
+@pytest.mark.parametrize("kind", ["chat", "other"])
+def test_chat_and_unknown_kinds_stay_usable(kind: str) -> None:
+    offer = make_offer().model_copy(update={"kind": kind})
+    assert offer_problem(offer, make_card()) is None
