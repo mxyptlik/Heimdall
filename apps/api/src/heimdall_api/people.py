@@ -293,7 +293,7 @@ def sign_in_routes(
     if wishes is not None:
         routes.include_router(preference_routes(signed_in, access, wishes))
     if connections is not None:
-        routes.include_router(connection_routes(signed_in, access, connections, plans))
+        routes.include_router(connection_routes(signed_in, access, connections, plans, known))
 
     routes.include_router(catalog_tree_route(signed_in, () if wishes is None else wishes.cards))
     return routes

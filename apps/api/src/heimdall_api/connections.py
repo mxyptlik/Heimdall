@@ -136,6 +136,8 @@ class Connection:
     enabled: bool
     position: int
     created_at: datetime
+    models_off: frozenset[str] = frozenset()
+    """Canonical model ids this connection must never serve."""
 
 
 def show_connection(connection: Connection) -> dict[str, Any]:
@@ -151,6 +153,7 @@ def show_connection(connection: Connection) -> dict[str, Any]:
         "ending": connection.ending,
         "auto_switch": connection.auto_switch,
         "enabled": connection.enabled,
+        "models_off": sorted(connection.models_off),
         "created_at": connection.created_at.isoformat(),
     }
 
@@ -171,10 +174,14 @@ def _row(row: asyncpg.Record) -> Connection:
         enabled=row["enabled"],
         position=row["position"],
         created_at=row["created_at"],
+        models_off=frozenset(row["models_off"]),
     )
 
 
-_COLUMNS = "id, workspace_id, provider, label, ending, auto_switch, enabled, position, created_at"
+_COLUMNS = (
+    "id, workspace_id, provider, label, ending, auto_switch, enabled, position, created_at,"
+    " models_off"
+)
 
 
 class ConnectionStore:
@@ -300,6 +307,33 @@ class ConnectionStore:
             label,
             enabled,
             auto_switch,
+        )
+        if row is None:
+            raise missing("connection")
+        return _row(row)
+
+    async def set_model_off(
+        self,
+        workspace: str,
+        connection_id: uuid.UUID,
+        model: str,
+        off: bool,
+        *,
+        conn: asyncpg.pool.PoolConnectionProxy | None = None,
+    ) -> Connection:
+        """Turn one model off, or back on, for one connection. Repeating it changes nothing."""
+        row = await (conn or self._pool).fetchrow(
+            "UPDATE core.connections SET"  # noqa: S608 - constant SQL, values are bound
+            " models_off = CASE WHEN $4::boolean"
+            "  THEN array_append(array_remove(models_off, $3), $3)"
+            "  ELSE array_remove(models_off, $3) END,"
+            " updated_at = now()"
+            " WHERE workspace_id = $1 AND id = $2"
+            f" RETURNING {_COLUMNS}",
+            workspace,
+            connection_id,
+            model,
+            off,
         )
         if row is None:
             raise missing("connection")

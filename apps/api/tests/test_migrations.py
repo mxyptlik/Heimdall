@@ -27,6 +27,7 @@ CONNECTION_MIGRATIONS = (
     "0026_session_connection_ticket.sql",
     "0027_session_pin_ticket.sql",
     "0028_session_task_ticket.sql",
+    "0029_connection_models_off.sql",
 )
 
 
@@ -602,5 +603,56 @@ async def test_0028_upgrades_populated_0027_rows_with_committed_task_id() -> Non
             assert pending["task_id"] == pending_task
             assert pending["committed_task_id"] is None
             assert pending["written_by_request"] == pending_request
+        finally:
+            await pool.close()
+
+
+async def test_0029_only_adds_a_column_and_leaves_existing_data_unchanged() -> None:
+    tables = ("workspaces", "connections", "sessions", "session_connections")
+    async with new_database() as database:
+        pool = await db.connect(database.url)
+        try:
+            await _apply_through(pool, "0028_session_task_ticket.sql")
+            await pool.execute("INSERT INTO core.workspaces (id, cap_nanos) VALUES ('ws', 1)")
+            connection_id = uuid.uuid4()
+            await pool.execute(
+                "INSERT INTO core.connections"
+                " (id, workspace_id, provider, label, credential, ending)"
+                " VALUES ($1, 'ws', 'openai', 'OpenAI', 'ciphertext', '0001')",
+                connection_id,
+            )
+            await pool.execute(
+                "INSERT INTO core.sessions (workspace_id, key, model, connection_id)"
+                " VALUES ('ws', $1, 'model/one', $2)",
+                b"k" * 32,
+                connection_id,
+            )
+
+            async def shape() -> set[tuple[str, str, str, str, str | None]]:
+                rows = await pool.fetch(
+                    "SELECT table_name, column_name, data_type, is_nullable, column_default"
+                    " FROM information_schema.columns WHERE table_schema = 'core'"
+                )
+                return {tuple(row.values()) for row in rows}
+
+            async def rows() -> dict[str, list[dict[str, object]]]:
+                return {
+                    table: [
+                        dict(row)
+                        for row in await pool.fetch(f"SELECT * FROM core.{table} t ORDER BY t")  # noqa: S608
+                    ]
+                    for table in tables
+                }
+
+            shape_before, rows_before = await shape(), await rows()
+            await db.migrate(pool)
+            shape_after, rows_after = await shape(), await rows()
+
+            assert shape_before <= shape_after
+            assert shape_after - shape_before == {
+                ("connections", "models_off", "ARRAY", "NO", "'{}'::text[]")
+            }
+            assert rows_after["connections"][0].pop("models_off") == []
+            assert rows_after == rows_before
         finally:
             await pool.close()
