@@ -110,6 +110,7 @@ class Usage:
 
 
 type FinalState = Literal["succeeded", "cancelled", "unknown"]
+type CostSource = Literal["response", "lookup", "calculated"]
 
 
 @dataclass(frozen=True)
@@ -565,11 +566,17 @@ class Ledger:
             generation_id,
         )
 
-    async def settle(self, hold: Hold, usage: Usage, ending: Ending) -> None:
+    async def settle(
+        self,
+        hold: Hold,
+        usage: Usage,
+        ending: Ending,
+        cost_source: CostSource = "response",
+    ) -> None:
         """Replace the hold with the real cost, even if a crash sweep already ran."""
         await self._call(
             "SELECT core.settle($1, $2, false, $3, $4, $5, $6, $7, $8, $9, $10,"
-            " $11, $12::text[], $13)",
+            " $11, $12::text[], $13, $14)",
             hold.attempt_id,
             hold.request_id,
             usage.cost_nanos,
@@ -583,6 +590,7 @@ class Ledger:
             ending.response,
             list(ending.signs),
             RESPONSE_TTL_HOURS,
+            cost_source,
         )
 
     async def settle_unknown(self, hold: Hold, ending: Ending) -> None:
@@ -764,7 +772,7 @@ class Ledger:
         conn: asyncpg.pool.PoolConnectionProxy,
         attempt: asyncpg.Record,
         usage: Usage,
-        source: Literal["response", "lookup"],
+        source: CostSource,
     ) -> None:
         await self._move(conn, attempt, usage.cost_nanos)
         await conn.execute(

@@ -11,7 +11,7 @@ import re
 import uuid
 from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import suppress
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from functools import partial
 from typing import Any, Protocol
@@ -21,10 +21,12 @@ from fastapi import Request, Response
 from starlette.types import Receive, Scope, Send
 
 from .books import DB_ERRORS, book
+from .costs import cost_of
 from .errors import ApiError
 from .formats import Format, Outcome
 from .ledger import (
     Attribution,
+    CostSource,
     Ending,
     FinalState,
     Hold,
@@ -35,6 +37,8 @@ from .ledger import (
     Suspended,
     TooManyRunning,
 )
+from .offer import Offer
+from .pool import Model
 from .provider import OpenRouter, ProviderRefused, ProviderUncertain, Upstream, read_all
 from .signs import CUT_OFF, EMPTY
 from .sse import EventTooLarge, Splitter, data_of
@@ -67,6 +71,8 @@ class Plan:
     connection_reason: str | None = None
     connection_paid_by: str | None = None
     connection_fallback: bool = False
+    pricing: Model | Offer | None = field(default=None, repr=False)
+    """Prices for a provider that reports tokens but no dollar cost. Never holds a secret."""
 
     @property
     def no_training(self) -> bool:
@@ -383,6 +389,11 @@ class Calls:
         reply: bytes | None,
     ) -> None:
         usage = call.fmt.usage(outcome)
+        source: CostSource = "response"
+        if usage is None and outcome.finished:
+            usage = cost_of(call.fmt, outcome, call.plan.pricing)
+            if usage is not None:
+                source = "calculated"
         written = None if usage is None else usage.output_tokens
         seen = []
         # Below that, the caller wanted a short answer.
@@ -398,7 +409,7 @@ class Calls:
             return
         if usage.cost_nanos > call.plan.held_nanos:
             log.error("provider billed more than the hold for attempt %s", call.hold.attempt_id)
-        await book(lambda: self._ledger.settle(call.hold, usage, ending))
+        await book(lambda: self._ledger.settle(call.hold, usage, ending, source))
 
 
 class _Relay(Response):

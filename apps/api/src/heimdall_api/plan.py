@@ -13,6 +13,7 @@ from .guard import refuse_too_many_parts
 from .ledger import Session, Work
 from .live import DEFAULT_OUTPUT_TOKENS
 from .money import nanos_to_usd
+from .offer import Offer
 from .pool import Choice, Model
 from .provider import data_rule, host_rules
 from .routing import EXPECTED_OUTPUT_TOKENS, Ask, Pin
@@ -63,6 +64,8 @@ class PlanRules:
     input_tokens: int
     """A rough guess."""
     work: Work | None
+    offer: Offer | None = None
+    """The chosen connection's offer, when its pricing should be used instead of the pool model."""
 
 
 def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules: PlanRules) -> Plan:
@@ -115,7 +118,8 @@ def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules:
             None if was is None else (was.model, was.effort, was.task),
             rules.work,
         )
-    return Plan(model.id, effort, payload, held, decision, session)
+    pricing: Model | Offer = model if rules.offer is None else rules.offer
+    return Plan(model.id, effort, payload, held, decision, session, pricing=pricing)
 
 
 def work_of(ask: Ask, pin: Pin | None, reading: Json) -> Work:
