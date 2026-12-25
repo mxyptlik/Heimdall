@@ -1,6 +1,6 @@
 # One model, many places to get it
 
-Written 2026-12-24, from the user's request. A design, not built yet. It builds on the schema with cards and offers.
+Written 2026-12-24, from the user's request. Updated 2026-12-25 with the build status. It builds on the schema with cards and offers.
 
 ## What the user sees
 
@@ -20,12 +20,12 @@ A user can put connections in their own order or turn one off for a model.
 
 ## How we know what is left
 
-| Connection     | What it tells us                                                                                |
-| -------------- | ----------------------------------------------------------------------------------------------- |
-| OpenCode Go    | An endpoint gives the share used and the renewal time for the 5-hour, weekly and monthly limits |
-| ChatGPT plan   | An error when a limit is reached. Its docs say not to work out a renewal time from that error   |
-| Anthropic key  | An error, with how long to wait for a rate limit. None for a spending limit                     |
-| OpenRouter key | To be checked                                                                                   |
+| Connection     | What it tells us                                                                                                                        |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| OpenCode Go    | An endpoint gives the share used (`percent`) and renewal time (`resetsAt`) for the rolling 5-hour, weekly and monthly limits            |
+| OpenAI API key | An error when a limit is reached. Subscription sign-in with a ChatGPT plan is not supported (see "Subscriptions and provider accounts") |
+| Anthropic key  | An error, with how long to wait for a rate limit. None for a spending limit                                                             |
+| OpenRouter key | The credits endpoint gives credits used and left; no renewal time is documented. Errors may carry an explicit reset                     |
 
 Where the renewal time is unknown, try again now and then with growing waits, and show "unknown", not a guess.
 
@@ -43,48 +43,155 @@ Decided by the user on 2026-12-24: **switching to a paid connection is on by def
 - The usage page and the receipt show when a request went to a paid connection because a plan had run out.
 - When the plan renews, new conversations use it again. One already under way moves back only if that is worth losing its cache.
 
+## Subscriptions and provider accounts
+
+Decided from the completed local feasibility report (2026-12-25):
+
+- **ChatGPT/OpenAI plans (Plus, Pro, Business, Enterprise): not supported as a provider
+  connection.** Official Sign in with ChatGPT OAuth exists, but its terms require tokens to stay
+  local under the user's control and forbid general-purpose API access for other tools,
+  pooling or sharing, or fulfilling another user's requests. Heimdall's workspace-shared
+  encrypted gateway is incompatible with those terms. Headless use would require manual browser
+  or credential transfer. Codex access tokens are Business/Enterprise-only and are not general
+  API credentials. Use an OpenAI Platform API key instead; eligible plans can claim API credits
+  into a linked organisation.
+- **Claude Pro/Max subscriptions: not supported as a provider connection.** Anthropic permits
+  subscriber use in its native apps and Claude Code, but forbids third-party apps offering
+  Claude.ai login, routing through Free/Pro/Max/Ultra plan credentials, and collecting, storing
+  or intermediating Claude.ai credentials or session tokens. Use an Anthropic Console API key
+  instead; Max/Ultra/Team may claim monthly API credits into a Console organisation, while Pro
+  cannot.
+- **OpenCode Go: supported as a plan connection.** It fits because a workspace connects it with
+  an encrypted bearer API key. The official usage endpoint is
+  `GET https://opencode.ai/inference/go/v1/usage` with `Authorization: Bearer <token>`. Its
+  `usage` object has `rolling` (the 5-hour limit), `weekly` and `monthly`; each has `status`
+  (`ok` or `rate-limited`), `percent` (0 to 100) and `resetsAt`. Serving replies also report
+  `usage.opencode.allowance`, `usage.opencode.list_cost` and `usage.opencode.billing_source`
+  (`free`, `balance`, `go`, `go-plus` or `byok`). For OpenAI and Anthropic keys only
+  error/usage-based limits are known: OpenAI API key limits are error-based (a renewal comes
+  only from an explicit `Retry-After`/`Retry-After-Ms`, never guessed), and Anthropic keys
+  report `429` with `retry-after` for a rate limit and no reset time for a spend cap. OpenRouter
+  credits come from `GET https://openrouter.ai/api/v1/credits`.
+
 ## Status report — 2026-12-25
 
-**This design is not built yet.** The branch `feat/connection-routing` exists from
-`feat/friendlier-workspace` (at `0b12877`), pushed to GitHub, with no implementation commits yet.
-The foundation it depends on is built and verified; the connection-routing layer itself is next.
+Checked at `feat/connection-routing` commit `e679b24`. **The foundation and the routing logic
+are built and unit-tested; the live request-serving path still runs through OpenRouter only.**
+The per-provider adapters, chooser, offer matching, plan usage, cost fallback and
+receipts/usage attribution are present on the branch. Wiring them into serving, the web pages
+and live provider verification remain pending. Status below reflects this branch only; parallel
+integration changes in other worktrees are not assumed.
 
 ### Proven so far
 
-- **Cards and offers:** the schema (`offer.py`, `docs/model-schema.md`), `offer_card.as_card`, and
-  six provider readers (OpenRouter, OpenCode Go, OpenCode Zen, Anthropic, OpenAI, Vercel) are on
-  `feat/friendlier-workspace`. `models.dev` is metadata only, used by `fill_gaps`, never stored as
-  a provider connection.
-- **Model lists and refresh:** four public connections are live-verified and stored exactly:
-  OpenRouter 489, OpenCode Go 42, OpenCode Zen 145, Vercel 575 offers (1,251 total); every stored
-  offer round-tripped its fields, and background refresh is wired hourly (`keep_offers`,
-  `HEIMDALL_OFFER_INTERVAL_S`). Anthropic and OpenAI readers are unit-tested but need API keys for
-  live list reads (`x-api-key` / `Authorization: Bearer`).
-- **Real workflow:** a real two-worker server, real Postgres, real OpenRouter account and the
-  OpenCode 1.3.4 agent completed a live task through Heimdall with `auto`: the free decision model
-  read the task, Heimdall chose models, fell back twice on 429 refusals, kept the conversation's
-  model for the tool call, and recorded attempts, tokens and receipts. The total cost was $0 on
-  free models. Paid GPT (`openai/gpt-6.2-sol`) was cleanly refused with 402 (no OpenRouter
-  credits), `billed: no`.
-- **Another real connection works directly:** OpenCode Go with the existing `OPENCODE_API_KEY`
-  returned real answers from `deepseek-v4.1-flash` and `claude-haiku-5-5` (plan billing
-  `billing_source: go`), using `x-opencode-session`. It is not wired into Heimdall's dispatcher.
-- **System checks:** 648 non-container tests passed on the last full run before the OpenAI reader;
-  the OpenAI addition passed its 34 source/card tests, ruff and strict mypy clean. Reader/card/
-  refresh live checks pass, and a two-worker server stored 1,251 live offers with no error lines.
+- **Cards and offers:** the schema (`offer.py`, `docs/model-schema.md`), `offer_card.as_card`,
+  and seven provider readers (OpenRouter, OpenCode Go, OpenCode Zen, Anthropic, OpenAI, Google AI
+  Studio, Vercel) are on the branch. `models.dev` is metadata only, used by `fill_gaps`, never
+  stored as a provider connection.
+- **Model lists and refresh (live check recorded 2026-12-24):** four public connections were
+  live-verified and stored exactly: OpenRouter 489, OpenCode Go 42, OpenCode Zen 145, Vercel
+  575 offers (1,251 total); every stored offer round-tripped its fields, and background refresh
+  is wired hourly (`keep_offers`, `HEIMDALL_OFFER_INTERVAL_S`). Keyed refresh is wired for
+  OpenAI, Anthropic and Google AI Studio when their server keys are set. Keyed readers are
+  unit-tested but need API keys for live list reads.
+- **Real workflow (recorded 2026-12-24):** a real two-worker server, real Postgres, real
+  OpenRouter account and the OpenCode 1.3.4 agent completed a live task through Heimdall with
+  `auto`: the free decision model read the task, Heimdall chose models, fell back twice on 429
+  refusals, kept the conversation's model for the tool call, and recorded attempts, tokens and
+  receipts. The total cost was $0 on free models. Paid GPT (`openai/gpt-6.2-sol`) was cleanly
+  refused with 402 (no OpenRouter credits), `billed: no`.
+- **Another real connection works directly (recorded 2026-12-24):** OpenCode Go with the
+  existing `OPENCODE_API_KEY` returned real answers from `deepseek-v4.1-flash` and
+  `claude-haiku-5-5` (plan billing `billing_source: go`), using `x-opencode-session`. It is not
+  wired into Heimdall's dispatcher.
+- **System checks:** the last recorded full non-container run before the new connection-routing
+  modules was 648 passing tests; the branch adds separate test modules for each new module
+  (`test_adapter_*.py`, `test_costs.py`, `test_choosing_connections.py`,
+  `test_offer_matching.py`, `test_plan_usage.py`, `test_connections.py`,
+  `test_keyed_refresh.py`, `test_receipt_connections.py`, `test_google_source.py`). A full-suite
+  rerun for these modules is still to be recorded. The new direct adapters and plan usage
+  endpoints have mock-transport tests only; no live serving or usage check has been run for
+  them.
 
-### Still to build for this design
+### Built on this branch
 
-- Provider adapters for serving: OpenAI, OpenCode Go, OpenCode Zen, Vercel, Anthropic (only
-  OpenRouter dispatches requests today); keyed connection storage (encrypted) and keyed refresh.
-- Matching an offer to a scorecard card (only a provisional id/canonical check exists; no
-  wrong-match guard yet) and joining offers into the router's model choice.
-- Connection choice: rule out unusable connections, cost through the best connection, preference
-  order (sticky conversation → plan renewal soonest → cheapest paid), and failover only before
-  answer bytes arrive when certainly unbilled.
-- Plan usage/renewal tracking (OpenCode Go usage endpoint, OpenRouter credits, error-based limits),
-  a per-paid-connection switch on by default with the documented message, and receipts/usage
-  showing the connection used and why.
-- Live verification for every provider; keys/access still needed: `OPENAI_API_KEY`,
-  `ANTHROPIC_API_KEY`, Vercel AI Gateway key, OpenCode Zen credit/access, and OpenRouter credits
-  for paid model tests. OpenCode Go key works.
+- **Provider adapters:** `adapter_openrouter.py`, `adapter_openai.py`, `adapter_anthropic.py`,
+  `adapter_google.py`, `adapter_opencode_go.py`, `adapter_opencode_zen.py` and
+  `adapter_vercel.py`. They cover each provider's formats, auth headers (`Authorization: Bearer`,
+  Anthropic `x-api-key` / `anthropic-version`, Google `x-goog-api-key` / Bearer), refusal versus
+  uncertain error classification, stream preservation, and removal of OpenRouter-only routing
+  fields. OpenCode Go and Zen send `x-opencode-session`; OpenCode Go is chat-only and
+  classifies plan-limit statuses. `adapters.py` is still a placeholder registry: `adapter_for`
+  currently returns an `OpenRouter` wrapper with provider headers rather than selecting these
+  adapter classes, and `app.py` still builds `OpenRouter` directly.
+- **Cost fallback:** `costs.py` (`price_from_model`, `price_from_offer`, `cost_of`) calculates
+  exact nano-dollar costs from token counts when a provider returns no dollar cost. It uses
+  `Decimal`, rounds each component up, applies strict long-prompt thresholds, ignores
+  non-standard price lines, falls back missing cache prices to the input price, and returns
+  nothing when prices or token counts are unknown. It is not yet called by the adapters or the
+  serving path.
+- **Encrypted workspace connections:** `connections.py`, migration `0016_connections.sql` and
+  `connection_routes.py`. Seven providers are supported. Keys are encrypted at rest with Fernet
+  derived from `HEIMDALL_CONNECTION_SECRET` (at least 32 characters; when unset, creating
+  connections and decrypting keys are refused with 503 `CONNECTIONS_UNAVAILABLE` and listing
+  reports `available: false`), only the last four characters (`ending`) and metadata are shown,
+  one connection per provider per workspace is allowed, keys are decrypted only for server use
+  (`secret_for`, `serving`), and `auto_switch` defaults to on. The signed-in
+  routes are `/v1/workspaces/{workspace}/connections` (`GET`, `POST`, `PATCH`,
+  `DELETE`): every member can list; owners and admins can change; programs cannot use them.
+- **Keyed refresh:** `refresh.py` sends each provider's auth headers for keyed list reads,
+  refuses cross-host redirects so keys are never sent elsewhere, never logs keys, and includes
+  keyed sources only when their keys are configured (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
+  `GEMINI_API_KEY` or `GOOGLE_API_KEY`). Reading keys from the encrypted workspace connections
+  themselves is not wired yet.
+- **Connection chooser:** `choosing.py` is pure logic (no database, network, clock or
+  randomness): `diagnose_connections`, `choose_connection`, `excluded_connections`,
+  `failover_blocked_reason`, `failover_decision`, `failover_connection`, `as_new_conversation`
+  and `price_for_request`. It rules out unusable connections (disabled, refused, resting,
+  used-up plan, unsupported format, door, media, limits, tools, structured output or strict
+  privacy), prices paid connections with exact `Decimal` lines, applies the order named
+  connection → same conversation → plan renews soonest → cheapest paid-by-use, enforces
+  `auto_switch` (default on; naming overrides it but not eligibility), and allows failover only
+  for the same model, before answer bytes arrive and when certainly unbilled. It is not yet
+  called by the serving path.
+- **Offer matching guard:** `offer_matching.py` (`match_card`, `match_offer`, `group_offers`,
+  `join_offers`) matches offers to cards only by exact identity proofs, requires provider
+  agreement, guards variants and aliases, and returns no match for ambiguity or lookalikes. It
+  keeps each offer's own facts intact and groups deterministically. It is not yet joined into
+  the router's model choice.
+- **Plan usage store and fetch:** `plan_usage.py` and migration `0017_plan_usage.sql` provide
+  parsers and fetchers for OpenCode Go usage, OpenRouter credits and OpenCode serving usage;
+  error classifiers for OpenAI, Anthropic, OpenCode and OpenRouter; explicit reset or
+  `Retry-After` only, never a guessed renewal; growing waits from 30 seconds doubling to 1 hour
+  when the renewal is unknown; effective state clearing after `renews_at`; and `PlanUsageStore`
+  (`record`, `get`, `for_workspace`) with cascade deletion when a connection is removed. It is
+  not yet exposed by API routes or called by serving or refresh.
+- **Receipts and usage attribution:** migration `0018_attempt_connection.sql` and changes in
+  `ledger.py`, `receipts.py`, `usage.py`, `calls.py` and `generate.py` snapshot
+  `connection_id`, `connection_provider`, `connection_reason`, `connection_paid_by` and
+  `connection_fallback` on each attempt, so history survives connection deletion. Receipts
+  explain the connection and plan-exhausted fallback; usage supports `by=connection` (with key
+  and person filters) and reports fallback request/cost totals; `Calls._fall_back` marks a
+  plan-to-paid fallback. The serving path does not yet supply these from a live chooser, so
+  attribution is recorded only when the request plan already carries it.
+- **Leaving cleanup:** `core.plan_usage` rows are removed with their connection by
+  `ON DELETE CASCADE` (tested), and `core.connections` cascades from `core.workspaces`.
+  Explicit cleanup of the new tables in `leaving._ERASE`, and of `core.connections.created_by`
+  on account deletion, is not present yet: `test_every_table_of_a_workspace_is_erased` and
+  `test_every_mention_of_a_person_is_removed` currently fail on `core.connections` (run
+  2026-12-25). The planned `database-leaving-fix` integration covers this.
+
+### Not yet wired or verified
+
+- Serving-path integration: replace the single `OpenRouter` provider with the adapter registry
+  and per-provider adapters, call the connection chooser for each model, join matched offers
+  into model selection, use the cost fallback, record plan usage and limit observations from
+  real calls, and attach connection attribution to every attempt.
+- Frontend pages in the web app for connecting accounts, showing plan usage and renewal, and
+  showing the auto-switch switch with the documented wording.
+- Full-system and live verification of the direct provider adapters and plan usage endpoints.
+  Keys/access still needed: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, a Google AI Studio key
+  (`GEMINI_API_KEY`/`GOOGLE_API_KEY`), a Vercel AI Gateway key, OpenCode Zen credit/access, and
+  OpenRouter credits for paid model tests. An OpenCode Go live key is available. Also needed to
+  use encrypted connections in a deployment: `HEIMDALL_CONNECTION_SECRET` (at least 32
+  characters).
