@@ -6,8 +6,11 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 
 import asyncpg
+import httpx
 
 from .access import Access, suspended, unauthenticated
+from .adapters import Adapter
+from .connection_service import ConnectionService
 from .errors import ApiError
 from .leaving import erase_deleted
 from .ledger import (
@@ -121,10 +124,34 @@ async def book(action: Callable[[], Awaitable[None]]) -> None:
         task.add_done_callback(_later.discard)
 
 
-async def _look_up(ledger: Ledger, provider: OpenRouter, lookup: Lookup) -> None:
+async def _look_up(
+    ledger: Ledger,
+    provider: OpenRouter,
+    lookup: Lookup,
+    *,
+    connections: ConnectionService | None = None,
+    client: httpx.AsyncClient | None = None,
+    idle_timeout_s: float | None = None,
+) -> None:
     try:
         async with asyncio.timeout(LOOKUP_S):
-            usage = await provider.look_up(lookup.generation_id)
+            sender: Adapter = provider
+            if lookup.connection_id is not None:
+                if (
+                    connections is None
+                    or client is None
+                    or lookup.workspace_id is None
+                    or lookup.provider is None
+                ):
+                    raise LookupError("no adapter is available for this connection")
+                sender = await connections.lookup_adapter(
+                    lookup.workspace_id,
+                    lookup.connection_id,
+                    lookup.provider,
+                    client,
+                    LOOKUP_S if idle_timeout_s is None else idle_timeout_s,
+                )
+            usage = await sender.look_up(lookup.generation_id)
         final = usage is not None and (
             usage.cost_nanos > 0 or lookup.age_seconds > ZERO_COST_TRUSTED_AFTER_S
         )
@@ -136,7 +163,15 @@ async def _look_up(ledger: Ledger, provider: OpenRouter, lookup: Lookup) -> None
     await ledger.postpone(lookup)
 
 
-async def keep_books(ledger: Ledger, access: Access, provider: OpenRouter) -> None:
+async def keep_books(
+    ledger: Ledger,
+    access: Access,
+    provider: OpenRouter,
+    *,
+    connections: ConnectionService | None = None,
+    client: httpx.AsyncClient | None = None,
+    idle_timeout_s: float | None = None,
+) -> None:
     """Find abandoned calls, and replace assumed costs with real ones."""
     while True:
         try:
@@ -146,7 +181,14 @@ async def keep_books(ledger: Ledger, access: Access, provider: OpenRouter) -> No
             if swept:
                 log.warning("counted %d abandoned calls as spent", swept)
             for lookup in await ledger.due_lookups():
-                await _look_up(ledger, provider, lookup)
+                await _look_up(
+                    ledger,
+                    provider,
+                    lookup,
+                    connections=connections,
+                    client=client,
+                    idle_timeout_s=idle_timeout_s,
+                )
         except DB_ERRORS as exc:
             log.warning("bookkeeping failed: %s", type(exc).__name__)
         except Exception:

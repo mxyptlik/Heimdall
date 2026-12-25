@@ -13,12 +13,14 @@ from typing import Any, cast
 import httpx
 import pytest
 from starlette.requests import Request
+from starlette.responses import Response
 from starlette.types import Message
 
 from heimdall_api import db
 from heimdall_api.access import Access, Limits
 from heimdall_api.adapters import Route
 from heimdall_api.calls import Call, Calls, Plan
+from heimdall_api.catalog import Catalog
 from heimdall_api.choosing import choose_connection
 from heimdall_api.connection_service import (
     NO_SUITABLE_CONNECTION,
@@ -38,6 +40,7 @@ from heimdall_api.formats.base import Turns
 from heimdall_api.formats.chat import Chat
 from heimdall_api.generate import Answers
 from heimdall_api.ledger import Hold, Ledger, Session
+from heimdall_api.live import LiveRouter
 from heimdall_api.offer import Abilities, Door, Offer, Price, Privacy
 from heimdall_api.offer import Limits as OfferLimits
 from heimdall_api.offer import Media as OfferMedia
@@ -52,8 +55,9 @@ from heimdall_api.plan_usage import (
     PlanState as UsagePlanState,
 )
 from heimdall_api.pool import Choice, Model, Prices, load_pool
-from heimdall_api.preferences import PreferenceStore
+from heimdall_api.preferences import Preferences, PreferenceStore
 from heimdall_api.provider import OpenRouter
+from heimdall_api.ranking import Ranker, load_tasks
 from heimdall_api.routing import Ask, Router
 
 from .conftest import POOL as TEST_POOL
@@ -276,6 +280,7 @@ def plan_for(serving: Serving) -> Plan:
         media=RequestMedia(),
         input_tokens=10,
         work=None,
+        offer=choice.offer,
         route=serving.route,
         sent_model=choice.offer.id,
         connection_id=choice.connection_id,
@@ -400,17 +405,21 @@ def test_plan_states_preserve_renewal_and_exclude_used_up_and_limited() -> None:
     assert found[cid(3)].renews_at == NOW + timedelta(minutes=5)
     assert found[cid(4)].used_up is False
     assert found[cid(4)].renews_at is None
-    # Unknown state is left to the chooser: allowance left, renewal unknown, ordered last.
-    assert cid(5) not in found and cid(6) not in found
-    unknown_connection = connection("opencode-go", id=cid(5))
+    assert found[cid(5)].used_up is True
+    assert found[cid(5)].renews_at is None
+    assert found[cid(6)].used_up is False
+    assert found[cid(6)].renews_at is None
+    waiting_connection = connection("opencode-go", id=cid(5))
+    due_connection = connection("opencode-go", id=cid(6))
     facts = facts_for_request(request_format="chat", now=NOW, ask=asking())
-    chosen = choose_connection(facts, [unknown_connection], [offer("opencode-go")], found)
+    assert choose_connection(facts, [waiting_connection], [offer("opencode-go")], found) is None
+    chosen = choose_connection(facts, [due_connection], [offer("opencode-go")], found)
     assert chosen is not None
-    assert chosen.connection_id == cid(5)
+    assert chosen.connection_id == cid(6)
     assert "renewal time is unknown" in chosen.why
 
 
-def test_limited_and_exhausted_plans_without_renewal_time_are_still_excluded() -> None:
+def test_limited_and_exhausted_plans_without_renewal_time_are_excluded_until_due() -> None:
     limited = snapshot(
         cid(1),
         state=UsagePlanState.LIMITED,
@@ -425,7 +434,7 @@ def test_limited_and_exhausted_plans_without_renewal_time_are_still_excluded() -
     found = plan_states([limited, exhausted, unknown], NOW)
     assert found[cid(1)].used_up is True
     assert found[cid(2)].used_up is True
-    assert cid(3) not in found
+    assert found[cid(3)].used_up is True
 
     plan_connection = connection("opencode-go", id=cid(1))
     paid = connection("openai", id=cid(4), position=1)
@@ -438,6 +447,19 @@ def test_limited_and_exhausted_plans_without_renewal_time_are_still_excluded() -
     )
     assert chosen is not None
     assert chosen.connection_id == cid(4)
+
+    due = plan_states([limited, exhausted, unknown], NOW + timedelta(seconds=30))
+    assert due[cid(1)].used_up is False
+    assert due[cid(2)].used_up is False
+    assert due[cid(3)].used_up is False
+    retried = choose_connection(
+        facts,
+        [plan_connection, paid],
+        [offer("opencode-go"), offer("openai")],
+        due,
+    )
+    assert retried is not None
+    assert retried.connection_id == cid(1)
 
 
 # --- Offer matching ---------------------------------------------------------------------------
@@ -1111,6 +1133,49 @@ async def test_answer_bytes_arrived_does_not_fail_over_connections() -> None:
             await pool.close()
 
 
+async def test_same_model_failover_uses_the_new_offers_pricing() -> None:
+    first = connection("openai", id=cid(1), position=0)
+    second = connection("opencode-zen", id=cid(2), position=1)
+    connections = FakeConnectionStore([first, second], {cid(1): SECRET_ONE, cid(2): SECRET_TWO})
+    first_offer = offer("openai", prices=price_lines("1", "2"))
+    second_offer = offer("opencode-zen", prices=price_lines("5", "6"))
+    offers = FakeOfferStore({"openai": [first_offer], "opencode-zen": [second_offer]})
+    service = make_service(connections, offers)
+    serving = await service.resolve("ws", model=MODEL, format_name="chat", ask=asking())
+    assert serving is not None and serving.choice.connection_id == cid(1)
+    initial = plan_for(serving)
+    assert initial.pricing is first_offer
+
+    replaced: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+
+    class RecordingLedger:
+        async def replace(self, *args: Any, **kwargs: Any) -> None:
+            replaced.append((args, kwargs))
+
+    calls = Calls(
+        cast(Ledger, RecordingLedger()),
+        cast(OpenRouter, None),
+        NoRest(),
+        5.0,
+        spawn,
+        connections=service,
+    )
+    moved = await calls._fail_over_connection(
+        Call(
+            fmt=Chat(),
+            hold=Hold(uuid.uuid4(), uuid.uuid4()),
+            plan=initial,
+            backups=(),
+            keep_reply=True,
+        )
+    )
+    assert moved is not None
+    assert moved.plan.connection_id == cid(2)
+    assert moved.plan.pricing is second_offer
+    assert moved.plan.pricing is not first_offer
+    assert len(replaced) == 1
+
+
 async def test_plan_to_paid_same_model_failover_is_marked_as_fallback() -> None:
     async with new_database() as database:
         pool = await db.connect(database.url)
@@ -1347,6 +1412,166 @@ async def test_answers_routes_through_connection_and_records_attribution(tmp_pat
                 assert attempt["connection_paid_by"] == "use"
             finally:
                 await client.aclose()
+        finally:
+            await pool.close()
+
+
+async def test_answers_models_auto_choice_through_eligible_connection_offers() -> None:
+    cheap, dear = "maker/cheap", "maker/dear"
+
+    def card(name: str) -> dict[str, Any]:
+        return {
+            "model_id": name,
+            "version": None,
+            "name": name,
+            "provider": "maker",
+            "family": "test",
+            "variant": None,
+            "is_router": False,
+            "released": "2026-01-01",
+            "listed": "2026-01-01",
+            "retires": None,
+            "knowledge_cutoff": None,
+            "open_weight": False,
+            "limits": {"context_window": 100_000, "max_output": 8_000},
+            "modality": {"input": ["text"], "output": ["text"]},
+            "supports": {
+                "tools": True,
+                "structured_output": True,
+                "reasoning": False,
+                "effort_levels": [],
+            },
+            "price_usd_per_million": {
+                "input": 1,
+                "output": 2,
+                "cache_read": 1,
+                "cache_write": 1,
+                "long_prompt": [],
+                "by_time": [],
+                "other_usd_per_unit": {},
+            },
+            "hosts": None,
+            "scores": [],
+            "read_on": "2026-12-22",
+        }
+
+    def priced(name: str, rate: int) -> Model:
+        return Model(
+            id=name,
+            prices=(
+                Prices(
+                    above_tokens=0,
+                    input=rate,
+                    output=rate * 2,
+                    cache_read=rate,
+                    cache_write=rate,
+                ),
+            ),
+            context_tokens=100_000,
+            max_output_tokens=8_000,
+            tools=True,
+            json_schema=True,
+            efforts=frozenset(),
+        )
+
+    catalog = Catalog(
+        version="test",
+        cards=(card(cheap), card(dear)),
+        models={cheap: priced(cheap, 1_000), dear: priced(dear, 10_000)},
+        ranker=Ranker([], {}),
+        tasks=load_tasks(),
+        replaced={},
+        known=frozenset({cheap, dear}),
+    )
+    live = LiveRouter(catalog)
+    assert live.decide(asking(), None, Preferences()).choice.model == cheap
+
+    dear_offer = offer("openai", model=dear, prices=price_lines("10", "20"))
+    async with new_database() as database:
+        pool = await db.connect(database.url)
+        await db.migrate(pool)
+        try:
+            access = Access(pool)
+            api_key = "answers-offer-key-00000000000001"
+            workspace = f"ws-{uuid.uuid4().hex[:8]}"
+            await access.set_environment(workspace, Limits(1_000_000_000, 1000, 1000), api_key)
+            await pool.execute(
+                "INSERT INTO core.connections"
+                " (id, workspace_id, provider, label, credential, ending)"
+                " VALUES ($1, $2, 'openai', 'OpenAI', 'ciphertext', '0001')",
+                cid(1),
+                workspace,
+            )
+            chosen = connection("openai", id=cid(1), workspace=workspace, label="OpenAI")
+            connections = FakeConnectionStore([chosen], {cid(1): SECRET_ONE})
+            offers = FakeOfferStore({"openai": [dear_offer]})
+            service = make_service(
+                connections,
+                offers,
+                FakePlanStore(),
+                cards=(card(dear),),
+            )
+            ledger = Ledger(pool, 60)
+
+            class RecordingCalls:
+                def __init__(self) -> None:
+                    self.plans: list[Plan] = []
+
+                async def whole(self, call: Call) -> Response:
+                    self.plans.append(call.plan)
+                    return Response(b"{}", media_type="application/json")
+
+            calls = RecordingCalls()
+            answers = Answers(
+                ledger,
+                access,
+                PreferenceStore(pool),
+                cast(Calls, calls),
+                None,
+                live,
+                None,
+                catalog.models,
+                spawn,
+                connections=service,
+            )
+            body = json.dumps(
+                {
+                    "model": "auto",
+                    "messages": [{"role": "user", "content": "hi"}],
+                    "max_tokens": 10,
+                }
+            ).encode()
+            sent = False
+            never = asyncio.Event()
+
+            async def receive() -> Message:
+                nonlocal sent
+                if not sent:
+                    sent = True
+                    return {"type": "http.request", "body": body, "more_body": False}
+                await never.wait()
+                return {"type": "http.disconnect"}
+
+            request = Request(
+                {
+                    "type": "http",
+                    "method": "POST",
+                    "path": "/v1/chat/completions",
+                    "headers": [],
+                    "query_string": b"",
+                    "http_version": "1.1",
+                    "scheme": "http",
+                    "server": ("test", 80),
+                    "client": ("127.0.0.1", 1234),
+                },
+                receive,
+            )
+            response = await answers.answer(Chat(), request, api_key, None)
+            assert response.status_code == 200
+            assert [plan.model for plan in calls.plans] == [dear]
+            assert calls.plans[0].connection_id == cid(1)
+            assert calls.plans[0].route is not None
+            assert calls.plans[0].route.provider == "openai"
         finally:
             await pool.close()
 

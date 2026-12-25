@@ -4,6 +4,7 @@ from typing import Any
 
 import pytest
 
+from heimdall_api.catalog import SCORECARD, read_cards
 from lab import scorecard
 
 DAY = "2026-12-22"
@@ -48,6 +49,14 @@ def index(version: str, value: int | None, name: str = "Model (Max)") -> dict[st
 )
 def test_family_comes_from_the_name(model_id: str, expected: str) -> None:
     assert scorecard.family(model_id) == expected
+
+
+def test_the_shipped_scorecard_has_no_embedding_or_rerank_cards() -> None:
+    cards = read_cards(SCORECARD)
+    assert len(cards) == 708
+    for card in cards:
+        outputs = {str(item).lower() for item in card["modality"]["output"]}
+        assert not (outputs & {"embedding", "embeddings", "rerank", "reranking"}), card["model_id"]
 
 
 def test_scores_go_to_the_exact_version_and_blanks_are_left_out() -> None:

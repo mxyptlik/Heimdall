@@ -187,25 +187,27 @@ A key can be paused, revoked, or replaced. Replacing gives a new secret with the
 
 **The operator** pays the provider, so only the operator can create workspaces, set caps and limits, or suspend a workspace. This uses `HEIMDALL_OPERATOR_KEY` at `/v1/operator/workspaces`. Without that setting the routes do not exist.
 
-| Path                                                            | Use                                          |
-| --------------------------------------------------------------- | -------------------------------------------- |
-| `GET /auth/options`                                             | Whether sign-in and sign-up are on           |
-| `GET /auth/me`                                                  | Who is signed in, and their workspaces       |
-| `POST /auth/sign-out`                                           | Add `?everywhere=true` to end every sign-in  |
-| `GET /v1/workspaces/{id}`                                       | Cap, spending and limits. `PATCH` renames it |
-| `GET`, `POST /v1/workspaces/{id}/keys`                          | List and create keys                         |
-| `PATCH`, `DELETE …/keys/{key}`, `POST …/keys/{key}/replace`     | Change or pause, revoke, or replace a key    |
-| `GET /v1/workspaces/{id}/key-events`                            | Every change to a key. Owners and admins     |
-| `GET /v1/workspaces/{id}/requests`, `…/requests/{request}`      | The log, and one request                     |
-| `GET /v1/workspaces/{id}/requests/models`                       | Models in the latest 5,000 requests          |
-| `GET /v1/workspaces/{id}/requests/csv`                          | The latest 10,000 requests as a file         |
-| `GET /v1/workspaces/{id}/usage`                                 | Usage over time, for everyone in it          |
-| `POST /v1/workspaces/{id}/delete`                               | Owners only. `typed` must be its name        |
-| `POST /auth/delete-account`                                     | `typed` must be the person's address         |
-| `GET /v1/workspaces/{id}/members`, `PATCH`, `DELETE …/{member}` | List, change and remove people               |
-| `POST /v1/workspaces/{id}/invitations`, `DELETE …/{email}`      | Invite, by email if set up, or cancel        |
-| `GET`, `PUT /v1/workspaces/{id}/routing`                        | Read or replace the model choices            |
-| `GET`, `POST /v1/operator/workspaces`, `PATCH …/{id}`           | Operator only                                |
+| Path                                                                            | Use                                                        |
+| ------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `GET /auth/options`                                                             | Whether sign-in and sign-up are on                         |
+| `GET /auth/me`                                                                  | Who is signed in, and their workspaces                     |
+| `POST /auth/sign-out`                                                           | Add `?everywhere=true` to end every sign-in                |
+| `GET /v1/workspaces/{id}`                                                       | Cap, spending and limits. `PATCH` renames it               |
+| `GET`, `POST /v1/workspaces/{id}/keys`                                          | List and create keys                                       |
+| `PATCH`, `DELETE …/keys/{key}`, `POST …/keys/{key}/replace`                     | Change or pause, revoke, or replace a key                  |
+| `GET /v1/workspaces/{id}/key-events`                                            | Every change to a key. Owners and admins                   |
+| `GET /v1/workspaces/{id}/requests`, `…/requests/{request}`                      | The log, and one request                                   |
+| `GET /v1/workspaces/{id}/requests/models`                                       | Models in the latest 5,000 requests                        |
+| `GET /v1/workspaces/{id}/requests/csv`                                          | The latest 10,000 requests as a file                       |
+| `GET /v1/workspaces/{id}/usage`                                                 | Usage over time, for everyone in it                        |
+| `GET`, `POST /v1/workspaces/{id}/connections`, `PATCH`, `DELETE …/{connection}` | Connected provider accounts. Owners and admins change them |
+| `GET /v1/workspaces/{id}/connections/usage`                                     | Plan usage and renewal for each connection                 |
+| `POST /v1/workspaces/{id}/delete`                                               | Owners only. `typed` must be its name                      |
+| `POST /auth/delete-account`                                                     | `typed` must be the person's address                       |
+| `GET /v1/workspaces/{id}/members`, `PATCH`, `DELETE …/{member}`                 | List, change and remove people                             |
+| `POST /v1/workspaces/{id}/invitations`, `DELETE …/{email}`                      | Invite, by email if set up, or cancel                      |
+| `GET`, `PUT /v1/workspaces/{id}/routing`                                        | Read or replace the model choices                          |
+| `GET`, `POST /v1/operator/workspaces`, `PATCH …/{id}`                           | Operator only                                              |
 
 Suspending a workspace stops its keys at once. A stream that is already running still finishes. Removing a person ends their access and revokes every key they created, at once. The reply names those keys, so replace any that programs rely on first. Changing someone's role does not revoke their keys.
 
@@ -221,9 +223,9 @@ Each workspace has two limits: model requests per clock minute, and calls runnin
 2. Hold that amount in the database. If it would pass the cap, refuse the call.
 3. Send the call, then replace the hold with the real cost.
 
-A call that was never sent, or that OpenRouter says never started, costs nothing. If the real cost is unknown (a crash, a timeout, no cost in the reply), the whole hold counts as spent. Heimdall then asks OpenRouter for the real cost for up to 24 hours and corrects it. If the database cannot be reached, nothing is sent. The cap is a running total, not monthly.
+A call that was never sent, or that the provider says never started, costs nothing. If the real cost is unknown (a crash, a timeout, no cost in the reply), the whole hold counts as spent. Heimdall then asks the provider connection that served the call (or OpenRouter for the server's own account) for the real cost for up to 24 hours and corrects it. If the database cannot be reached, nothing is sent. The cap is a running total, not monthly.
 
-A provider billing more than the hold is the one way past the cap. Each call tells OpenRouter the highest price it may use, and any excess is recorded and logged.
+A provider billing more than the hold is the one way past the cap. Each OpenRouter call tells it the highest price it may use, and any excess is recorded and logged.
 
 ## Settings
 
@@ -237,15 +239,18 @@ A provider billing more than the hold is the one way past the cap. Each call tel
 
 Optional, for people and limits:
 
-| Variable                                                     | Meaning                                                                                             |
-| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
-| `HEIMDALL_GOOGLE_CLIENT_ID`, `HEIMDALL_GOOGLE_CLIENT_SECRET` | From a Google Cloud OAuth web client. Its redirect address is the public URL plus `/auth/callback`  |
-| `HEIMDALL_PUBLIC_URL`                                        | The web app's address, such as `https://app.example.com`. It passes `/auth` on to this server       |
-| `HEIMDALL_SIGN_UP_CAP_USD`                                   | Lets anyone with a Google address sign up, with this spending cap. Unset, people need an invitation |
-| `HEIMDALL_OPERATOR_KEY`                                      | At least 24 characters, and not the API key                                                         |
-| `HEIMDALL_REQUESTS_PER_MINUTE`                               | 600 unless set                                                                                      |
-| `HEIMDALL_CONCURRENT_REQUESTS`                               | 50 unless set                                                                                       |
-| `HEIMDALL_WORKERS`                                           | Whole number from 1 to 64. 1 unless set; more starts that many processes on the same port           |
+| Variable                                                                      | Meaning                                                                                                                |
+| ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `HEIMDALL_GOOGLE_CLIENT_ID`, `HEIMDALL_GOOGLE_CLIENT_SECRET`                  | From a Google Cloud OAuth web client. Its redirect address is the public URL plus `/auth/callback`                     |
+| `HEIMDALL_PUBLIC_URL`                                                         | The web app's address, such as `https://app.example.com`. It passes `/auth` on to this server                          |
+| `HEIMDALL_SIGN_UP_CAP_USD`                                                    | Lets anyone with a Google address sign up, with this spending cap. Unset, people need an invitation                    |
+| `HEIMDALL_OPERATOR_KEY`                                                       | At least 24 characters, and not the API key                                                                            |
+| `HEIMDALL_REQUESTS_PER_MINUTE`                                                | 600 unless set                                                                                                         |
+| `HEIMDALL_CONCURRENT_REQUESTS`                                                | 50 unless set                                                                                                          |
+| `HEIMDALL_WORKERS`                                                            | Whole number from 1 to 64. 1 unless set; more starts that many processes on the same port                              |
+| `HEIMDALL_OFFER_INTERVAL_S`                                                   | Background offer and plan usage refresh interval in seconds. 3600 unless set; 0 turns both off (otherwise 60 to 86400) |
+| `HEIMDALL_CONNECTION_SECRET`                                                  | Encrypts workspace provider keys. At least 32 characters; unset disables saving connections                            |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) | Optional server keys for keyed model-list refresh only                                                                 |
 
 To email invitations, use any SMTP service:
 

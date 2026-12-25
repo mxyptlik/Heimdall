@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, Literal
 
-from ..offer import Abilities, Kind, Offer, Price, Privacy, Share, Unit, When
+from ..offer import Abilities, Door, Kind, Offer, Price, Privacy, Share, Unit, When
 from ._common import (
     KINDS,
     Reading,
@@ -27,7 +27,13 @@ from ._common import (
 )
 
 CONNECTION = "vercel"
-URL = "https://ai-gateway.vercel.sh/v1/models"
+BASE_URL = "https://ai-gateway.vercel.sh/v1"
+URL = f"{BASE_URL}/models"
+
+DOORS = (
+    Door(format="chat_completions", base_url=BASE_URL),
+    Door(format="responses", base_url=BASE_URL),
+)
 
 _KINDS: dict[str, Kind] = {
     **KINDS,
@@ -356,6 +362,7 @@ def _one(entry: Mapping[str, Any], read_at: datetime) -> Offer:
         reads=reads,
         writes=writes,
         limits=limits,
+        doors=DOORS,
         can=Abilities(
             tools=tools,
             structured_output=structured,

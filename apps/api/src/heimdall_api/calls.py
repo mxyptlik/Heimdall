@@ -456,6 +456,7 @@ class Calls:
             route=next_serving.route,
             serving=next_serving,
             payload=payload_for_offer(call.plan.payload, choice.offer),
+            pricing=choice.offer,
             connection_id=choice.connection_id,
             connection_provider=choice.provider_id,
             connection_reason=choice.reason,

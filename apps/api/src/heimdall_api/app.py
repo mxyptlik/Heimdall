@@ -194,7 +194,16 @@ def create_app(settings: Settings) -> FastAPI:
                 interval=timedelta(seconds=interval_s),
             )
             app.state.plan_refresher = plan_refresher
-            keeper = asyncio.create_task(keep_books(ledger, access, provider))
+            keeper = asyncio.create_task(
+                keep_books(
+                    ledger,
+                    access,
+                    provider,
+                    connections=connection_service,
+                    client=client,
+                    idle_timeout_s=settings.provider_idle_s,
+                )
+            )
             offer_keeper = (
                 asyncio.create_task(keep_offers(refresher))
                 if settings.offer_interval_s > 0

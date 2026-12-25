@@ -231,6 +231,18 @@ class Answers:
             if reading.get("reader"):  # Reading took a while, and the rules may have changed.
                 wishes, balance, _ = await self.preferences_and_balance(api_key)
             left, held = balance.left_nanos, balance.held_nanos
+            if self._connections is not None and ask.model == AUTO:
+                catalog, connections, plans, facts = await self._connections.catalog_for(
+                    workspace_id,
+                    format_name=fmt.name,
+                    ask=ask,
+                    no_training=wishes.no_training,
+                    named_connection=named_connection,
+                    conversation_connection=pin.connection_id if pin is not None else None,
+                )
+                live = live.with_offers(
+                    catalog, request=facts, connections=connections, plans=plans
+                )
             try:
                 chosen = live.decide(ask, pin, wishes, setting, left, held)
             except ApiError as exc:

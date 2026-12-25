@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from heimdall_api.offer import Abilities, Allowance, Hours, Limits, Offer, Price, When
+from heimdall_api.offer import Abilities, Allowance, Door, Hours, Limits, Offer, Price, When
 from heimdall_api.sources import (
     BY_CONNECTION,
     SOURCES,
@@ -890,6 +890,11 @@ def test_vercel_reads_per_token_prices_and_conditions() -> None:
 
     fable = by_id(reading, "anthropic/claude-fable-5.2")
     assert fable.maker == "anthropic"
+    assert fable.doors == (
+        Door(format="chat_completions", base_url=vercel.BASE_URL),
+        Door(format="responses", base_url=vercel.BASE_URL),
+    )
+    assert all(offer.doors == vercel.DOORS for offer in reading.offers)
     assert fable.privacy.trains_on_data == "none"
     assert fable.privacy.keeps_data == "all"
     assert fable.privacy.regions == ("us",)
