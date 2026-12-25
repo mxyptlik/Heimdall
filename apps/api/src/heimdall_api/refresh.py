@@ -5,7 +5,7 @@ import json
 import logging
 import random
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Protocol
@@ -69,6 +69,7 @@ class Refresher:
         lease: timedelta = DEFAULT_LEASE,
         random_fraction: Callable[[], float] = random.random,
         max_bytes: int = MAX_BYTES,
+        keys: Mapping[str, str] | None = None,
     ) -> None:
         if lease <= timedelta(0):
             raise ValueError("the lease must be positive")
@@ -81,6 +82,7 @@ class Refresher:
         self._clock = clock
         self._lease = lease
         self._max_bytes = max_bytes
+        self._keys = dict(keys or {})
         self.store = OfferStore(pool, interval=interval, random_fraction=random_fraction)
 
     async def run_due(self) -> list[RefreshResult]:
@@ -134,7 +136,10 @@ class Refresher:
     async def _read(self, source: Source, token: uuid.UUID) -> RefreshResult:
         at = self._now()
         try:
-            reply = await download(self._client, source.url, max_bytes=self._max_bytes)
+            headers = self._headers(source)
+            reply = await download(
+                self._client, source.url, max_bytes=self._max_bytes, headers=headers
+            )
             reading = _check_reading(source.connection, source.read(reply, at))
         except (FetchError, *READ_ERRORS) as exc:
             message = _explain(exc)
@@ -143,6 +148,19 @@ class Refresher:
         return await self.store.apply_reading(
             source.connection, token, at, reading.offers, reading.skipped
         )
+
+    def _headers(self, source: Source) -> dict[str, str]:
+        if not getattr(source, "needs_key", False):
+            return {}
+        key = self._keys.get(source.connection)
+        if not key:
+            raise FetchError(f"The {source.connection} list needs an API key.")
+        auth = getattr(source, "auth", "none")
+        if auth == "anthropic":
+            return {"x-api-key": key, "anthropic-version": "2023-06-01"}
+        if auth == "google":
+            return {"x-goog-api-key": key, "Authorization": f"Bearer {key}"}
+        return {"Authorization": f"Bearer {key}"}
 
     def _source(self, connection: str) -> Source:
         source = self._sources.get(connection)
@@ -178,11 +196,12 @@ async def download(
     *,
     max_bytes: int = MAX_BYTES,
     timeout_s: float = TIMEOUT_S,
+    headers: Mapping[str, str] | None = None,
 ) -> object:
     """Reads one JSON reply: https only, same host only, at most max_bytes, exact decimals."""
     try:
         async with asyncio.timeout(timeout_s):
-            raw = await _body(client, url, max_bytes)
+            raw = await _body(client, url, max_bytes, headers)
     except (TimeoutError, httpx.TimeoutException) as exc:
         raise FetchError(f"The reply took longer than {timeout_s:g} seconds.") from exc
     except httpx.HTTPError as exc:
@@ -194,7 +213,12 @@ async def download(
     return _parse(raw)
 
 
-async def _body(client: httpx.AsyncClient, url: str, max_bytes: int) -> bytes:
+async def _body(
+    client: httpx.AsyncClient,
+    url: str,
+    max_bytes: int,
+    headers: Mapping[str, str] | None = None,
+) -> bytes:
     origin = urlsplit(url)
     if origin.scheme != "https" or not origin.hostname:
         raise FetchError("The address must start with https://.")
@@ -202,7 +226,7 @@ async def _body(client: httpx.AsyncClient, url: str, max_bytes: int) -> bytes:
         raise FetchError("The address must not contain a username or password.")
     current = url
     for _ in range(MAX_REDIRECTS + 1):
-        async with client.stream("GET", current, follow_redirects=False) as reply:
+        async with client.stream("GET", current, headers=headers, follow_redirects=False) as reply:
             if reply.status_code in REDIRECT_CODES:
                 where = reply.headers.get("location")
                 if not where:

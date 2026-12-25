@@ -17,6 +17,8 @@ from .access import LOGIN_HOURS, Access, Limits, Person, Role
 from .books import DB_ERRORS
 from .caller import bearer
 from .config import Settings
+from .connection_routes import connection_routes
+from .connections import ConnectionStore
 from .errors import ApiError, invalid
 from .keys import key_routes
 from .leaving import delete_account, delete_workspace
@@ -140,6 +142,7 @@ def sign_in_routes(
     mailer: Mailer | None,
     wishes: Wishes | None,
     sign_up: Limits | None = None,
+    connections: Callable[[], ConnectionStore] | None = None,
 ) -> APIRouter:
     """`sign_up` is what the workspace of someone nobody invited may use, if they may join."""
     routes = APIRouter(dependencies=[Depends(_private)])
@@ -278,6 +281,8 @@ def sign_in_routes(
     routes.include_router(usage_routes(signed_in, access, ledger))
     if wishes is not None:
         routes.include_router(preference_routes(signed_in, access, wishes))
+    if connections is not None:
+        routes.include_router(connection_routes(signed_in, access, connections))
     return routes
 
 

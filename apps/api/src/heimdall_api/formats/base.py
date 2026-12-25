@@ -359,6 +359,12 @@ class Format:
     def read_event(self, data: bytes, outcome: Outcome) -> None:
         self.read(json.loads(data, parse_float=Decimal), outcome)
 
+    def token_usage(
+        self, outcome: Outcome
+    ) -> tuple[int | None, int | None, int | None, int | None] | None:
+        """Input, output, cache-read and cache-write tokens, when the reply states them."""
+        return None
+
     def usage(self, outcome: Outcome) -> Usage | None:
         """The recorded usage, or None if the reply gave no cost."""
         raise NotImplementedError

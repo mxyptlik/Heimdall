@@ -682,12 +682,21 @@ def test_the_source_table_has_one_entry_per_connection_and_keyed_sources_need_a_
         "opencode-zen",
         "anthropic",
         "openai",
+        "google-ai-studio",
         "vercel",
     ]
     assert "models-dev" not in BY_CONNECTION
-    assert [source.connection for source in SOURCES if source.needs_key] == ["anthropic", "openai"]
+    assert [source.connection for source in SOURCES if source.needs_key] == [
+        "anthropic",
+        "openai",
+        "google-ai-studio",
+    ]
     assert BY_CONNECTION["anthropic"].url == "https://api.anthropic.com/v1/models"
     assert BY_CONNECTION["openai"].url == "https://api.openai.com/v1/models"
+    assert (
+        BY_CONNECTION["google-ai-studio"].url
+        == "https://generativelanguage.googleapis.com/v1beta/models"
+    )
     assert BY_CONNECTION["openrouter"].url == "https://openrouter.ai/api/v1/models"
     assert all(source.reader is not None for source in SOURCES)
 

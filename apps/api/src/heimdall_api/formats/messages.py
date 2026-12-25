@@ -225,18 +225,29 @@ class Messages(Format):
         if kind in ("message_stop", "message"):
             outcome.finished = True
 
+    def token_usage(
+        self, outcome: Outcome
+    ) -> tuple[int | None, int | None, int | None, int | None] | None:
+        read = count(outcome.usage.get("cache_read_input_tokens"))
+        write = count(outcome.usage.get("cache_creation_input_tokens"))
+        fresh = count(outcome.usage.get("input_tokens"))
+        output_tokens = count(outcome.usage.get("output_tokens"))
+        if fresh is None and output_tokens is None:
+            return None
+        return (None if fresh is None else fresh + (read or 0) + (write or 0), output_tokens, read, write)
+
     def usage(self, outcome: Outcome) -> Usage | None:
         cost = cost_nanos(outcome.usage.get("cost"))
         if cost is None:
             return None
-        read = count(outcome.usage.get("cache_read_input_tokens"))
-        write = count(outcome.usage.get("cache_creation_input_tokens"))
-        fresh = count(outcome.usage.get("input_tokens"))
+        tokens = self.token_usage(outcome)
+        if tokens is None:
+            return None
         return Usage(
             cost_nanos=cost,
             served_model=outcome.served_model,
-            input_tokens=None if fresh is None else fresh + (read or 0) + (write or 0),
-            output_tokens=count(outcome.usage.get("output_tokens")),
-            cache_read_tokens=read,
-            cache_write_tokens=write,
+            input_tokens=tokens[0],
+            output_tokens=tokens[1],
+            cache_read_tokens=tokens[2],
+            cache_write_tokens=tokens[3],
         )

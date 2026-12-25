@@ -94,12 +94,25 @@ def host_rules(model: Model, *, no_training: bool) -> dict[str, Any]:
 
 class OpenRouter:
     def __init__(
-        self, client: httpx.AsyncClient, base_url: str, key: str, idle_timeout_s: float
+        self,
+        client: httpx.AsyncClient,
+        base_url: str,
+        key: str,
+        idle_timeout_s: float,
+        *,
+        headers: dict[str, str] | None = None,
+        extra_headers: dict[str, str] | None = None,
+        look_up_cost: bool = True,
+        clean_body: bool = False,
     ) -> None:
         self._client = client
         self._base = base_url
-        self._headers = {"Authorization": f"Bearer {key}"}
+        self._headers = {"Authorization": f"Bearer {key}"} if headers is None else dict(headers)
+        if extra_headers:
+            self._headers.update(extra_headers)
         self._idle = idle_timeout_s
+        self._look_up_cost = look_up_cost
+        self._clean_body = clean_body
 
     async def open(
         self, fmt: Format, body: bytes, *, stream: bool, sent: asyncio.Event | None = None
@@ -114,12 +127,16 @@ class OpenRouter:
             if step.endswith("send_request_headers.started"):
                 started.set()
 
+        if self._clean_body:
+            payload = _without_openrouter_rules(body)
+        else:
+            payload = body
         # Without streaming nothing arrives until the end, so only the overall limit applies.
         timeout = httpx.Timeout(self._idle if stream else None, connect=10, pool=30)
         request = self._client.build_request(
             "POST",
             self._base + fmt.path,
-            content=body,
+            content=payload,
             headers={
                 **self._headers,
                 "Content-Type": "application/json",
@@ -155,6 +172,8 @@ class OpenRouter:
 
     async def look_up(self, generation_id: str) -> Usage | None:
         """Ask what a finished call really cost. None means not known yet."""
+        if not self._look_up_cost:
+            return None
         try:
             reply = await self._client.get(
                 f"{self._base}/generation",
@@ -181,6 +200,21 @@ class OpenRouter:
             output_tokens=count("native_tokens_completion"),
             cache_read_tokens=count("native_tokens_cached"),
         )
+
+
+def _without_openrouter_rules(body: bytes) -> bytes:
+    """OpenRouter-only routing fields are not understood by other providers."""
+    try:
+        data = json.loads(body)
+    except (ValueError, TypeError, RecursionError):
+        return body
+    if not isinstance(data, dict):
+        return body
+    if "provider" in data or "plugins" in data:
+        data.pop("provider", None)
+        data.pop("plugins", None)
+        return json.dumps(data, separators=(",", ":")).encode()
+    return body
 
 
 async def read_all(reply: httpx.Response) -> bytes:

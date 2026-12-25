@@ -53,6 +53,11 @@ class Settings:
     workers: int
     offer_interval_s: float
     """How often the background offer refresh runs. Zero turns it off."""
+    connection_secret: str | None = field(default=None, repr=False)
+    """Encrypts provider keys saved by workspace connections. None disables connecting."""
+    openai_api_key: str | None = field(default=None, repr=False)
+    anthropic_api_key: str | None = field(default=None, repr=False)
+    google_api_key: str | None = field(default=None, repr=False)
 
     @property
     def models(self) -> Mapping[str, Model]:
@@ -194,6 +199,14 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
     provider_key = need("OPENROUTER_API_KEY")
     if provider_key in (api_key, operator_key):
         raise ConfigError("OPENROUTER_API_KEY must not be used as another key")
+    connection_secret = env.get("HEIMDALL_CONNECTION_SECRET", "").strip() or None
+    if connection_secret is not None and len(connection_secret) < 32:
+        raise ConfigError("HEIMDALL_CONNECTION_SECRET must be at least 32 characters")
+    openai_api_key = env.get("OPENAI_API_KEY", "").strip() or None
+    anthropic_api_key = env.get("ANTHROPIC_API_KEY", "").strip() or None
+    google_api_key = (
+        env.get("GEMINI_API_KEY", "").strip() or env.get("GOOGLE_API_KEY", "").strip() or None
+    )
     sign_in = _sign_in(env)
     try:
         table = env.get("HEIMDALL_POOL_FILE", "").strip()
@@ -223,4 +236,8 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         port=port,
         workers=workers,
         offer_interval_s=offer_interval,
+        connection_secret=connection_secret,
+        openai_api_key=openai_api_key,
+        anthropic_api_key=anthropic_api_key,
+        google_api_key=google_api_key,
     )

@@ -181,17 +181,31 @@ class Responses(Format):
         elif kind in ("response.completed", "response.incomplete") or whole:
             outcome.finished = True
 
+    def token_usage(
+        self, outcome: Outcome
+    ) -> tuple[int | None, int | None, int | None, int | None] | None:
+        details = outcome.usage.get("input_tokens_details")
+        details = details if isinstance(details, dict) else {}
+        input_tokens = count(outcome.usage.get("input_tokens"))
+        output_tokens = count(outcome.usage.get("output_tokens"))
+        cached = count(details.get("cached_tokens"))
+        written = count(details.get("cache_write_tokens"))
+        if input_tokens is None and output_tokens is None:
+            return None
+        return (input_tokens, output_tokens, cached, written)
+
     def usage(self, outcome: Outcome) -> Usage | None:
         cost = cost_nanos(outcome.usage.get("cost"))
         if cost is None:
             return None
-        details = outcome.usage.get("input_tokens_details")
-        details = details if isinstance(details, dict) else {}
+        tokens = self.token_usage(outcome)
+        if tokens is None:
+            return None
         return Usage(
             cost_nanos=cost,
             served_model=outcome.served_model,
-            input_tokens=count(outcome.usage.get("input_tokens")),
-            output_tokens=count(outcome.usage.get("output_tokens")),
-            cache_read_tokens=count(details.get("cached_tokens")),
-            cache_write_tokens=count(details.get("cache_write_tokens")),
+            input_tokens=tokens[0],
+            output_tokens=tokens[1],
+            cache_read_tokens=tokens[2],
+            cache_write_tokens=tokens[3],
         )

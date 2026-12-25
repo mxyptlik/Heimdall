@@ -19,6 +19,7 @@ from .access import Access, Key, Limits
 from .books import DB_ERRORS, keep_books, keep_offers, ledger_down, ledger_errors
 from .calls import Calls
 from .config import ConfigError, Settings, load_settings
+from .connections import ConnectionStore
 from .errors import ApiError, invalid
 from .formats import FORMATS, Format
 from .generate import Answers
@@ -97,6 +98,7 @@ def create_app(settings: Settings) -> FastAPI:
             app.state.ledger = ledger
             app.state.access = access
             app.state.preferences = PreferenceStore(pool)
+            app.state.connections = ConnectionStore(pool, settings.connection_secret)
             if live is None and await app.state.preferences.anyone_limits():
                 raise ConfigError(
                     "a workspace has its own model list, which HEIMDALL_POOL_FILE would ignore"
@@ -122,11 +124,26 @@ def create_app(settings: Settings) -> FastAPI:
                 ledger, access, app.state.preferences, calls, reader, live, table, models, spawn
             )
             interval_s = settings.offer_interval_s or DEFAULT_INTERVAL.total_seconds()
+            keys = {
+                name: key
+                for name, key in (
+                    ("openai", settings.openai_api_key),
+                    ("anthropic", settings.anthropic_api_key),
+                    ("google-ai-studio", settings.google_api_key),
+                )
+                if key is not None
+            }
+            sources = [
+                source
+                for source in SOURCES
+                if not source.needs_key or source.connection in keys
+            ]
             refresher = Refresher(
                 pool,
-                [source for source in SOURCES if not source.needs_key],
+                sources,
                 client,
                 interval=timedelta(seconds=interval_s),
+                keys=keys,
             )
             app.state.refresher = refresher
             keeper = asyncio.create_task(keep_books(ledger, access, provider))
@@ -321,6 +338,7 @@ def create_app(settings: Settings) -> FastAPI:
                 mailer,
                 wishes,
                 sign_up,
+                lambda: app.state.connections,
             )
         )
     if settings.operator_key:

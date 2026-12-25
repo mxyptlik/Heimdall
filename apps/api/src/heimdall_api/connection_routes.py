@@ -1,0 +1,88 @@
+"""Routes for connecting provider accounts to a workspace. Programs cannot use them."""
+
+import uuid
+from collections.abc import Callable
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, ConfigDict, Field
+
+from .access import MANAGES_PEOPLE, Access, Person
+from .connections import ConnectionStore, public_providers, show_connection
+
+
+class NewConnection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str = Field(min_length=1, max_length=64)
+    label: str = Field(default="", max_length=100)
+    api_key: str = Field(min_length=8, max_length=1000)
+    auto_switch: bool = True
+
+
+class ConnectionChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str | None = Field(default=None, max_length=100)
+    enabled: bool | None = None
+    auto_switch: bool | None = None
+
+
+def connection_routes(
+    me: Callable[..., Any],
+    access: Callable[[], Access],
+    store: Callable[[], ConnectionStore],
+) -> APIRouter:
+    from .people import _private, database
+
+    routes = APIRouter(
+        prefix="/v1/workspaces/{workspace}/connections", dependencies=[Depends(_private)]
+    )
+    Me = Annotated[Person, Depends(me)]
+
+    @routes.get("")
+    async def every(workspace: str, me: Me) -> dict[str, Any]:
+        async with database():
+            await access().workspace(me, workspace)
+            found = await store().list(workspace)
+        return {
+            "connections": [show_connection(each) for each in found],
+            "providers": public_providers(),
+            "available": store().available,
+        }
+
+    @routes.post("", status_code=201)
+    async def add(workspace: str, body: NewConnection, me: Me) -> dict[str, Any]:
+        async with database(), access().as_member(me, workspace, MANAGES_PEOPLE) as (conn, _):
+            made = await store().create(
+                workspace,
+                body.provider,
+                body.label,
+                body.api_key,
+                me.account_id,
+                auto_switch=body.auto_switch,
+                conn=conn,
+            )
+        return show_connection(made)
+
+    @routes.patch("/{connection}")
+    async def change(
+        workspace: str, connection: uuid.UUID, body: ConnectionChange, me: Me
+    ) -> dict[str, Any]:
+        async with database(), access().as_member(me, workspace, MANAGES_PEOPLE) as (conn, _):
+            made = await store().update(
+                workspace,
+                connection,
+                label=body.label,
+                enabled=body.enabled,
+                auto_switch=body.auto_switch,
+                conn=conn,
+            )
+        return show_connection(made)
+
+    @routes.delete("/{connection}", status_code=204)
+    async def remove(workspace: str, connection: uuid.UUID, me: Me) -> None:
+        async with database(), access().as_member(me, workspace, MANAGES_PEOPLE) as (conn, _):
+            await store().delete(workspace, connection, conn=conn)
+
+    return routes

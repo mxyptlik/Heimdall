@@ -6,11 +6,13 @@ used by `models_dev.fill_gaps`, not a provider, so it is deliberately not a Sour
 
 from collections.abc import Callable
 from datetime import datetime
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 from ..offer import Offer
-from . import anthropic, models_dev, openai, opencode, openrouter, vercel
+from . import anthropic, google, models_dev, openai, opencode, openrouter, vercel
 from ._common import Reading
+
+Auth = Literal["none", "bearer", "anthropic", "google"]
 
 
 class Source(NamedTuple):
@@ -19,6 +21,8 @@ class Source(NamedTuple):
     reader: Callable[[Any, datetime], Reading]
     needs_key: bool = False
     """This list address needs an API key."""
+    auth: Auth = "none"
+    """How the key is sent when a list address needs one."""
 
     def read(self, reply: Any, read_at: datetime) -> Reading:
         return self.reader(reply, read_at)
@@ -28,8 +32,9 @@ SOURCES: tuple[Source, ...] = (
     Source("openrouter", openrouter.URL, openrouter.read_models),
     Source("opencode-go", opencode.GO_URL, opencode.read_go),
     Source("opencode-zen", opencode.ZEN_URL, opencode.read_zen),
-    Source("anthropic", anthropic.URL, anthropic.read_models, needs_key=True),
-    Source("openai", openai.URL, openai.read_models, needs_key=True),
+    Source("anthropic", anthropic.URL, anthropic.read_models, True, "anthropic"),
+    Source("openai", openai.URL, openai.read_models, True, "bearer"),
+    Source("google-ai-studio", google.URL, google.read_models, True, "google"),
     Source("vercel", vercel.URL, vercel.read_models),
 )
 
