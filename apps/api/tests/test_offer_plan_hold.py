@@ -502,7 +502,7 @@ async def test_unknown_or_missing_offer_facts_fail_closed_for_hold_and_choice(
     )
     with pytest.raises(ApiError) as no_model:
         view.decide(asking(), None, Preferences())
-    assert no_model.value.code == "NO_SUITABLE_MODEL"
+    assert no_model.value.code == "NO_SUITABLE_CONNECTION"
 
 
 async def test_backup_model_plan_uses_backup_offers_facts() -> None:

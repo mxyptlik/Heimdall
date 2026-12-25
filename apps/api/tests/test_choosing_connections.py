@@ -1025,7 +1025,7 @@ def test_connections_from_different_workspaces_are_rejected() -> None:
         choose_connection(request(), [one, two], offers)
 
 
-def test_named_ineligible_connection_falls_back_and_unknown_provider_is_excluded() -> None:
+def test_named_ineligible_connection_never_falls_back_and_unknown_provider_is_excluded() -> None:
     named_off = connection("openrouter", id=cid(1), enabled=False, label="Named")
     plan = connection("opencode-go", id=cid(2), position=1, label="Plan")
     diagnosis = diagnose_connections(
@@ -1033,9 +1033,7 @@ def test_named_ineligible_connection_falls_back_and_unknown_provider_is_excluded
         [named_off, plan],
         [offer("openrouter"), offer("opencode-go")],
     )
-    assert diagnosis.choice is not None
-    assert diagnosis.choice.connection_id == plan.id
-    assert diagnosis.choice.reason == "plan_renews_soonest"
+    assert diagnosis.choice is None
     assert [(entry.connection_id, entry.reason) for entry in diagnosis.excluded] == [
         (named_off.id, "disabled")
     ]
@@ -1048,11 +1046,19 @@ def test_named_ineligible_connection_falls_back_and_unknown_provider_is_excluded
         [offer("opencode-go"), offer("openrouter")],
         {used_up_plan.id: PlanState(used_up=True)},
     )
-    assert diagnosis.choice is not None
-    assert diagnosis.choice.connection_id == paid.id
-    assert diagnosis.choice.reason == "cheapest_paid_by_use"
+    assert diagnosis.choice is None
     assert [(entry.connection_id, entry.reason) for entry in diagnosis.excluded] == [
         (used_up_plan.id, "plan_used_up")
+    ]
+
+    diagnosis = diagnose_connections(
+        request(named_connection=cid(99)),
+        [plan],
+        [offer("opencode-go")],
+    )
+    assert diagnosis.choice is None
+    assert [(entry.connection_id, entry.reason) for entry in diagnosis.excluded] == [
+        (cid(99), "named_connection_not_found")
     ]
 
     unknown = connection("mystery-provider", id=cid(3), label="Unknown")

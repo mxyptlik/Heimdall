@@ -161,8 +161,9 @@ def _why(exc: ProviderRefused) -> str:
 
 
 _FAILED = "The provider failed part-way."
-# Unreachable, not offered, or too busy: another model may still be able to answer.
-_UNAVAILABLE = (None, 404, 429, 502, 503)
+# Auth and transient refusals: the connection cools down and another model may still answer.
+# Request faults (400, 413, 422) are the caller's request, so they never rest the connection.
+_UNAVAILABLE = frozenset({None, 401, 403, 404, 429, 502, 503, 504, 529})
 # Only the model knows how many tokens a text has, so a guess can turn out too low.
 _TOO_LONG = re.compile(
     r"context[ _](length|window)|prompt is too long|too many (input )?tokens", re.IGNORECASE
@@ -238,6 +239,20 @@ class Calls:
         if plan.connection_memory is not None and plan.connection_id is not None:
             plan.connection_memory.attempted.discard(plan.connection_id)
 
+    def _rest_connection(self, plan: Plan, status: int | None) -> None:
+        """Cool the connection down after a transient/auth refusal, never a request fault.
+
+        A process-shared in-memory cooldown on the shared ConnectionService is used so one
+        request's refusal is respected by the next request without a database round trip.
+        """
+        if status not in _UNAVAILABLE:
+            return
+        self._rest_transient_connection(plan)
+
+    def _rest_transient_connection(self, plan: Plan) -> None:
+        if self._connections is not None and plan.connection_id is not None:
+            self._connections.rest_connection(plan.connection_id)
+
     def _sender(self, plan: Plan) -> Sender:
         """The adapter for this plan: its route's own adapter, or the legacy provider."""
         if plan.route is None:
@@ -292,6 +307,8 @@ class Calls:
             ArithmeticError,
             RecursionError,
         ) as exc:
+            if isinstance(exc, (ProviderUncertain, TimeoutError)):
+                self._rest_transient_connection(call.plan)
             await self._note_id(call, getattr(exc, "generation_id", None))
             await self._finish(call, outcome, "unknown", "PROVIDER_FAILED", None)
             raise ApiError(502, "PROVIDER_FAILED", _FAILED, billed="maybe") from exc
@@ -359,6 +376,7 @@ class Calls:
             raise _refused(exc, call.plan) from exc
         except ProviderUncertain as exc:
             self._mark_attempted(call.plan)
+            self._rest_transient_connection(call.plan)
             await self._note_id(call, exc.generation_id)
             await self._finish(call, Outcome(), "unknown", "PROVIDER_FAILED", None)
             raise ApiError(502, "PROVIDER_FAILED", _FAILED, billed="maybe") from exc
@@ -368,6 +386,8 @@ class Calls:
             raise
         except (TimeoutError, ValueError, ArithmeticError, RecursionError) as exc:
             self._mark_attempted(call.plan)
+            if isinstance(exc, TimeoutError):
+                self._rest_transient_connection(call.plan)
             await self._finish(call, Outcome(), "unknown", "PROVIDER_FAILED", None)
             raise ApiError(502, "PROVIDER_FAILED", _FAILED, billed="maybe") from exc
         self._mark_attempted(call.plan)
@@ -452,6 +472,7 @@ class Calls:
 
     async def _fall_back(self, call: Call, exc: ProviderRefused) -> Call | None:
         """After a certain refusal, try another connection first, then a backup model."""
+        self._rest_connection(call.plan, exc.status)
         moved = await self._fail_over_connection(call)
         if moved is not None:
             return moved

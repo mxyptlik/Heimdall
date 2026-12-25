@@ -481,3 +481,80 @@ async def test_failover_stays_in_policy_and_keeps_the_frozen_policy_snapshot(
         assert not any("/openai/" in request.url.path for request in world.upstream.requests)
         assert KEYS["openai"] not in shown.text
         assert ZEN_KEY not in shown.text
+
+
+async def test_narrowed_key_errors_do_not_reveal_other_providers_or_connections(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path, pool_file=False, catalog=two_models()) as world:
+        openai = await world.connect(
+            "openai",
+            KEYS["openai"],
+            label="Secret OpenAI",
+            offers=[offer("openai", model=X, maker="anthropic")],
+        )
+        await world.connect(
+            "opencode-go",
+            KEYS["opencode-go"],
+            label="Go",
+            offers=[offer("opencode-go", model=Y, maker="openai")],
+        )
+        await narrow_key(world, targets=[{"kind": "provider", "id": "opencode-go"}])
+
+        blocked = await ask(world, model=X)
+        assert (blocked.status_code, blocked.json()["error"]["code"]) == (
+            503,
+            "NO_SUITABLE_CONNECTION",
+        )
+        message = blocked.json()["error"]["message"]
+        assert "connection_policy" in message
+        assert "openai" not in message.lower()
+        assert str(openai.id) not in message
+
+        named = await ask(
+            world,
+            model=X,
+            headers={"Heimdall-Connection": str(openai.id)},
+        )
+        assert (named.status_code, named.json()["error"]["code"]) == (
+            403,
+            "CONNECTION_NOT_ALLOWED",
+        )
+        named_message = named.json()["error"]["message"]
+        assert "openai" not in named_message.lower()
+        assert str(openai.id) not in named_message
+
+        unknown = await ask(
+            world,
+            model=X,
+            headers={"Heimdall-Connection": str(uuid.uuid4())},
+        )
+        assert (unknown.status_code, unknown.json()["error"]["code"]) == (
+            403,
+            "CONNECTION_NOT_ALLOWED",
+        )
+        assert unknown.json()["error"]["message"] == named_message
+
+        allowed = await ask(world, model=Y)
+        assert allowed.status_code == 200, allowed.text
+
+
+async def test_pinned_known_model_without_eligible_offer_is_503_not_404(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path, pool_file=False, catalog=two_models()) as world:
+        await world.connect(
+            "openai",
+            KEYS["openai"],
+            label="OpenAI",
+            offers=[offer("openai", model=Y, maker="openai")],
+        )
+        await save_prefs(world, pinned_model=X)
+        reply = await ask(world)
+        assert (reply.status_code, reply.json()["error"]["code"]) == (
+            503,
+            "NO_SUITABLE_CONNECTION",
+        )
+        message = reply.json()["error"]["message"]
+        assert "no_offer" in message
+        assert "no longer available" not in message.lower()

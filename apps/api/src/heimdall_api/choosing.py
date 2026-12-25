@@ -35,9 +35,10 @@ regions, details and cache durations are ignored. Long-prompt lines ("above_toke
 the request's input tokens are strictly greater than the threshold; if several thresholds apply,
 the largest threshold (the most specific one) is used. Hourly lines apply only when the request's
 current time falls inside their window; for several matching lines the dearest is used, so a
-choice is never made from a cheaper unusual price. A paid-by-use connection without known input
-and output prices is not comparable: it is ranked after every known-price paid connection and
-used only when named or when no known-price paid connection is available.
+choice is never made from a cheaper unusual price. Serving filters out offers whose input or
+output price is unknown before calling this module (``ConnectionService._usable_offers``), so
+unknown prices fail closed. If a request without a usable price reaches this function directly,
+a paid-by-use connection is ranked after every known-price paid connection, never preferred.
 """
 
 import uuid
@@ -184,10 +185,18 @@ class ChoiceDiagnosis:
             return self.choice.why
         if not self.excluded:
             return "No connection was given for this model."
-        parts = [
-            f"{entry.provider_id or str(entry.connection_id)} ({entry.reason}): {entry.why}"
-            for entry in self.excluded
-        ]
+        parts = []
+        for entry in self.excluded:
+            if entry.reason == "connection_policy":
+                # Never name a provider or connection that a narrowed key cannot see.
+                parts.append(
+                    "connection_policy: A connection is not allowed by the connection policy"
+                    " in force."
+                )
+            else:
+                parts.append(
+                    f"{entry.provider_id or str(entry.connection_id)} ({entry.reason}): {entry.why}"
+                )
         return "No connection can serve this request: " + "; ".join(parts) + "."
 
 
@@ -755,20 +764,21 @@ def diagnose_connections(
             candidates.append(found)
 
     named_id = request.named_connection
-    if named_id is not None and not any(connection.id == named_id for connection in connections):
-        excluded.append(
-            ExcludedConnection(
-                connection_id=named_id,
-                provider_id="",
-                reason="named_connection_not_found",
-                why="The named connection is not one of this workspace's connections.",
-            )
-        )
-    if named_id is not None and named_id in policy_blocked:
-        # An explicit name outside the policy is never silently replaced by another connection.
-        return ChoiceDiagnosis(None, tuple(excluded))
-
     if named_id is not None:
+        # An explicit name is never silently replaced by another connection: it is either
+        # eligible and chosen, or this request has no choice.
+        if not any(connection.id == named_id for connection in connections):
+            excluded.append(
+                ExcludedConnection(
+                    connection_id=named_id,
+                    provider_id="",
+                    reason="named_connection_not_found",
+                    why="The named connection is not one of this workspace's connections.",
+                )
+            )
+            return ChoiceDiagnosis(None, tuple(excluded))
+        if named_id in policy_blocked:
+            return ChoiceDiagnosis(None, tuple(excluded))
         named = [c for c in candidates if c.connection.id == named_id]
         if named:
             best = min(named, key=_connection_key)
@@ -776,6 +786,7 @@ def diagnose_connections(
                 _choice(best, "named_connection", _why_named(best), policy, named=True),
                 tuple(excluded),
             )
+        return ChoiceDiagnosis(None, tuple(excluded))
 
     # prefer is a ranking tier, not an allowlist. If any preferred connection is eligible, only
     # the best preferred rank competes; otherwise every eligible connection is the fallback tier.
@@ -887,6 +898,9 @@ def failover_decision(
     )
     if blocked is not None:
         return FailoverDecision(None, False, blocked)
+    # After a named connection is certainly refused, same-model failover may try the next
+    # eligible connection for that model.
+    request = replace(request, named_connection=None)
     others = [connection for connection in connections if connection.id != failed_connection]
     diagnosis = diagnose_connections(request, others, offers, plans)
     if diagnosis.choice is None:

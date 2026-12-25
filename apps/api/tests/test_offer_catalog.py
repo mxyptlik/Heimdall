@@ -551,16 +551,16 @@ def test_offer_view_with_only_unmatched_or_unusable_offers_has_no_models() -> No
     assert view.allowed(Rules()) == []
     with pytest.raises(ApiError) as caught:
         view.decide(make_ask(), None, Preferences())
-    assert caught.value.code == "NO_SUITABLE_MODEL"
+    assert caught.value.code == "NO_SUITABLE_CONNECTION"
     with pytest.raises(ApiError) as missing:
         view.decide(make_ask(model=MODEL), None, Preferences())
-    assert missing.value.code == "MODEL_NOT_FOUND"
+    assert missing.value.code == "NO_SUITABLE_CONNECTION"
 
     unknown_price = build_offer_catalog([make_offer("openrouter", prices=())], [card])
     view_from_unknown = router.with_offers(unknown_price, request=facts, connections=[conn])
     with pytest.raises(ApiError) as no_model:
         view_from_unknown.decide(make_ask(), None, Preferences())
-    assert no_model.value.code == "NO_SUITABLE_MODEL"
+    assert no_model.value.code == "NO_SUITABLE_CONNECTION"
 
 
 def test_unknown_price_stays_unknown_and_is_not_guessed_from_the_card() -> None:
@@ -574,11 +574,7 @@ def test_unknown_price_stays_unknown_and_is_not_guessed_from_the_card() -> None:
     assert nanos_for_offer(unknown_offer, 1_000) is None
 
     selected = select_offer(catalog, MODEL, make_request(), [conn])
-    assert selected is not None
-    assert selected.offer == unknown_offer
-    assert selected.price is None
-    assert selected.cost_usd is None
-    assert selected.standard is None
+    assert selected is None
 
     base = make_base_catalog(card)
     view = offer_backed_catalog(base, catalog, request=make_request(), connections=[conn])
@@ -732,7 +728,65 @@ def test_live_router_offer_view_uses_only_matched_eligible_offers() -> None:
 
     with pytest.raises(ApiError) as caught:
         view.decide(make_ask(model=OTHER), None, Preferences())
-    assert caught.value.code == "MODEL_NOT_FOUND"
+    assert caught.value.code == "NO_SUITABLE_CONNECTION"
+
+
+def test_select_offer_skips_an_unusable_offer_and_keeps_the_serviceable_model() -> None:
+    card = make_card()
+    big = Limits(context=1_000_000, input=1_000_000, output=100_000)
+    openrouter = connection("openrouter", id=cid(1), position=0)
+    openai = connection("openai", id=cid(2), position=1)
+    bad_cheap = make_offer(
+        "openrouter",
+        limits=big,
+        prices=(
+            *price_lines("0.1", "0.2"),
+            Price(what="custom_fee", usd=Decimal("1")),
+        ),
+    )
+    good = make_offer("openai", limits=big, prices=price_lines("1", "2"))
+    catalog = build_offer_catalog([bad_cheap, good], [card])
+    facts = make_request()
+
+    selected = select_offer(catalog, MODEL, facts, [openrouter, openai])
+    assert selected is not None
+    assert selected.offer is good
+    assert selected.connection == "openai"
+    assert selected.reason == "cheapest_paid_by_use"
+
+    view = offer_backed_catalog(
+        make_base_catalog(card),
+        catalog,
+        request=facts,
+        connections=[openrouter, openai],
+    )
+    assert set(view.models) == {MODEL}
+    assert view.cards and view.cards[0]["price_usd_per_million"]["input"] == 1.0
+
+
+def test_select_offer_skips_unknown_price_plan_offer_and_uses_paid_offer() -> None:
+    card = make_card()
+    big = Limits(context=1_000_000, input=1_000_000, output=100_000)
+    plan = connection("opencode-go", id=cid(1), position=0)
+    paid = connection("openai", id=cid(2), position=1)
+    plan_bad = make_offer("opencode-go", paid_by="plan", limits=big, prices=())
+    paid_good = make_offer("openai", paid_by="use", limits=big, prices=price_lines("1", "2"))
+    catalog = build_offer_catalog([plan_bad, paid_good], [card])
+    facts = make_request()
+
+    selected = select_offer(catalog, MODEL, facts, [plan, paid])
+    assert selected is not None
+    assert selected.offer is paid_good
+    assert selected.connection == "openai"
+    assert best_cost(catalog, MODEL, facts, [plan, paid]) == selected.cost_usd
+
+    view = offer_backed_catalog(
+        make_base_catalog(card),
+        catalog,
+        request=facts,
+        connections=[plan, paid],
+    )
+    assert set(view.models) == {MODEL}
 
 
 def test_shipped_scorecard_and_openrouter_fixture_match_and_price() -> None:
