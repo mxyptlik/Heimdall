@@ -11,7 +11,9 @@ import asyncio
 import json
 import logging
 import math
+import os
 import re
+import tempfile
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
@@ -28,6 +30,14 @@ FILE = Path(__file__).parents[1] / "src" / "heimdall_api" / "scorecard.json"
 PUBLISHED = Path(__file__).parent / "published.json"
 API = "https://openrouter.ai/api/v1"
 AT_ONCE = 8
+LONGEST_ID = 200
+# A run that loses more than this is not saved. Of the models, the hosts replies and the results
+# in one run, more than this share, and more than the few, may not be unreadable.
+MOST_LOST = 0.05
+FEW_LOST = 3
+# Nor may the cards, or the cards with hosts or with scores, fall by more than this share of the
+# file being replaced.
+MOST_DROP = 0.10
 EFFORTS = {"max", "xhigh", "high", "medium", "low", "minimal"}
 PRICES = {
     "prompt": "input",
@@ -50,6 +60,10 @@ class BadEntry(ValueError):
     """Which field of an entry is wrong. Never holds the value."""
 
 
+class Refused(ValueError):
+    """Too much was lost to replace the file."""
+
+
 def _need(good: bool, field: str) -> None:
     if not good:
         raise BadEntry(field)
@@ -69,17 +83,36 @@ def _number(value: Any) -> bool:
 
 
 def _price(value: Any) -> bool:
-    return type(value) in (str, int, float) and Decimal(value).is_finite()
+    """Still a finite number once written per million."""
+    return type(value) in (str, int, float) and math.isfinite(float(Decimal(value) * 1_000_000))
+
+
+def _writable(value: Any, depth: int = 0) -> bool:
+    """Whether everything inside can be saved as JSON in UTF-8: no lone surrogate, NaN or inf."""
+    if value is None or isinstance(value, bool):
+        return True
+    if isinstance(value, str):
+        return _text(value)
+    if type(value) in (int, float):
+        return math.isfinite(value)
+    if depth > 20:
+        return False
+    if isinstance(value, Mapping):
+        return all(_text(k) and _writable(v, depth + 1) for k, v in value.items())
+    return isinstance(value, list) and all(_writable(x, depth + 1) for x in value)
 
 
 def _skip(kind: str, position: int, name: Any, error: Exception) -> None:
     why = f"bad {error}" if isinstance(error, BadEntry) else type(error).__name__
+    # Anything but a string may be a whole object, secrets and all, so it is not shown.
+    name = name if isinstance(name, str) else None
     # %a keeps a strange id from writing lines of its own into the log.
     LOG.warning("skipped %s %d (%.100a): %s", kind, position, name, why)
 
 
 def _endpoints_path(model_id: str) -> str:
     """The slash between author and slug stays. Nothing else in the id can change the request."""
+    _need(len(model_id) <= LONGEST_ID, "id, too long")
     parts = model_id.split("/")
     _need(len(parts) == 2 and not {"", ".", ".."} & set(parts), "id")
     return f"/models/{'/'.join(quote(part, safe=':') for part in parts)}/endpoints"
@@ -277,6 +310,7 @@ def has_card(model: Mapping[str, Any]) -> bool:
 def _check_pricing(pricing: Any) -> None:
     _need(isinstance(pricing, Mapping) and _price(pricing.get("prompt")), "pricing")
     for key, value in pricing.items():
+        _need(_text(key), "pricing")
         if key in PRICES:
             _need(value is None or _price(value), f"pricing.{key}")
         elif key not in ("overrides", "discount"):
@@ -287,6 +321,10 @@ def _check_pricing(pricing: Any) -> None:
         _need(isinstance(item, Mapping), "pricing.overrides")
         if "min_prompt_tokens" in item:
             _need(type(item["min_prompt_tokens"]) is int, "min_prompt_tokens")
+        for key, value in item.items():
+            _need(_text(key), "pricing.overrides")
+            if key.startswith("utc_"):
+                _need(_writable(value), "pricing.overrides.utc")
         for key in PRICES:
             _need(item.get(key) is None or _price(item[key]), f"pricing.overrides.{key}")
 
@@ -366,7 +404,9 @@ def _checked_scores(item: Any, day: str) -> list[Json]:
         _need(cost is None or _number(cost), "avg_cost_per_task")
     else:
         raise BadEntry("source")
-    return scores(item, day)
+    made = scores(item, day)
+    _need(_writable(made), "value")
+    return made
 
 
 def _host(row: Any) -> None:
@@ -377,6 +417,7 @@ def _host(row: Any) -> None:
     for key in ("latency_last_30m", "throughput_last_30m"):
         value = row.get(key)
         _need(value is None or _number(value) or isinstance(value, Mapping), key)
+        _need(_writable(value), key)
 
 
 def _usable_hosts(model_id: str, rows: Sequence[Any] | None) -> list[Any] | None:
@@ -394,6 +435,14 @@ def _usable_hosts(model_id: str, rows: Sequence[Any] | None) -> list[Any] | None
             continue
         kept.append(row)
     return kept
+
+
+def _refuse_if_lost(what: str, lost: int, of: int) -> None:
+    if lost > max(FEW_LOST, MOST_LOST * of):
+        raise Refused(
+            f"not saved: {lost} of {of} {what} could not be read "
+            f"(more than {FEW_LOST} and {MOST_LOST:.0%})"
+        )
 
 
 def build(
@@ -424,6 +473,7 @@ def build(
             rows = _usable_hosts(m["id"], hosts[m["id"]])
             try:
                 made_card = card(m, rows, by_version[m["canonical_slug"]], day)
+                _need(_writable(made_card), "value")
             except MALFORMED as error:
                 _skip("model", position, m["id"], error)
                 continue
@@ -475,6 +525,7 @@ async def fetch(key: str) -> list[Json]:
         models = usable_models(listed)
         slots = asyncio.Semaphore(AT_ONCE)
         hosts: dict[str, list[Json] | None] = {}
+        not_shown: set[str] = set()
 
         async def host(model_id: str) -> None:
             async with slots:
@@ -486,16 +537,69 @@ async def fetch(key: str) -> list[Json]:
                 except httpx.HTTPStatusError as error:
                     if error.response.status_code != 404:
                         raise
+                    not_shown.add(model_id)
                     hosts[model_id] = None  # Listed, but its hosts are not shown.
 
         async with asyncio.TaskGroup() as group:
             for model in models:
                 if has_card(model):
                     group.create_task(host(model["id"]))
-    cards = build(models, results, hosts, datetime.now(UTC).date().isoformat())
+    day = datetime.now(UTC).date().isoformat()
+    cards = build(models, results, hosts, day)
+    carded = sum(has_card(m) for m in models)
+    _refuse_if_lost("models", len(listed) - len(models) + carded - len(cards), len(listed))
+    # A card without hosts although OpenRouter neither refused them nor sent none.
+    unread = sum(
+        not c["hosts"] and c["model_id"] not in not_shown and hosts[c["model_id"]] != []
+        for c in cards
+    )
+    _refuse_if_lost("hosts replies", unread, len(cards))
+    unread = 0
+    for item in results:
+        try:
+            _checked_scores(item, day)
+        except MALFORMED:
+            unread += 1
+    _refuse_if_lost("results", unread, len(results))
     if not cards:
         raise ValueError("no model in OpenRouter's list could be read")
     return cards
+
+
+def _counts(cards: Sequence[Any]) -> dict[str, int]:
+    return {
+        "cards": len(cards),
+        "cards with hosts": sum(bool(c.get("hosts")) for c in cards),
+        "cards with scores": sum(bool(c.get("scores")) for c in cards),
+    }
+
+
+def _refuse_if_dropped(cards: Sequence[Json], path: Path) -> None:
+    """With no file to compare with, or one that cannot be read, anything is saved."""
+    try:
+        before = _counts(json.loads(path.read_text(encoding="utf-8"))["models"])
+    except MALFORMED:
+        return
+    for what, now in _counts(cards).items():
+        if now < before[what] * (1 - MOST_DROP):
+            raise Refused(
+                f"not saved: {what} fell from {before[what]} to {now} (more than "
+                f"{MOST_DROP:.0%}). If that is right, delete {path.name} and run again."
+            )
+
+
+def _replace(path: Path, data: bytes) -> None:
+    """The old file stays whole until the new one is."""
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(handle, "wb") as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        os.chmod(temporary, path.stat().st_mode if path.exists() else 0o644)
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
 
 
 def save(cards: Sequence[Json], path: Path = FILE) -> None:
@@ -512,6 +616,6 @@ def save(cards: Sequence[Json], path: Path = FILE) -> None:
         },
         "models": cards,
     }
-    path.write_text(
-        json.dumps(about, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n"
-    )
+    _refuse_if_dropped(cards, path)
+    text = json.dumps(about, indent=2, ensure_ascii=False, allow_nan=False)
+    _replace(path, f"{text}\n".encode())

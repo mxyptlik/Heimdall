@@ -1,5 +1,9 @@
 """The scorecard says only what OpenRouter says, and gives each score to the right model."""
 
+import json
+import os
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -359,3 +363,173 @@ async def test_a_reply_with_no_readable_models_stops_the_run(
     serve(monkeypatch, lambda request: httpx.Response(200, json={"data": listed}))
     with pytest.raises(ValueError, match="OpenRouter"):
         await scorecard.fetch("test-key")
+
+
+SURROGATE = "\ud800"
+NAN, INF = float("nan"), float("inf")
+
+
+@pytest.mark.parametrize(
+    "pricing",
+    [
+        {"prompt": "0", SURROGATE: "1"},
+        {"prompt": "0", "overrides": [{"utc_start": SURROGATE}]},
+        {"prompt": "0", "overrides": [{"utc_days": [SURROGATE]}]},
+        {"prompt": "0", "overrides": [{"utc_start": NAN}]},
+        {"prompt": "0", "overrides": [{f"utc_{SURROGATE}": 1}]},
+        {"prompt": "1e999"},
+        {"prompt": "0", "web_search": "1e999"},
+    ],
+)
+def test_a_price_that_cannot_be_saved_skips_the_model(pricing: dict[str, Any]) -> None:
+    models = [model("a/chat"), model("a/odd", pricing=pricing)]
+    cards = scorecard.build(models, [], {"a/chat": [], "a/odd": []}, DAY)
+    assert [c["model_id"] for c in cards] == ["a/chat"]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [{"p50": SURROGATE}, {SURROGATE: 1}, {"p50": NAN}, {"p50": [INF]}, NAN],
+)
+@pytest.mark.parametrize("field", ["latency_last_30m", "throughput_last_30m"])
+def test_a_host_row_that_cannot_be_saved_is_skipped(field: str, value: object) -> None:
+    rows: list[Any] = [{"provider_name": "Bad", field: value}]
+    rows.append({"provider_name": "Good", field: {"p50": 1}})
+    (card,) = scorecard.build([model("a/chat")], [], {"a/chat": rows}, DAY)
+    assert [h["name"] for h in card["hosts"]] == ["Good"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {**index("a/chat", 1), f"{SURROGATE}_index": 1},
+        {**index("a/chat", 1), "legal_index": INF},
+        {
+            "source": "openrouter",
+            "model_permaslug": "a/chat",
+            "display_name": "M",
+            "benchmark_type": "k",
+            "accuracy": 1e308,
+            "total_tasks": 1,
+            "avg_cost_per_task": None,
+        },
+    ],
+)
+def test_a_score_that_cannot_be_saved_is_skipped(bad: dict[str, Any]) -> None:
+    (card,) = scorecard.build([model("a/chat")], [index("a/chat", 4), bad], {"a/chat": []}, DAY)
+    assert [s["value"] for s in card["scores"]] == [4]
+
+
+@pytest.mark.parametrize("bad", [SURROGATE, NAN])
+def test_a_failed_save_leaves_the_old_file_whole(bad: object, tmp_path: Path) -> None:
+    path = tmp_path / "scorecard.json"
+    path.write_text("old")
+    with pytest.raises(ValueError):  # noqa: PT011
+        scorecard.save([{"model_id": "a/m", "version": "v", "scores": [], "x": bad}], path)
+    assert path.read_text() == "old"
+    assert os.listdir(tmp_path) == ["scorecard.json"]
+
+
+def saved(count: int, hosts: int = 0, scored: int = 0) -> list[dict[str, Any]]:
+    return [
+        {
+            "model_id": f"a/{i}",
+            "version": f"a/{i}",
+            "hosts": [{}] if i < hosts else None,
+            "scores": [{"source": "x"}] if i < scored else [],
+        }
+        for i in range(count)
+    ]
+
+
+@pytest.mark.parametrize("new", [saved(89, 89, 89), saved(100, 89, 100), saved(100, 100, 89)])
+def test_a_sharp_drop_is_not_saved(new: list[dict[str, Any]], tmp_path: Path) -> None:
+    path = tmp_path / "scorecard.json"
+    scorecard.save(saved(100, 100, 100), path)
+    before = path.read_bytes()
+    with pytest.raises(scorecard.Refused):
+        scorecard.save(new, path)
+    assert path.read_bytes() == before
+
+
+def test_a_small_drop_is_saved(tmp_path: Path) -> None:
+    path = tmp_path / "scorecard.json"
+    scorecard.save(saved(100, 100, 100), path)
+    path.chmod(0o640)
+    scorecard.save(saved(90, 90, 90), path)
+    assert len(json.loads(path.read_text())["models"]) == 90
+    assert path.stat().st_mode & 0o777 == 0o640
+
+
+def openrouter(
+    monkeypatch: pytest.MonkeyPatch,
+    listed: list[Any],
+    results: list[Any],
+    host: Callable[[str], httpx.Response],
+) -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        path = request.url.path.removeprefix("/api/v1")
+        if path in ("/models", "/benchmarks"):
+            return httpx.Response(200, json={"data": listed if path == "/models" else results})
+        return host(path)
+
+    serve(monkeypatch, answer)
+
+
+def fine(path: str) -> httpx.Response:
+    return httpx.Response(200, json={"data": {"endpoints": [{"provider_name": "H"}]}})
+
+
+GOOD = [model(f"a/{i}") for i in range(100)]
+
+
+@pytest.mark.parametrize(
+    ("listed", "results", "host"),
+    [
+        ([model("a/chat"), *[None] * 299], [], fine),
+        ([*GOOD, *[None] * 6], [], fine),
+        (GOOD, [], lambda path: httpx.Response(200, text="<html>")),
+        (GOOD, [], lambda path: httpx.Response(200, json={"data": {"endpoints": [None]}})),
+        (GOOD, [None] * 4, fine),
+    ],
+)
+async def test_a_mostly_broken_reply_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+    listed: list[Any],
+    results: list[Any],
+    host: Callable[[str], httpx.Response],
+) -> None:
+    openrouter(monkeypatch, listed, results, host)
+    with pytest.raises(scorecard.Refused):
+        await scorecard.fetch("test-key")
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        fine,
+        lambda path: httpx.Response(404),
+        lambda path: httpx.Response(200, json={"data": {"endpoints": []}}),
+    ],
+)
+async def test_a_few_bad_entries_and_absent_hosts_are_not_refused(
+    monkeypatch: pytest.MonkeyPatch, host: Any
+) -> None:
+    openrouter(monkeypatch, [*GOOD, *[None] * 5], [None] * 3, host)
+    assert len(await scorecard.fetch("test-key")) == 100
+
+
+@pytest.mark.parametrize("secret", [{"token": "sk-secret"}, ["sk-secret"]])
+def test_a_value_that_is_not_a_string_is_not_logged(
+    secret: object, caplog: pytest.LogCaptureFixture
+) -> None:
+    result = {**index("a/chat", 1), "model_permaslug": secret}
+    scorecard.build([model("a/chat"), model("a/odd", id=secret)], [result], {"a/chat": []}, DAY)
+    assert "skipped model" in caplog.text
+    assert "skipped result" in caplog.text
+    assert "sk-secret" not in caplog.text
+
+
+async def test_a_very_long_id_skips_only_that_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    openrouter(monkeypatch, [model("a/chat"), model("a/" + "x" * 70_000)], [], fine)
+    assert [c["model_id"] for c in await scorecard.fetch("test-key")] == ["a/chat"]
