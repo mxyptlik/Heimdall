@@ -365,6 +365,10 @@ class Format:
         """Input, output, cache-read and cache-write tokens, when the reply states them."""
         return None
 
+    def cache_write_lifetimes(self, outcome: Outcome) -> tuple[int | None, int | None] | None:
+        """(five-minute, one-hour) cache-write tokens when the reply splits them, else None."""
+        return None
+
     def usage(self, outcome: Outcome) -> Usage | None:
         """The recorded usage, or None if the reply gave no cost."""
         raise NotImplementedError

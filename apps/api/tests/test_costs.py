@@ -152,7 +152,7 @@ def test_offer_prices_convert_decimal_and_ignore_nonstandard_lines() -> None:
                 when=When(hours=(Hours(start=0, end=1440),)),
             ),
             Price(what="input", usd=Decimal("9"), per="request"),
-            Price(what="cache_write", usd=Decimal("9"), when=When(kept_minutes=60)),
+            Price(what="cache_write", usd=Decimal("9"), when=When(kept_minutes=30)),
             Price(what="input", usd=Decimal("0.5"), when=When(above_tokens=100_000)),
             Price(what="output", usd=Decimal("2.5"), when=When(above_tokens=100_000)),
             Price(what="cache_read", usd=Decimal("0.05"), when=When(above_tokens=100_000)),
@@ -163,8 +163,20 @@ def test_offer_prices_convert_decimal_and_ignore_nonstandard_lines() -> None:
             ),
         )
     )
-    assert price_from_offer(offer, 100_000) == BASE
-    assert price_from_offer(offer, 100_001) == LONG
+    assert price_from_offer(offer, 100_000) == TokenPrice(
+        input=BASE.input,
+        output=BASE.output,
+        cache_read=BASE.cache_read,
+        cache_write=BASE.cache_write,
+        cache_write_1h=200_000_000,
+    )
+    assert price_from_offer(offer, 100_001) == TokenPrice(
+        input=LONG.input,
+        output=LONG.output,
+        cache_read=LONG.cache_read,
+        cache_write=LONG.cache_write,
+        cache_write_1h=1_000_000_000,
+    )
 
 
 def test_offer_decimal_prices_become_exact_nanos_without_float_error() -> None:
@@ -181,6 +193,7 @@ def test_offer_decimal_prices_become_exact_nanos_without_float_error() -> None:
         output=200_000_000,
         cache_read=1,
         cache_write=1,
+        cache_write_1h=200_000_000,
     )
     outcome = Outcome(
         usage={
@@ -207,6 +220,7 @@ def test_missing_cache_prices_fall_back_to_input() -> None:
         output=500_000_000,
         cache_read=100_000_000,
         cache_write=100_000_000,
+        cache_write_1h=200_000_000,
     )
     outcome = Outcome(
         usage={
@@ -218,6 +232,17 @@ def test_missing_cache_prices_fall_back_to_input() -> None:
     found = cost_of(Chat(), outcome, prices)
     assert found is not None
     assert found.cost_nanos == 100_000_000
+
+
+def test_token_price_equality_and_hash_include_the_one_hour_price() -> None:
+    plain = TokenPrice(1, 1, 1, 1)
+    hour = TokenPrice(1, 1, 1, 1, cache_write_1h=2)
+    other = TokenPrice(1, 1, 1, 1, cache_write_1h=999)
+    assert hour != plain
+    assert hour != other
+    assert hour == TokenPrice(1, 1, 1, 1, cache_write_1h=2)
+    assert hash(hour) == hash(TokenPrice(1, 1, 1, 1, cache_write_1h=2))
+    assert len({plain, hour, other}) == 3
 
 
 def test_missing_input_or_output_prices_are_unavailable() -> None:
