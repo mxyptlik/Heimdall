@@ -24,6 +24,8 @@ CONNECTION_MIGRATIONS = (
     "0022_routing_policy.sql",
     "0023_session_connections.sql",
     "0025_plan_usage_probe.sql",
+    "0026_session_connection_ticket.sql",
+    "0027_session_pin_ticket.sql",
 )
 
 
@@ -71,12 +73,51 @@ async def test_connection_migrations_0016_to_0021_apply_freshly_with_their_schem
                 ("attempts", "connection_fallback"),
                 ("attempts", "cost_source"),
                 ("sessions", "connection_id"),
+                ("sessions", "written_by_request"),
+                ("sessions", "written_ticket"),
+                ("sessions", "revision"),
+                ("sessions", "committed_model"),
+                ("sessions", "committed_effort"),
+                ("sessions", "committed_task"),
+                ("sessions", "committed_connection_id"),
+                ("sessions", "committed_ticket"),
                 ("session_connections", "connection_id"),
                 ("session_connections", "written_by_request"),
                 ("session_connections", "revision"),
                 ("session_connections", "updated_at"),
+                ("session_connections", "written_ticket"),
+                ("session_connections", "committed_connection_id"),
+                ("session_connections", "committed_ticket"),
             )
             assert set(expected) <= columns
+
+            ticket_columns = {
+                (row["table_name"], row["column_name"]): (
+                    row["data_type"],
+                    row["is_nullable"],
+                    row["column_default"],
+                )
+                for row in await pool.fetch(
+                    "SELECT table_name, column_name, data_type, is_nullable, column_default"
+                    " FROM information_schema.columns"
+                    " WHERE table_schema = 'core' AND column_name = 'written_ticket'"
+                    " AND table_name IN ('sessions', 'session_connections')"
+                )
+            }
+            assert set(ticket_columns) == {
+                ("sessions", "written_ticket"),
+                ("session_connections", "written_ticket"),
+            }
+            assert all(
+                value[:2] == ("bigint", "NO") and value[2] == "0"
+                for value in ticket_columns.values()
+            )
+            sequence = await pool.fetchval(
+                "SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+                " WHERE n.nspname = 'core' AND c.relname = 'session_connection_ticket'"
+                " AND c.relkind = 'S'"
+            )
+            assert sequence == 1
 
             constraint = await pool.fetchval(
                 "SELECT pg_get_constraintdef(oid) FROM pg_constraint"
@@ -378,5 +419,98 @@ async def test_0025_upgrades_populated_plan_usage_rows_with_revision_zero() -> N
             assert json.loads(row["windows"]) == windows
             assert row["code"] == "429"
             assert row["kind"] == "rate_limit"
+        finally:
+            await pool.close()
+
+
+async def test_0027_upgrades_populated_0026_rows_and_keeps_committed_pins() -> None:
+    async with new_database() as database:
+        pool = await db.connect(database.url)
+        try:
+            await _apply_through(pool, "0026_session_connection_ticket.sql")
+            await pool.execute("INSERT INTO core.workspaces (id, cap_nanos) VALUES ('ws', 1)")
+            committed_connection, pending_connection = uuid.uuid4(), uuid.uuid4()
+            for connection_id, label, provider in (
+                (committed_connection, "Committed", "openai"),
+                (pending_connection, "Pending", "openrouter"),
+            ):
+                await pool.execute(
+                    "INSERT INTO core.connections"
+                    " (id, workspace_id, provider, label, credential, ending)"
+                    " VALUES ($1, 'ws', $3, $2, 'ciphertext', '0001')",
+                    connection_id,
+                    label,
+                    provider,
+                )
+            committed_key, pending_key = b"c" * 32, b"p" * 32
+            pending_request = uuid.uuid4()
+            await pool.execute(
+                "INSERT INTO core.session_connections"
+                " (workspace_id, key, connection_id, written_by_request, revision,"
+                "  written_ticket)"
+                " VALUES"
+                " ('ws', $1, $3, NULL, 3, 7),"
+                " ('ws', $2, $4, $5, 2, 9)",
+                committed_key,
+                pending_key,
+                committed_connection,
+                pending_connection,
+                pending_request,
+            )
+            await pool.execute(
+                "INSERT INTO core.sessions"
+                " (workspace_id, key, model, effort, task, connection_id)"
+                " VALUES ('ws', $1, 'model/one', 'high', 'write', $2)",
+                committed_key,
+                committed_connection,
+            )
+
+            await db.migrate(pool)
+
+            applied = {row["name"] for row in await pool.fetch("SELECT name FROM core.migrations")}
+            assert "0027_session_pin_ticket.sql" in applied
+            committed = await pool.fetchrow(
+                "SELECT connection_id, committed_connection_id, committed_ticket,"
+                " written_ticket, written_by_request"
+                " FROM core.session_connections WHERE key = $1",
+                committed_key,
+            )
+            assert committed is not None
+            assert committed["connection_id"] == committed_connection
+            assert committed["committed_connection_id"] == committed_connection
+            assert committed["committed_ticket"] == 7
+            assert committed["written_ticket"] == 7
+            assert committed["written_by_request"] is None
+            pending = await pool.fetchrow(
+                "SELECT connection_id, committed_connection_id, committed_ticket,"
+                " written_by_request"
+                " FROM core.session_connections WHERE key = $1",
+                pending_key,
+            )
+            assert pending is not None
+            assert pending["connection_id"] == pending_connection
+            assert pending["committed_connection_id"] is None
+            assert pending["committed_ticket"] == 0
+            assert pending["written_by_request"] == pending_request
+
+            pin = await pool.fetchrow(
+                "SELECT model, effort, task, connection_id, written_by_request,"
+                " written_ticket, revision, committed_model, committed_effort,"
+                " committed_task, committed_connection_id, committed_ticket"
+                " FROM core.sessions WHERE workspace_id = 'ws' AND key = $1",
+                committed_key,
+            )
+            assert pin is not None
+            assert (
+                pin["committed_model"],
+                pin["committed_effort"],
+                pin["committed_task"],
+                pin["committed_connection_id"],
+            ) == ("model/one", "high", "write", committed_connection)
+            assert pin["written_by_request"] is None
+            assert pin["written_ticket"] == 0
+            assert pin["revision"] == 0
+            assert pin["committed_ticket"] == 0
+            assert await pool.fetchval("SELECT nextval('core.session_connection_ticket')") >= 1
         finally:
             await pool.close()

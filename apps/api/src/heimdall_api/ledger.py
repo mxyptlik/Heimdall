@@ -187,6 +187,12 @@ class ConnectionMemory:
     named_connection: uuid.UUID | None = None
     api_key: uuid.UUID | None = None
     ticket: int | None = None
+    pin_model: str | None = None
+    pin_effort: str | None = None
+    pin_task: str | None = None
+    pin_connection_id: uuid.UUID | None = None
+    pin_desired: bool = False
+    pin_written: bool = False
 
     def mark_attempted(self, connection_id: uuid.UUID | None) -> None:
         if connection_id is not None:
@@ -311,9 +317,8 @@ class Ledger:
             self._lease,
         )
         has_attribution = attribution is not None and not attribution.is_empty()
-        derived = memory is None and session is not None and session.connection_id is not None
         chosen_memory = memory
-        if derived and session is not None:
+        if session is not None and chosen_memory is None:
             before = (
                 session.before[3]
                 if session.before is not None and len(session.before) > 3
@@ -343,14 +348,8 @@ class Ledger:
                                 attribution.paid_by,
                                 attribution.fallback,
                             )
-                        if session is not None:
-                            await conn.execute(
-                                "UPDATE core.sessions SET connection_id = $3"
-                                " WHERE workspace_id = $1 AND key = $2",
-                                workspace,
-                                session.key,
-                                session.connection_id,
-                            )
+                        owned_connection = False
+                        chosen = None
                         if chosen_memory is not None:
                             if not chosen_memory.workspace:
                                 chosen_memory.workspace = workspace
@@ -364,7 +363,25 @@ class Ledger:
                             if chosen is not None and await self._write_pending(
                                 conn, workspace, hold.request_id, chosen_memory, chosen
                             ):
+                                owned_connection = True
                                 chosen_memory.mark_attempted(chosen)
+                        if session is not None and chosen_memory is not None:
+                            self._remember_pin(chosen_memory, session)
+                            chosen_memory.pin_written = False
+                            pin_written = False
+                            if chosen is None or owned_connection:
+                                pin_written = await self._write_pin_pending(
+                                    conn, workspace, hold.request_id, chosen_memory
+                                )
+                            if work is not None and pin_written:
+                                await conn.execute(
+                                    "UPDATE core.sessions SET task_id ="
+                                    " (SELECT task_id FROM core.requests WHERE id = $1)"
+                                    " WHERE workspace_id = $2 AND key = $3",
+                                    hold.request_id,
+                                    workspace,
+                                    session.key,
+                                )
             except asyncpg.PostgresError as exc:
                 known = self._refusal(exc)
                 if known is None:
@@ -376,6 +393,196 @@ class Ledger:
         if chosen_memory is not None:
             self._memories[hold.request_id] = chosen_memory
         return hold
+
+    @staticmethod
+    def _remember_pin(memory: ConnectionMemory, session: Session) -> None:
+        memory.pin_model = session.model
+        memory.pin_effort = session.effort
+        memory.pin_task = session.task
+        memory.pin_connection_id = session.connection_id
+        memory.pin_desired = True
+
+    async def _ticket(
+        self, conn: asyncpg.pool.PoolConnectionProxy, memory: ConnectionMemory
+    ) -> int:
+        if memory.ticket is None:
+            memory.ticket = int(
+                await conn.fetchval("SELECT nextval('core.session_connection_ticket')")
+            )
+        return memory.ticket
+
+    async def _write_pin_pending(
+        self,
+        conn: asyncpg.pool.PoolConnectionProxy,
+        workspace: str,
+        request_id: uuid.UUID,
+        memory: ConnectionMemory,
+    ) -> bool:
+        """Write the conversation pin under this ticket while it owns the pending write."""
+        ticket = await self._ticket(conn, memory)
+        found = await conn.fetchval(
+            "INSERT INTO core.sessions"
+            " (workspace_id, key, model, effort, task, connection_id, used_at,"
+            "  written_by_request, written_ticket, revision)"
+            " VALUES ($1, $2, $3, $4, $5,"
+            "  (SELECT c.id FROM core.connections c"
+            "   WHERE c.id = $6 AND c.workspace_id = $1),"
+            "  now(), $7, $8, 1)"
+            " ON CONFLICT (workspace_id, key) DO UPDATE"
+            " SET model = excluded.model, effort = excluded.effort,"
+            "  task = coalesce(excluded.task, core.sessions.task),"
+            "  connection_id = excluded.connection_id, used_at = now(),"
+            "  written_by_request = excluded.written_by_request,"
+            "  written_ticket = excluded.written_ticket,"
+            "  revision = core.sessions.revision + 1"
+            " WHERE core.sessions.committed_ticket <= excluded.written_ticket"
+            "  AND core.sessions.written_ticket <= excluded.written_ticket"
+            " RETURNING revision",
+            workspace,
+            memory.key,
+            memory.pin_model,
+            memory.pin_effort,
+            memory.pin_task,
+            memory.pin_connection_id,
+            request_id,
+            ticket,
+        )
+        if found is None:
+            return False
+        memory.pin_written = True
+        return True
+
+    async def _commit_session_pin(
+        self,
+        conn: asyncpg.pool.PoolConnectionProxy,
+        workspace: str,
+        request_id: uuid.UUID,
+        memory: ConnectionMemory,
+    ) -> bool:
+        """Commit a successful request's auto pin unless a newer success already won."""
+        if not memory.pin_desired or memory.ticket is None:
+            return False
+        ticket = memory.ticket
+        target = memory.pin_connection_id
+        if target is not None:
+            valid = await conn.fetchval(
+                "SELECT id FROM core.connections WHERE id = $1 AND workspace_id = $2",
+                target,
+                workspace,
+            )
+            if valid is None:
+                target = None
+        row = await conn.fetchrow(
+            "SELECT written_by_request, written_ticket, committed_ticket, revision"
+            " FROM core.sessions WHERE workspace_id = $1 AND key = $2 FOR UPDATE",
+            workspace,
+            memory.key,
+        )
+        model, effort, task = memory.pin_model, memory.pin_effort, memory.pin_task
+        if row is None:
+            await conn.execute(
+                "INSERT INTO core.sessions"
+                " (workspace_id, key, model, effort, task, connection_id, used_at,"
+                "  written_by_request, written_ticket, revision, committed_model,"
+                "  committed_effort, committed_task, committed_connection_id, committed_ticket)"
+                " VALUES ($1, $2, $3, $4, $5, $6, now(), NULL, $7, 1, $3, $4, $5, $6, $7)",
+                workspace,
+                memory.key,
+                model,
+                effort,
+                task,
+                target,
+                ticket,
+            )
+            return True
+        writer = row["written_by_request"]
+        active_ticket = int(row["written_ticket"])
+        committed_ticket = int(row["committed_ticket"])
+        revision = int(row["revision"])
+        own = writer == request_id and active_ticket == ticket
+        if own:
+            await conn.execute(
+                "UPDATE core.sessions SET model = $3, effort = $4,"
+                " task = coalesce($5, task), connection_id = $6, used_at = now(),"
+                " written_by_request = NULL, written_ticket = $7, revision = revision + 1,"
+                " committed_model = $3, committed_effort = $4, committed_task = $5,"
+                " committed_connection_id = $6,"
+                " committed_ticket = greatest(committed_ticket, $7)"
+                " WHERE workspace_id = $1 AND key = $2"
+                " AND written_by_request = $8 AND written_ticket = $7",
+                workspace,
+                memory.key,
+                model,
+                effort,
+                task,
+                target,
+                ticket,
+                request_id,
+            )
+            return True
+        pending = writer is not None
+        if pending and active_ticket < ticket:
+            if ticket < committed_ticket:
+                return False
+            updated = await conn.fetchval(
+                "UPDATE core.sessions SET model = $3, effort = $4,"
+                " task = coalesce($5, task), connection_id = $6, used_at = now(),"
+                " written_by_request = NULL, written_ticket = $7, revision = revision + 1,"
+                " committed_model = $3, committed_effort = $4, committed_task = $5,"
+                " committed_connection_id = $6,"
+                " committed_ticket = greatest(committed_ticket, $7)"
+                " WHERE workspace_id = $1 AND key = $2 AND written_by_request = $8"
+                " AND revision = $9 RETURNING revision",
+                workspace,
+                memory.key,
+                model,
+                effort,
+                task,
+                target,
+                ticket,
+                writer,
+                revision,
+            )
+            return updated is not None
+        if pending:
+            if ticket < committed_ticket:
+                return False
+            updated = await conn.fetchval(
+                "UPDATE core.sessions SET committed_model = $3, committed_effort = $4,"
+                " committed_task = $5, committed_connection_id = $6, committed_ticket = $7"
+                " WHERE workspace_id = $1 AND key = $2 AND written_by_request = $8"
+                " AND revision = $9 RETURNING revision",
+                workspace,
+                memory.key,
+                model,
+                effort,
+                task,
+                target,
+                ticket,
+                writer,
+                revision,
+            )
+            return updated is not None
+        if active_ticket > ticket or committed_ticket > ticket:
+            return False
+        updated = await conn.fetchval(
+            "UPDATE core.sessions SET model = $3, effort = $4,"
+            " task = coalesce($5, task), connection_id = $6, used_at = now(),"
+            " written_by_request = NULL, written_ticket = $7, revision = revision + 1,"
+            " committed_model = $3, committed_effort = $4, committed_task = $5,"
+            " committed_connection_id = $6, committed_ticket = greatest(committed_ticket, $7)"
+            " WHERE workspace_id = $1 AND key = $2 AND written_by_request IS NULL"
+            " AND revision = $8 RETURNING revision",
+            workspace,
+            memory.key,
+            model,
+            effort,
+            task,
+            target,
+            ticket,
+            revision,
+        )
+        return updated is not None
 
     async def _write_pending(
         self,
@@ -392,7 +599,7 @@ class Ledger:
             )
         if not memory.snapshotted:
             row = await conn.fetchrow(
-                "SELECT connection_id, written_by_request, revision"
+                "SELECT connection_id, committed_connection_id, written_by_request, revision"
                 " FROM core.session_connections"
                 " WHERE workspace_id = $1 AND key = $2 FOR UPDATE",
                 workspace,
@@ -401,8 +608,11 @@ class Ledger:
             if row is None:
                 memory.snapshot_revision = None
             else:
-                if memory.before is None and row["written_by_request"] is None:
-                    memory.before = row["connection_id"]
+                if memory.before is None:
+                    if row["committed_connection_id"] is not None:
+                        memory.before = row["committed_connection_id"]
+                    elif row["written_by_request"] is None:
+                        memory.before = row["connection_id"]
                 memory.snapshot_revision = int(row["revision"])
             memory.snapshotted = True
         if memory.snapshot_revision is None:
@@ -511,13 +721,20 @@ class Ledger:
         if memory is None:
             return False
         target = memory.connection_id if connection_id is None else connection_id
+        ticket = memory.ticket or 0
         if memory.revision is not None:
             found = await conn.fetchval(
                 "UPDATE core.session_connections sc"
                 " SET connection_id = (SELECT c.id FROM core.connections c"
-                "  WHERE c.id = coalesce($3, sc.connection_id) AND c.workspace_id = $1),"
+                "  WHERE c.id = coalesce($3::uuid, sc.connection_id) AND c.workspace_id = $1),"
+                " committed_connection_id = CASE WHEN $6::bigint >= sc.committed_ticket THEN"
+                "  (SELECT c.id FROM core.connections c"
+                "   WHERE c.id = coalesce($3::uuid, sc.connection_id)"
+                "   AND c.workspace_id = $1)"
+                "  ELSE sc.committed_connection_id END,"
+                " committed_ticket = greatest(sc.committed_ticket, $6::bigint),"
                 " written_by_request = NULL, revision = sc.revision + 1,"
-                " updated_at = now(), written_ticket = $6"
+                " updated_at = now(), written_ticket = $6::bigint"
                 " WHERE sc.workspace_id = $1 AND sc.key = $2"
                 " AND sc.written_by_request = $4 AND sc.revision = $5"
                 " RETURNING sc.revision",
@@ -526,7 +743,7 @@ class Ledger:
                 target,
                 request_id,
                 memory.revision,
-                memory.ticket or 0,
+                ticket,
             )
             if found is not None:
                 memory.revision = None
@@ -545,30 +762,105 @@ class Ledger:
         if target is None:
             return False
         ticket = memory.ticket or 0
-        found = await conn.fetchval(
-            "INSERT INTO core.session_connections"
-            " (workspace_id, key, connection_id, written_by_request, revision, updated_at,"
-            "  written_ticket)"
-            " SELECT $1, $2, c.id, NULL, 1, now(), $4 FROM core.connections c"
-            " WHERE c.id = $3 AND c.workspace_id = $1"
-            " ON CONFLICT (workspace_id, key) DO UPDATE"
-            " SET connection_id = excluded.connection_id, written_by_request = NULL,"
-            " revision = core.session_connections.revision + 1, updated_at = now(),"
-            " written_ticket = excluded.written_ticket"
-            " WHERE (core.session_connections.written_by_request IS NULL"
-            "        AND core.session_connections.written_ticket <= excluded.written_ticket)"
-            "    OR (core.session_connections.written_by_request IS NOT NULL"
-            "        AND core.session_connections.written_ticket < excluded.written_ticket)"
+        valid = await conn.fetchval(
+            "SELECT id FROM core.connections WHERE id = $1 AND workspace_id = $2",
+            target,
+            workspace,
+        )
+        if valid is None:
+            return False
+        row = await conn.fetchrow(
+            "SELECT written_by_request, written_ticket, committed_ticket, revision"
+            " FROM core.session_connections"
+            " WHERE workspace_id = $1 AND key = $2 FOR UPDATE",
+            workspace,
+            memory.key,
+        )
+        if row is None:
+            await conn.execute(
+                "INSERT INTO core.session_connections"
+                " (workspace_id, key, connection_id, committed_connection_id,"
+                "  written_by_request, revision, updated_at, written_ticket, committed_ticket)"
+                " VALUES ($1, $2, $3, $3, NULL, 1, now(), $4, $4)",
+                workspace,
+                memory.key,
+                valid,
+                ticket,
+            )
+            memory.revision = None
+            memory.connection_id = valid
+            return True
+        active_ticket = int(row["written_ticket"])
+        committed_ticket = int(row["committed_ticket"])
+        revision = int(row["revision"])
+        writer = row["written_by_request"]
+        if writer is not None:
+            if active_ticket < ticket:
+                if ticket < committed_ticket:
+                    return False
+                updated = await conn.fetchval(
+                    "UPDATE core.session_connections"
+                    " SET connection_id = $3, committed_connection_id = $3,"
+                    " written_by_request = NULL, written_ticket = $4,"
+                    " committed_ticket = greatest(committed_ticket, $4),"
+                    " revision = revision + 1, updated_at = now()"
+                    " WHERE workspace_id = $1 AND key = $2"
+                    " AND written_by_request = $5 AND revision = $6"
+                    " RETURNING revision",
+                    workspace,
+                    memory.key,
+                    valid,
+                    ticket,
+                    writer,
+                    revision,
+                )
+                if updated is None:
+                    return False
+                memory.revision = None
+                memory.connection_id = valid
+                return True
+            if ticket < committed_ticket:
+                return False
+            # Older success while a newer request is pending: remember it committed without
+            # disturbing the newer pending value, so a later newer failure can restore it.
+            updated = await conn.fetchval(
+                "UPDATE core.session_connections"
+                " SET committed_connection_id = $3, committed_ticket = $4"
+                " WHERE workspace_id = $1 AND key = $2"
+                " AND written_by_request = $5 AND revision = $6"
+                " RETURNING revision",
+                workspace,
+                memory.key,
+                valid,
+                ticket,
+                writer,
+                revision,
+            )
+            if updated is None:
+                return False
+            memory.connection_id = valid
+            return True
+        if active_ticket > ticket or committed_ticket > ticket:
+            return False
+        updated = await conn.fetchval(
+            "UPDATE core.session_connections"
+            " SET connection_id = $3, committed_connection_id = $3,"
+            " written_by_request = NULL, written_ticket = $4,"
+            " committed_ticket = greatest(committed_ticket, $4),"
+            " revision = revision + 1, updated_at = now()"
+            " WHERE workspace_id = $1 AND key = $2"
+            " AND written_by_request IS NULL AND revision = $5"
             " RETURNING revision",
             workspace,
             memory.key,
-            target,
+            valid,
             ticket,
+            revision,
         )
-        if found is None:
+        if updated is None:
             return False
         memory.revision = None
-        memory.connection_id = target
+        memory.connection_id = valid
         return True
 
     async def _stored_allowed_providers(
@@ -582,6 +874,7 @@ class Ledger:
             ConnectionMode,
             ConnectionPolicy,
             ConnectionTarget,
+            ConnectionTargetError,
             read_targets,
         )
 
@@ -592,18 +885,23 @@ class Ledger:
         )
         mode: ConnectionMode = "any"
         targets: tuple[ConnectionTarget, ...] = ()
-        if row is not None:
-            if row["connection_mode"] in ("any", "prefer", "only"):
-                mode = row["connection_mode"]
-            targets = read_targets(row["connection_targets"])
-        key_targets: tuple[ConnectionTarget, ...] = ()
-        if api_key is not None:
-            raw = await conn.fetchval(
-                "SELECT connection_targets FROM core.api_keys WHERE id = $1 AND workspace_id = $2",
-                api_key,
-                workspace,
-            )
-            key_targets = read_targets(raw) if raw is not None else ()
+        try:
+            if row is not None:
+                if row["connection_mode"] in ("any", "prefer", "only"):
+                    mode = row["connection_mode"]
+                targets = read_targets(row["connection_targets"])
+            key_targets: tuple[ConnectionTarget, ...] = ()
+            if api_key is not None:
+                raw = await conn.fetchval(
+                    "SELECT connection_targets FROM core.api_keys"
+                    " WHERE id = $1 AND workspace_id = $2",
+                    api_key,
+                    workspace,
+                )
+                key_targets = read_targets(raw) if raw is not None else ()
+        except ConnectionTargetError:
+            # A corrupt stored allowlist fails closed instead of aborting rollback.
+            return frozenset()
         return ConnectionPolicy(mode, targets, key_targets).allowed_providers
 
     async def _may_restore(
@@ -631,6 +929,21 @@ class Ledger:
             allowed = stored if allowed is None else allowed & stored
         if allowed is not None and row["provider"] not in allowed:
             return False
+        preferences = await conn.fetchrow(
+            "SELECT no_training FROM core.preferences WHERE workspace_id = $1",
+            workspace,
+        )
+        if preferences is not None and preferences["no_training"]:
+            private = await conn.fetchval(
+                "SELECT 1 FROM core.offers"
+                " WHERE connection = $1 AND gone_at IS NULL"
+                " AND offer->'privacy'->>'trains_on_data' = 'none'"
+                " AND offer->'privacy'->>'keeps_data' = 'none'"
+                " LIMIT 1",
+                row["provider"],
+            )
+            if private is None:
+                return False
         provider = BY_ID.get(row["provider"])
         if provider is None:
             return False
@@ -656,34 +969,60 @@ class Ledger:
         """
         if memory is None or memory.revision is None:
             return False, None
-        restore = False
-        if memory.before is not None and (
-            ignore_attempted or memory.before not in memory.attempted
+        row = await conn.fetchrow(
+            "SELECT connection_id, committed_connection_id, committed_ticket,"
+            " written_by_request, revision"
+            " FROM core.session_connections"
+            " WHERE workspace_id = $1 AND key = $2 FOR UPDATE",
+            workspace,
+            memory.key,
+        )
+        if (
+            row is None
+            or row["written_by_request"] != request_id
+            or int(row["revision"]) != memory.revision
         ):
-            restore = await self._may_restore(
+            memory.revision = None
+            return False, None
+        committed = row["committed_connection_id"]
+        candidates: list[uuid.UUID] = []
+        if committed is not None:
+            candidates.append(committed)
+        if memory.before is not None and memory.before not in candidates:
+            candidates.append(memory.before)
+        target: uuid.UUID | None = None
+        for candidate in candidates:
+            if not (ignore_attempted or candidate not in memory.attempted):
+                continue
+            if await self._may_restore(
                 conn,
                 workspace,
-                memory.before,
+                candidate,
                 memory,
                 api_key if api_key is not None else memory.api_key,
-            )
-        if restore:
+            ):
+                target = candidate
+                break
+        if target is not None:
+            committed_ticket = int(row["committed_ticket"]) if committed == target else 0
             found = await conn.fetchval(
                 "UPDATE core.session_connections"
-                " SET connection_id = $3, written_by_request = NULL,"
+                " SET connection_id = $3, committed_connection_id = $3,"
+                " committed_ticket = $4, written_by_request = NULL,"
                 " revision = revision + 1, updated_at = now(), written_ticket = 0"
                 " WHERE workspace_id = $1 AND key = $2"
-                " AND written_by_request = $4 AND revision = $5"
+                " AND written_by_request = $5 AND revision = $6"
                 " RETURNING revision",
                 workspace,
                 memory.key,
-                memory.before,
+                target,
+                committed_ticket,
                 request_id,
                 memory.revision,
             )
             memory.revision = None
-            memory.connection_id = memory.before if found is not None else None
-            return found is not None, memory.before if found is not None else None
+            memory.connection_id = target if found is not None else None
+            return found is not None, target if found is not None else None
         found = await conn.fetchval(
             "DELETE FROM core.session_connections"
             " WHERE workspace_id = $1 AND key = $2"
@@ -900,11 +1239,15 @@ class Ledger:
                 else None
             )
             if stored is not None:
+                if session is not None:
+                    self._remember_pin(stored, session)
                 if await self._update_pending(
                     conn, attempt["workspace_id"], hold.request_id, stored, chosen
                 ):
                     if session is not None:
-                        await self._stay(conn, attempt["workspace_id"], session)
+                        await self._write_pin_pending(
+                            conn, attempt["workspace_id"], hold.request_id, stored
+                        )
                     if chosen is not None:
                         stored.mark_attempted(chosen)
             elif session is not None:
@@ -1038,6 +1381,7 @@ class Ledger:
             async with self._pool.acquire(timeout=10) as conn, conn.transaction():
                 await conn.fetchrow(sql, *args)
                 await self._finalize_pending_safe(conn, stored.workspace, hold.request_id, stored)
+                await self._commit_session_pin(conn, stored.workspace, hold.request_id, stored)
         except asyncpg.PostgresError as exc:
             known = self._refusal(exc)
             if known is None:
@@ -1070,6 +1414,7 @@ class Ledger:
             async with self._pool.acquire(timeout=10) as conn, conn.transaction():
                 await conn.fetchrow(sql, *args)
                 await self._finalize_pending_safe(conn, stored.workspace, hold.request_id, stored)
+                await self._commit_session_pin(conn, stored.workspace, hold.request_id, stored)
         except asyncpg.PostgresError as exc:
             known = self._refusal(exc)
             if known is None:
@@ -1152,13 +1497,16 @@ class Ledger:
                 api_key=hold.api_key,
             )
             if session is not None:
-                if stored is None or owned:
+                pin_owned = stored is not None and stored.pin_written
+                if stored is None or owned or pin_owned:
                     await self._go_back(
                         conn,
                         attempt["workspace_id"],
                         session,
                         connection=restored,
                         set_connection=owned,
+                        memory=stored,
+                        request_id=hold.request_id,
                     )
                 if session.work is not None:
                     await self._unlog(conn, hold.request_id, session.work)
@@ -1172,33 +1520,105 @@ class Ledger:
         *,
         connection: uuid.UUID | None = None,
         set_connection: bool = False,
+        memory: ConnectionMemory | None = None,
+        request_id: uuid.UUID | None = None,
     ) -> None:
         """The model never answered, so the conversation is still on the one before it."""
-        here = (workspace, session.key, session.model)
-        if session.before is None:
-            await conn.execute(
-                "DELETE FROM core.sessions WHERE workspace_id = $1 AND key = $2 AND model = $3",
-                *here,
-            )
+        row = await conn.fetchrow(
+            "SELECT model, effort, task, connection_id, written_by_request,"
+            " written_ticket, committed_model, committed_effort, committed_task,"
+            " committed_connection_id"
+            " FROM core.sessions"
+            " WHERE workspace_id = $1 AND key = $2 FOR UPDATE",
+            workspace,
+            session.key,
+        )
+        if row is None:
+            return
+        ticket = memory.ticket or 0 if memory is not None else 0
+        if memory is not None and memory.pin_written:
+            if (
+                request_id is None
+                or row["written_by_request"] != request_id
+                or int(row["written_ticket"]) != ticket
+            ):
+                return
+        elif memory is not None:
+            return
+        elif row["model"] != session.model:
+            return
+        if row["committed_model"] is not None:
+            model = row["committed_model"]
+            effort = row["committed_effort"]
+            task = row["committed_task"]
+            target: uuid.UUID | None = row["committed_connection_id"]
+            if set_connection:
+                target = connection
+        elif session.before is not None:
+            before = session.before
+            model, effort, task = before[0], before[1], before[2]
+            target = before[3] if len(before) > 3 else None
+            if set_connection:
+                target = connection
         else:
-            model, effort, task = session.before[:3]
-            target = (
-                connection
-                if set_connection
-                else session.before[3]
-                if len(session.before) > 3
-                else None
-            )
+            model = effort = task = None
+            target = None
+        if model is None:
+            if memory is not None and memory.pin_written:
+                await conn.execute(
+                    "DELETE FROM core.sessions WHERE workspace_id = $1 AND key = $2"
+                    " AND written_by_request = $3 AND written_ticket = $4",
+                    workspace,
+                    session.key,
+                    request_id,
+                    ticket,
+                )
+            else:
+                await conn.execute(
+                    "DELETE FROM core.sessions WHERE workspace_id = $1 AND key = $2 AND model = $3",
+                    workspace,
+                    session.key,
+                    session.model,
+                )
+            if memory is not None:
+                memory.pin_written = False
+            return
+        if memory is not None and memory.pin_written:
             await conn.execute(
-                "UPDATE core.sessions SET model = $4, effort = $5, task = $6,"
-                " connection_id = (SELECT id FROM core.connections WHERE id = $7)"
-                " WHERE workspace_id = $1 AND key = $2 AND model = $3",
-                *here,
+                "UPDATE core.sessions SET model = $3, effort = $4, task = $5,"
+                " connection_id = (SELECT c.id FROM core.connections c"
+                "  WHERE c.id = $6::uuid AND c.workspace_id = $1),"
+                " used_at = now(), written_by_request = NULL, written_ticket = 0,"
+                " revision = revision + 1"
+                " WHERE workspace_id = $1 AND key = $2"
+                " AND written_by_request = $7 AND written_ticket = $8",
+                workspace,
+                session.key,
                 model,
                 effort,
                 task,
                 target,
+                request_id,
+                ticket,
             )
+        else:
+            await conn.execute(
+                "UPDATE core.sessions SET model = $3, effort = $4, task = $5,"
+                " connection_id = (SELECT c.id FROM core.connections c"
+                "  WHERE c.id = $6::uuid AND c.workspace_id = $1),"
+                " used_at = now(), written_by_request = NULL, written_ticket = 0,"
+                " revision = revision + 1"
+                " WHERE workspace_id = $1 AND key = $2 AND model = $7",
+                workspace,
+                session.key,
+                model,
+                effort,
+                task,
+                target,
+                session.model,
+            )
+        if memory is not None:
+            memory.pin_written = False
 
     @staticmethod
     async def _unlog(
@@ -1251,6 +1671,18 @@ class Ledger:
             await conn.execute(
                 "DELETE FROM core.session_connections sc"
                 " WHERE sc.written_by_request IS NOT NULL"
+                " AND sc.committed_connection_id IS NULL"
+                " AND NOT EXISTS ("
+                "  SELECT 1 FROM core.requests r"
+                "  WHERE r.id = sc.written_by_request AND r.state IN ('running', 'unknown'))"
+            )
+            await conn.execute(
+                "UPDATE core.session_connections sc"
+                " SET connection_id = sc.committed_connection_id,"
+                " written_by_request = NULL, written_ticket = 0,"
+                " revision = sc.revision + 1, updated_at = now()"
+                " WHERE sc.written_by_request IS NOT NULL"
+                " AND sc.committed_connection_id IS NOT NULL"
                 " AND NOT EXISTS ("
                 "  SELECT 1 FROM core.requests r"
                 "  WHERE r.id = sc.written_by_request AND r.state IN ('running', 'unknown'))"
