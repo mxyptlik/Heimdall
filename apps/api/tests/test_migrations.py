@@ -84,7 +84,7 @@ async def test_connection_migrations_0016_to_0021_apply_freshly_with_their_schem
                 "SELECT confdeltype FROM pg_constraint"
                 " WHERE conname = 'session_connections_connection_id_fkey'"
             )
-            assert delete_rule == "n"  # ON DELETE SET NULL
+            assert delete_rule == b"n"  # ON DELETE SET NULL
         finally:
             await pool.close()
 

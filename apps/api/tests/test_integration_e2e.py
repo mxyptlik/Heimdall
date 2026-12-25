@@ -1074,6 +1074,14 @@ async def test_answer_bytes_arrived_does_not_fail_over_connections(
         assert attempt["connection_id"] == str(plan_connection.id)
         assert attempt["state"] == "unknown"
         assert attempt["connection_id"] != str(paid_connection.id)
+        rows = await world.pool.fetch(
+            "SELECT connection_id, written_by_request FROM core.session_connections"
+            " WHERE workspace_id = $1",
+            world.workspace,
+        )
+        assert [(row["connection_id"], row["written_by_request"]) for row in rows] == [
+            (plan_connection.id, None)
+        ]
 
 
 async def test_pre_byte_stream_refusal_fails_over_and_records_plan_usage(
@@ -1354,7 +1362,7 @@ async def test_prior_connection_is_cleared_when_all_attempts_fail_unbilled(
         first = await world.connect(
             "openai", KEYS["openai"], label="First", offers=[offer("openai", usd_in="1")]
         )
-        second = await world.connect(
+        await world.connect(
             "openrouter",
             KEYS["openrouter"],
             label="Second",
@@ -1382,9 +1390,8 @@ async def test_prior_connection_is_cleared_when_all_attempts_fail_unbilled(
         )
         assert failed.status_code >= 400
         assert await remembered_connections(world) == []
-        tried = {r.url.host for r in world.upstream.requests[-2:]}
-        assert "api.openai.com" in tried
-        assert second.id is not None
+        tried = {r.url.path.split("/")[1] for r in world.upstream.requests[-2:]}
+        assert tried == {"openai", "openrouter"}
 
 
 async def test_prior_connection_is_restored_when_named_header_and_other_tried_connection_fail(
@@ -1427,8 +1434,8 @@ async def test_prior_connection_is_restored_when_named_header_and_other_tried_co
             headers={**headers, "Heimdall-Connection": str(first.id)},
         )
         assert failed.status_code >= 400
-        tried = {r.url.host for r in world.upstream.requests[-2:]}
-        assert tried == {"openrouter.ai", "vercel.ai"}
+        tried = {r.url.path.split("/")[1] for r in world.upstream.requests[-2:]}
+        assert tried == {"openrouter", "vercel"}
         assert await remembered_connections(world) == [prior.id]
 
 
