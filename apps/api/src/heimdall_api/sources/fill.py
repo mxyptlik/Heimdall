@@ -25,6 +25,12 @@ LONGEST = timedelta(days=7)
 """How long the last good copy is used when a list cannot be read."""
 MOST_APART = 4
 """A price is used only if the other list has one too. Further apart, one is badly wrong."""
+MOST_STEP = 10
+"""Where models.dev has no long-prompt price to compare with, ours may be this many times its short
+one. The steepest real step is five times."""
+MOST_TIERS = 8
+"""Of models.dev's long-prompt prices for one model. It has had one at most."""
+_TEXT_PRICES = ("input", "output", "cache_read", "cache_write")
 FORMATS = {"openai": frozenset({"responses"})}
 """OpenAI's newer models refuse the chat requests we send today, which use `max_tokens`."""
 MOST_MODELS = 1000
@@ -43,7 +49,7 @@ _USED = (
 _USED_PARTS = {
     "modalities": ("input", "output"),
     "limit": ("context", "input", "output"),
-    "cost": ("input", "output", "cache_read", "cache_write"),
+    "cost": _TEXT_PRICES,
 }
 NO_EFFORT = frozenset({"google-ai-studio"})
 """Its requests do not carry an effort level in a form it accepts yet."""
@@ -83,6 +89,30 @@ def _used(entry: Any) -> dict[str, Any]:
     for key, names in _USED_PARTS.items():
         part = mapping(model.get(key))
         found[key] = {name: part[name] for name in names if name in part}
+    found["cost"] |= _long_cost(mapping(model.get("cost")))
+    return found
+
+
+def _long_cost(cost: Mapping[str, Any]) -> dict[str, Any]:
+    """The long-prompt prices of a models.dev cost, which `fill` checks ours against."""
+
+    def prices(of: Mapping[str, Any]) -> dict[str, Any]:
+        return {name: of[name] for name in _TEXT_PRICES if name in of}
+
+    found: dict[str, Any] = {}
+    if over := prices(mapping(cost.get("context_over_200k"))):
+        found["context_over_200k"] = over
+    tiers: list[dict[str, Any]] = []
+    listed = cost.get("tiers")
+    for item in listed[:MOST_TIERS] if isinstance(listed, list) else ():
+        tier = mapping(mapping(item).get("tier"))
+        size = tier.get("size")
+        # A tier without a length would pass for the short price.
+        if type(size) is int and 0 < size <= model_prices.MOST_CONTEXT:
+            if tier.get("type", "context") == "context":
+                tiers.append({"tier": {"size": size}, **prices(mapping(item))})
+    if tiers:
+        found["tiers"] = tiers
     return found
 
 
@@ -144,8 +174,9 @@ def _limits(offer: Offer, facts: Offer) -> dict[str, int]:
     return found
 
 
-def _usual(prices: tuple[Price, ...], what: str) -> Decimal | None:
-    return next((p.usd for p in prices if p.what == what and p.when == When()), None)
+def _usual(prices: tuple[Price, ...], what: str, above: int | None = None) -> Decimal | None:
+    when = When(above_tokens=above)
+    return next((p.usd for p in prices if p.what == what and p.when == when), None)
 
 
 def _believable(priced: Offer, facts: Offer | None) -> bool:
@@ -156,13 +187,27 @@ def _believable(priced: Offer, facts: Offer | None) -> bool:
         theirs = _usual(facts.prices, what)
         if not ours or not theirs or not _close(ours, theirs):
             return False
-    # Long prompts need no check of their own: they never cost less than these.
     for what in ("cache_read", "cache_write"):
         ours = _usual(priced.prices, what)
         theirs = _usual(facts.prices, what) or _usual(facts.prices, "input")
         if ours is not None and theirs is not None and not _close(ours, theirs):
             return False
-    return True
+    return all(_long_believable(price, facts) for price in priced.prices)
+
+
+def _long_believable(price: Price, facts: Offer) -> bool:
+    """A long-prompt price against models.dev's for the same length, else against its short one.
+
+    It is never below our short price, which is already checked, so only the top needs a limit
+    where models.dev has nothing for that length.
+    """
+    above = price.when.above_tokens
+    if above is None or price.what not in _TEXT_PRICES or price.when != When(above_tokens=above):
+        return True
+    if theirs := _usual(facts.prices, price.what, above):
+        return _close(price.usd, theirs)
+    short = _usual(facts.prices, price.what) or _usual(facts.prices, "input")
+    return short is not None and price.usd <= short * MOST_STEP
 
 
 def _close(ours: Decimal, theirs: Decimal) -> bool:

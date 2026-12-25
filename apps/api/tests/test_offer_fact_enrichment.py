@@ -185,6 +185,85 @@ def test_long_prompts_and_hour_long_writes_keep_their_own_prices() -> None:
     assert prices_of(found["anthropic/claude-opus-5-6"])["cache_write", None, 60] == 8
 
 
+SHORT = {"input": 0.1, "output": 0.5, "cache_read": 0.01, "cache_write": 0.125}
+LONG = {"input": 0.5, "output": 2.5, "cache_read": 0.05, "cache_write": 0.625}
+
+
+def haiku(
+    ours: dict[str, float] = LONG, theirs: dict[str, Any] | None = None
+) -> tuple[Offer, Offer]:
+    """A model with a long-prompt price five times its short one, as both lists have it."""
+    name = "claude-haiku-5-5"
+    ours_rates: dict[str, Any] = {
+        **SHORT,
+        "cache_write_1h_multiple": 2.0,
+        "tiers": [{"above": 100000, **ours}],
+    }
+    listed = price_list(anthropic={name: {"standard": [period(**ours_rates)]}})
+    data = facts()
+    cost = SHORT | ({"tiers": [{"tier": {"type": "context", "size": 100000}, **LONG}]})
+    model = data["anthropic"]["models"]["claude-opus-5-6"] | {"id": name}
+    model["cost"] = cost if theirs is None else SHORT | theirs
+    data["anthropic"]["models"] = {name: model}
+    other = {o.id: o for o in fill.read_facts(exact(data), NOW).offers}[f"anthropic/{name}"]
+    return read(listed)[f"anthropic/{name}"], other
+
+
+def filled(priced: Offer, other: Offer) -> bool:
+    (offer,) = anthropic.read_models(ANTHROPIC_LIST, NOW).offers
+    offer = offer.model_copy(update={"id": other.id.partition("/")[2]})
+    return bool(fill.fill(offer, priced, other).prices)
+
+
+@pytest.mark.parametrize("what", ["input", "output", "cache_read", "cache_write"])
+@pytest.mark.parametrize("factor", [101.0, 4.5, 1.0])
+def test_long_prompt_prices_are_checked_against_the_same_length(what: str, factor: float) -> None:
+    theirs = {**LONG, what: LONG[what] * factor}
+    tier = {"tier": {"type": "context", "size": 100000}, **theirs}
+    assert filled(*haiku(theirs={"tiers": [tier]})) is (factor == 1.0)
+
+
+def test_the_older_models_dev_long_price_is_checked_too() -> None:
+    over = {"tiers": [], "context_over_200k": {"input": 50, "output": 250}}
+    priced, other = haiku(theirs=over)
+    at_200k = tuple(
+        p.model_copy(update={"when": p.when.model_copy(update={"above_tokens": 200000})})
+        if p.when.above_tokens
+        else p
+        for p in priced.prices
+    )
+    assert not filled(priced.model_copy(update={"prices": at_200k}), other)
+
+
+@pytest.mark.parametrize(
+    "theirs",
+    [
+        {},
+        {"tiers": [{"tier": {"type": "context", "size": 200000}, "input": 9}]},
+        {"tiers": [{"tier": {"type": "context", "size": 100000}, "input": 0.5}]},
+    ],
+)
+def test_without_a_long_price_to_compare_only_an_absurd_one_is_refused(
+    theirs: dict[str, Any],
+) -> None:
+    assert filled(*haiku(theirs=theirs))
+    for what in ("output", "cache_read", "cache_write"):
+        assert not filled(*haiku({**LONG, what: SHORT[what] * 11}, theirs))
+
+
+def test_long_prompts_have_their_own_hour_long_write_price() -> None:
+    found = prices_of(haiku()[0])
+    assert found["cache_write", None, 60] == Decimal("0.2")
+    assert found["cache_write", 100000, 60] == 1
+    dearer = prices_of(haiku({**LONG, "cache_write": 1.5})[0])
+    assert dearer["cache_write", 100000, 60] == Decimal("1.5")
+    unwritten = {name: usd for name, usd in LONG.items() if name != "cache_write"}
+    short: dict[str, Any] = {"input": 0.1, "output": 0.5, "cache_write_1h_multiple": 3.0}
+    rates = period(**short, tiers=[{"above": 100000, **unwritten}])
+    listed = read(price_list(anthropic={"m": {"standard": [rates]}}))
+    assert prices_of(listed["anthropic/m"])["cache_write", 100000, 60] == Decimal("1.5")
+
+
 @pytest.mark.parametrize(
     "rates",
     [
@@ -306,12 +385,28 @@ def test_only_what_is_used_of_a_model_is_kept() -> None:
     model = data["openai"]["models"]["gpt-6.3-astra"]
     plain = fill.read_facts(exact(data), NOW).offers
     # Numbers that share one hash would make every later look at the offer slow.
-    sizes = [{"tier": {"size": 1000 + n * (2**61 - 1)}, "input": 1} for n in range(300)]
-    model["cost"] |= {"tiers": sizes, "context_over_200k": {"input": 1}}
+    sizes = [{"tier": {"size": 1000 + n * (2**61 - 1)}, "input": 1} for n in range(1, 300)]
+    model["cost"] |= {"tiers": sizes, "context_over_200k": {"other": 1}}
     model["experimental"] = {"modes": {"fast": {"cost": {"input": 1}}}}
     model["limit"]["other"] = model["surprise"] = {"a": 1}
     assert fill.read_facts(exact(data), NOW).offers == plain
     assert plain[-1].limits.context and plain[-1].can.effort and len(plain[-1].prices) == 4
+
+
+def test_of_models_devs_long_prices_only_a_few_with_a_real_length_are_kept() -> None:
+    data = facts()
+    model = data["openai"]["models"]["gpt-6.3-astra"]
+    line = {"input": 16, "other": 1}
+    odd = [None, True, 0, -1, 10**30, "1000"]
+    tiers = [{"tier": {"size": size}, **line} for size in odd]
+    tiers += [{"tier": {"type": "other", "size": 5}, **line}]
+    tiers += [{"tier": {"size": 1000 + n}, **line} for n in range(50)]
+    model["cost"] |= {"tiers": tiers}
+    (offer,) = [
+        o for o in fill.read_facts(exact(data), NOW).offers if o.id == "openai/gpt-6.3-astra"
+    ]
+    lengths = [p.when.above_tokens for p in offer.prices if p.when.above_tokens is not None]
+    assert lengths == [1000] and len(offer.prices) == 5
 
 
 def test_old_prices_do_not_count_towards_the_limit() -> None:

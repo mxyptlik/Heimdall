@@ -203,6 +203,11 @@ def _lines(provider: str, rates: Any) -> tuple[Price, ...]:
         found += [
             Price(what=name, usd=usd, when=When(above_tokens=above)) for name, usd in long.items()
         ]
+        if times is not None and provider == "anthropic":
+            # The list gives no long-prompt multiple, so its own one for this model is used.
+            hour = max(long["input"] * times, long.get("cache_write", Decimal(0)))
+            when = When(above_tokens=above, kept_minutes=60)
+            found.append(Price(what="cache_write", usd=hour, when=when))
     # Only where images or sound cost more than text, so that nobody mistakes them for text.
     media = mapping(rates.get("modalities"))
     for medium in ("image", "audio", "video"):
