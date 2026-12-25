@@ -7,6 +7,7 @@ version numbers and display names are never rewritten. A display name such as
 ``"Claude"`` is simply an unknown model.
 """
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -117,8 +118,21 @@ def validate_offer_aliases(aliases: Mapping[tuple[str, str], str]) -> None:
 validate_offer_aliases(OFFER_MODEL_ALIASES)
 
 
+_CLAUDE = re.compile(r"claude-([a-z]+)-(\d{1,2})-(\d{1,2})")
+
+
 def offer_card_model(
     provider: str, offer_id: str, aliases: Mapping[tuple[str, str], str] = OFFER_MODEL_ALIASES
 ) -> str | None:
-    """The reviewed canonical card model id for this exact offer, or None."""
-    return aliases.get((provider, offer_id))
+    """The canonical card model id for this exact offer, or None.
+
+    Anthropic writes claude-opus-5-6 where the cards write claude-opus-5.6. That one spelling is
+    changed by rule, so new models need no entry. Dated and other names are left alone, and the
+    caller still needs exactly one card with the result.
+    """
+    if (provider, offer_id) in aliases:
+        return aliases[provider, offer_id]
+    if provider == "anthropic" and (found := _CLAUDE.fullmatch(offer_id)):
+        name, major, minor = found.groups()
+        return f"anthropic/claude-{name}-{major}.{minor}"
+    return None

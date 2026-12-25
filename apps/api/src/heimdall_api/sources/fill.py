@@ -1,0 +1,114 @@
+"""Filling what a provider's own model list leaves out.
+
+OpenAI, Anthropic and Google do not give prices there, and OpenAI gives no limits either. Prices
+come from model-prices.com and other facts from models.dev. The provider's own word always wins,
+and nothing here says which model an offer is.
+"""
+
+from collections.abc import Mapping
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+from ..offer import Offer, Price, When
+from . import model_prices, models_dev
+from ._common import Reading
+
+PROVIDERS: Mapping[str, str] = {
+    "openai": "openai",
+    "anthropic": "anthropic",
+    "google-ai-studio": "google",
+}
+"""Our connection -> the name both lists give that provider. Resellers set their own prices."""
+
+LONGEST = timedelta(days=7)
+"""How long the last good copy is used when a list cannot be read."""
+MOST_CONTEXT = 10_000_000
+MOST_APART = 4
+"""Prices further apart than this in the two lists mean that one of them is badly wrong."""
+FORMATS = {"openai": frozenset({"responses"})}
+"""OpenAI's newer models refuse the chat requests we send today, which use `max_tokens`."""
+NO_EFFORT = frozenset({"google-ai-studio"})
+"""Its requests do not carry an effort level in a form it accepts yet."""
+
+
+def read_facts(data: Any, read_at: datetime) -> Reading:
+    """models.dev, only for these providers."""
+    if not isinstance(data, Mapping):
+        raise ValueError("models.dev did not answer with an object")
+    names = sorted(PROVIDERS.values())
+    reading = models_dev.read_models({n: data[n] for n in names if n in data}, read_at)
+    for name in names:
+        if not any(offer.id.startswith(f"{name}/") for offer in reading.offers):
+            raise ValueError(f"models.dev lists no models for {name}")
+    return reading
+
+
+def read_prices(data: Any, read_at: datetime) -> Reading:
+    return model_prices.read_prices(data, frozenset(PROVIDERS.values()), read_at)
+
+
+def fill(offer: Offer, priced: Offer | None, facts: Offer | None) -> Offer:
+    """The offer with its gaps filled, naming in `sources` who said each filled fact."""
+    provider = PROVIDERS.get(offer.connection)
+    if provider is None:
+        return offer
+    for other in (priced, facts):
+        if other is not None and other.id != f"{provider}/{offer.id}":
+            raise ValueError(f"{other.id!r} does not describe {offer.connection}/{offer.id}")
+    new: dict[str, Any] = {}
+    sources = dict(offer.sources)
+    if priced is not None and not offer.prices and _believable(priced, facts):
+        new["prices"] = priced.prices
+        sources["prices"] = model_prices.CONNECTION
+        if (formats := FORMATS.get(offer.connection)) is not None:
+            new["doors"] = tuple(door for door in offer.doors if door.format in formats)
+    if facts is not None:
+        for name in ("reads", "writes"):
+            if getattr(offer, name) is None and getattr(facts, name) is not None:
+                new[name] = getattr(facts, name)
+                sources[name] = models_dev.CONNECTION
+        limits = _limits(offer, facts)
+        abilities = {
+            name: getattr(facts.can, name)
+            for name in ("tools", "structured_output", "reasoning", "effort")
+            if getattr(offer.can, name) is None
+            and getattr(facts.can, name) is not None
+            and not (name == "effort" and offer.connection in NO_EFFORT)
+        }
+        if limits:
+            new["limits"] = offer.limits.model_copy(update=limits)
+        if abilities:
+            new["can"] = offer.can.model_copy(update=abilities)
+        sources |= {f"limits.{name}": models_dev.CONNECTION for name in limits}
+        sources |= {f"can.{name}": models_dev.CONNECTION for name in abilities}
+    return offer.model_copy(update={**new, "sources": sources}) if new else offer
+
+
+def _limits(offer: Offer, facts: Offer) -> dict[str, int]:
+    found = {
+        name: value
+        for name in ("context", "input", "output")
+        if getattr(offer.limits, name) is None
+        and (value := getattr(facts.limits, name)) is not None
+        and value <= MOST_CONTEXT
+    }
+    context = offer.limits.context or found.get("context")
+    if context is not None and found.get("output", 0) > context:
+        del found["output"]
+    return found
+
+
+def _usual(prices: tuple[Price, ...], what: str) -> Decimal | None:
+    return next((p.usd for p in prices if p.what == what and p.when == When()), None)
+
+
+def _believable(priced: Offer, facts: Offer | None) -> bool:
+    for what in ("input", "output"):
+        ours = _usual(priced.prices, what)
+        if not ours:
+            return False
+        theirs = None if facts is None else _usual(facts.prices, what)
+        if theirs and not theirs / MOST_APART <= ours <= theirs * MOST_APART:
+            return False
+    return True

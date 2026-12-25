@@ -2,6 +2,9 @@
 
 The stored offer is in the shape `offer.Offer` describes. Its hash and comparison leave out
 `read_at`, so a new reading that changes nothing does not look like a change.
+
+What a provider leaves out is filled when offers are read, never in what is stored. So a filled
+fact cannot outlive its source or pass for the provider's own.
 """
 
 import json
@@ -9,7 +12,7 @@ import random
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
 from typing import Literal, cast
@@ -19,6 +22,7 @@ from pydantic import BaseModel, TypeAdapter
 
 from .db import Database
 from .offer import Offer
+from .sources import fill, model_prices, models_dev
 
 type Json = None | bool | int | float | str | list[Json] | dict[str, Json]
 type _Conn = asyncpg.pool.PoolConnectionProxy
@@ -97,12 +101,14 @@ class OfferStore:
         *,
         interval: timedelta = DEFAULT_INTERVAL,
         random_fraction: Callable[[], float] = random.random,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         if interval <= timedelta(0):
             raise ValueError("the interval must be positive")
         self._pool = pool
         self._interval = interval
         self._random_fraction = random_fraction
+        self._clock = clock
 
     async def ensure(self, connections: Sequence[str]) -> None:
         """Makes sure each connection has a reading state row."""
@@ -360,6 +366,34 @@ class OfferStore:
         return self._interval * (LEAST_FACTOR + 0.2 * fraction)
 
     async def present(self, connection: str) -> list[Offer]:
+        """What the connection sells now, with its gaps filled from the reference lists."""
+        provider = fill.PROVIDERS.get(connection)
+        if provider is None:
+            return await self.present_raw(connection)
+        rows = await self._pool.fetch(
+            "SELECT o.offer, p.offer AS priced, f.offer AS facts FROM core.offers o"
+            " LEFT JOIN core.offers p ON p.connection = $3 AND p.id = $2 || '/' || o.id"
+            " AND p.gone_at IS NULL AND p.last_seen >= $5"
+            " LEFT JOIN core.offers f ON f.connection = $4 AND f.id = $2 || '/' || o.id"
+            " AND f.gone_at IS NULL AND f.last_seen >= $5"
+            " WHERE o.connection = $1 AND o.gone_at IS NULL ORDER BY o.id",
+            connection,
+            provider,
+            model_prices.CONNECTION,
+            models_dev.CONNECTION,
+            self._clock() - fill.LONGEST,
+        )
+        return [
+            fill.fill(
+                _offer(row["offer"]),
+                None if row["priced"] is None else _offer(row["priced"]),
+                None if row["facts"] is None else _offer(row["facts"]),
+            )
+            for row in rows
+        ]
+
+    async def present_raw(self, connection: str) -> list[Offer]:
+        """Only what the connection itself said."""
         rows = await self._pool.fetch(
             "SELECT offer FROM core.offers WHERE connection = $1 AND gone_at IS NULL ORDER BY id",
             connection,
