@@ -213,6 +213,16 @@ class Chat(Format):
         written = count(details.get("cache_write_tokens"))
         if input_tokens is None and output_tokens is None:
             return None
+        total = count(outcome.usage.get("total_tokens"))
+        if (
+            input_tokens is not None
+            and output_tokens is not None
+            and total is not None
+            and _google_direct(outcome.served_model)
+        ):
+            # Google can count thinking only in the total. Cached tokens are part of the
+            # prompt, and thinking already in the completion makes the two numbers equal.
+            output_tokens = max(output_tokens, total - input_tokens)
         return (input_tokens, output_tokens, cached, written)
 
     def usage(self, outcome: Outcome) -> Usage | None:
@@ -230,3 +240,8 @@ class Chat(Format):
             cache_read_tokens=tokens[2],
             cache_write_tokens=tokens[3],
         )
+
+
+def _google_direct(model: str | None) -> bool:
+    """A model named as Google's own endpoint names it. Routers write "google/..."."""
+    return (model or "").removeprefix("models/").startswith(("gemini-", "gemma-"))
