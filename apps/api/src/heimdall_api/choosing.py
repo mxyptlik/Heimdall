@@ -32,7 +32,8 @@ belong to one workspace.
 Prices are compared as exact ``Decimal`` values from the token price lines, never as floats.
 Only input/output lines priced per million tokens are used. Conditional lines for tiers, batch,
 regions, details and cache durations are ignored. Long-prompt lines ("above_tokens") apply when
-the request's input tokens are strictly greater than the threshold; if several thresholds apply,
+the request's input tokens reach ``offer.shortest_long_prompt`` (some providers count the
+threshold itself, others only longer prompts); if several thresholds apply,
 the largest threshold (the most specific one) is used. Hourly lines apply only when the request's
 current time falls inside their window; for several matching lines the dearest is used, so a
 choice is never made from a cheaper unusual price. Serving filters out offers whose input or
@@ -51,7 +52,7 @@ from urllib.parse import SplitResult, urlsplit
 
 from .connection_policy import ConnectionPolicy, PolicyMatch
 from .connections import BY_ID, Connection, FormatName, PaidBy, Provider
-from .offer import Door, Hours, Media, Offer, Price
+from .offer import Door, Hours, Media, Offer, Price, shortest_long_prompt
 
 ChoiceReason = Literal[
     "named_connection",
@@ -341,7 +342,8 @@ def _price_for(offer: Offer, what: str, input_tokens: int, now: datetime) -> Dec
     long_lines = [
         price
         for price in lines
-        if price.when.above_tokens is not None and input_tokens > price.when.above_tokens
+        if price.when.above_tokens is not None
+        and input_tokens >= shortest_long_prompt(offer.connection, price.when.above_tokens)
     ]
     if long_lines:
         highest = max(

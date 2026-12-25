@@ -79,11 +79,11 @@ def test_settings_fail_closed(tmp_path: Path) -> None:
 
 def test_long_prompts_are_held_at_the_long_prompt_price() -> None:
     haiku = load_pool().models["anthropic/claude-haiku-5.5"]
-    short = haiku.worst_case(100_000, 1000, hour_cache=False)
-    long = haiku.worst_case(100_001, 1000, hour_cache=False)
-    assert short == 100_000 * 125 + 1000 * 500
-    assert long == 100_001 * 625 + 1000 * 2500
-    assert haiku.worst_case(100_000, 1000, hour_cache=True) == 100_000 * 200 + 1000 * 500
+    short = haiku.worst_case(99_999, 1000, hour_cache=False)
+    long = haiku.worst_case(100_000, 1000, hour_cache=False)
+    assert short == 99_999 * 125 + 1000 * 500
+    assert long == 100_000 * 625 + 1000 * 2500
+    assert haiku.worst_case(99_999, 1000, hour_cache=True) == 99_999 * 200 + 1000 * 500
 
 
 def test_events_survive_any_split() -> None:

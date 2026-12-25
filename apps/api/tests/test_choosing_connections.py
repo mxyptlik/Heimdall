@@ -605,10 +605,11 @@ def test_cheapest_paid_by_use_uses_exact_decimal_long_prompt_and_ignores_conditi
     assert chosen is not None
     assert chosen.connection_id == second.id
 
-    # Exactly at the threshold the base lines still apply ("above_tokens" is strict).
-    at_threshold = price_for_request(offers[0], 100_000, 0, NOW)
-    assert at_threshold is not None
-    assert at_threshold.input_usd_per_million == Decimal("0.1")
+    # OpenRouter's number is itself long enough; OpenCode Zen's means strictly longer.
+    for offered, usd in ((offers[0], "0.5"), (offers[1], "0.15")):
+        at_threshold = price_for_request(offered, 100_000, 0, NOW)
+        assert at_threshold is not None
+        assert at_threshold.input_usd_per_million == Decimal(usd)
 
 
 def test_cheapest_paid_by_use_compares_tiny_decimal_differences_exactly() -> None:

@@ -111,7 +111,8 @@ def most_it_could_cost(card: Mapping[str, Any], needs: Needs) -> float | None:
     price = card["price_usd_per_million"]
     if price["input"] is None or price["output"] is None:
         return None
-    dearest = [price, *[p for p in price["long_prompt"] if needs.input_tokens > p["above_tokens"]]]
+    # A card's above_tokens is the shortest prompt that pays the price.
+    dearest = [price, *[p for p in price["long_prompt"] if needs.input_tokens >= p["above_tokens"]]]
     read = max(max(p["input"], p.get("cache_write") or 0) for p in dearest)
     return float(
         (needs.input_tokens * read + needs.output_tokens * max(p["output"] for p in dearest)) / 1e6

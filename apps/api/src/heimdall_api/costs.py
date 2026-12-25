@@ -11,7 +11,7 @@ from decimal import Decimal
 from .formats.base import Format, Outcome
 from .ledger import Usage
 from .money import token_cost_ceiling, usd_to_nanos
-from .offer import Offer, Price
+from .offer import Offer, Price, shortest_long_prompt
 from .pool import Model
 
 _CORE_PRICES = ("input", "output", "cache_read", "cache_write")
@@ -100,7 +100,8 @@ def _is_hour_cache_write(price: Price) -> bool:
 def _offer_usd(offer: Offer, what: str, input_tokens: int) -> Decimal | None:
     """The applicable standard price line for `what`, or None if there is none.
 
-    A line applies when its `above_tokens` is unset, or strictly below `input_tokens`. Among
+    A line applies when its `above_tokens` is unset, or `input_tokens` is long enough for the
+    offer's connection (`shortest_long_prompt`). Among
     applicable lines, the longest prompt length wins.
     """
     best: tuple[tuple[int, int], Decimal] | None = None
@@ -108,7 +109,7 @@ def _offer_usd(offer: Offer, what: str, input_tokens: int) -> Decimal | None:
         if price.what != what or not _is_standard(price):
             continue
         above = price.when.above_tokens
-        if above is not None and input_tokens <= above:
+        if above is not None and input_tokens < shortest_long_prompt(offer.connection, above):
             continue
         rank = (above or 0, 1 if price.when.kept_minutes == _STANDARD_CACHE_MINUTES else 0)
         if best is None or rank > best[0]:
@@ -123,7 +124,7 @@ def _offer_hour_cache_usd(offer: Offer, input_tokens: int) -> Decimal | None:
         if not _is_hour_cache_write(price):
             continue
         above = price.when.above_tokens
-        if above is not None and input_tokens <= above:
+        if above is not None and input_tokens < shortest_long_prompt(offer.connection, above):
             continue
         rank = above or 0
         if best is None or rank > best[0]:

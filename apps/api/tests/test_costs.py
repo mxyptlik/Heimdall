@@ -163,14 +163,14 @@ def test_offer_prices_convert_decimal_and_ignore_nonstandard_lines() -> None:
             ),
         )
     )
-    assert price_from_offer(offer, 100_000) == TokenPrice(
+    assert price_from_offer(offer, 99_999) == TokenPrice(
         input=BASE.input,
         output=BASE.output,
         cache_read=BASE.cache_read,
         cache_write=BASE.cache_write,
         cache_write_1h=200_000_000,
     )
-    assert price_from_offer(offer, 100_001) == TokenPrice(
+    assert price_from_offer(offer, 100_000) == TokenPrice(
         input=LONG.input,
         output=LONG.output,
         cache_read=LONG.cache_read,
