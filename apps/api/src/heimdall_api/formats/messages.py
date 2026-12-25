@@ -217,7 +217,7 @@ class Messages(Format):
             outcome.served_model = clean_text(source.get("model")) or outcome.served_model
             if isinstance(source.get("usage"), dict):
                 found = {k: v for k, v in source["usage"].items() if v is not None}
-                outcome.usage = {**outcome.usage, **found}
+                outcome.usage = self._merge_usage(outcome.usage, found)
             outcome.cut_off |= source.get("stop_reason") == "max_tokens"
         delta = data.get("delta") if kind == "message_delta" else None
         if isinstance(delta, dict):
@@ -225,11 +225,60 @@ class Messages(Format):
         if kind in ("message_stop", "message"):
             outcome.finished = True
 
+    @staticmethod
+    def _merge_usage(existing: Json, found: Json) -> Json:
+        merged = {**existing, **found}
+        before = existing.get("cache_creation")
+        after = found.get("cache_creation")
+        if isinstance(before, dict) or isinstance(after, dict):
+            cache_creation = dict(before) if isinstance(before, dict) else {}
+            if isinstance(after, dict):
+                cache_creation.update({k: v for k, v in after.items() if v is not None})
+            if cache_creation:
+                merged["cache_creation"] = cache_creation
+        return merged
+
+    @staticmethod
+    def _write_counts(usage: Json) -> tuple[int | None, int | None, int | None]:
+        """Total, five-minute and one-hour cache-write tokens.
+
+        An explicit `cache_creation` breakdown wins over its top-level total. If the explicit
+        counts sum to less than the top-level total, the unexplained residual is billed as a
+        one-hour write, the more expensive lifetime, so a partial breakdown never undercharges.
+        Without a usable breakdown, the top-level total remains a standard five-minute write.
+        """
+        reported = count(usage.get("cache_creation_input_tokens"))
+        breakdown = usage.get("cache_creation")
+        if not isinstance(breakdown, dict):
+            return (reported, None, None)
+        raw_five = breakdown.get("ephemeral_5m_input_tokens")
+        raw_hour = breakdown.get("ephemeral_1h_input_tokens")
+        five = count(raw_five)
+        hour = count(raw_hour)
+        if (
+            (five is None and hour is None)
+            or (raw_five is not None and five is None)
+            or (raw_hour is not None and hour is None)
+        ):
+            return (reported, None, None)
+        five = five or 0
+        hour = hour or 0
+        explicit = five + hour
+        if reported is not None and reported > explicit:
+            hour += reported - explicit
+        return (five + hour, five, hour)
+
+    def cache_write_lifetimes(self, outcome: Outcome) -> tuple[int | None, int | None] | None:
+        _total, five, hour = self._write_counts(outcome.usage)
+        if five is None or hour is None:
+            return None
+        return (five, hour)
+
     def token_usage(
         self, outcome: Outcome
     ) -> tuple[int | None, int | None, int | None, int | None] | None:
         read = count(outcome.usage.get("cache_read_input_tokens"))
-        write = count(outcome.usage.get("cache_creation_input_tokens"))
+        write = self._write_counts(outcome.usage)[0]
         fresh = count(outcome.usage.get("input_tokens"))
         output_tokens = count(outcome.usage.get("output_tokens"))
         if fresh is None and output_tokens is None:

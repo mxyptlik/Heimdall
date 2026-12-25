@@ -5,7 +5,7 @@ them that way. An offer from a provider gives decimal US dollars per million tok
 converted exactly with Decimal and rounded up, so a calculated cost is never too small.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 
 from .formats.base import Format, Outcome
@@ -16,20 +16,25 @@ from .pool import Model
 
 _CORE_PRICES = ("input", "output", "cache_read", "cache_write")
 _STANDARD_CACHE_MINUTES = 5
+_HOUR_CACHE_MINUTES = 60
 """The default cache lifetime, which is what a standard on-demand call writes."""
 
 
 @dataclass(frozen=True)
 class TokenPrice:
-    """Four prices in nano-dollars per million tokens."""
+    """Four standard prices plus the optional one-hour cache-write price, in nanos per million."""
 
     input: int
     output: int
     cache_read: int
     cache_write: int
+    cache_write_1h: int | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
-        if min(self.input, self.output, self.cache_read, self.cache_write) < 0:
+        values: tuple[int, ...] = (self.input, self.output, self.cache_read, self.cache_write)
+        if self.cache_write_1h is not None:
+            values += (self.cache_write_1h,)
+        if min(values) < 0:
             raise ValueError("token prices must not be negative")
 
 
@@ -57,6 +62,19 @@ def price_from_model(model: Model, input_tokens: int) -> TokenPrice | None:
     )
 
 
+def _is_standard_base(price: Price) -> bool:
+    if price.per != "million_tokens" or price.what not in _CORE_PRICES:
+        return False
+    when = price.when
+    return not (
+        when.tier is not None
+        or when.batch is True
+        or when.region is not None
+        or when.detail is not None
+        or when.hours
+    )
+
+
 def _is_standard(price: Price) -> bool:
     """Whether a price line applies to a standard on-demand call.
 
@@ -64,16 +82,19 @@ def _is_standard(price: Price) -> bool:
     lifetimes are not what an ordinary call buys, so they are left out. A cache write with no
     lifetime named, or with the default 5-minute lifetime, is standard.
     """
-    if price.per != "million_tokens" or price.what not in _CORE_PRICES:
+    if not _is_standard_base(price):
         return False
-    when = price.when
-    if when.tier is not None or when.batch is True or when.region is not None:
-        return False
-    if when.detail is not None or when.hours:
-        return False
-    if when.kept_minutes is not None:
-        return price.what == "cache_write" and when.kept_minutes == _STANDARD_CACHE_MINUTES
+    if price.when.kept_minutes is not None:
+        return price.what == "cache_write" and price.when.kept_minutes == _STANDARD_CACHE_MINUTES
     return True
+
+
+def _is_hour_cache_write(price: Price) -> bool:
+    return (
+        _is_standard_base(price)
+        and price.what == "cache_write"
+        and price.when.kept_minutes == _HOUR_CACHE_MINUTES
+    )
 
 
 def _offer_usd(offer: Offer, what: str, input_tokens: int) -> Decimal | None:
@@ -95,6 +116,21 @@ def _offer_usd(offer: Offer, what: str, input_tokens: int) -> Decimal | None:
     return None if best is None else best[1]
 
 
+def _offer_hour_cache_usd(offer: Offer, input_tokens: int) -> Decimal | None:
+    """The applicable 60-minute cache-write price line, or None if there is none."""
+    best: tuple[int, Decimal] | None = None
+    for price in offer.prices:
+        if not _is_hour_cache_write(price):
+            continue
+        above = price.when.above_tokens
+        if above is not None and input_tokens <= above:
+            continue
+        rank = above or 0
+        if best is None or rank > best[0]:
+            best = (rank, price.usd)
+    return None if best is None else best[1]
+
+
 def _to_nanos_per_million(usd: Decimal) -> int | None:
     """Convert decimal USD per million tokens to nanos per million, rounded up."""
     try:
@@ -108,6 +144,8 @@ def price_from_offer(offer: Offer, input_tokens: int) -> TokenPrice | None:
 
     Returns None when the input or output price is unavailable or cannot be represented.
     A missing cache-read or cache-write price falls back to the input price, as in `pool.py`.
+    A one-hour cache write uses the offer's 60-minute price, or twice the input price when the
+    offer has none, never the standard five-minute cache-write price.
     """
     if input_tokens < 0:
         return None
@@ -124,11 +162,20 @@ def price_from_offer(offer: Offer, input_tokens: int) -> TokenPrice | None:
         rates[what] = nanos
     if "input" not in rates or "output" not in rates:
         return None
+    hour_usd = _offer_hour_cache_usd(offer, input_tokens)
+    if hour_usd is None:
+        hour_write = 2 * rates["input"]
+    else:
+        hour_nanos = _to_nanos_per_million(hour_usd)
+        if hour_nanos is None:
+            return None
+        hour_write = hour_nanos
     return TokenPrice(
         input=rates["input"],
         output=rates["output"],
         cache_read=rates.get("cache_read", rates["input"]),
         cache_write=rates.get("cache_write", rates["input"]),
+        cache_write_1h=hour_write,
     )
 
 
@@ -150,7 +197,10 @@ def cost_of(
     OpenAI formats `input_total` already includes cached tokens; for Anthropic Messages it is
     fresh plus cache-read plus cache-write. In every case the costed fresh input is
     `max(input_total - cache_read - cache_write, 0)`, and each component is rounded up
-    separately with `token_cost_ceiling`.
+    separately with `token_cost_ceiling`. When a format splits cache writes by lifetime, the
+    five-minute count uses the standard cache-write price and the one-hour count uses the
+    one-hour price (or twice the input price), so one-hour writes are never charged as
+    five-minute writes.
 
     `prices` may be a ready `TokenPrice`, or a `pool.Model` or `Offer` to price for the
     reported total input token count. Missing input or output tokens, or missing prices, give
@@ -169,18 +219,35 @@ def cost_of(
         return None
     cache_read = None if used[2] is None else read
     cache_write = None if used[3] is None else write
+    split = fmt.cache_write_lifetimes(outcome)
+    if split is None:
+        write_five = write
+        write_hour = 0
+    else:
+        five = 0 if split[0] is None else _token_count(split[0])
+        hour = 0 if split[1] is None else _token_count(split[1])
+        if five is None or hour is None:
+            return None
+        write_five = five
+        write_hour = hour
+        write = five + hour
+        cache_write = write
     if isinstance(prices, Model):
         prices = price_from_model(prices, total)
     elif isinstance(prices, Offer):
         prices = price_from_offer(prices, total)
     if prices is None:
         return None
+    hour_write_price = prices.cache_write_1h
+    if hour_write_price is None:
+        hour_write_price = 2 * prices.input
     fresh = max(total - read - write, 0)
     cost = (
         token_cost_ceiling(fresh, prices.input)
         + token_cost_ceiling(output, prices.output)
         + token_cost_ceiling(read, prices.cache_read)
-        + token_cost_ceiling(write, prices.cache_write)
+        + token_cost_ceiling(write_five, prices.cache_write)
+        + token_cost_ceiling(write_hour, hour_write_price)
     )
     return Usage(
         cost_nanos=cost,
