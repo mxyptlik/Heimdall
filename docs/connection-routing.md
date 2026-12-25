@@ -80,8 +80,10 @@ Decided from the completed local feasibility report (2026-12-25):
 ## Status report — 2026-12-25 (merged Task 3)
 
 This is the merged Task 3 state on `task/t3-integration`: workstreams 1a–1d plus model identity
-and key controls. It supersedes the earlier foundation report below. The migrations directory
-for this state ends at `0026_session_connection_ticket.sql`; no `0027_*.sql` is present.
+and key controls. It supersedes the earlier foundation report below. The connection-routing
+migrations for this state are `0022_routing_policy.sql`, `0023_session_connections.sql`,
+`0025_plan_usage_probe.sql`, `0026_session_connection_ticket.sql`,
+`0027_session_pin_ticket.sql`, and `0028_session_task_ticket.sql`.
 
 ### Merged behavior
 
@@ -106,20 +108,28 @@ for this state ends at `0026_session_connection_ticket.sql`; no `0027_*.sql` is 
 /v1/workspaces/{workspace}/connections/{connection}/try-now` is the manual bypass for a
   still-active unknown-renewal limit. Background writes are revision-checked, and a failed
   background refresh schedules its next check with the configured backoff without overwriting
-  newer provider data: through CAS when a snapshot row exists, and through a process-shared
-  retry schedule on `PlanUsageRefresher` when the first refresh fails before any row exists
-  (cleared on success or connection removal), so a new failing connection is not retried every
-  60 seconds. `try-now` evaluates the snapshot at the current time,
-  so an expired stored renewal is treated as not limited (`NOT_LIMITED`) rather than
+  newer provider data: through CAS when a snapshot row exists, and through a per-refresher
+  in-memory retry schedule when the first refresh fails before any row exists (cleared on
+  success or connection removal), so a new failing connection is not retried every 60 seconds.
+  That first-failure schedule is per process and per refresher instance, so each worker takes
+  its own first retry before its entry exists; persisted snapshots still use database CAS.
+  The connection cooldown is likewise per process. `try-now` evaluates the snapshot at the
+  current time, so an expired stored renewal is treated as not limited (`NOT_LIMITED`) rather than
   `KNOWN_RESET_TIME`. `Retry-After` is only a retry hint (`next_check_at`, `renews_at = None`);
   only explicit provider reset fields/headers set `renews_at`. Live refusal observations now
   carry provider headers/body transiently on `ProviderRefused`, and `Calls.observe_refusal`
   forwards them to the classifier; they are never logged or stored raw.
-- **1c — sticky conversation connections:** migrations `0023_session_connections.sql` and
-  `0026_session_connection_ticket.sql` store a conversation's connection in
-  `core.session_connections` with ordered ticket CAS pending writes and rollback on refusal.
-  Both `auto` and named-model requests read and share this connection
-  memory; named-model requests do not touch the auto model/effort/task pin in `core.sessions`.
+- **1c — sticky conversation connections:** migrations `0023_session_connections.sql`,
+  `0026_session_connection_ticket.sql`, `0027_session_pin_ticket.sql` and
+  `0028_session_task_ticket.sql` store a conversation's connection in
+  `core.session_connections` and its auto pin in `core.sessions`. Ticket and
+  `written_by_request` ownership order pending writes, while the last committed connection and
+  pin fields (model, effort, task and connection, plus committed `task_id`) stay separate from
+  another request's pending row. A pending row is ignored as the committed baseline; rollback
+  on refusal restores the committed values only if this request still owns the pending write,
+  and stale or older requests cannot overwrite or erase a newer committed connection, pin or
+  `task_id`. Both `auto` and named-model requests read and share this connection memory;
+  named-model requests do not touch the auto model/effort/task pin in `core.sessions`.
   A conversation on another workspace's connection id never reaches that workspace's
   connection. A renewed plan is preferred for a new conversation; an ongoing conversation stays
   on its sticky connection.

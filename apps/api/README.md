@@ -287,7 +287,7 @@ The workspace named in the settings takes its key, cap and limits from them at e
 
 `HEIMDALL_HOST`, `HEIMDALL_PORT`, `HEIMDALL_WORKERS`, `HEIMDALL_PROVIDER_URL`, `HEIMDALL_PROVIDER_TIMEOUT_S` and `HEIMDALL_PROVIDER_IDLE_S` are optional. The server does not read `.env` files.
 
-With `HEIMDALL_WORKERS` above 1, each worker process runs its own copy of the server on the same port, so every processor core can be used. Each process opens up to 10 database connections. Each process also keeps its own memory of recent work, such as which models are resting after a refusal, and each runs the bookkeeping loop.
+With `HEIMDALL_WORKERS` above 1, each worker process runs its own copy of the server on the same port, so every processor core can be used. Each process opens up to 10 database connections. Each process also keeps its own memory of recent work, such as which models are resting after a refusal, the short connection cooldown, and the first-failure plan-refresh backoff before a snapshot row exists; persisted plan snapshots still use database CAS. Each runs the bookkeeping loop.
 
 Without a limit from the caller, a reply may use up to 32,000 tokens.
 

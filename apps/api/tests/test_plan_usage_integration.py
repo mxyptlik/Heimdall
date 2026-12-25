@@ -672,6 +672,73 @@ async def test_failed_first_refresh_without_snapshot_uses_backoff(world: World) 
         assert len(ours) == 3
 
 
+async def test_first_refresh_backoff_map_is_not_shared_between_refresher_instances(
+    world: World,
+) -> None:
+    world.now[0] = NOW
+    workspace = await world.workspace()
+    key = "sk-first-refresh-instances-unique-01"
+    go = await world.create(workspace, "opencode-go", "Go", key)
+    calls: list[tuple[str, str]] = []
+    handler = usage_handler(
+        calls,
+        opencode=httpx.Response(500, json={"error": {"message": "boom"}}),
+    )
+
+    def ours() -> list[str]:
+        return [url for url, auth in calls if auth == f"Bearer {key}"]
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        first = PlanUsageRefresher(world.store, world.plans, client, clock=lambda: world.now[0])
+        second = PlanUsageRefresher(world.store, world.plans, client, clock=lambda: world.now[0])
+        await first.run_due()
+        assert ours() == [OPENCODE_GO_USAGE_URL]
+
+        world.now[0] = NOW + timedelta(seconds=60)
+        await first.run_due()
+        assert ours() == [OPENCODE_GO_USAGE_URL]
+
+        await second.run_due()
+        assert ours() == [OPENCODE_GO_USAGE_URL, OPENCODE_GO_USAGE_URL]
+        assert await world.plans.get(go.id, workspace=workspace, raw=True) is None
+
+        world.now[0] = NOW + timedelta(seconds=120)
+        await second.run_due()
+        assert len(ours()) == 2
+
+
+async def test_first_refresh_backoff_entry_is_cleared_when_connection_is_disabled(
+    world: World,
+) -> None:
+    world.now[0] = NOW
+    workspace = await world.workspace()
+    key = "sk-first-refresh-removal-unique-01"
+    go = await world.create(workspace, "opencode-go", "Go", key)
+    calls: list[tuple[str, str]] = []
+    handler = usage_handler(
+        calls,
+        opencode=httpx.Response(500, json={"error": {"message": "boom"}}),
+    )
+
+    def ours() -> list[str]:
+        return [url for url, auth in calls if auth == f"Bearer {key}"]
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        refresher = PlanUsageRefresher(world.store, world.plans, client, clock=lambda: world.now[0])
+        await refresher.run_due()
+        assert ours() == [OPENCODE_GO_USAGE_URL]
+
+        world.now[0] = NOW + timedelta(seconds=60)
+        await world.store.update(workspace, go.id, enabled=False)
+        await refresher.run_due()
+        assert ours() == [OPENCODE_GO_USAGE_URL]
+
+        world.now[0] = NOW + timedelta(seconds=120)
+        await world.store.update(workspace, go.id, enabled=True)
+        await refresher.run_due()
+        assert ours() == [OPENCODE_GO_USAGE_URL, OPENCODE_GO_USAGE_URL]
+
+
 async def test_first_refresh_success_clears_no_snapshot_retry(world: World) -> None:
     world.now[0] = NOW
     workspace = await world.workspace()
