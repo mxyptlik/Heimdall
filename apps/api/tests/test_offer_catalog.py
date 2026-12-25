@@ -397,6 +397,7 @@ def test_price_and_cost_for_a_specific_offer_are_exact_and_never_guessed() -> No
         output=200_000_000,
         cache_read=1,
         cache_write=1,
+        cache_write_1h=200_000_000,
     )
     assert cost_nanos_for_offer(tiny, 1_000_000, 1_000_000) == 300_000_000
 
