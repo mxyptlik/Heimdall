@@ -201,9 +201,17 @@ def card(
 
 
 def has_card(model: Mapping[str, Any]) -> bool:
-    """Not a name that only points at another model, and not an embedder or reranker."""
-    outputs = {str(kind).strip().lower() for kind in model["architecture"]["output_modalities"]}
-    return not model["id"].startswith("~") and not outputs & REMOVED_OUTPUTS
+    """Not a name that only points at another model, and not an embedder or reranker.
+
+    A model that does not say what it reads and writes gets no card either.
+    """
+    if model["id"].startswith("~"):
+        return False
+    about = model.get("architecture") or {}
+    reads, writes = about.get("input_modalities"), about.get("output_modalities")
+    if not isinstance(reads, list) or not isinstance(writes, list):
+        return False
+    return not {str(kind).strip().lower() for kind in writes} & REMOVED_OUTPUTS
 
 
 def build(

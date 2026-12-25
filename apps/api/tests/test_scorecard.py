@@ -88,6 +88,33 @@ def test_embedders_and_rerankers_get_no_card(output: str) -> None:
     assert [c["model_id"] for c in cards] == ["a/chat"]
 
 
+@pytest.mark.parametrize(
+    "architecture",
+    [
+        None,
+        {},
+        {"input_modalities": ["text"]},
+        {"input_modalities": ["text"], "output_modalities": None},
+        {"input_modalities": ["text"], "output_modalities": "text"},
+        {"output_modalities": ["text"]},
+        {"input_modalities": None, "output_modalities": ["text"]},
+    ],
+)
+def test_a_model_that_does_not_say_what_it_reads_and_writes_gets_no_card(
+    architecture: dict[str, Any] | None,
+) -> None:
+    models = [model("a/chat"), model("a/odd", architecture=architecture)]
+    cards = scorecard.build(models, [], {"a/chat": [], "a/odd": []}, DAY)
+    assert [c["model_id"] for c in cards] == ["a/chat"]
+
+
+def test_a_missing_architecture_does_not_stop_the_others() -> None:
+    odd, alias = model("a/odd"), model("~a/latest")
+    del odd["architecture"], alias["architecture"]
+    cards = scorecard.build([model("a/chat"), odd, alias], [], {"a/chat": [], "a/odd": []}, DAY)
+    assert [c["model_id"] for c in cards] == ["a/chat"]
+
+
 async def test_hosts_are_not_fetched_for_models_without_a_card(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
