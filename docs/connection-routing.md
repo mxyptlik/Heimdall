@@ -321,3 +321,36 @@ plan-usage pages.
   `Calls.observe_refusal` forwards them so automatic serving-path limit records use the full
   classifiers. Those values are never logged or stored raw; only the safe codes, kinds and
   computed renewal/backoff times are kept.
+
+## Connection reorder — 2026-12-25 (Task 5a)
+
+This closes the connection reorder gap noted above. It uses the existing encrypted connection
+table and `core.connections.position`; no schema migration is needed.
+
+- **Endpoint and payload:** `PUT /v1/workspaces/{workspace}/connections/order` replaces the
+  workspace's connection order in one request. The body must be
+  `{"connection_ids": ["<connection-id>", "..."]}`: the full list of every connection id
+  currently in the workspace, each exactly once, in the desired order. A partial list is not
+  accepted. The response is `200` with `{"connections": [...]}` in the new order, using the same
+  safe connection metadata as the list route.
+- **Roles and access:** owners and admins may reorder (`MANAGES_PEOPLE`), with the same private
+  route, sign-in, workspace isolation and suspended-workspace checks (`grants=True`, returning
+  `403 WORKSPACE_SUSPENDED`) as adding, changing or deleting a connection. Ordinary members get
+  `403 FORBIDDEN`; unauthenticated callers get `401 UNAUTHENTICATED`; non-members and unknown
+  workspaces get `404 NOT_FOUND`. Programs cannot use these signed-in routes.
+- **Refusal rules:** malformed UUIDs, non-list values, missing fields, wrong types and extra
+  fields are refused by the existing request-shape validation (`400 INVALID_REQUEST`,
+  `"The request is not in the expected form."`). Repeated ids and lists that omit a workspace
+  connection are refused with `400 INVALID_REQUEST`. An unknown id or another workspace's
+  connection id is refused with the generic `404 NOT_FOUND` (`"There is no such connection."`),
+  never revealing which workspace owns it. An empty list succeeds only when the workspace has no
+  connections.
+- **Atomicity and concurrency:** validation and update run in one transaction with the workspace
+  row locked, followed by locking the workspace's connection rows. A refused request changes no
+  positions, and concurrent connection writes for the same workspace are serialized.
+- **Ordering semantics:** positions are saved as contiguous `0..n-1` values in the supplied
+  order. `GET /v1/workspaces/{workspace}/connections` and `/connections/usage` return that order,
+  and serving/plan reads keep using `ORDER BY position, created_at, id`. New connections still
+  append at the end (`max(position) + 1`). The chooser already uses `position` to break ties
+  after renewal time/cost and before connection id, so reordering changes which equal-priority
+  connection is preferred without changing eligibility rules or sticky-conversation rules.
