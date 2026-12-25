@@ -17,6 +17,7 @@ from .db import Database
 from .ledger import Ledger
 from .money import nanos_to_usd
 from .reader import API as READER
+from .receipts import explain_connection
 
 type Period = Literal["day", "week", "month", "year"]
 type Group = Literal["model", "key", "person", "task", "connection"]
@@ -50,7 +51,9 @@ SELECT bucket, part, grouping(bucket) = 0 AS is_step, grouping(part) = 0 AS is_p
   max(connection_id::text) AS connection_id,
   max(connection_provider) AS connection_provider,
   max(connection_reason) AS connection_reason,
-  max(connection_paid_by) AS connection_paid_by
+  max(connection_paid_by) AS connection_paid_by,
+  max(connection_reason) FILTER (WHERE fallback) AS fallback_reason,
+  max(connection_paid_by) FILTER (WHERE fallback) AS fallback_paid_by
 FROM (
   SELECT r.id, r.api, r.state, a.input_tokens, a.output_tokens, {part} AS part,
     date_trunc('{step}', r.created_at, 'UTC') AS bucket,
@@ -143,23 +146,49 @@ async def read_usage(
         name = names.get(r["part"], r["part"])
         if by == "connection":
             provider = r["connection_provider"]
+            reason = r["connection_reason"]
+            paid_by = r["connection_paid_by"]
+            fallback = bool(r["fallback_requests"])
+            present = (
+                any(value is not None for value in (r["part"], provider, reason, paid_by))
+                or fallback
+            )
             if names.get(r["part"]) or provider is None:
                 shown_name = name
             else:
                 shown_name = provider
+            why, _ = explain_connection(reason, paid_by, False, present=present)
+            _, fallback_why = explain_connection(
+                r["fallback_reason"] or reason,
+                r["fallback_paid_by"] or paid_by,
+                fallback,
+                present=present,
+            )
+            connection = {
+                "id": r["part"],
+                "provider": provider,
+                "reason": reason,
+                "paid_by": paid_by,
+                "fallback": fallback,
+                "why": why,
+                "explanation": why,
+                "fallback_why": fallback_why,
+                "fallback_explanation": fallback_why,
+            }
             return {
                 "id": r["part"],
                 "name": shown_name,
                 "provider": provider,
-                "reason": r["connection_reason"],
-                "paid_by": r["connection_paid_by"],
-                "connection": {
-                    "id": r["part"],
-                    "provider": provider,
-                    "reason": r["connection_reason"],
-                    "paid_by": r["connection_paid_by"],
-                    "fallback": bool(r["fallback_requests"]),
-                },
+                "reason": reason,
+                "paid_by": paid_by,
+                "fallback": fallback,
+                "why": why,
+                "explanation": why,
+                "connection_explanation": why,
+                "fallback_why": fallback_why,
+                "fallback_explanation": fallback_why,
+                "connection_fallback_explanation": fallback_why,
+                "connection": connection,
                 **_show(r),
             }
         return {"id": r["part"], "name": name, **_show(r)}
