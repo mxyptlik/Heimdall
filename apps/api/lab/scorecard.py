@@ -1,5 +1,6 @@
-"""A card for every model OpenRouter lists: what it can do, what it costs, how it scored.
+"""A card for every model OpenRouter lists, except embedders and rerankers.
 
+Each says what the model can do, what it costs and how it scored.
 Facts come from OpenRouter. Scores come from OpenRouter and, for tasks it does not cover, from the
 public leaderboards copied into published.json. Anything they do not say is null, never a
 guess. The one thing worked out here is the family, which comes from the model's name.
@@ -16,6 +17,8 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+
+from heimdall_api.catalog import REMOVED_OUTPUTS
 
 FILE = Path(__file__).parents[1] / "src" / "heimdall_api" / "scorecard.json"
 PUBLISHED = Path(__file__).parent / "published.json"
@@ -197,13 +200,19 @@ def card(
     }
 
 
+def has_card(model: Mapping[str, Any]) -> bool:
+    """Not a name that only points at another model, and not an embedder or reranker."""
+    outputs = {str(kind).strip().lower() for kind in model["architecture"]["output_modalities"]}
+    return not model["id"].startswith("~") and not outputs & REMOVED_OUTPUTS
+
+
 def build(
     models: Iterable[Mapping[str, Any]],
     results: Iterable[Mapping[str, Any]],
     hosts: Mapping[str, Sequence[Mapping[str, Any]] | None],
     day: str,
 ) -> list[Json]:
-    """Scores belong to an exact version. A name that only points at another model gets no card.
+    """Scores belong to an exact version. `has_card` says which models get one.
 
     A few results name the model without its version, and those go to the model of that name.
     """
@@ -216,7 +225,7 @@ def build(
     return [
         card(m, hosts[m["id"]], by_version[m["canonical_slug"]], day)
         for m in sorted(models, key=lambda m: str(m["id"]))
-        if not m["id"].startswith("~")
+        if has_card(m)
     ]
 
 
@@ -272,7 +281,7 @@ async def fetch(key: str) -> list[Json]:
 
         async with asyncio.TaskGroup() as group:
             for model in models:
-                if not model["id"].startswith("~"):
+                if has_card(model):
                     group.create_task(host(model["id"]))
     return build(models, results, hosts, datetime.now(UTC).date().isoformat())
 

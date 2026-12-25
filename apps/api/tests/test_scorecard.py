@@ -2,6 +2,7 @@
 
 from typing import Any
 
+import httpx
 import pytest
 
 from heimdall_api.catalog import SCORECARD, read_cards
@@ -72,6 +73,46 @@ def test_scores_go_to_the_exact_version_and_blanks_are_left_out() -> None:
     ]
     assert cards[1]["scores"] == []
     assert cards[0]["released"] == "2026-12-14"
+
+
+@pytest.mark.parametrize("output", ["embeddings", "rerank", "Embedding", " reranking "])
+def test_embedders_and_rerankers_get_no_card(output: str) -> None:
+    both = {"input_modalities": ["text"], "output_modalities": ["text", output]}
+    only = {"input_modalities": ["text"], "output_modalities": [output]}
+    models = [
+        model("a/chat"),
+        model("a/only", architecture=only),
+        model("a/both", architecture=both),
+    ]
+    cards = scorecard.build(models, [], {"a/chat": []}, DAY)
+    assert [c["model_id"] for c in cards] == ["a/chat"]
+
+
+async def test_hosts_are_not_fetched_for_models_without_a_card(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    embedder = {"input_modalities": ["text"], "output_modalities": ["embeddings"]}
+    listed = [model("a/chat"), model("a/embed", architecture=embedder), model("~a/latest")]
+    asked: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        path = request.url.path.removeprefix("/api/v1")
+        asked.append(path)
+        if path == "/models":
+            return httpx.Response(200, json={"data": listed})
+        if path == "/benchmarks":
+            return httpx.Response(200, json={"data": []})
+        return httpx.Response(200, json={"data": {"endpoints": []}})
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **settings: client(transport=httpx.MockTransport(answer), **settings),
+    )
+    cards = await scorecard.fetch("test-key")
+    assert [c["model_id"] for c in cards] == ["a/chat"]
+    assert asked == ["/models", "/benchmarks", "/models/a/chat/endpoints"]
 
 
 def test_unknown_facts_are_null() -> None:
