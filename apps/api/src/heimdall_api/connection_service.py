@@ -39,7 +39,9 @@ from .choosing import (
 )
 from .connections import BY_ID, Connection, ConnectionStore, FormatName
 from .errors import ApiError, invalid
+from .live import LiveRouter
 from .offer import Media, Offer
+from .offer_catalog import build_offer_catalog
 from .offer_matching import group_offers
 from .offer_store import OfferStore
 from .plan_usage import PlanSnapshot, PlanUsageStore, availability_at
@@ -265,6 +267,55 @@ class ConnectionService:
     def _now(self) -> datetime:
         now = self._clock()
         return now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
+
+    async def with_offers(
+        self,
+        workspace: str,
+        live: LiveRouter,
+        *,
+        format_name: str,
+        ask: Ask,
+        no_training: bool = False,
+        named_connection: uuid.UUID | None = None,
+        conversation_connection: uuid.UUID | None = None,
+    ) -> LiveRouter:
+        """The router view limited to models this workspace's connections can serve.
+
+        When the workspace has no stored connections or no stored offers, the router is returned
+        unchanged. Otherwise only offers that provably match a scorecard card and pass the same
+        connection eligibility rules are exposed to model selection.
+        """
+        stored = tuple(await self._connections.every(workspace))
+        if not stored or self._offers is None or not self._cards:
+            return live
+        seen: set[str] = set()
+        found: list[Offer] = []
+        for connection in stored:
+            provider = connection.provider
+            if provider in seen or provider not in BY_ID:
+                continue
+            seen.add(provider)
+            found.extend(
+                offer
+                for offer in await self._offers.present(provider)
+                if offer.connection == provider
+            )
+        if not found:
+            return live
+        now = self._now()
+        catalog = build_offer_catalog(found, self._cards)
+        facts = facts_for_request(
+            request_format=format_name,
+            now=now,
+            ask=ask,
+            no_training=no_training,
+            named_connection=named_connection,
+            conversation_connection=conversation_connection,
+        )
+        plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
+        if self._plans is not None:
+            plans = plan_states(await self._plans.for_workspace(workspace, at=now), now)
+        return live.with_offers(catalog, request=facts, connections=stored, plans=plans)
 
     async def resolve(
         self,

@@ -230,7 +230,11 @@ class Calls:
         outcome = Outcome()
         try:
             async with asyncio.timeout(self._timeout):
-                sender = self._sender(call.plan)
+                try:
+                    sender = self._sender(call.plan)
+                except ApiError as exc:
+                    await self._release(call, exc.code)
+                    raise
                 upstream = await sender.open(call.fmt, call.plan.payload, stream=False)
                 try:
                     self._note(call, upstream)
@@ -240,7 +244,11 @@ class Calls:
             call.fmt.read(json.loads(content, parse_float=Decimal), outcome)
         except ProviderRefused as exc:
             await self._observe(call, exc)
-            backup = await self._fall_back(call, exc)
+            try:
+                backup = await self._fall_back(call, exc)
+            except ApiError:
+                await self._release(call, "PROVIDER_REFUSED")
+                raise
             if backup is not None:
                 return await self._whole(backup)
             log.warning("%s refused a call: %s", call.plan.model, _why(exc))
@@ -275,7 +283,11 @@ class Calls:
 
     async def _open_stream(self, call: Call, gone: asyncio.Task[None]) -> tuple[Call, Upstream]:
         sent = asyncio.Event()
-        sender = self._sender(call.plan)
+        try:
+            sender = self._sender(call.plan)
+        except ApiError as exc:
+            await self._release(call, exc.code)
+            raise
         opening = asyncio.create_task(
             sender.open(call.fmt, call.plan.payload, stream=True, sent=sent)
         )
@@ -299,7 +311,11 @@ class Calls:
             upstream = opening.result()
         except ProviderRefused as exc:
             await self._observe(call, exc)
-            backup = None if gone.done() else await self._fall_back(call, exc)
+            try:
+                backup = None if gone.done() else await self._fall_back(call, exc)
+            except ApiError:
+                await self._release(call, "PROVIDER_REFUSED")
+                raise
             if backup is not None:
                 return await self._open_stream(backup, gone)
             log.warning("%s refused a call: %s", call.plan.model, _why(exc))
@@ -307,6 +323,12 @@ class Calls:
             raise _refused(exc, call.plan) from exc
         except ProviderUncertain as exc:
             await self._note_id(call, exc.generation_id)
+            await self._finish(call, Outcome(), "unknown", "PROVIDER_FAILED", None)
+            raise ApiError(502, "PROVIDER_FAILED", _FAILED, billed="maybe") from exc
+        except ApiError as exc:
+            await self._release(call, exc.code)
+            raise
+        except (TimeoutError, ValueError, ArithmeticError, RecursionError) as exc:
             await self._finish(call, Outcome(), "unknown", "PROVIDER_FAILED", None)
             raise ApiError(502, "PROVIDER_FAILED", _FAILED, billed="maybe") from exc
         self._note(call, upstream)
@@ -442,8 +464,13 @@ class Calls:
         """Move to the next eligible connection for the same model after a certain refusal."""
         if self._connections is None or call.plan.route is None or call.plan.serving is None:
             return None
-        next_serving = await self._connections.failover(call.plan.serving)
+        try:
+            next_serving = await self._connections.failover(call.plan.serving)
+        except ApiError:
+            return None
         if next_serving is None:
+            return None
+        if call.allowed is not None and not await call.allowed(call.plan.model):
             return None
         choice = next_serving.choice
         fallback = (
@@ -461,6 +488,7 @@ class Calls:
             connection_reason=choice.reason,
             connection_paid_by=choice.paid_by,
             connection_fallback=fallback,
+            pricing=choice.offer,
             session=(
                 None
                 if call.plan.session is None

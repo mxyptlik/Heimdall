@@ -225,6 +225,16 @@ class Answers:
         if saved is not None:
             pin, under = saved
             before = pin if under == keys[0] else None
+        if live is not None and self._connections is not None:
+            live = await self._connections.with_offers(
+                workspace_id,
+                live,
+                format_name=fmt.name,
+                ask=ask,
+                no_training=wishes.no_training,
+                named_connection=named_connection,
+                conversation_connection=pin.connection_id if pin is not None else None,
+            )
         if live is not None:
             before_task = pin.task if pin else None
             ask, reading = await self._read_task(live, api_key, ask, wishes, before_task)

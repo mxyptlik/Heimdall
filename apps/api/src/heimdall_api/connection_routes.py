@@ -71,7 +71,13 @@ def connection_routes(
 
     @routes.post("", status_code=201)
     async def add(workspace: str, body: NewConnection, me: Me) -> dict[str, Any]:
-        async with database(), access().as_member(me, workspace, MANAGES_PEOPLE) as (conn, _):
+        async with (
+            database(),
+            access().as_member(me, workspace, MANAGES_PEOPLE, grants=True) as (
+                conn,
+                _,
+            ),
+        ):
             made = await store().create(
                 workspace,
                 body.provider,
@@ -87,7 +93,13 @@ def connection_routes(
     async def change(
         workspace: str, connection: uuid.UUID, body: ConnectionChange, me: Me
     ) -> dict[str, Any]:
-        async with database(), access().as_member(me, workspace, MANAGES_PEOPLE) as (conn, _):
+        async with (
+            database(),
+            access().as_member(me, workspace, MANAGES_PEOPLE, grants=True) as (
+                conn,
+                _,
+            ),
+        ):
             made = await store().update(
                 workspace,
                 connection,
@@ -100,7 +112,13 @@ def connection_routes(
 
     @routes.delete("/{connection}", status_code=204)
     async def remove(workspace: str, connection: uuid.UUID, me: Me) -> None:
-        async with database(), access().as_member(me, workspace, MANAGES_PEOPLE) as (conn, _):
+        async with (
+            database(),
+            access().as_member(me, workspace, MANAGES_PEOPLE, grants=True) as (
+                conn,
+                _,
+            ),
+        ):
             await store().delete(workspace, connection, conn=conn)
 
     return routes

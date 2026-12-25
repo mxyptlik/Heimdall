@@ -141,6 +141,7 @@ def create_app(settings: Settings) -> FastAPI:
                     provider=plan.connection_provider,
                     status=exc.status,
                     reason=exc.reason,
+                    headers=exc.headers,
                 )
 
             calls = Calls(

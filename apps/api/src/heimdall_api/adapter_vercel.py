@@ -86,7 +86,7 @@ class VercelAdapter:
         idle_timeout_s: float,
     ) -> None:
         self._client = client
-        self._base = base_url or DEFAULT_BASE_URL
+        self._base = (base_url or DEFAULT_BASE_URL).rstrip("/")
         self._headers = {"Authorization": f"Bearer {api_key}"}
         self._idle = idle_timeout_s
 
@@ -129,6 +129,7 @@ class VercelAdapter:
         status = reply.status_code
         if status == 200:
             return Upstream(reply, request_id)
+        reply_headers = dict(reply.headers)
         try:
             content = await read_all(reply)
         except ProviderUncertain:
@@ -136,7 +137,7 @@ class VercelAdapter:
         finally:
             await reply.aclose()
         if status in REFUSED:
-            raise ProviderRefused(status, reason_given(content))
+            raise ProviderRefused(status, reason_given(content), headers=reply_headers)
         raise ProviderUncertain(request_id)
 
     async def look_up(self, generation_id: str) -> Usage | None:
