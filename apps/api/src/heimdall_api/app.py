@@ -19,6 +19,7 @@ from .access import Access, Key, Limits
 from .books import DB_ERRORS, keep_books, keep_offers, ledger_down, ledger_errors
 from .calls import Calls, Plan
 from .config import ConfigError, Settings, load_settings
+from .connection_service import ConnectionService
 from .connections import ConnectionStore
 from .errors import ApiError, invalid
 from .formats import FORMATS, Format
@@ -32,6 +33,7 @@ from .logs import key_log_route
 from .mail import Mailer
 from .model_list import model_list_route
 from .money import nanos_to_usd
+from .offer_store import OfferStore
 from .people import Wishes, operator_routes, sign_in_routes
 from .plan_routes import PlanUsageRefresher, keep_plan_usage, record_call_refusal
 from .plan_usage import PlanUsageStore
@@ -103,6 +105,14 @@ def create_app(settings: Settings) -> FastAPI:
             app.state.connections = ConnectionStore(pool, settings.connection_secret)
             plan_usage = PlanUsageStore(pool)
             app.state.plan_usage = plan_usage
+            app.state.offers = OfferStore(pool)
+            connection_service = ConnectionService(
+                app.state.connections,
+                app.state.offers,
+                app.state.plan_usage,
+                cards=settings.catalog.cards if settings.catalog is not None else (),
+            )
+            app.state.connection_service = connection_service
             if live is None and await app.state.preferences.anyone_limits():
                 raise ConfigError(
                     "a workspace has its own model list, which HEIMDALL_POOL_FILE would ignore"
@@ -133,6 +143,7 @@ def create_app(settings: Settings) -> FastAPI:
                     reason=exc.reason,
                 )
 
+
             calls = Calls(
                 ledger,
                 provider,
@@ -140,9 +151,21 @@ def create_app(settings: Settings) -> FastAPI:
                 settings.provider_timeout_s,
                 spawn,
                 observe_refusal=observe_refusal,
+                client=client,
+                idle_timeout_s=settings.provider_idle_s,
+                connections=connection_service,
             )
             app.state.answers = Answers(
-                ledger, access, app.state.preferences, calls, reader, live, table, models, spawn
+                ledger,
+                access,
+                app.state.preferences,
+                calls,
+                reader,
+                live,
+                table,
+                models,
+                spawn,
+                connections=connection_service,
             )
             interval_s = settings.offer_interval_s or DEFAULT_INTERVAL.total_seconds()
             keys = {

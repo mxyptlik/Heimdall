@@ -16,6 +16,14 @@ from . import caller
 from .access import Access, Key
 from .books import DB_ERRORS, book, key_limit_reached, ledger_errors
 from .calls import Call, Calls, Plan
+from .connection_service import (
+    NO_SUITABLE_CONNECTION,
+    ConnectionService,
+    Serving,
+)
+from .connection_service import (
+    named_connection as parse_named_connection,
+)
 from .errors import ApiError, invalid
 from .formats import Format, Json
 from .gates import customer_refuses
@@ -51,6 +59,34 @@ def _shorter(names: Sequence[str]) -> list[str]:
     return [*names[:MOST_IGNORED], *([f"and {more} more"] if more > 0 else [])]
 
 
+def _serving_fields(serving: Serving | None) -> dict[str, Any]:
+    """Plan rule fields for a chosen connection, or the legacy defaults."""
+    if serving is None:
+        return {
+            "route": None,
+            "sent_model": None,
+            "connection_id": None,
+            "connection_provider": None,
+            "connection_reason": None,
+            "connection_paid_by": None,
+            "connection_fallback": False,
+            "offer": None,
+            "serving": None,
+        }
+    choice = serving.choice
+    return {
+        "route": serving.route,
+        "sent_model": choice.offer.id,
+        "connection_id": choice.connection_id,
+        "connection_provider": choice.provider_id,
+        "connection_reason": choice.reason,
+        "connection_paid_by": choice.paid_by,
+        "connection_fallback": serving.fallback,
+        "offer": choice.offer,
+        "serving": serving,
+    }
+
+
 async def _still_there(request: Request) -> None:
     if await request.is_disconnected():
         raise ApiError(499, "CANCELLED", "The caller left before anything was sent.")
@@ -70,6 +106,7 @@ class Answers:
         table: Router | None,
         models: Mapping[str, Model],
         spawn: Callable[[Coroutine[Any, Any, Any]], asyncio.Task[Any]],
+        connections: ConnectionService | None = None,
     ) -> None:
         self._ledger = ledger
         self._access = access
@@ -80,6 +117,7 @@ class Answers:
         self._table = table
         self._models = models
         self._spawn = spawn
+        self._connections = connections
 
     async def preferences(self, key: Key) -> Preferences:
         """What the workspace chose, kept to what this key may use."""
@@ -151,6 +189,7 @@ class Answers:
         risk = request.headers.get("heimdall-risk", "normal")
         if risk not in ("normal", "high"):
             raise invalid("Heimdall-Risk must be 'normal' or 'high'.")
+        named_connection = parse_named_connection(request.headers.get("heimdall-connection"))
         raw = await read_body(request)
         body, ignored = parse(raw, fmt)
         if fmt.name == "messages" and "anthropic-beta" in request.headers:
@@ -210,6 +249,17 @@ class Answers:
             "caller": caller.describe(request.headers),
             "ignored_fields": _shorter(ignored),
         }
+        serving: Serving | None = None
+        if self._connections is not None:
+            serving = await self._connections.resolve(
+                workspace_id,
+                model=chosen.choice.model,
+                format_name=fmt.name,
+                ask=ask,
+                no_training=wishes.no_training,
+                named_connection=named_connection,
+                conversation_connection=pin.connection_id if pin is not None else None,
+            )
         rules = PlanRules(
             models,
             wishes.no_training,
@@ -222,15 +272,38 @@ class Answers:
             fmt.media(body),
             ask.input_tokens,
             work_of(ask, pin, reading) if keys else None,
+            **_serving_fields(serving),
         )
         plan = make_plan(fmt, body, chosen.choice, asked, rules)
 
-        def backup(choice: Choice) -> Plan:
+        async def backup(choice: Choice) -> Plan | None:
             session = "switched" if chosen.session in ("stayed", "locked") else chosen.session
             instead = {**record, "reason": "backup", "session": session}
             if live is not None:
                 instead["expected_cost"] = live.expected_cost(choice, ask)
-            return make_plan(fmt, body, choice, asked, replace(rules, record=instead))
+            backup_serving: Serving | None = None
+            if self._connections is not None:
+                try:
+                    backup_serving = await self._connections.resolve(
+                        workspace_id,
+                        model=choice.model,
+                        format_name=fmt.name,
+                        ask=ask,
+                        no_training=wishes.no_training,
+                        named_connection=named_connection,
+                        conversation_connection=pin.connection_id if pin is not None else None,
+                    )
+                except ApiError as exc:
+                    if exc.code == NO_SUITABLE_CONNECTION:
+                        return None
+                    raise
+            return make_plan(
+                fmt,
+                body,
+                choice,
+                asked,
+                replace(rules, record=instead, **_serving_fields(backup_serving)),
+            )
 
         # Made only when needed, because each holds a full copy of the request.
         backups = tuple(partial(backup, choice) for choice in chosen.backups)

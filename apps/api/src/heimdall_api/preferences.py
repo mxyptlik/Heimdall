@@ -38,11 +38,12 @@ _WITH_BALANCE = (
     "  THEN 0 ELSE k.spent_nanos END AS key_spent,"
     " s.key AS session_key, s.model AS session_model,"
     " s.effort AS session_effort, s.task AS session_task,"
-    " s.task_id AS session_task_id, s.idle_seconds AS session_idle_seconds"
+    " s.task_id AS session_task_id, s.connection_id AS session_connection_id,"
+    " s.idle_seconds AS session_idle_seconds"
     " FROM core.workspaces w LEFT JOIN core.preferences p ON p.workspace_id = w.id"
     " LEFT JOIN core.api_keys k ON k.id = $2"
     " LEFT JOIN LATERAL ("
-    "SELECT key, model, effort, task, task_id,"
+    "SELECT key, model, effort, task, task_id, connection_id,"
     " extract(epoch FROM now() - used_at)::float8 AS idle_seconds"
     " FROM core.sessions WHERE workspace_id = $1 AND cardinality($3::bytea[]) > 0"
     " AND key = ANY($3::bytea[])"
@@ -139,6 +140,7 @@ class PreferenceStore:
                     row["session_task"],
                     row["session_idle_seconds"],
                     row["session_task_id"],
+                    row["session_connection_id"],
                 ),
                 row["session_key"],
             )

@@ -484,9 +484,24 @@ def _check_offer(
     return door, price
 
 
+def _model_names(offer: Offer) -> frozenset[str]:
+    """Every exact name that proves which model an offer is for."""
+    names = {offer.id}
+    if "/" not in offer.id and offer.maker:
+        names.add(f"{offer.maker}/{offer.id}")
+    if offer.canonical_id:
+        names.add(offer.canonical_id)
+    return frozenset(names)
+
+
 def _one_model(offers: Sequence[Offer]) -> None:
-    models = {offer.id for offer in offers}
-    if len(models) > 1:
+    if not offers:
+        return
+    common = _model_names(offers[0])
+    for offer in offers[1:]:
+        common = common & _model_names(offer)
+    if not common:
+        models = {offer.id for offer in offers}
         raise ValueError("offers must all be for one model, got: " + ", ".join(sorted(models)))
 
 

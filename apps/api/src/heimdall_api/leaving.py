@@ -22,7 +22,6 @@ _ERASE = (
     "DELETE FROM core.preferences WHERE workspace_id = $1",
     "DELETE FROM core.invitations WHERE workspace_id = $1",
     "DELETE FROM core.members WHERE workspace_id = $1",
-    "DELETE FROM core.connections WHERE workspace_id = $1",
     "DELETE FROM core.workspaces WHERE id = $1",
 )
 
@@ -89,7 +88,6 @@ async def delete_account(access: Access, pool: Database, person: Person, typed: 
             "UPDATE core.api_keys SET created_by = NULL WHERE created_by = $1",
             "UPDATE core.key_events SET account_id = NULL WHERE account_id = $1",
             "UPDATE core.preferences SET updated_by = NULL WHERE updated_by = $1",
-            "UPDATE core.connections SET created_by = NULL WHERE created_by = $1",
             "DELETE FROM core.invitations WHERE invited_by = $1"
             " OR email = (SELECT email FROM core.accounts WHERE id = $1)",
             "DELETE FROM core.logins WHERE account_id = $1",
