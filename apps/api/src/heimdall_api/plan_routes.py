@@ -24,7 +24,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any, ClassVar
+from typing import Any
 
 import httpx
 
@@ -166,11 +166,6 @@ def show_connection_plan(connection: Connection, snapshot: PlanSnapshot | None) 
 class PlanUsageRefresher:
     """Fetches plan usage for enabled connections whose provider documents it."""
 
-    _no_snapshot_retries: ClassVar[dict[uuid.UUID, tuple[datetime, int]]] = {}
-    """Failed first refreshes, keyed by connection, shared across refresher instances in a
-    process. A connection with no plan_usage row yet would otherwise be retried on every loop
-    tick. Entries follow the configured backoff and are cleared on success or removal."""
-
     def __init__(
         self,
         connections: ConnectionStore,
@@ -191,6 +186,14 @@ class PlanUsageRefresher:
         self._clock = clock
         self._urls = dict(urls or {})
         self._backoff = backoff
+        self._no_snapshot_retries: dict[uuid.UUID, tuple[datetime, int]] = {}
+        """Failed first refreshes, keyed by connection, for this refresher instance only.
+
+        A connection with no plan_usage row yet would otherwise be retried on every loop tick.
+        Entries follow the configured backoff and are cleared on success or removal. The map is
+        per process and per instance: each worker process backs off its own first failure once
+        before its entry exists, while persisted snapshots still use database CAS.
+        """
 
     def _now(self) -> datetime:
         return _aware(self._clock())
@@ -304,8 +307,8 @@ class PlanUsageRefresher:
 
         A failure for one connection is logged (without its key) and never stops the others.
         A failed refresh follows the configured backoff instead of retrying every loop tick,
-        using the snapshot row's CAS when one exists and a process-shared retry schedule when
-        the first refresh for a connection fails with no row yet.
+        using the snapshot row's CAS when one exists and this refresher's own retry schedule
+        when the first refresh for a connection fails with no row yet.
         """
         moment = self._now() if at is None else _aware(at)
         if not self._connections.available:
