@@ -40,7 +40,7 @@ while IFS='|' read -r id dir branch title; do
   (
     cd "$dir" || exit 1
     XDG_DATA_HOME="/workspaces/.opencode-data-t3-verify-$id" timeout 10800 opencode run \
-      -m opencode-go/subq-savant-1.5 \
+      -m opencode-go/deepseek-v4.1-flash \
       --title "Heimdall Task 3 verify $title" \
       "$(cat "/workspaces/t3-verify-$id.md")" \
       > "/workspaces/t3-verify-$id.log" 2>&1 </dev/null
