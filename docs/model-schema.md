@@ -38,4 +38,4 @@ Providers charge by prompt length, hour, speed, region, batch, cache time, image
 
 ## Not yet
 
-Storing people's own provider keys, which need encryption; sign-in with a ChatGPT plan; pages in the web app.
+Pages in the web app for connecting provider accounts and showing plan usage. Storing people's own provider keys is now built with encryption (`core.connections`, migration `0016`, `connections.py`) and needs `HEIMDALL_CONNECTION_SECRET` (at least 32 characters). Sign-in with a ChatGPT plan is not planned and not supported, and neither are Claude Pro/Max subscription credentials; see the subscription decisions in `docs/connection-routing.md`.
