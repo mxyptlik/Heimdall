@@ -14,7 +14,7 @@ from heimdall_api.calls import Call, Calls, Plan
 from heimdall_api.formats import FORMATS
 from heimdall_api.ledger import Attribution, Hold, Ledger
 from heimdall_api.provider import OpenRouter, ProviderRefused
-from heimdall_api.receipts import show_receipt
+from heimdall_api.receipts import explain_connection, show_receipt
 from heimdall_api.usage import read_usage
 
 from .conftest import Database, Gateway
@@ -647,3 +647,17 @@ async def test_usage_names_the_last_connection_tried_for_a_refused_request(
     by_model = await read_usage(pool, workspace, "month", "model")
     assert [g["id"] for g in by_model["groups"]] == [None]
     assert by_model["total"] == found["total"]
+
+
+@pytest.mark.parametrize(
+    "reason", [None, "backup", "fallback", "plan_exhausted", "plan_ran_out", "cheapest_paid_by_use"]
+)
+@pytest.mark.parametrize("paid_by", ["plan", "use"])
+def test_switch_sentences_hold_when_the_new_connection_also_refused(
+    reason: str | None, paid_by: str
+) -> None:
+    why, fallback_why = explain_connection(reason, paid_by, True)
+    assert fallback_why is not None and "tried" in fallback_why
+    for said in (why, fallback_why):
+        assert said is not None
+        assert "was used" not in said and "was sent" not in said

@@ -38,15 +38,15 @@ _REASONS: dict[str, str] = {
     "named": "Chose this connection because you named it.",
     "named_by_user": "Chose this connection because you named it.",
     "ordered": "Chose this connection because it is first in your saved order.",
-    "backup": "The first connection could not serve this request, so this backup was used.",
-    "fallback": "The first connection could not serve this request, so this backup was used.",
-    "plan_exhausted": "The plan ran out, so this request was sent through a paid connection.",
-    "plan_ran_out": "The plan ran out, so this request was sent through a paid connection.",
+    "backup": "The first connection could not serve this request, so this backup was tried.",
+    "fallback": "The first connection could not serve this request, so this backup was tried.",
+    "plan_exhausted": "The plan ran out, so a paid connection was tried.",
+    "plan_ran_out": "The plan ran out, so a paid connection was tried.",
 }
-_PLAN_RAN_OUT = "A plan ran out, so this request was sent through a paid connection."
+_PLAN_RAN_OUT = "A plan ran out, so a paid connection was tried."
 # A plan may refuse for other causes (an outage, say), and the refusal is not stored.
-_PAID_USED = "The first connection could not serve this request, so a paid one was used."
-_BACKUP_USED = "The first connection could not serve this request, so this backup was used."
+_PAID_TRIED = "The first connection could not serve this request, so a paid one was tried."
+_BACKUP_TRIED = "The first connection could not serve this request, so this backup was tried."
 _PLAN_REASONS = frozenset({"plan_exhausted", "plan_ran_out"})
 _BACKUP_REASONS = frozenset({"backup", "fallback"})
 
@@ -76,9 +76,9 @@ def explain_connection(
         if reason in _PLAN_REASONS:
             fallback_why = _PLAN_RAN_OUT
         elif reason not in _BACKUP_REASONS and paid_by == "use":
-            fallback_why = _PAID_USED
+            fallback_why = _PAID_TRIED
         else:
-            fallback_why = _BACKUP_USED
+            fallback_why = _BACKUP_TRIED
     return why, fallback_why
 
 
