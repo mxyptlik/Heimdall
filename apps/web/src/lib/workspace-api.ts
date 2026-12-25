@@ -49,6 +49,10 @@ export interface Key {
   readonly old_key_works_until: string | null;
   readonly access: 'call' | 'read' | 'full';
   readonly models: readonly string[];
+  /** Providers or provider groups this key may use. Added by Task 3. */
+  readonly connection_targets?: readonly ConnectionTarget[];
+  /** `only` when the key narrows to its targets; `inherit` otherwise. */
+  readonly connection_mode?: 'only' | 'inherit';
   readonly limit: string | null;
   readonly limit_period: 'day' | 'week' | 'month' | null;
   /** Since the limit last started again. */
@@ -122,6 +126,51 @@ export interface ModelPage {
   readonly total: number;
   readonly next: number | null;
 }
+/** A provider or static provider group named by a connection policy. */
+export interface ConnectionTarget {
+  readonly kind: 'provider' | 'provider_group';
+  readonly id: string;
+}
+export type ConnectionMode = 'any' | 'prefer' | 'only';
+/** A provider group, such as OpenCode Go and OpenCode Zen together. */
+export interface ProviderGroup {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly providers: readonly string[];
+}
+/** A selectable target from the routing or key options endpoints. */
+export interface ConnectionTargetChoice extends ConnectionTarget {
+  readonly name?: string;
+  readonly description?: string;
+  readonly providers?: readonly string[];
+  readonly paid_by?: 'plan' | 'use';
+  readonly formats?: readonly string[];
+}
+/** The shared tree shape returned by `/v1/catalog/tree` and the options endpoints. */
+export interface CatalogTree {
+  readonly makers: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly leaf_ids: readonly string[];
+    readonly families: readonly {
+      readonly id: string;
+      readonly name: string;
+      readonly maker: string;
+      readonly leaf_ids: readonly string[];
+      readonly models: readonly {
+        readonly id: string;
+        readonly model_id: string;
+        readonly name: string;
+        readonly maker: string;
+        readonly family: string;
+        readonly variant: string | null;
+      }[];
+    }[];
+  }[];
+  readonly leaf_ids: readonly string[];
+  readonly warnings: readonly unknown[];
+}
 /** What the workspace chose for routing. `version` guards against two people saving at once. */
 export interface Routing {
   readonly setting: string;
@@ -132,6 +181,20 @@ export interface Routing {
   readonly models_left: number;
   readonly no_longer_available?: readonly string[];
   readonly warnings: readonly { readonly code: string; readonly message: string }[];
+  readonly model_mode?: 'auto' | 'only' | 'pinned';
+  readonly pinned_model?: string | null;
+  readonly connection_mode?: ConnectionMode;
+  readonly connection_targets?: readonly ConnectionTarget[];
+}
+/** The options returned by `GET /v1/workspaces/{id}/routing/options`. */
+export interface RoutingOptions extends Routing {
+  readonly workspace: string;
+  readonly leaf_ids: readonly string[];
+  readonly allowed_models: readonly string[];
+  readonly tree: CatalogTree;
+  readonly allowed_connection_providers: readonly string[] | null;
+  readonly provider_groups: readonly ProviderGroup[];
+  readonly available_connection_targets: readonly ConnectionTargetChoice[];
 }
 interface Used {
   readonly requests: number;
@@ -182,6 +245,7 @@ export interface ConnectionProvider {
 export interface ConnectionsData {
   readonly connections: readonly Connection[];
   readonly providers: readonly ConnectionProvider[];
+  readonly provider_groups?: readonly ProviderGroup[];
   readonly available: boolean;
 }
 /** One limit window of a provider plan, such as a rolling 5-hour or monthly window. */

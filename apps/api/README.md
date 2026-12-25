@@ -114,16 +114,25 @@ A model at `low` and the same model at `max` are two different choices. Heimdall
   "setting": "balanced",
   "models": ["anthropic/claude-opus-5.6"],
   "blocked": [],
-  "no_training": false
+  "no_training": false,
+  "pinned_model": null,
+  "connection_mode": "any",
+  "connection_targets": []
 }
 ```
+
+`GET /v1/catalog/tree` returns the signed-in catalog as makers → families → model leaves, for building a selection. `GET /v1/workspaces/{id}/routing/options` returns the effective tree, leaves, provider groups, connection target choices and connection policy for the workspace; `GET /v1/workspaces/{id}/keys/options` returns the same narrowed to what the workspace allows, for people who manage keys.
 
 `GET /v1/catalog` lists every supported model for such a choice, without a key: `search`, `can` (`tools`, `images`, `files`, `free`; repeat it for several), `sort` (`newest`, `cheapest`, `name`), `offset` and `limit` (50 unless set). The reply has the `total` and the `next` offset.
 
 Reading also returns a `version`. Send it back when saving, and the save is refused with 409 if someone else changed the choices in between.
 
-- **My models:** `models` is the list to choose from. Empty means any model.
+Saving preserves every field the request omits instead of resetting it to a default: omitted `setting`, `models` (and `makers`/`families`), `blocked`, `no_training`, `pinned_model`, `connection_mode` and `connection_targets` keep their stored values. Any field that is sent replaces the stored value (`null` clears `pinned_model`; `[]` clears `connection_targets`).
+
+- **My models:** `models` is the list to choose from. Empty means any model. `makers` and `families` expand to current leaves when saved.
+- **Pinned model:** `pinned_model` uses that one model for every request and never fails over to another. It wins over `models` and is reported as `model_mode: "pinned"`.
 - **Never use:** `blocked` always wins. Blocking a model blocks every way it is sold.
+- **Connection policy:** `connection_mode` is `any` (no preference), `prefer` (try the ordered `connection_targets` first) or `only` (use only those targets). `connection_targets` is an ordered list of `{"kind": "provider" | "provider_group", "id": "..."}`; the static `opencode` group covers OpenCode Go and OpenCode Zen. Targets never name a connection id or a model maker.
 - At least two usable models must be left. The reply warns when none can read images or use tools, when one company is left, or when prices are all alike.
 - The list also counts for models named by the caller and for backups. It does not count for the task reader, which is Heimdall's own tool and is chosen by whoever runs the server.
 
@@ -165,16 +174,17 @@ The receipt also says how the request turned out, as `result` and `source`: `wor
 
 **Programs** use an API key. It belongs to one workspace, is shown once, and only a hash is stored. It can never manage people or keys. A key starts with `hdk_` and ends with a check, so a mistyped one is refused without looking it up. Each key has its own limits:
 
-| Setting               | Choices                                                                | Unless set          |
-| --------------------- | ---------------------------------------------------------------------- | ------------------- |
-| `access`              | `call` models, `read` the log, or `full` for both                      | `call`              |
-| `models`              | Models it may use, on top of the workspace's own list                  | All the workspace's |
-| `limit_usd`           | The most it may spend, held before each call like the workspace's cap  | None                |
-| `limit_period`        | The limit starts again every `day`, `week` (Monday) or `month`, in UTC | Never               |
-| `requests_per_minute` | On top of the workspace's limit                                        | None                |
-| `expires_in_days`     | 1 to 365, or `null` for never                                          | 90                  |
+| Setting               | Choices                                                                               | Unless set          |
+| --------------------- | ------------------------------------------------------------------------------------- | ------------------- |
+| `access`              | `call` models, `read` the log, or `full` for both                                     | `call`              |
+| `models`              | Models it may use, on top of the workspace's own list                                 | All the workspace's |
+| `connection_targets`  | Providers or provider groups the key may use; narrows only, never prefers or reorders | All the workspace's |
+| `limit_usd`           | The most it may spend, held before each call like the workspace's cap                 | None                |
+| `limit_period`        | The limit starts again every `day`, `week` (Monday) or `month`, in UTC                | Never               |
+| `requests_per_minute` | On top of the workspace's limit                                                       | None                |
+| `expires_in_days`     | 1 to 365, or `null` for never                                                         | 90                  |
 
-A key can be paused, revoked, or replaced. Replacing gives a new secret with the same limits, spending and log, and the old secret can keep working for some hours. Its `access` is fixed when it is made. Every change is kept in the key's history. Keys made before this have `full` access. There is no limit by internet address yet.
+A key can be paused, revoked, or replaced. Replacing gives a new secret with the same limits, spending and log, and the old secret can keep working for some hours. Its `access` is fixed when it is made. Every change is kept in the key's history. Keys made before this have `full` access. A key's connection policy is returned as `connection_targets` and `connection_mode` (`only` when it narrows to those targets, `inherit` otherwise). There is no limit by internet address yet.
 
 **People** sign in with Google and manage keys and people on the web app's `/workspaces` page. There is no password login. An account is made only for someone invited, once Google confirms they control the address. To let anyone sign up, set `HEIMDALL_SIGN_UP_CAP_USD`: a new person then gets a workspace of their own with that spending cap, at most 100 new people a day for the whole server. The operator pays for what they use. Google confirms that only for Gmail and Google Workspace addresses, so others are refused. A sign-in lasts 12 hours, or ends after 2 hours without use. Signing in again ends the one that browser had.
 
@@ -187,27 +197,33 @@ A key can be paused, revoked, or replaced. Replacing gives a new secret with the
 
 **The operator** pays the provider, so only the operator can create workspaces, set caps and limits, or suspend a workspace. This uses `HEIMDALL_OPERATOR_KEY` at `/v1/operator/workspaces`. Without that setting the routes do not exist.
 
-| Path                                                                            | Use                                                        |
-| ------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `GET /auth/options`                                                             | Whether sign-in and sign-up are on                         |
-| `GET /auth/me`                                                                  | Who is signed in, and their workspaces                     |
-| `POST /auth/sign-out`                                                           | Add `?everywhere=true` to end every sign-in                |
-| `GET /v1/workspaces/{id}`                                                       | Cap, spending and limits. `PATCH` renames it               |
-| `GET`, `POST /v1/workspaces/{id}/keys`                                          | List and create keys                                       |
-| `PATCH`, `DELETE …/keys/{key}`, `POST …/keys/{key}/replace`                     | Change or pause, revoke, or replace a key                  |
-| `GET /v1/workspaces/{id}/key-events`                                            | Every change to a key. Owners and admins                   |
-| `GET /v1/workspaces/{id}/requests`, `…/requests/{request}`                      | The log, and one request                                   |
-| `GET /v1/workspaces/{id}/requests/models`                                       | Models in the latest 5,000 requests                        |
-| `GET /v1/workspaces/{id}/requests/csv`                                          | The latest 10,000 requests as a file                       |
-| `GET /v1/workspaces/{id}/usage`                                                 | Usage over time, for everyone in it                        |
-| `GET`, `POST /v1/workspaces/{id}/connections`, `PATCH`, `DELETE …/{connection}` | Connected provider accounts. Owners and admins change them |
-| `GET /v1/workspaces/{id}/connections/usage`                                     | Plan usage and renewal for each connection                 |
-| `POST /v1/workspaces/{id}/delete`                                               | Owners only. `typed` must be its name                      |
-| `POST /auth/delete-account`                                                     | `typed` must be the person's address                       |
-| `GET /v1/workspaces/{id}/members`, `PATCH`, `DELETE …/{member}`                 | List, change and remove people                             |
-| `POST /v1/workspaces/{id}/invitations`, `DELETE …/{email}`                      | Invite, by email if set up, or cancel                      |
-| `GET`, `PUT /v1/workspaces/{id}/routing`                                        | Read or replace the model choices                          |
-| `GET`, `POST /v1/operator/workspaces`, `PATCH …/{id}`                           | Operator only                                              |
+| Path                                                                            | Use                                                                                                         |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `GET /auth/options`                                                             | Whether sign-in and sign-up are on                                                                          |
+| `GET /auth/me`                                                                  | Who is signed in, and their workspaces                                                                      |
+| `POST /auth/sign-out`                                                           | Add `?everywhere=true` to end every sign-in                                                                 |
+| `GET /v1/workspaces/{id}`                                                       | Cap, spending and limits. `PATCH` renames it                                                                |
+| `GET`, `POST /v1/workspaces/{id}/keys`                                          | List and create keys                                                                                        |
+| `PATCH`, `DELETE …/keys/{key}`, `POST …/keys/{key}/replace`                     | Change or pause, revoke, or replace a key                                                                   |
+| `GET /v1/workspaces/{id}/key-events`                                            | Every change to a key. Owners and admins                                                                    |
+| `GET /v1/workspaces/{id}/requests`, `…/requests/{request}`                      | The log, and one request                                                                                    |
+| `GET /v1/workspaces/{id}/requests/models`                                       | Models in the latest 5,000 requests                                                                         |
+| `GET /v1/workspaces/{id}/requests/csv`                                          | The latest 10,000 requests as a file                                                                        |
+| `GET /v1/workspaces/{id}/usage`                                                 | Usage over time, for everyone in it                                                                         |
+| `GET`, `POST /v1/workspaces/{id}/connections`, `PATCH`, `DELETE …/{connection}` | Connected provider accounts. Owners and admins change them. The list includes `provider_groups`             |
+| `GET /v1/workspaces/{id}/connections/usage`                                     | Plan usage and renewal for each connection                                                                  |
+| `POST /v1/workspaces/{id}/connections/{connection}/try-now`                     | Owners and admins: make a limited unknown-renewal connection due now without clearing its limit or attempts |
+| `POST /v1/workspaces/{id}/delete`                                               | Owners only. `typed` must be its name                                                                       |
+| `POST /auth/delete-account`                                                     | `typed` must be the person's address                                                                        |
+| `GET /v1/workspaces/{id}/members`, `PATCH`, `DELETE …/{member}`                 | List, change and remove people                                                                              |
+| `POST /v1/workspaces/{id}/invitations`, `DELETE …/{email}`                      | Invite, by email if set up, or cancel                                                                       |
+| `GET`, `PUT /v1/workspaces/{id}/routing`                                        | Read or partially update the model and connection choices                                                   |
+| `GET /v1/workspaces/{id}/routing/options`                                       | Model tree, policy options, provider groups and connection targets                                          |
+| `GET /v1/workspaces/{id}/keys/options`                                          | Key model and connection options narrowed to the workspace                                                  |
+| `GET /v1/catalog/tree`                                                          | Signed-in catalog tree of makers, families and model leaves                                                 |
+| `GET`, `POST /v1/operator/workspaces`, `PATCH …/{id}`                           | Operator only                                                                                               |
+
+`POST /v1/workspaces/{id}/connections/{connection}/try-now` lets an owner or admin probe a connection whose limit has an unknown renewal now. It does not clear the limit or its attempt count. A connection that is not limited, including one whose stored renewal time has passed, answers 409 `NOT_LIMITED`; one with a known future renewal answers 409 `KNOWN_RESET_TIME`.
 
 Suspending a workspace stops its keys at once. A stream that is already running still finishes. Removing a person ends their access and revokes every key they created, at once. The reply names those keys, so replace any that programs rely on first. Changing someone's role does not revoke their keys.
 

@@ -46,6 +46,7 @@ from heimdall_api.plan_usage import (
     PlanSnapshot,
     PlanState,
     PlanUsageStore,
+    PlanWindow,
 )
 from heimdall_api.provider import OpenRouter, ProviderRefused
 
@@ -533,6 +534,196 @@ async def test_failed_refresh_logs_no_key_and_continues_with_other_connections(
     assert "FetchError" in caplog.text
     assert_no_secrets(caplog.text, GO_KEY, ROUTER_KEY, SEED)
     assert_no_secrets(str(stored), GO_KEY, ROUTER_KEY, SEED)
+
+
+async def test_failed_background_refresh_uses_backoff_and_keeps_provider_data(
+    world: World,
+) -> None:
+    world.now[0] = NOW
+    workspace = await world.workspace()
+    key = "sk-failed-refresh-backoff-unique-01"
+    go = await world.create(workspace, "opencode-go", "Go", key)
+    windows = (
+        PlanWindow(
+            name="5_hours",
+            used=Decimal("100"),
+            remaining=Decimal("0"),
+            limit=Decimal("100"),
+            unit="percent",
+            status="rate-limited",
+            percent=Decimal("100"),
+            key="rolling",
+        ),
+    )
+    observed = NOW - timedelta(minutes=5)
+    await world.plans.record(
+        PlanSnapshot(
+            connection_id=go.id,
+            provider="opencode-go",
+            windows=windows,
+            observed_at=observed,
+            plan="opencode-go",
+            source="opencode-go-usage",
+            state=PlanState.UNKNOWN,
+            limit_reached=True,
+            renews_at=None,
+            next_check_at=NOW - timedelta(minutes=1),
+            attempts=0,
+            code="429",
+            kind="rate_limit",
+        )
+    )
+    calls: list[tuple[str, str]] = []
+    handler = usage_handler(
+        calls,
+        opencode=httpx.Response(500, json={"error": {"message": "boom"}}),
+    )
+    schedule = BackoffSchedule(
+        start=timedelta(minutes=15),
+        factor=2,
+        cap=timedelta(hours=8),
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        refresher = PlanUsageRefresher(
+            world.store,
+            world.plans,
+            client,
+            backoff=schedule,
+            clock=lambda: world.now[0],
+        )
+        stored_first = await refresher.run_due()
+        assert all(snapshot.connection_id != go.id for snapshot in stored_first)
+        ours = [url for url, auth in calls if auth == f"Bearer {key}"]
+        assert ours == [OPENCODE_GO_USAGE_URL]
+        first = await world.plans.get(go.id, workspace=workspace, raw=True)
+        assert first is not None
+        assert first.state is PlanState.UNKNOWN
+        assert first.limit_reached is True
+        assert first.renews_at is None
+        assert first.windows == windows
+        assert first.observed_at == observed
+        assert first.code == "429"
+        assert first.kind == "rate_limit"
+        assert first.attempts == 1
+        assert first.next_check_at == NOW + timedelta(minutes=15)
+
+        world.now[0] = NOW + timedelta(seconds=60)
+        stored_early = await refresher.run_due()
+        assert all(snapshot.connection_id != go.id for snapshot in stored_early)
+        assert [url for url, auth in calls if auth == f"Bearer {key}"] == [OPENCODE_GO_USAGE_URL]
+
+        world.now[0] = NOW + timedelta(minutes=15)
+        stored_second = await refresher.run_due()
+        assert all(snapshot.connection_id != go.id for snapshot in stored_second)
+        ours = [url for url, auth in calls if auth == f"Bearer {key}"]
+        assert ours == [OPENCODE_GO_USAGE_URL, OPENCODE_GO_USAGE_URL]
+        second = await world.plans.get(go.id, workspace=workspace, raw=True)
+        assert second is not None
+        assert second.attempts == 2
+        assert second.next_check_at == NOW + timedelta(minutes=15) + timedelta(minutes=30)
+        assert second.windows == windows
+        assert second.observed_at == observed
+        assert second.renews_at is None
+        assert_no_secrets(str(second), key)
+
+
+async def test_failed_background_refresh_after_expired_renewal_waits_for_backoff(
+    world: World,
+) -> None:
+    world.now[0] = NOW
+    workspace = await world.workspace()
+    key = "sk-expired-refresh-backoff-unique-1"
+    go = await world.create(workspace, "opencode-go", "Go", key)
+    renews = NOW - timedelta(minutes=1)
+    observed = NOW - timedelta(minutes=10)
+    await world.plans.record(
+        PlanSnapshot(
+            connection_id=go.id,
+            provider="opencode-go",
+            observed_at=observed,
+            plan="opencode-go",
+            source="opencode-go-usage",
+            state=PlanState.EXHAUSTED,
+            limit_reached=True,
+            renews_at=renews,
+            next_check_at=renews,
+            attempts=0,
+        )
+    )
+    calls: list[tuple[str, str]] = []
+    handler = usage_handler(
+        calls,
+        opencode=httpx.Response(500, json={"error": {"message": "boom"}}),
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        refresher = PlanUsageRefresher(
+            world.store,
+            world.plans,
+            client,
+            clock=lambda: world.now[0],
+        )
+        stored_first = await refresher.run_due()
+        assert all(snapshot.connection_id != go.id for snapshot in stored_first)
+        assert [url for url, auth in calls if auth == f"Bearer {key}"] == [OPENCODE_GO_USAGE_URL]
+        stored = await world.plans.get(go.id, workspace=workspace, raw=True)
+        assert stored is not None
+        assert stored.state is PlanState.EXHAUSTED
+        assert stored.observed_at == observed
+        assert stored.renews_at == renews
+        assert stored.next_check_at == NOW + BACKOFF_START
+        assert stored.attempts == 1
+
+        world.now[0] = NOW + timedelta(seconds=60)
+        stored_early = await refresher.run_due()
+        assert all(snapshot.connection_id != go.id for snapshot in stored_early)
+        assert [url for url, auth in calls if auth == f"Bearer {key}"] == [OPENCODE_GO_USAGE_URL]
+
+
+async def test_failed_refresh_cas_does_not_overwrite_newer_provider_data(world: World) -> None:
+    world.now[0] = NOW
+    workspace = await world.workspace()
+    key = "sk-failed-refresh-cas-unique-key-001"
+    go = await world.create(workspace, "opencode-go", "Go", key)
+    await world.plans.record(
+        PlanSnapshot(
+            connection_id=go.id,
+            provider="opencode-go",
+            observed_at=NOW - timedelta(minutes=5),
+            plan="opencode-go",
+            source="opencode-go-usage",
+            state=PlanState.UNKNOWN,
+            limit_reached=True,
+            renews_at=None,
+            next_check_at=NOW - timedelta(minutes=1),
+            attempts=0,
+        )
+    )
+    stale = await world.plans.get(go.id, workspace=workspace, raw=True)
+    assert stale is not None
+    newer = await world.plans.record(
+        PlanSnapshot(
+            connection_id=go.id,
+            provider="opencode-go",
+            observed_at=NOW,
+            plan="opencode-go",
+            source="serving",
+            state=PlanState.OK,
+            limit_reached=False,
+            renews_at=None,
+            next_check_at=None,
+            attempts=0,
+        )
+    )
+    assert newer is not None
+    deferred = await world.plans.defer_refresh(go.id, previous=stale, at=NOW)
+    assert deferred is None
+    current = await world.plans.get(go.id, workspace=workspace, raw=True)
+    assert current is not None
+    assert current.state is PlanState.OK
+    assert current.limit_reached is False
+    assert current.observed_at == NOW
+    assert current.next_check_at is None
+    assert current.revision == newer.revision
 
 
 async def test_usage_route_allows_every_member_and_enforces_workspace_isolation(
@@ -1106,6 +1297,41 @@ async def test_try_now_roles_scope_and_conflicts(world: World) -> None:
     assert again.status_code == 409
     assert again.json()["code"] == "NOT_LIMITED"
     assert "not limited" in again.json()["message"].lower()
+
+
+async def test_try_now_treats_an_expired_stored_renewal_as_not_limited(world: World) -> None:
+    world.now[0] = NOW
+    workspace = await world.workspace()
+    key = "sk-try-now-expired-unique-key-0001"
+    go = await world.create(workspace, "opencode-go", "Go", key)
+    renews = NOW - timedelta(minutes=1)
+    recorded = await world.plans.record(
+        PlanSnapshot(
+            connection_id=go.id,
+            provider="opencode-go",
+            observed_at=NOW - timedelta(minutes=10),
+            plan="opencode-go",
+            source="opencode-go-usage",
+            state=PlanState.EXHAUSTED,
+            limit_reached=True,
+            renews_at=renews,
+            next_check_at=renews,
+            attempts=0,
+        )
+    )
+    assert recorded is not None
+    effective = await world.plans.get(go.id, workspace=workspace, at=NOW)
+    assert effective is not None
+    assert effective.state is PlanState.OK
+    assert effective.limit_reached is False
+    reply = await world.try_now(workspace, go.id)
+    assert reply.status_code == 409
+    assert reply.json()["code"] == "NOT_LIMITED"
+    assert "not limited" in reply.json()["message"].lower()
+    raw = await world.plans.get(go.id, workspace=workspace, raw=True)
+    assert raw is not None
+    assert raw.renews_at == renews
+    assert_no_secrets(reply.text, key)
 
 
 async def test_try_now_makes_refresh_due_and_a_failed_probe_grows_backoff(

@@ -3,6 +3,7 @@
 import hashlib
 import json
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,7 @@ CONNECTION_MIGRATIONS = (
     "0019_session_connection.sql",
     "0020_calculated_cost.sql",
     "0021_remove_embedding_rerank_offers.sql",
+    "0022_routing_policy.sql",
     "0023_session_connections.sql",
     "0025_plan_usage_probe.sql",
 )
@@ -301,5 +303,80 @@ async def test_routing_policy_migration_0022_upgrades_existing_rows_without_wide
             assert key is not None
             assert key["models"] == ["anthropic/claude-opus-5.6"]
             assert json.loads(key["connection_targets"]) == []
+        finally:
+            await pool.close()
+
+
+async def test_0025_upgrades_populated_plan_usage_rows_with_revision_zero() -> None:
+    async with new_database() as database:
+        pool = await db.connect(database.url)
+        try:
+            await _apply_through(pool, "0023_session_connections.sql")
+            await pool.execute(
+                "INSERT INTO core.workspaces (id, cap_nanos) VALUES ('ws-plan', $1)", 10**9
+            )
+            connection_id = uuid.uuid4()
+            await pool.execute(
+                "INSERT INTO core.connections"
+                " (id, workspace_id, provider, label, credential, ending)"
+                " VALUES ($1, 'ws-plan', 'opencode-go', 'Go', 'ciphertext', '0001')",
+                connection_id,
+            )
+            observed = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
+            renews = datetime(2026, 12, 26, 0, 0, tzinfo=UTC)
+            check = datetime(2026, 12, 25, 13, 0, tzinfo=UTC)
+            windows = [
+                {
+                    "name": "5_hours",
+                    "used": "100",
+                    "remaining": "0",
+                    "limit": "100",
+                    "unit": "percent",
+                    "renews_at": renews.isoformat(),
+                    "status": "rate-limited",
+                    "percent": "100",
+                    "key": "rolling",
+                }
+            ]
+            await pool.execute(
+                "INSERT INTO core.plan_usage"
+                " (connection_id, provider, state, limit_reached, observed_at, renews_at,"
+                "  next_check_at, attempts, plan, source, windows, code, kind)"
+                " VALUES ($1, 'opencode-go', 'limited', true, $2, $3, $4, 2, 'opencode-go',"
+                "  'error', $5::jsonb, '429', 'rate_limit')",
+                connection_id,
+                observed,
+                renews,
+                check,
+                json.dumps(windows),
+            )
+
+            await db.migrate(pool)
+
+            column = await pool.fetchrow(
+                "SELECT data_type, is_nullable, column_default"
+                " FROM information_schema.columns"
+                " WHERE table_schema = 'core' AND table_name = 'plan_usage'"
+                " AND column_name = 'revision'"
+            )
+            assert column is not None
+            assert column["data_type"] == "bigint"
+            assert column["is_nullable"] == "NO"
+            assert column["column_default"] == "0"
+
+            row = await pool.fetchrow(
+                "SELECT * FROM core.plan_usage WHERE connection_id = $1", connection_id
+            )
+            assert row is not None
+            assert row["revision"] == 0
+            assert row["state"] == "limited"
+            assert row["limit_reached"] is True
+            assert row["attempts"] == 2
+            assert row["observed_at"] == observed
+            assert row["renews_at"] == renews
+            assert row["next_check_at"] == check
+            assert json.loads(row["windows"]) == windows
+            assert row["code"] == "429"
+            assert row["kind"] == "rate_limit"
         finally:
             await pool.close()
