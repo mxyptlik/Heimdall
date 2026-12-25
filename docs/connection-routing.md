@@ -155,8 +155,8 @@ pages for connections are not built.
   `x-opencode-session`; OpenCode Go classifies plan-limit statuses.
 - **Serving-path integration:** `generate.Answers` calls `ConnectionService.resolve` for each
   chosen model and carries the route, provider model spelling, offer pricing and connection
-  attribution into the `Plan` and ledger attempt. For `auto` requests with the live router,
-  `ConnectionService.catalog_for` now supplies an `OfferCatalog` to `LiveRouter.with_offers`, so
+  attribution into the `Plan` and ledger attempt. For live-router requests (auto and named),
+  `ConnectionService.catalog_for` supplies an `OfferCatalog` to `LiveRouter.with_offers`, so
   model choice only considers offers matched to cards and eligible for the request. Same-model
   connection failover keeps the model, updates the provider payload and offer pricing, and marks
   plan-to-paid fallback. An ongoing conversation stays on its sticky connection; a new

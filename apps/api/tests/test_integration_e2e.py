@@ -814,6 +814,14 @@ async def test_same_model_failover_only_before_bytes_and_when_certainly_unbilled
             "/openai/chat/completions",
         ]
 
+        # The 402 above excluded the plan until its next check. Restore a healthy plan
+        # snapshot (as a successful usage refresh would) so the next request starts there.
+        await world.plan(
+            plan_connection.id,
+            provider="opencode-go",
+            remaining=Decimal(50),
+            renews_at=datetime.now(UTC) + timedelta(hours=2),
+        )
         # An uncertain 5xx must not move the request to another connection.
         world.upstream.requests.clear()
 

@@ -233,7 +233,7 @@ class Answers:
                 wishes, balance, _ = await self.preferences_and_balance(api_key)
             left, held = balance.left_nanos, balance.held_nanos
             routing = live
-            if self._connections is not None and ask.model == AUTO:
+            if self._connections is not None:
                 catalog, connections, plans, facts = await self._connections.catalog_for(
                     workspace_id,
                     format_name=fmt.name,
