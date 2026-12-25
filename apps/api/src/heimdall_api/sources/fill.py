@@ -25,7 +25,7 @@ LONGEST = timedelta(days=7)
 """How long the last good copy is used when a list cannot be read."""
 MOST_CONTEXT = 10_000_000
 MOST_APART = 4
-"""Prices further apart than this in the two lists mean that one of them is badly wrong."""
+"""A price is used only if the other list has one too. Further apart, one is badly wrong."""
 FORMATS = {"openai": frozenset({"responses"})}
 """OpenAI's newer models refuse the chat requests we send today, which use `max_tokens`."""
 NO_EFFORT = frozenset({"google-ai-studio"})
@@ -93,6 +93,9 @@ def _limits(offer: Offer, facts: Offer) -> dict[str, int]:
         and (value := getattr(facts.limits, name)) is not None
         and value <= MOST_CONTEXT
     }
+    # One that is smaller than what the provider accepts would make the money held too small.
+    if found.get("context", MOST_CONTEXT) < (offer.limits.input or 0):
+        del found["context"]
     context = offer.limits.context or found.get("context")
     if context is not None and found.get("output", 0) > context:
         del found["output"]
@@ -106,9 +109,7 @@ def _usual(prices: tuple[Price, ...], what: str) -> Decimal | None:
 def _believable(priced: Offer, facts: Offer | None) -> bool:
     for what in ("input", "output"):
         ours = _usual(priced.prices, what)
-        if not ours:
-            return False
         theirs = None if facts is None else _usual(facts.prices, what)
-        if theirs and not theirs / MOST_APART <= ours <= theirs * MOST_APART:
+        if not ours or not theirs or not theirs / MOST_APART <= ours <= theirs * MOST_APART:
             return False
     return True

@@ -16,7 +16,7 @@ from heimdall_api.model_identity import offer_card_model
 from heimdall_api.offer import Limits, Offer, Price, When
 from heimdall_api.offer_catalog import model_for_offer, offer_problem
 from heimdall_api.offer_matching import match_card
-from heimdall_api.offer_store import OfferStore
+from heimdall_api.offer_store import LostLease, OfferStore
 from heimdall_api.refresh import Refresher
 from heimdall_api.sources import (
     BY_CONNECTION,
@@ -183,6 +183,11 @@ def test_long_prompts_and_hour_long_writes_keep_their_own_prices() -> None:
         {"input": 4.0, "output": 20.0, "cache_read": "cheap"},
         {"input": 4.0, "output": 20.0, "tiers": [{"above": 200000, "input": 8.0}]},
         {"input": 4.0, "output": 20.0, "tiers": [{"input": 8.0, "output": 30.0}]},
+        {"input": 4.0, "output": 20.0, "tiers": [{"above": 9, "input": 0, "output": 0}]},
+        {"input": 4.0, "output": 20.0, "tiers": [{"above": 9, "input": 0.4, "output": 20.0}]},
+        {"input": 4.0, "output": 20.0, "tiers": {"above": 9, "input": 8.0, "output": 30.0}},
+        {"input": 4.0, "output": 20.0, "cache_read": 0},
+        {"input": 4.0, "output": 20.0, "cache_write": 0.004},
     ],
 )
 def test_a_price_that_cannot_be_right_is_left_out(rates: dict[str, Any]) -> None:
@@ -219,6 +224,7 @@ def test_a_list_of_another_shape_is_refused_whole(data: Any) -> None:
         {"sha256": "../../other", "published_at": "2026-12-25T11:00:00Z"},
         {"sha256": "a" * 64},
         {"sha256": "a" * 64, "published_at": "2026-12-22T11:00:00Z"},
+        {"sha256": "a" * 64, "published_at": "2099-12-22T11:00:00Z"},
     ],
 )
 def test_a_price_list_that_has_stopped_is_refused(latest: dict[str, str]) -> None:
@@ -300,6 +306,25 @@ def test_lists_that_are_far_apart_give_no_price(factor: Decimal) -> None:
     assert fill.fill(offer, priced.model_copy(update={"prices": wrong}), known).prices == ()
 
 
+def test_a_price_without_a_second_opinion_is_not_used() -> None:
+    (offer,) = openai.read_models(OPENAI_LIST, NOW).offers
+    priced, known = pair(offer)
+    assert fill.fill(offer, priced, None).prices == ()
+    free = tuple(p.model_copy(update={"usd": Decimal(0)}) for p in known.prices)
+    for prices in ((), free):
+        assert fill.fill(offer, priced, known.model_copy(update={"prices": prices})).prices == ()
+
+
+@pytest.mark.parametrize("name", ["bad\0name", "x" * 10_000, "model@2027-01-01T00:00:00+00:00"])
+def test_a_name_that_cannot_be_kept_is_left_out(name: str) -> None:
+    good = price_list()["prices"]["openai"]
+    data = price_list(openai=good | {name: good["gpt-6.3-astra"]})
+    reading = fill.read_prices(exact(data), NOW)
+    assert "openai/gpt-6.3-astra" in {offer.id for offer in reading.offers}
+    ((item_id, _),) = reading.skipped
+    assert item_id.isprintable() and len(item_id) <= 160
+
+
 def test_impossible_limits_are_not_filled() -> None:
     (offer,) = openai.read_models(OPENAI_LIST, NOW).offers
     priced, known = pair(offer)
@@ -314,6 +339,14 @@ def test_openai_is_only_offered_in_the_format_its_newer_models_accept() -> None:
     assert [door.format for door in fill.fill(offer, *pair(offer)).doors] == ["responses"]
     (claude,) = anthropic.read_models(ANTHROPIC_LIST, NOW).offers
     assert fill.fill(claude, *pair(claude)).doors == claude.doors
+
+
+def test_a_context_below_the_providers_own_input_limit_is_not_filled() -> None:
+    (offer,) = openai.read_models(OPENAI_LIST, NOW).offers
+    priced, known = pair(offer)
+    offer = offer.model_copy(update={"limits": Limits(input=1_000_000)})
+    small = known.model_copy(update={"limits": Limits(context=200_000)})
+    assert fill.fill(offer, priced, small).limits.context is None
 
 
 def test_google_gets_no_effort_levels_yet() -> None:
@@ -496,6 +529,64 @@ async def test_the_last_good_prices_last_seven_days_and_the_admin_hears_twice(
     world.down = set()
     await world.run(timedelta(hours=7))
     assert await world.price() == good
+
+
+async def test_an_announced_price_begins_on_time_while_the_list_is_down(world: World) -> None:
+    world.now = datetime(2026, 12, 31, 23, 30, tzinfo=UTC)
+    await world.run()
+    assert (await world.price("google-ai-studio"))[0].usd == Decimal("0.75")
+    world.down = {PRICES}
+    world.now = datetime(2027, 1, 1, tzinfo=UTC)
+    assert (await world.price("google-ai-studio"))[0].usd == Decimal("1.5")
+    world.down = set()
+    await world.run(timedelta(hours=2))
+    assert (await world.price("google-ai-studio"))[0].usd == Decimal("1.5")
+    # Once the list has been read again, what it says now wins over the old announcement.
+    periods = world.prices["prices"]["google"]["gemini-3.8-flash"]["standard"]
+    periods[-1]["rates"]["input"] = 1.25
+    await world.run(timedelta(hours=2))
+    assert (await world.price("google-ai-studio"))[0].usd == Decimal("1.25")
+
+
+@pytest.mark.parametrize("rates", [None, {"input": 0, "output": 0}])
+async def test_a_price_that_ends_or_becomes_unreadable_ends_on_time(
+    world: World, rates: Any
+) -> None:
+    periods = world.prices["prices"]["openai"]["gpt-6.3-astra"]["standard"]
+    periods.append({"start": "2026-12-26T00:00:00Z", "rates": rates})
+    await world.run()
+    assert await world.price()
+    world.now = datetime(2026, 12, 26, tzinfo=UTC)
+    assert await world.price() == ()
+
+
+@pytest.mark.parametrize("where", ["name", "cost"])
+async def test_a_list_that_cannot_be_stored_fails_alone(world: World, where: str) -> None:
+    model = world.facts["openai"]["models"]["gpt-6.3-astra"]
+    if where == "name":
+        model["name"] = "bad\0name"
+    else:
+        model["cost"]["input"] = "1e2000000"
+    await world.run()
+    state = await world.store.state("models-dev")
+    assert state is not None and state.failures == 1
+    assert len(world.alerts) == 1 and "models-dev" in world.alerts[0]
+    assert [offer.id for offer in await world.store.present("openai")] == ["gpt-6.3-astra"]
+
+
+async def test_a_lost_lease_does_not_stop_the_other_connections(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fail = world.store.apply_reading
+
+    async def lost(connection: str, *rest: Any) -> Any:
+        if connection == "anthropic":
+            raise LostLease(connection)
+        return await fail(connection, *rest)
+
+    monkeypatch.setattr(world.store, "apply_reading", lost)
+    await world.run()
+    assert await world.price("openai")
 
 
 async def test_the_first_failure_is_told_when_nothing_was_ever_read(world: World) -> None:

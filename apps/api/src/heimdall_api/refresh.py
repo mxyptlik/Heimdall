@@ -12,10 +12,11 @@ from hashlib import sha256
 from typing import Protocol
 from urllib.parse import SplitResult, urljoin, urlsplit
 
+import asyncpg
 import httpx
 
 from .db import Database
-from .offer_store import OfferStore, ReadingState, RefreshResult
+from .offer_store import LostLease, OfferStore, ReadingState, RefreshResult
 from .sources import REFERENCES, fill
 from .sources._common import Reading as Reading
 
@@ -109,7 +110,12 @@ class Refresher:
         await self.store.ensure(connections)
         found: list[RefreshResult] = []
         for connection in await self.store.due(connections, self._now()):
-            result = await self._refresh(connection)
+            try:
+                result = await self._refresh(connection)
+            except LostLease:
+                # Another process took over. The other connections still need their turn.
+                log.warning("reading %s took longer than its lease", connection)
+                continue
             if result is not None:
                 found.append(result)
         return found
@@ -163,6 +169,7 @@ class Refresher:
 
     async def _read_list(self, source: Source, token: uuid.UUID) -> RefreshResult:
         at = self._now()
+        began = asyncio.get_running_loop().time()
         try:
             headers = self._headers(source)
             reply = await download(
@@ -170,15 +177,29 @@ class Refresher:
             )
             if (follow := getattr(source, "follow", None)) is not None:
                 url, digest = follow(reply, at)
-                reply = await download(self._client, url, max_bytes=self._max_bytes, digest=digest)
+                # Both downloads share one time limit, so that they end well within the lease.
+                left = TIMEOUT_S - (asyncio.get_running_loop().time() - began)
+                reply = await download(
+                    self._client, url, max_bytes=self._max_bytes, timeout_s=left, digest=digest
+                )
             reading = _check_reading(source.connection, source.read(reply, at))
         except (FetchError, *READ_ERRORS) as exc:
             message = _explain(exc)
-            log.warning("reading %s failed: %s", source.connection, message)
-            return await self.store.fail_reading(source.connection, token, at, message)
-        return await self.store.apply_reading(
-            source.connection, token, at, reading.offers, reading.skipped
-        )
+            return await self._failed(source, token, at, message)
+        try:
+            return await self.store.apply_reading(
+                source.connection, token, at, reading.offers, reading.skipped
+            )
+        except (asyncpg.DataError, *READ_ERRORS) as exc:
+            # What the database refuses, such as a null character, is the list's fault too.
+            message = f"The list could not be stored ({type(exc).__name__})."
+            return await self._failed(source, token, at, message)
+
+    async def _failed(
+        self, source: Source, token: uuid.UUID, at: datetime, message: str
+    ) -> RefreshResult:
+        log.warning("reading %s failed: %s", source.connection, message)
+        return await self.store.fail_reading(source.connection, token, at, message)
 
     def _headers(self, source: Source) -> dict[str, str]:
         if not getattr(source, "needs_key", False):

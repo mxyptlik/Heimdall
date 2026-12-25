@@ -4,7 +4,7 @@ It is a price list, not a provider connection. latest.json names the current sna
 """
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -22,7 +22,13 @@ OLDEST = timedelta(days=2)
 LOWEST_USD = Decimal("0.01")
 HIGHEST_USD = Decimal(1000)
 """Per million tokens. Text prices outside these are far more likely to be mistakes."""
+CHEAPEST_CACHE = 100
+"""A cached token costs at least this part of a new one. The cheapest known is a twentieth."""
 
+LONGEST_ID = 160
+"""Leaves room for a start date within the length an offer id may have."""
+AT = "@"
+"""Between a model and the day an announced price of it begins."""
 _CORE = ("input", "output", "cache_read", "cache_write")
 
 
@@ -33,13 +39,17 @@ def snapshot(latest: Any, now: datetime) -> tuple[str, str]:
     if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise ValueError("the price list does not name a snapshot")
     published = _time(found.get("published_at"))
-    if published is None or now - published > OLDEST:
-        raise ValueError("the price list has not been confirmed for two days")
+    if published is None or not -OLDEST <= now - published <= OLDEST:
+        raise ValueError("the price list was not confirmed in the last two days")
     return f"{BASE_URL}/{digest}.json", digest
 
 
 def read_prices(data: Any, providers: frozenset[str], read_at: datetime) -> Reading:
-    """Today's standard price of each model these providers sell."""
+    """The standard price of each model these providers sell, today and as already announced.
+
+    An announced price is its own entry, `provider/model@start`. It is known before it begins, so
+    it takes over on time even if the list cannot be read that day.
+    """
     if not isinstance(data, Mapping) or data.get("schema") != SCHEMA:
         raise ValueError("the price list has an unknown shape")
     offers: list[Offer] = []
@@ -48,23 +58,54 @@ def read_prices(data: Any, providers: frozenset[str], read_at: datetime) -> Read
         before = len(offers)
         for name, entry in mapping(mapping(data.get("prices")).get(provider)).items():
             item_id = f"{provider}/{name}"
+            if AT in item_id or not item_id.isprintable() or len(item_id) > LONGEST_ID:
+                skipped.append((ascii(item_id)[:LONGEST_ID], "the name is not usable"))
+                continue
             try:
-                lines = _lines(provider, _current(mapping(entry).get("standard"), read_at))
-                offers.append(
-                    Offer(
-                        connection=CONNECTION,
-                        id=item_id,
-                        name=item_id,
-                        kind="other",
-                        read_at=read_at,
-                        prices=lines,
-                    )
-                )
+                now, later = _periods(mapping(entry).get("standard"), read_at)
+                offers.append(_offer(item_id, _lines(provider, now), read_at))
             except ValueError as exc:
                 skipped.append((item_id, " ".join(str(exc).split())[:200]))
+                continue
+            for start, rates in later.items():
+                new_id = f"{item_id}{AT}{start.isoformat()}"
+                try:
+                    lines = _lines(provider, rates)
+                except ValueError as exc:
+                    # Today's price still ends then, so from that day there is none.
+                    lines = ()
+                    skipped.append((new_id, " ".join(str(exc).split())[:200]))
+                offers.append(_offer(new_id, lines, read_at))
         if len(offers) == before:
             raise ValueError(f"the price list has no prices for {provider}")
     return Reading(tuple(offers), tuple(skipped))
+
+
+def in_force(
+    priced: Offer | None, seen: datetime | None, announced: Iterable[Offer], now: datetime
+) -> Offer | None:
+    """The price that applies now: an announced one that began after the list was last read."""
+    if priced is None or seen is None:
+        return None
+    begun = [
+        (start, offer)
+        for offer in announced
+        if (start := _time(offer.id.rpartition(AT)[2])) is not None and seen < start <= now
+    ]
+    if not begun:
+        return priced
+    return priced.model_copy(update={"prices": max(begun, key=lambda item: item[0])[1].prices})
+
+
+def _offer(item_id: str, lines: tuple[Price, ...], read_at: datetime) -> Offer:
+    return Offer(
+        connection=CONNECTION,
+        id=item_id,
+        name=item_id,
+        kind="other",
+        read_at=read_at,
+        prices=lines,
+    )
 
 
 def _time(value: Any) -> datetime | None:
@@ -77,9 +118,10 @@ def _time(value: Any) -> datetime | None:
     return found.astimezone(UTC) if found.tzinfo else None
 
 
-def _current(periods: Any, now: datetime) -> Mapping[str, Any]:
-    """The rates of the latest period that has begun. Announced later prices wait their turn."""
+def _periods(periods: Any, now: datetime) -> tuple[Any, dict[datetime, Any]]:
+    """The rates of the latest period that has begun, and those of each period still to come."""
     best: tuple[datetime, Any] | None = None
+    later: dict[datetime, Any] = {}
     for period in listing(periods):
         if not isinstance(period, Mapping):
             raise ValueError("a price period is not an object")
@@ -87,11 +129,13 @@ def _current(periods: Any, now: datetime) -> Mapping[str, Any]:
         start = datetime.min.replace(tzinfo=UTC) if raw is None else _time(raw)
         if start is None:
             raise ValueError("a price period has no readable start")
-        if start <= now and (best is None or start >= best[0]):
+        if start > now:
+            later[start] = period.get("rates")
+        elif best is None or start >= best[0]:
             best = start, period.get("rates")
-    if best is None or not isinstance(best[1], Mapping):
+    if best is None:
         raise ValueError("no price applies today")
-    return best[1]
+    return best[1], later
 
 
 def _usd(rates: Mapping[str, Any], name: str) -> Decimal | None:
@@ -104,32 +148,45 @@ def _usd(rates: Mapping[str, Any], name: str) -> Decimal | None:
     return usd
 
 
-def _lines(provider: str, rates: Mapping[str, Any]) -> tuple[Price, ...]:
-    base = {name: _usd(rates, name) for name in _CORE}
-    text, answer = base["input"], base["output"]
-    if text is None or answer is None or min(text, answer) < LOWEST_USD:
+def _core(rates: Mapping[str, Any]) -> dict[str, Decimal]:
+    """The text prices, with input and output always there."""
+    found = {name: usd for name in _CORE if (usd := _usd(rates, name)) is not None}
+    if min(found.get("input", 0), found.get("output", 0)) < LOWEST_USD:
         raise ValueError("the input or output price is missing or too low")
-    found = [Price(what=name, usd=usd) for name, usd in base.items() if usd is not None]
+    for name in ("cache_read", "cache_write"):
+        if name in found and found[name] < found["input"] / CHEAPEST_CACHE:
+            raise ValueError(f"the {name} price is too low")
+    return found
+
+
+def _lines(provider: str, rates: Any) -> tuple[Price, ...]:
+    if not isinstance(rates, Mapping):
+        raise ValueError("the model has no price")
+    base = _core(rates)
+    found = [Price(what=name, usd=usd) for name, usd in base.items()]
     times = _usd(rates, "cache_write_1h_multiple")
     # The list gives every provider this multiple, but only Anthropic sells hour-long writes.
     if times is not None and provider == "anthropic":
-        found.append(Price(what="cache_write", usd=text * times, when=When(kept_minutes=60)))
-    for tier in listing(rates.get("tiers")):
+        found.append(
+            Price(what="cache_write", usd=base["input"] * times, when=When(kept_minutes=60))
+        )
+    tiers = rates.get("tiers")
+    if tiers is not None and not isinstance(tiers, list):
+        raise ValueError("the long prompt prices are not a list")
+    for tier in tiers or ():
         above = positive(mapping(tier).get("above"))
         if above is None:
             raise ValueError("a long prompt price does not say when it applies")
-        long = {name: _usd(tier, name) for name in _CORE}
-        if long["input"] is None or long["output"] is None:
-            raise ValueError("a long prompt price is incomplete")
+        long = _core(tier)
+        if long["input"] < base["input"] or long["output"] < base["output"]:
+            raise ValueError("a long prompt costs less than a short one")
         found += [
-            Price(what=name, usd=usd, when=When(above_tokens=above))
-            for name, usd in long.items()
-            if usd is not None
+            Price(what=name, usd=usd, when=When(above_tokens=above)) for name, usd in long.items()
         ]
     # Only where images or sound cost more than text, so that nobody mistakes them for text.
     for medium, prices in mapping(rates.get("modalities")).items():
         for name in ("input", "output"):
-            usd, usual = _usd(mapping(prices), name), base[name]
-            if medium != "text" and usd is not None and usual is not None and usd > usual:
+            usd = _usd(mapping(prices), name)
+            if medium != "text" and usd is not None and usd > base[name]:
                 found.append(Price(what=f"{medium}_{name}", usd=usd))
     return tuple(found)

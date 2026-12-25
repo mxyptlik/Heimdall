@@ -14,6 +14,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from functools import lru_cache
 from hashlib import sha256
 from typing import Literal, cast
 
@@ -370,8 +371,13 @@ class OfferStore:
         provider = fill.PROVIDERS.get(connection)
         if provider is None:
             return await self.present_raw(connection)
+        now = self._clock()
         rows = await self._pool.fetch(
-            "SELECT o.offer, p.offer AS priced, f.offer AS facts FROM core.offers o"
+            "SELECT o.offer, p.offer AS priced, p.last_seen AS seen, f.offer AS facts,"
+            " ARRAY(SELECT n.offer::text FROM core.offers n WHERE n.connection = $3"
+            " AND starts_with(n.id, $2 || '/' || o.id || $6)"
+            " AND n.gone_at IS NULL AND n.last_seen >= $5) AS announced"
+            " FROM core.offers o"
             " LEFT JOIN core.offers p ON p.connection = $3 AND p.id = $2 || '/' || o.id"
             " AND p.gone_at IS NULL AND p.last_seen >= $5"
             " LEFT JOIN core.offers f ON f.connection = $4 AND f.id = $2 || '/' || o.id"
@@ -381,12 +387,18 @@ class OfferStore:
             provider,
             model_prices.CONNECTION,
             models_dev.CONNECTION,
-            self._clock() - fill.LONGEST,
+            now - fill.LONGEST,
+            model_prices.AT,
         )
         return [
             fill.fill(
                 _offer(row["offer"]),
-                None if row["priced"] is None else _offer(row["priced"]),
+                model_prices.in_force(
+                    None if row["priced"] is None else _offer(row["priced"]),
+                    row["seen"],
+                    [_offer(text) for text in row["announced"]],
+                    now,
+                ),
                 None if row["facts"] is None else _offer(row["facts"]),
             )
             for row in rows
@@ -536,7 +548,9 @@ def _stored_offer(value: object) -> dict[str, Json]:
     return plain
 
 
-def _offer(value: object) -> Offer:
+@lru_cache(maxsize=2048)
+def _offer(value: str) -> Offer:
+    """Offers rarely change but are read for every request, so the reading of each is kept."""
     return Offer.model_validate(_stored_offer(value))
 
 
