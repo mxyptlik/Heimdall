@@ -190,6 +190,7 @@ class ConnectionMemory:
     pin_model: str | None = None
     pin_effort: str | None = None
     pin_task: str | None = None
+    pin_task_id: uuid.UUID | None = None
     pin_connection_id: uuid.UUID | None = None
     pin_desired: bool = False
     pin_written: bool = False
@@ -367,20 +368,16 @@ class Ledger:
                                 chosen_memory.mark_attempted(chosen)
                         if session is not None and chosen_memory is not None:
                             self._remember_pin(chosen_memory, session)
-                            chosen_memory.pin_written = False
-                            pin_written = False
-                            if chosen is None or owned_connection:
-                                pin_written = await self._write_pin_pending(
-                                    conn, workspace, hold.request_id, chosen_memory
-                                )
-                            if work is not None and pin_written:
-                                await conn.execute(
-                                    "UPDATE core.sessions SET task_id ="
-                                    " (SELECT task_id FROM core.requests WHERE id = $1)"
-                                    " WHERE workspace_id = $2 AND key = $3",
+                            chosen_memory.pin_task_id = None
+                            if work is not None:
+                                chosen_memory.pin_task_id = await conn.fetchval(
+                                    "SELECT task_id FROM core.requests WHERE id = $1",
                                     hold.request_id,
-                                    workspace,
-                                    session.key,
+                                )
+                            chosen_memory.pin_written = False
+                            if chosen is None or owned_connection:
+                                await self._write_pin_pending(
+                                    conn, workspace, hold.request_id, chosen_memory
                                 )
             except asyncpg.PostgresError as exc:
                 known = self._refusal(exc)
@@ -422,15 +419,34 @@ class Ledger:
         ticket = await self._ticket(conn, memory)
         found = await conn.fetchval(
             "INSERT INTO core.sessions"
-            " (workspace_id, key, model, effort, task, connection_id, used_at,"
+            " (workspace_id, key, model, effort, task, task_id, connection_id, used_at,"
             "  written_by_request, written_ticket, revision)"
-            " VALUES ($1, $2, $3, $4, $5,"
+            " VALUES ($1, $2, $3, $4, $5, $6,"
             "  (SELECT c.id FROM core.connections c"
-            "   WHERE c.id = $6 AND c.workspace_id = $1),"
-            "  now(), $7, $8, 1)"
+            "   WHERE c.id = $7 AND c.workspace_id = $1),"
+            "  now(), $8, $9, 1)"
             " ON CONFLICT (workspace_id, key) DO UPDATE"
-            " SET model = excluded.model, effort = excluded.effort,"
+            " SET committed_model = CASE WHEN core.sessions.written_by_request IS NULL"
+            "   THEN coalesce(core.sessions.committed_model, core.sessions.model)"
+            "   ELSE core.sessions.committed_model END,"
+            "  committed_effort = CASE WHEN core.sessions.written_by_request IS NULL"
+            "   THEN coalesce(core.sessions.committed_effort, core.sessions.effort)"
+            "   ELSE core.sessions.committed_effort END,"
+            "  committed_task = CASE WHEN core.sessions.written_by_request IS NULL"
+            "   THEN coalesce(core.sessions.committed_task, core.sessions.task)"
+            "   ELSE core.sessions.committed_task END,"
+            "  committed_task_id = CASE WHEN core.sessions.written_by_request IS NULL"
+            "   THEN coalesce(core.sessions.committed_task_id, core.sessions.task_id)"
+            "   ELSE core.sessions.committed_task_id END,"
+            "  committed_connection_id = CASE WHEN core.sessions.written_by_request IS NULL"
+            "   THEN coalesce(core.sessions.committed_connection_id, core.sessions.connection_id)"
+            "   ELSE core.sessions.committed_connection_id END,"
+            "  committed_ticket = CASE WHEN core.sessions.written_by_request IS NULL"
+            "   THEN greatest(core.sessions.committed_ticket, core.sessions.written_ticket)"
+            "   ELSE core.sessions.committed_ticket END,"
+            "  model = excluded.model, effort = excluded.effort,"
             "  task = coalesce(excluded.task, core.sessions.task),"
+            "  task_id = coalesce(excluded.task_id, core.sessions.task_id),"
             "  connection_id = excluded.connection_id, used_at = now(),"
             "  written_by_request = excluded.written_by_request,"
             "  written_ticket = excluded.written_ticket,"
@@ -443,6 +459,7 @@ class Ledger:
             memory.pin_model,
             memory.pin_effort,
             memory.pin_task,
+            memory.pin_task_id,
             memory.pin_connection_id,
             request_id,
             ticket,
@@ -479,18 +496,34 @@ class Ledger:
             memory.key,
         )
         model, effort, task = memory.pin_model, memory.pin_effort, memory.pin_task
+        task_id = memory.pin_task_id
+        commit_set = (
+            " model = $3, effort = $4,"
+            " task = coalesce($5, committed_task),"
+            " task_id = coalesce($6::uuid, committed_task_id),"
+            " connection_id = $7, used_at = now(),"
+            " written_by_request = NULL, written_ticket = $8, revision = revision + 1,"
+            " committed_model = $3, committed_effort = $4,"
+            " committed_task = coalesce($5, committed_task),"
+            " committed_task_id = coalesce($6::uuid, committed_task_id),"
+            " committed_connection_id = $7,"
+            " committed_ticket = greatest(committed_ticket, $8)"
+        )
         if row is None:
             await conn.execute(
                 "INSERT INTO core.sessions"
-                " (workspace_id, key, model, effort, task, connection_id, used_at,"
+                " (workspace_id, key, model, effort, task, task_id, connection_id, used_at,"
                 "  written_by_request, written_ticket, revision, committed_model,"
-                "  committed_effort, committed_task, committed_connection_id, committed_ticket)"
-                " VALUES ($1, $2, $3, $4, $5, $6, now(), NULL, $7, 1, $3, $4, $5, $6, $7)",
+                "  committed_effort, committed_task, committed_task_id,"
+                "  committed_connection_id, committed_ticket)"
+                " VALUES ($1, $2, $3, $4, $5, $6, $7, now(), NULL, $8, 1,"
+                "  $3, $4, $5, $6, $7, $8)",
                 workspace,
                 memory.key,
                 model,
                 effort,
                 task,
+                task_id,
                 target,
                 ticket,
             )
@@ -502,19 +535,14 @@ class Ledger:
         own = writer == request_id and active_ticket == ticket
         if own:
             await conn.execute(
-                "UPDATE core.sessions SET model = $3, effort = $4,"
-                " task = coalesce($5, task), connection_id = $6, used_at = now(),"
-                " written_by_request = NULL, written_ticket = $7, revision = revision + 1,"
-                " committed_model = $3, committed_effort = $4, committed_task = $5,"
-                " committed_connection_id = $6,"
-                " committed_ticket = greatest(committed_ticket, $7)"
-                " WHERE workspace_id = $1 AND key = $2"
-                " AND written_by_request = $8 AND written_ticket = $7",
+                "UPDATE core.sessions SET" + commit_set + " WHERE workspace_id = $1 AND key = $2"
+                " AND written_by_request = $9 AND written_ticket = $8",
                 workspace,
                 memory.key,
                 model,
                 effort,
                 task,
+                task_id,
                 target,
                 ticket,
                 request_id,
@@ -525,19 +553,16 @@ class Ledger:
             if ticket < committed_ticket:
                 return False
             updated = await conn.fetchval(
-                "UPDATE core.sessions SET model = $3, effort = $4,"
-                " task = coalesce($5, task), connection_id = $6, used_at = now(),"
-                " written_by_request = NULL, written_ticket = $7, revision = revision + 1,"
-                " committed_model = $3, committed_effort = $4, committed_task = $5,"
-                " committed_connection_id = $6,"
-                " committed_ticket = greatest(committed_ticket, $7)"
-                " WHERE workspace_id = $1 AND key = $2 AND written_by_request = $8"
-                " AND revision = $9 RETURNING revision",
+                "UPDATE core.sessions SET"
+                + commit_set
+                + " WHERE workspace_id = $1 AND key = $2 AND written_by_request = $9"
+                " AND revision = $10 RETURNING revision",
                 workspace,
                 memory.key,
                 model,
                 effort,
                 task,
+                task_id,
                 target,
                 ticket,
                 writer,
@@ -549,14 +574,17 @@ class Ledger:
                 return False
             updated = await conn.fetchval(
                 "UPDATE core.sessions SET committed_model = $3, committed_effort = $4,"
-                " committed_task = $5, committed_connection_id = $6, committed_ticket = $7"
-                " WHERE workspace_id = $1 AND key = $2 AND written_by_request = $8"
-                " AND revision = $9 RETURNING revision",
+                " committed_task = coalesce($5, committed_task),"
+                " committed_task_id = coalesce($6::uuid, committed_task_id),"
+                " committed_connection_id = $7, committed_ticket = $8"
+                " WHERE workspace_id = $1 AND key = $2 AND written_by_request = $9"
+                " AND revision = $10 RETURNING revision",
                 workspace,
                 memory.key,
                 model,
                 effort,
                 task,
+                task_id,
                 target,
                 ticket,
                 writer,
@@ -566,18 +594,16 @@ class Ledger:
         if active_ticket > ticket or committed_ticket > ticket:
             return False
         updated = await conn.fetchval(
-            "UPDATE core.sessions SET model = $3, effort = $4,"
-            " task = coalesce($5, task), connection_id = $6, used_at = now(),"
-            " written_by_request = NULL, written_ticket = $7, revision = revision + 1,"
-            " committed_model = $3, committed_effort = $4, committed_task = $5,"
-            " committed_connection_id = $6, committed_ticket = greatest(committed_ticket, $7)"
-            " WHERE workspace_id = $1 AND key = $2 AND written_by_request IS NULL"
-            " AND revision = $8 RETURNING revision",
+            "UPDATE core.sessions SET"
+            + commit_set
+            + " WHERE workspace_id = $1 AND key = $2 AND written_by_request IS NULL"
+            " AND revision = $9 RETURNING revision",
             workspace,
             memory.key,
             model,
             effort,
             task,
+            task_id,
             target,
             ticket,
             revision,
@@ -1105,25 +1131,6 @@ class Ledger:
             attribution.fallback if attribution is not None else False,
         )
 
-    @staticmethod
-    async def _stay(
-        conn: asyncpg.pool.PoolConnectionProxy, workspace: str, session: Session
-    ) -> None:
-        await conn.execute(
-            "INSERT INTO core.sessions"
-            " (workspace_id, key, model, effort, task, connection_id)"
-            " VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (workspace_id, key) DO UPDATE"
-            " SET model = excluded.model, effort = excluded.effort,"
-            " task = coalesce(excluded.task, core.sessions.task),"
-            " connection_id = excluded.connection_id, used_at = now()",
-            workspace,
-            session.key,
-            session.model,
-            session.effort,
-            session.task,
-            session.connection_id,
-        )
-
     async def tasks(
         self, workspace: str, request_id: uuid.UUID, only: uuid.UUID | None = None
     ) -> dict[str, Any] | None:
@@ -1187,7 +1194,17 @@ class Ledger:
     async def session(self, workspace: str, *keys: bytes) -> asyncpg.Record | None:
         """What is saved under the first of these keys that is known."""
         return await self._pool.fetchrow(
-            "SELECT key, model, effort, task, task_id, connection_id,"
+            "SELECT key,"
+            " CASE WHEN written_by_request IS NOT NULL THEN committed_model"
+            "  ELSE model END AS model,"
+            " CASE WHEN written_by_request IS NOT NULL THEN committed_effort"
+            "  ELSE effort END AS effort,"
+            " CASE WHEN written_by_request IS NOT NULL THEN committed_task"
+            "  ELSE task END AS task,"
+            " CASE WHEN written_by_request IS NOT NULL AND committed_model IS NOT NULL"
+            "  THEN committed_task_id ELSE task_id END AS task_id,"
+            " CASE WHEN written_by_request IS NOT NULL THEN committed_connection_id"
+            "  ELSE connection_id END AS connection_id,"
             " extract(epoch FROM now() - used_at)::float8 AS idle_seconds"
             " FROM core.sessions WHERE workspace_id = $1 AND key = ANY($2::bytea[])"
             " ORDER BY array_position($2::bytea[], key) LIMIT 1",
@@ -1241,6 +1258,10 @@ class Ledger:
             if stored is not None:
                 if session is not None:
                     self._remember_pin(stored, session)
+                    if stored.pin_task_id is None:
+                        stored.pin_task_id = await conn.fetchval(
+                            "SELECT task_id FROM core.requests WHERE id = $1", hold.request_id
+                        )
                 if await self._update_pending(
                     conn, attempt["workspace_id"], hold.request_id, stored, chosen
                 ):
@@ -1250,8 +1271,6 @@ class Ledger:
                         )
                     if chosen is not None:
                         stored.mark_attempted(chosen)
-            elif session is not None:
-                await self._stay(conn, attempt["workspace_id"], session)
         if stored is not None:
             self._memories[hold.request_id] = stored
 
@@ -1525,9 +1544,9 @@ class Ledger:
     ) -> None:
         """The model never answered, so the conversation is still on the one before it."""
         row = await conn.fetchrow(
-            "SELECT model, effort, task, connection_id, written_by_request,"
+            "SELECT model, effort, task, task_id, connection_id, written_by_request,"
             " written_ticket, committed_model, committed_effort, committed_task,"
-            " committed_connection_id"
+            " committed_task_id, committed_connection_id"
             " FROM core.sessions"
             " WHERE workspace_id = $1 AND key = $2 FOR UPDATE",
             workspace,
@@ -1547,14 +1566,16 @@ class Ledger:
             return
         elif row["model"] != session.model:
             return
+        task_id: uuid.UUID | None = row["task_id"]
         if row["committed_model"] is not None:
             model = row["committed_model"]
             effort = row["committed_effort"]
             task = row["committed_task"]
+            task_id = row["committed_task_id"]
             target: uuid.UUID | None = row["committed_connection_id"]
             if set_connection:
                 target = connection
-        elif session.before is not None:
+        elif session.before is not None and not (memory is not None and memory.snapshotted):
             before = session.before
             model, effort, task = before[0], before[1], before[2]
             target = before[3] if len(before) > 3 else None
@@ -1562,6 +1583,7 @@ class Ledger:
                 target = connection
         else:
             model = effort = task = None
+            task_id = None
             target = None
         if model is None:
             if memory is not None and memory.pin_written:
@@ -1586,17 +1608,19 @@ class Ledger:
         if memory is not None and memory.pin_written:
             await conn.execute(
                 "UPDATE core.sessions SET model = $3, effort = $4, task = $5,"
+                " task_id = $6,"
                 " connection_id = (SELECT c.id FROM core.connections c"
-                "  WHERE c.id = $6::uuid AND c.workspace_id = $1),"
+                "  WHERE c.id = $7::uuid AND c.workspace_id = $1),"
                 " used_at = now(), written_by_request = NULL, written_ticket = 0,"
                 " revision = revision + 1"
                 " WHERE workspace_id = $1 AND key = $2"
-                " AND written_by_request = $7 AND written_ticket = $8",
+                " AND written_by_request = $8 AND written_ticket = $9",
                 workspace,
                 session.key,
                 model,
                 effort,
                 task,
+                task_id,
                 target,
                 request_id,
                 ticket,
@@ -1637,7 +1661,13 @@ class Ledger:
         ):
             return
         await conn.execute(
-            "UPDATE core.sessions SET task_id = $2 WHERE task_id = $1", task, work.current
+            "UPDATE core.sessions SET task_id = $2,"
+            " committed_task_id = CASE WHEN committed_task_id = $1 THEN $2"
+            "  ELSE committed_task_id END"
+            " WHERE task_id = $1"
+            " AND (committed_task_id IS NULL OR committed_task_id = $1)",
+            task,
+            work.current,
         )
         await conn.execute("DELETE FROM core.tasks WHERE id = $1", task)
 
@@ -1694,6 +1724,27 @@ class Ledger:
                 " AND EXISTS ("
                 "  SELECT 1 FROM core.requests r"
                 "  WHERE r.id = sc.written_by_request AND r.state = 'unknown')"
+            )
+            await conn.execute(
+                "UPDATE core.sessions s"
+                " SET model = s.committed_model, effort = s.committed_effort,"
+                " task = s.committed_task, task_id = s.committed_task_id,"
+                " connection_id = s.committed_connection_id,"
+                " written_by_request = NULL, written_ticket = 0,"
+                " revision = s.revision + 1"
+                " WHERE s.written_by_request IS NOT NULL"
+                " AND s.committed_model IS NOT NULL"
+                " AND NOT EXISTS ("
+                "  SELECT 1 FROM core.requests r"
+                "  WHERE r.id = s.written_by_request AND r.state = 'running')"
+            )
+            await conn.execute(
+                "DELETE FROM core.sessions s"
+                " WHERE s.written_by_request IS NOT NULL"
+                " AND s.committed_model IS NULL"
+                " AND NOT EXISTS ("
+                "  SELECT 1 FROM core.requests r"
+                "  WHERE r.id = s.written_by_request AND r.state = 'running')"
             )
         return swept
 
