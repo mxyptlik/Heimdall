@@ -169,6 +169,9 @@ class Lookup:
     attempt_id: uuid.UUID
     generation_id: str
     age_seconds: float
+    workspace_id: str | None = None
+    connection_id: uuid.UUID | None = None
+    provider: str | None = None
 
 
 @dataclass(frozen=True)
@@ -630,14 +633,25 @@ class Ledger:
     async def due_lookups(self) -> list[Lookup]:
         rows = await self._pool.fetch(
             "SELECT id, provider_request_id,"
-            " extract(epoch FROM now() - coalesce(finished_at, created_at))::float8 AS age"
+            " extract(epoch FROM now() - coalesce(finished_at, created_at))::float8 AS age,"
+            " workspace_id, connection_id, connection_provider"
             " FROM core.attempts"
             " WHERE state = 'unknown' AND provider_request_id IS NOT NULL"
             " AND next_lookup_at <= now()"
             " AND coalesce(finished_at, created_at) > now() - interval '24 hours'"
             " ORDER BY next_lookup_at LIMIT 20"
         )
-        return [Lookup(r["id"], r["provider_request_id"], r["age"]) for r in rows]
+        return [
+            Lookup(
+                r["id"],
+                r["provider_request_id"],
+                r["age"],
+                r["workspace_id"],
+                r["connection_id"],
+                r["connection_provider"],
+            )
+            for r in rows
+        ]
 
     async def postpone(self, lookup: Lookup) -> None:
         await self._pool.execute(

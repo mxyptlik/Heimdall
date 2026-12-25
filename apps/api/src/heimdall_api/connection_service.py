@@ -26,7 +26,9 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
-from .adapters import Route
+import httpx
+
+from .adapters import Adapter, Route, adapter_for
 from .choosing import (
     ChoiceDiagnosis,
     ConnectionChoice,
@@ -41,7 +43,7 @@ from .connections import BY_ID, Connection, ConnectionStore, FormatName
 from .errors import ApiError, invalid
 from .live import LiveRouter
 from .offer import Media, Offer
-from .offer_catalog import build_offer_catalog
+from .offer_catalog import OfferCatalog, build_offer_catalog
 from .offer_matching import group_offers
 from .offer_store import OfferStore
 from .plan_usage import PlanSnapshot, PlanUsageStore, availability_at, effective_at
@@ -139,9 +141,10 @@ def plan_states(
     """Convert stored plan snapshots into the chooser's plan state at request time.
 
     Used-up and limited plans are excluded and keep their renewal time. An available plan keeps
-    its remaining amount and renewal time. An unknown state is left to the chooser, which treats
-    a plan with no state recorded as having allowance left and an unknown renewal time, ordered
-    after every known renewal.
+    its remaining amount and renewal time. A plan whose renewal time is unknown stays excluded
+    until its next check is due, then becomes available as a probe; a plan with no stored
+    snapshot stays absent and is treated by the chooser as having allowance left with an
+    unknown renewal time, ordered after every known renewal.
     """
     found: dict[uuid.UUID, ChoosingPlanState] = {}
     for snapshot in snapshots:
@@ -153,16 +156,12 @@ def plan_states(
         except (ValueError, AttributeError):
             continue
         availability = availability_at(snapshot, now)
-        if availability.state in (UsagePlanState.EXHAUSTED, UsagePlanState.LIMITED):
-            used_up: bool = True
-        elif availability.state is UsagePlanState.OK:
+        if availability.state is UsagePlanState.OK:
             used_up = False
-        elif snapshot.state in (UsagePlanState.EXHAUSTED, UsagePlanState.LIMITED):
-            # A known limit whose renewal time is unknown stays excluded.
+        elif availability.state in (UsagePlanState.EXHAUSTED, UsagePlanState.LIMITED):
             used_up = True
         else:
-            # An unknown state is left to the chooser.
-            continue
+            used_up = not availability.available
         found[connection_id] = ChoosingPlanState(
             used_up=used_up,
             remaining=effective_at(snapshot, now).remaining,
@@ -343,7 +342,7 @@ class ConnectionService:
             named_connection=named_connection,
             conversation_connection=conversation_connection,
         )
-        offers = await self._all_offers_of_workspace(stored)
+        offers = await self._stored_offers(stored)
         catalog = build_offer_catalog(offers, self._cards)
         plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
         if self._plans is not None:
@@ -370,9 +369,19 @@ class ConnectionService:
         if decision.choice is None:
             return None
         route = await self._route(serving.workspace, decision.choice)
-        return replace(serving, facts=facts, choice=decision.choice, route=route, tried=refused)
+        fallback = serving.fallback or (
+            serving.choice.paid_by == "plan" and decision.choice.paid_by == "use"
+        )
+        return replace(
+            serving,
+            facts=facts,
+            choice=decision.choice,
+            route=route,
+            tried=refused,
+            fallback=fallback,
+        )
 
-    async def _all_offers_of_workspace(self, stored: Sequence[Connection]) -> tuple[Offer, ...]:
+    async def _stored_offers(self, stored: Sequence[Connection]) -> tuple[Offer, ...]:
         if self._offers is None:
             return ()
         seen: set[str] = set()
@@ -392,8 +401,64 @@ class ConnectionService:
     async def _offers_of_workspace(
         self, stored: Sequence[Connection], model: str
     ) -> tuple[Offer, ...]:
-        offers = await self._all_offers_of_workspace(stored)
-        return offers_for_model(offers, model, self._cards)
+        return offers_for_model(await self._stored_offers(stored), model, self._cards)
+
+    async def catalog_for(
+        self,
+        workspace: str,
+        *,
+        format_name: str,
+        ask: Ask,
+        no_training: bool = False,
+        named_connection: uuid.UUID | None = None,
+        conversation_connection: uuid.UUID | None = None,
+    ) -> tuple[
+        OfferCatalog,
+        tuple[Connection, ...],
+        Mapping[uuid.UUID, ChoosingPlanState],
+        RequestFacts,
+    ]:
+        """Every stored offer and plan state, with this request's facts, for model choice."""
+        stored = tuple(await self._connections.every(workspace))
+        now = self._now()
+        facts = facts_for_request(
+            request_format=format_name,
+            now=now,
+            ask=ask,
+            no_training=no_training,
+            named_connection=named_connection,
+            conversation_connection=conversation_connection,
+        )
+        plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
+        if stored and self._plans is not None:
+            plans = plan_states(await self._plans.for_workspace(workspace, at=now), now)
+        catalog = build_offer_catalog(await self._stored_offers(stored), self._cards)
+        return catalog, stored, plans, facts
+
+    async def lookup_adapter(
+        self,
+        workspace: str,
+        connection_id: uuid.UUID,
+        provider_name: str,
+        client: httpx.AsyncClient,
+        idle_timeout_s: float,
+    ) -> Adapter:
+        """Build the adapter that can look up a past call's cost on its own connection."""
+        provider = BY_ID.get(provider_name)
+        if provider is None:
+            raise ApiError(
+                503,
+                NO_SUITABLE_CONNECTION,
+                f"Connection provider {provider_name!r} is not known.",
+            )
+        secret = await self._connections.secret_for(workspace, connection_id)
+        route = Route(
+            connection_id=connection_id,
+            provider=provider.id,
+            base_url=provider.base_url,
+            api_key=secret,
+        )
+        return adapter_for(client, route, idle_timeout_s)
 
     async def _route(self, workspace: str, choice: ConnectionChoice) -> Route:
         provider = BY_ID.get(choice.provider_id)

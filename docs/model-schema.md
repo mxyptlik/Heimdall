@@ -1,6 +1,6 @@
 # One schema for every provider's models
 
-Written 2026-12-24, from every field that OpenRouter, OpenCode Go and Zen, Anthropic, Vercel, Requesty, DeepInfra and models.dev (330 providers, 10,803 entries) really send.
+Written 2026-12-24, from every field that OpenRouter, OpenCode Go and Zen, Anthropic, OpenAI, Google AI Studio, Vercel, Requesty, DeepInfra and models.dev (330 providers, 10,803 entries) really send.
 
 ## The idea
 
@@ -13,7 +13,7 @@ An offer is tied to its card by a match. The router needs both: the card for qua
 
 ## Required and optional
 
-Required: the connection, the model's id there, its name, its kind, and when it was read. A model without one of these is left out and reported.
+Required: the connection, the model's id there, its name, its kind, and when it was read. A model without one of these is left out and reported. `Offer.kind` is one of `chat`, `decision`, `image`, `video`, `speech`, `transcription`, `realtime` or `other`; embedders and rerankers are outside Heimdall's chat-routing objective and are skipped by readers with a recorded reason.
 
 All else is optional, and unknown stays unknown. Whether a model may be _used_ is a separate question that the router's own rules answer: today it needs a window, an answer limit and a price.
 

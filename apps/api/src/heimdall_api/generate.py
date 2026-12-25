@@ -233,15 +233,17 @@ class Answers:
                 wishes, balance, _ = await self.preferences_and_balance(api_key)
             left, held = balance.left_nanos, balance.held_nanos
             routing = live
-            if self._connections is not None:
-                routing = await self._connections.with_offers(
-                    live,
-                    api_key.workspace,
+            if self._connections is not None and ask.model == AUTO:
+                catalog, connections, plans, facts = await self._connections.catalog_for(
+                    workspace_id,
                     format_name=fmt.name,
                     ask=ask,
                     no_training=wishes.no_training,
                     named_connection=named_connection,
                     conversation_connection=pin.connection_id if pin is not None else None,
+                )
+                routing = live.with_offers(
+                    catalog, request=facts, connections=connections, plans=plans
                 )
             try:
                 chosen = routing.decide(ask, pin, wishes, setting, left, held)

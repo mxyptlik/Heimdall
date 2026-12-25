@@ -275,6 +275,24 @@ def test_the_hand_checked_models_agree(shipped: Catalog) -> None:
             assert ours >= by_hand.worst_case(tokens, 1000, hour_cache=False), name
 
 
+def test_the_hand_checked_pool_is_the_fixed_lab_table_with_only_chat_models(
+    shipped: Catalog,
+) -> None:
+    pool = load_pool()
+    assert [model.id for model in pool.models.values()] == [
+        "openai/gpt-6.2-sol",
+        "anthropic/claude-opus-5.6",
+        "google/gemini-3.8-flash",
+        "anthropic/claude-haiku-5.5",
+        "deepseek/deepseek-v4.1-flash",
+    ]
+    by_name = {card["model_id"]: card for card in shipped.cards}
+    for name in pool.models:
+        outputs = {str(item).lower() for item in by_name[name]["modality"]["output"]}
+        assert "text" in outputs, name
+        assert not (outputs & {"embedding", "embeddings", "rerank", "reranking"}), name
+
+
 def test_a_model_stops_being_used_on_the_day_it_retires() -> None:
     leaving = card(retires=TODAY.isoformat())
     assert make_model(leaving, TODAY - timedelta(days=1)).id == leaving["model_id"]

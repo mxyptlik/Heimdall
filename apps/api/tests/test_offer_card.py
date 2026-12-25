@@ -46,6 +46,18 @@ def make_offer(prices: tuple[Price, ...]) -> Offer:
     )
 
 
+@pytest.mark.parametrize("kind", ["embedding", "embeddings", "reranking", "rerank"])
+def test_offer_kind_no_longer_accepts_embedders_or_rerankers(kind: str) -> None:
+    with pytest.raises(ValueError):
+        Offer(
+            connection="openrouter",
+            id="maker/model",
+            name="Model",
+            kind=kind,  # type: ignore[arg-type]
+            read_at=READ_AT,
+        )
+
+
 def test_as_card_puts_a_card_and_offer_together_in_the_scorecard_shape() -> None:
     card = shipped_cards()["anthropic/claude-haiku-5.5"]
     offer = by_id(openrouter.read_models(OPENROUTER, READ_AT), "anthropic/claude-haiku-5.5")
