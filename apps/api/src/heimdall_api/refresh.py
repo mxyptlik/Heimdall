@@ -33,6 +33,12 @@ DEFAULT_INTERVAL = timedelta(hours=1)
 DEFAULT_LEASE = timedelta(seconds=60)
 ALERT_AFTER = (timedelta(days=1), fill.LONGEST)
 """When a reference list has been unreadable this long, someone has to know."""
+STORE_ERRORS = (
+    OSError,
+    asyncpg.PostgresError,
+    asyncpg.InterfaceError,
+    asyncpg.InternalClientError,
+)
 READ_ERRORS = (
     ValueError,
     TypeError,
@@ -182,7 +188,10 @@ class Refresher:
                 reply = await download(
                     self._client, url, max_bytes=self._max_bytes, timeout_s=left, digest=digest
                 )
-            reading = _check_reading(source.connection, source.read(reply, at))
+            # Reading a long list takes a while too, so it also leaves the loop free.
+            reading = _check_reading(
+                source.connection, await asyncio.to_thread(source.read, reply, at)
+            )
         except (FetchError, *READ_ERRORS) as exc:
             message = _explain(exc)
             return await self._failed(source, token, at, message)
@@ -190,7 +199,7 @@ class Refresher:
             return await self.store.apply_reading(
                 source.connection, token, at, reading.offers, reading.skipped
             )
-        except (asyncpg.PostgresError, OSError, *READ_ERRORS) as exc:
+        except (*STORE_ERRORS, *READ_ERRORS) as exc:
             # A list that is refused, or takes too long, must not stop the other connections.
             message = f"The list could not be stored ({type(exc).__name__})."
             return await self._failed(source, token, at, message)

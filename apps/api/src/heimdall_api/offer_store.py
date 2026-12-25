@@ -373,38 +373,42 @@ class OfferStore:
             return await self.present_raw(connection)
         now = self._clock()
         rows = await self._pool.fetch(
-            # An announcement counts only if the latest reading still made it.
-            "WITH announced AS MATERIALIZED ("
-            " SELECT split_part(id, $6, 1) AS model, last_seen, offer::text FROM core.offers"
-            " WHERE connection = $3 AND strpos(id, $6) > 0 AND gone_at IS NULL)"
-            " SELECT o.offer, p.offer AS priced, f.offer AS facts,"
-            " ARRAY(SELECT n.offer FROM announced n"
-            " WHERE n.model = p.id AND n.last_seen = p.last_seen) AS announced"
-            " FROM core.offers o"
-            " LEFT JOIN core.offers p ON p.connection = $3 AND p.id = $2 || '/' || o.id"
-            " AND p.gone_at IS NULL AND p.last_seen >= $5"
-            " LEFT JOIN core.offers f ON f.connection = $4 AND f.id = $2 || '/' || o.id"
-            " AND f.gone_at IS NULL AND f.last_seen >= $5"
-            " WHERE o.connection = $1 AND o.gone_at IS NULL ORDER BY o.id",
+            "SELECT connection, id, offer::text AS offer, last_seen FROM core.offers"
+            " WHERE gone_at IS NULL AND (connection = $1 OR"
+            " (connection = ANY($2::text[]) AND starts_with(id, $3 || '/') AND last_seen >= $4))"
+            " ORDER BY id",
             connection,
+            [model_prices.CONNECTION, models_dev.CONNECTION],
             provider,
-            model_prices.CONNECTION,
-            models_dev.CONNECTION,
             now - fill.LONGEST,
-            model_prices.AT,
         )
-        return [
-            fill.fill(
-                _offer(row["offer"]),
-                model_prices.in_force(
-                    None if row["priced"] is None else _offer(row["priced"]),
-                    [_offer(text) for text in row["announced"]],
-                    now,
-                ),
-                None if row["facts"] is None else _offer(row["facts"]),
+        found = {(row["connection"], row["id"]): row for row in rows}
+        announced: dict[str, list[Offer]] = {}
+        for row in rows:
+            model, at, _ = row["id"].partition(model_prices.AT)
+            today = found.get((model_prices.CONNECTION, model))
+            # An announcement counts only if the latest reading still made it.
+            if at and today is not None and row["last_seen"] == today["last_seen"]:
+                announced.setdefault(model, []).append(_offer(row["offer"]))
+        filled: list[Offer] = []
+        for row in rows:
+            if row["connection"] != connection:
+                continue
+            name = f"{provider}/{row['id']}"
+            priced = found.get((model_prices.CONNECTION, name))
+            facts = found.get((models_dev.CONNECTION, name))
+            filled.append(
+                fill.fill(
+                    _offer(row["offer"]),
+                    None
+                    if priced is None
+                    else model_prices.in_force(
+                        _offer(priced["offer"]), announced.get(name, ()), now
+                    ),
+                    None if facts is None else _offer(facts["offer"]),
+                )
             )
-            for row in rows
-        ]
+        return filled
 
     async def present_raw(self, connection: str) -> list[Offer]:
         """Only what the connection itself said."""

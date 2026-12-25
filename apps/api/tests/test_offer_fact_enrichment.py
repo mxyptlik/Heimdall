@@ -1,12 +1,14 @@
 """Prices and facts that a provider leaves out, and what happens when they are missing."""
 
 import json
+import threading
 from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
 from typing import Any
 
+import asyncpg
 import httpx
 import pytest
 
@@ -200,6 +202,11 @@ def test_long_prompts_and_hour_long_writes_keep_their_own_prices() -> None:
             "cache_read": 0.4,
             "tiers": [{"above": 9, "input": 8.0, "output": 30.0}],
         },
+        {
+            "input": 4.0,
+            "output": 20.0,
+            "tiers": [{"above": n, "input": 8.0, "output": 30.0} for n in range(1, 60)],
+        },
         {"input": 4.0, "output": 20.0, "cache_read": 0},
         {"input": 4.0, "output": 20.0, "cache_write": 0.004},
         {"input": 4.0, "output": 20.0, "cache_write_1h_multiple": 0},
@@ -249,10 +256,32 @@ def test_an_endless_list_is_refused_whole() -> None:
     good = price_list()["prices"]["openai"]["gpt-6.3-astra"]
     with pytest.raises(ValueError, match="too many"):
         read(price_list(openai={f"m{n}": good for n in range(3000)}))
+    later = [
+        period(f"{year}-01-01T00:00:00Z", input=8.0, output=40.0) for year in range(2027, 2035)
+    ]
+    with pytest.raises(ValueError, match="too many"):
+        both = {"standard": [*good["standard"], *later]}
+        read(price_list(openai={f"m{n}": both for n in range(200)}))
     model = facts()["openai"]["models"]["gpt-6.3-astra"]
     many = {f"m{n}": model | {"id": f"m{n}"} for n in range(3000)}
-    with pytest.raises(ValueError, match="too many"):
+    with pytest.raises(ValueError, match="too large"):
         fill.read_facts(exact(facts(openai={"models": many})), NOW)
+    levels = [{"type": "effort", "values": [f"level-{n}" for n in range(200_000)]}]
+    huge = {"gpt-6.3-astra": model | {"reasoning_options": levels}}
+    with pytest.raises(ValueError, match="too large"):
+        fill.read_facts(exact(facts(openai={"models": huge})), NOW)
+
+
+def test_old_prices_do_not_count_towards_the_limit() -> None:
+    old = [period(f"{year}-01-01T00:00:00Z", input=4.0, output=20.0) for year in range(1900, 2020)]
+    found = read(price_list(openai={f"m{n}": {"standard": old} for n in range(100)}))
+    assert found["openai/m99"].prices
+
+
+def test_a_provider_whose_prices_are_all_unreadable_refuses_the_list() -> None:
+    bad = {"gpt-6.3-astra": {"standard": [period(input=0, output=0)]}}
+    with pytest.raises(ValueError, match="no prices for openai"):
+        read(price_list(openai=bad))
 
 
 def test_an_ended_price_is_not_used() -> None:
@@ -672,14 +701,36 @@ async def test_a_raise_that_cannot_be_read_ends_the_old_price_at_once(world: Wor
     assert await world.price() == ()
 
 
-async def test_a_list_that_takes_too_long_to_store_fails_alone(
+async def test_a_list_is_read_away_from_the_loop_that_serves_requests(
     world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    threads: set[int] = set()
+
+    def read(data: Any, at: datetime) -> Any:
+        threads.add(threading.get_ident())
+        return fill.read_prices(data, at)
+
+    monkeypatch.setitem(
+        world.refresher._references, "model-prices", REFERENCES[0]._replace(reader=read)
+    )
+    await world.run()
+    assert await world.price()
+    assert threads and threading.get_ident() not in threads
+
+
+@pytest.mark.parametrize(
+    "error",
+    [TimeoutError(), asyncpg.RaiseError("no"), asyncpg.InterfaceError("closed")],
+    ids=["timeout", "refused", "dropped"],
+)
+async def test_a_list_that_cannot_be_saved_fails_alone(
+    world: World, monkeypatch: pytest.MonkeyPatch, error: Exception
 ) -> None:
     store = world.store.apply_reading
 
     async def slow(connection: str, *rest: Any) -> Any:
         if connection == "model-prices":
-            raise TimeoutError
+            raise error
         return await store(connection, *rest)
 
     monkeypatch.setattr(world.store, "apply_reading", slow)

@@ -29,8 +29,11 @@ LONGEST_ID = 160
 """Leaves room for a start date within the length an offer id may have."""
 AT = "@"
 """Between a model and the day an announced price of it begins."""
+MOST_ENTRIES = 1000
+"""Several times what the list holds. Far more would slow the whole server down."""
 MOST_ANNOUNCED = 8
-"""For one model. The list has had two at most."""
+MOST_TIERS = 4
+"""For one model. The list has had two and one at most."""
 _CORE = ("input", "output", "cache_read", "cache_write")
 
 
@@ -59,6 +62,8 @@ def read_prices(data: Any, providers: frozenset[str], read_at: datetime) -> Read
     for provider in sorted(providers):
         priced = False
         for name, entry in mapping(mapping(data.get("prices")).get(provider)).items():
+            if len(offers) + len(skipped) > MOST_ENTRIES:
+                raise ValueError("the list has too many entries")
             item_id = f"{provider}/{name}"
             if (
                 AT in item_id
@@ -90,10 +95,8 @@ def read_prices(data: Any, providers: frozenset[str], read_at: datetime) -> Read
     return Reading(tuple(offers), tuple(skipped))
 
 
-def in_force(priced: Offer | None, announced: Iterable[Offer], now: datetime) -> Offer | None:
+def in_force(priced: Offer, announced: Iterable[Offer], now: datetime) -> Offer:
     """The price that applies now, given what the same reading announced for later."""
-    if priced is None:
-        return None
     begun = [
         (start, offer)
         for offer in announced
@@ -184,6 +187,8 @@ def _lines(provider: str, rates: Any) -> tuple[Price, ...]:
     tiers = rates.get("tiers")
     if tiers is not None and not isinstance(tiers, list):
         raise ValueError("the long prompt prices are not a list")
+    if len(tiers or ()) > MOST_TIERS:
+        raise ValueError("too many long prompt prices")
     for tier in tiers or ():
         above = positive(mapping(tier).get("above"))
         if above is None:
@@ -197,9 +202,10 @@ def _lines(provider: str, rates: Any) -> tuple[Price, ...]:
             Price(what=name, usd=usd, when=When(above_tokens=above)) for name, usd in long.items()
         ]
     # Only where images or sound cost more than text, so that nobody mistakes them for text.
-    for medium, prices in mapping(rates.get("modalities")).items():
+    media = mapping(rates.get("modalities"))
+    for medium in ("image", "audio", "video"):
         for name in ("input", "output"):
-            usd = _usd(mapping(prices), name)
-            if medium != "text" and usd is not None and usd > base[name]:
+            usd = _usd(mapping(media.get(medium)), name)
+            if usd is not None and usd > base[name]:
                 found.append(Price(what=f"{medium}_{name}", usd=usd))
     return tuple(found)
