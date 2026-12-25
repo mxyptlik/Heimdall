@@ -912,6 +912,8 @@ async def test_settle_after_serving_connection_deleted_keeps_prior_committed_s0(
                 task="one",
                 before=s0,
             )
+            ticket = memory.ticket
+            assert ticket is not None
             await pool.execute("DELETE FROM core.connections WHERE id = $1", chosen)
             await ledger.settle(hold, Usage(1), Ending("succeeded"), memory=memory)
 
@@ -921,7 +923,7 @@ async def test_settle_after_serving_connection_deleted_keeps_prior_committed_s0(
             assert raw["committed_connection_id"] == prior
             assert raw["committed_ticket"] == committed_ticket
             assert raw["written_by_request"] is None
-            assert raw["written_ticket"] == 0
+            assert raw["written_ticket"] == ticket
             restored = await store.connection_for(workspace, [key])
             assert restored is not None and restored.before == prior
 
