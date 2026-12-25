@@ -1,7 +1,7 @@
 """Routes for connecting provider accounts to a workspace. Programs cannot use them."""
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
@@ -11,6 +11,7 @@ from .access import MANAGES_PEOPLE, Access, Person, missing
 from .connection_policy import public_provider_groups
 from .connections import ConnectionStore, public_providers, show_connection
 from .errors import ApiError
+from .model_identity import canonical_model_id
 from .plan_routes import show_connection_plan
 from .plan_usage import PlanUsageStore
 
@@ -32,6 +33,13 @@ class ConnectionChange(BaseModel):
     auto_switch: bool | None = None
 
 
+class ModelSwitch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model: str = Field(min_length=1, max_length=200)
+    off: bool
+
+
 class ConnectionOrder(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -43,6 +51,7 @@ def connection_routes(
     access: Callable[[], Access],
     store: Callable[[], ConnectionStore],
     plans: Callable[[], PlanUsageStore] | None = None,
+    known_models: Collection[str] | None = None,
 ) -> APIRouter:
     from .people import _private, database
 
@@ -110,6 +119,26 @@ def connection_routes(
         ):
             found = await store().reorder(workspace, body.connection_ids, conn=conn)
         return {"connections": [show_connection(each) for each in found]}
+
+    @routes.put("/{connection}/models-off")
+    async def switch_model(
+        workspace: str, connection: uuid.UUID, body: ModelSwitch, me: Me
+    ) -> dict[str, Any]:
+        """Turn one model off, or back on, for one connection. Only owners and admins may."""
+        async with (
+            database(),
+            access().as_member(me, workspace, MANAGES_PEOPLE, grants=True) as (
+                conn,
+                _,
+            ),
+        ):
+            model = canonical_model_id(body.model)
+            # A model that has since left the list can still be turned back on. A server with
+            # a hand-written table has no model list to check against.
+            if body.off and known_models is not None and model not in known_models:
+                raise ApiError(404, "MODEL_NOT_FOUND", "That model is not available.")
+            made = await store().set_model_off(workspace, connection, model, body.off, conn=conn)
+        return show_connection(made)
 
     @routes.post("/{connection}/try-now")
     async def try_now(workspace: str, connection: uuid.UUID, me: Me) -> dict[str, Any]:

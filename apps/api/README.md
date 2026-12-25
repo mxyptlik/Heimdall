@@ -212,6 +212,7 @@ A key can be paused, revoked, or replaced. Replacing gives a new secret with the
 | `GET /v1/workspaces/{id}/usage`                                                 | Usage over time, for everyone in it                                                                         |
 | `GET`, `POST /v1/workspaces/{id}/connections`, `PATCH`, `DELETE …/{connection}` | Connected provider accounts. Owners and admins change them. The list includes `provider_groups`             |
 | `PUT /v1/workspaces/{id}/connections/order`                                     | Reorder all workspace connections with `{"connection_ids": [...]}`. Owners and admins only                  |
+| `PUT /v1/workspaces/{id}/connections/{connection}/models-off`                   | Turn a model off, or on, for one connection. Owners and admins only                                         |
 | `GET /v1/workspaces/{id}/connections/usage`                                     | Plan usage and renewal for each connection                                                                  |
 | `POST /v1/workspaces/{id}/connections/{connection}/try-now`                     | Owners and admins: make a limited unknown-renewal connection due now without clearing its limit or attempts |
 | `POST /v1/workspaces/{id}/delete`                                               | Owners only. `typed` must be its name                                                                       |
@@ -227,6 +228,8 @@ A key can be paused, revoked, or replaced. Replacing gives a new secret with the
 `POST /v1/workspaces/{id}/connections/{connection}/try-now` lets an owner or admin probe a connection whose limit has an unknown renewal now. It does not clear the limit or its attempt count. A connection that is not limited, including one whose stored renewal time has passed, answers 409 `NOT_LIMITED`; one with a known future renewal answers 409 `KNOWN_RESET_TIME`.
 
 `PUT /v1/workspaces/{id}/connections/order` takes `{"connection_ids": [...]}` containing every connection id in the workspace exactly once, in the new order, and returns `{"connections": [...]}`. It is owner/admin only. Malformed bodies, repeated ids and missing connections answer `400 INVALID_REQUEST`; unknown or other-workspace ids answer `404 NOT_FOUND`; a refused request changes no order.
+
+`PUT /v1/workspaces/{id}/connections/{connection}/models-off` takes `{"model": "...", "off": true}` (`false` turns it back on) and returns the connection, whose `models_off` lists what is off. That connection is then never used for that model, including as a fallback, for a sticky conversation or when named by header. Other connections still serve it; with none left, `auto` skips it and naming it answers `503 NO_SUITABLE_CONNECTION`. An unknown model answers `404 MODEL_NOT_FOUND`. See `docs/connection-routing.md`.
 
 Suspending a workspace stops its keys at once. A stream that is already running still finishes. Removing a person ends their access and revokes every key they created, at once. The reply names those keys, so replace any that programs rely on first. Changing someone's role does not revoke their keys.
 

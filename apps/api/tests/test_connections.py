@@ -120,7 +120,12 @@ class World:
         )
 
 
-def make_app(access: Access, store: ConnectionStore, people: dict[str, Person]) -> FastAPI:
+def make_app(
+    access: Access,
+    store: ConnectionStore,
+    people: dict[str, Person],
+    known_models: frozenset[str] | None = None,
+) -> FastAPI:
     app = FastAPI()
 
     @app.exception_handler(ApiError)
@@ -137,7 +142,9 @@ def make_app(access: Access, store: ConnectionStore, people: dict[str, Person]) 
             raise ApiError(401, "UNAUTHENTICATED", "Please sign in.")
         return people[who]
 
-    app.include_router(connection_routes(me, lambda: access, lambda: store))
+    app.include_router(
+        connection_routes(me, lambda: access, lambda: store, known_models=known_models)
+    )
     return app
 
 
@@ -206,6 +213,7 @@ async def test_create_returns_metadata_and_never_the_key(world: World) -> None:
         "ending",
         "auto_switch",
         "enabled",
+        "models_off",
         "created_at",
     }
     assert made["provider"] == "openai"
@@ -922,3 +930,45 @@ def test_auth_headers_for_each_provider_style() -> None:
     with pytest.raises(ApiError) as refused:
         provider_of("no-such-provider")
     assert (refused.value.status, refused.value.code) == (400, "INVALID_REQUEST")
+
+
+# --- Turning a model off on one connection ------------------------------------------------
+
+
+async def test_only_owners_and_admins_of_the_workspace_switch_a_model(world: World) -> None:
+    workspace, theirs = await world.workspace(), await world.workspace()
+    made = await world.post(workspace, {"provider": "openai", "api_key": API_KEY})
+    path = f"{world.path(workspace)}/{made.json()['id']}/models-off"
+    app = make_app(world.access, world.store, world.people, frozenset({"openai/gpt-5"}))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+
+        async def put(model: str, off: bool, who: str, where: str = workspace) -> httpx.Response:
+            return await client.put(
+                path, json={"model": model, "off": off}, headers=world.headers(where, who)
+            )
+
+        for who in ("developer", "viewer"):
+            assert (await put("openai/gpt-5", True, who)).status_code == 403
+        assert (await put("openai/gpt-5", True, "nobody")).status_code == 401
+        assert (await put("openai/gpt-5", True, "owner", theirs)).status_code == 404
+        # Another workspace's owner, addressing this connection under their own workspace.
+        foreign = await client.put(
+            path.replace(workspace, theirs),
+            json={"model": "openai/gpt-5", "off": True},
+            headers=world.headers(theirs),
+        )
+        assert foreign.status_code == 404
+        unknown = await put("openai/GPT-5", True, "owner")
+        assert (unknown.status_code, unknown.json()["code"]) == (404, "MODEL_NOT_FOUND")
+        assert (await world.get(workspace)).json()["connections"][0]["models_off"] == []
+
+        # A short alias is saved as the card's own id.
+        done = await put("gpt-5", True, "admin")
+        assert done.status_code == 200, done.text
+        assert done.json()["models_off"] == ["openai/gpt-5"]
+        assert_no_secret(done.text, API_KEY)
+        assert (await put("openai/gpt-5", False, "owner")).json()["models_off"] == []
+        # A model that left the list can still be turned back on.
+        assert (await put("gone/model", False, "owner")).status_code == 200
