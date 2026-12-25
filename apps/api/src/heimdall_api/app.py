@@ -143,7 +143,6 @@ def create_app(settings: Settings) -> FastAPI:
                     reason=exc.reason,
                 )
 
-
             calls = Calls(
                 ledger,
                 provider,
