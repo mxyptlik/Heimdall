@@ -29,6 +29,8 @@ LONGEST_ID = 160
 """Leaves room for a start date within the length an offer id may have."""
 AT = "@"
 """Between a model and the day an announced price of it begins."""
+MOST_ANNOUNCED = 8
+"""For one model. The list has had two at most."""
 _CORE = ("input", "output", "cache_read", "cache_write")
 
 
@@ -55,16 +57,24 @@ def read_prices(data: Any, providers: frozenset[str], read_at: datetime) -> Read
     offers: list[Offer] = []
     skipped: list[tuple[str, str]] = []
     for provider in sorted(providers):
-        before = len(offers)
+        priced = False
         for name, entry in mapping(mapping(data.get("prices")).get(provider)).items():
             item_id = f"{provider}/{name}"
-            if AT in item_id or not item_id.isprintable() or len(item_id) > LONGEST_ID:
+            if (
+                AT in item_id
+                or item_id != item_id.strip()
+                or not item_id.isprintable()
+                or len(item_id) > LONGEST_ID
+            ):
                 skipped.append((ascii(item_id)[:LONGEST_ID], "the name is not usable"))
                 continue
             try:
                 now, later = _periods(mapping(entry).get("standard"), read_at)
                 offers.append(_offer(item_id, _lines(provider, now), read_at))
+                priced = True
             except ValueError as exc:
+                # Kept without a price, so that an older one does not stay in use.
+                offers.append(_offer(item_id, (), read_at))
                 skipped.append((item_id, " ".join(str(exc).split())[:200]))
                 continue
             for start, rates in later.items():
@@ -75,7 +85,7 @@ def read_prices(data: Any, providers: frozenset[str], read_at: datetime) -> Read
                     # Today's price still ends then, so from that day there is none.
                     offers.append(_offer(new_id, (), read_at))
                     skipped.append((new_id, " ".join(str(exc).split())[:200]))
-        if len(offers) == before:
+        if not priced:
             raise ValueError(f"the price list has no prices for {provider}")
     return Reading(tuple(offers), tuple(skipped))
 
@@ -132,6 +142,8 @@ def _periods(periods: Any, now: datetime) -> tuple[Any, dict[datetime, Any]]:
             best = start, period.get("rates")
     if best is None:
         raise ValueError("no price applies today")
+    if len(later) > MOST_ANNOUNCED:
+        raise ValueError("too many announced prices")
     return best[1], later
 
 

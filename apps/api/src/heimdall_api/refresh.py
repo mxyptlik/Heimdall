@@ -190,8 +190,8 @@ class Refresher:
             return await self.store.apply_reading(
                 source.connection, token, at, reading.offers, reading.skipped
             )
-        except (asyncpg.DataError, *READ_ERRORS) as exc:
-            # What the database refuses, such as a null character, is the list's fault too.
+        except (asyncpg.PostgresError, OSError, *READ_ERRORS) as exc:
+            # A list that is refused, or takes too long, must not stop the other connections.
             message = f"The list could not be stored ({type(exc).__name__})."
             return await self._failed(source, token, at, message)
 

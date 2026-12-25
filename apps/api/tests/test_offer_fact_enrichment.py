@@ -205,19 +205,20 @@ def test_long_prompts_and_hour_long_writes_keep_their_own_prices() -> None:
         {"input": 4.0, "output": 20.0, "cache_write_1h_multiple": 0},
     ],
 )
-def test_a_price_that_cannot_be_right_is_left_out(rates: dict[str, Any]) -> None:
+def test_a_price_that_cannot_be_right_is_no_price(rates: dict[str, Any]) -> None:
     good = price_list()["prices"]["anthropic"]
     data = price_list(anthropic=good | {"claude-odd-1": {"standard": [period(**rates)]}})
     reading = fill.read_prices(exact(data), NOW)
     assert "anthropic/claude-odd-1" in dict(reading.skipped)
-    assert "anthropic/claude-opus-5-6" in {offer.id for offer in reading.offers}
+    found = {offer.id: offer.prices for offer in reading.offers}
+    assert found["anthropic/claude-odd-1"] == () and found["anthropic/claude-opus-5-6"]
 
 
 def test_a_start_date_that_cannot_exist_loses_only_that_model() -> None:
     odd = {"standard": [period("0001-01-01T00:00:00+05:00", input=4.0, output=20.0)]}
     good = price_list()["prices"]["anthropic"]
     found = read(price_list(anthropic=good | {"odd": odd}))
-    assert "anthropic/odd" not in found and "anthropic/claude-opus-5-6" in found
+    assert found["anthropic/odd"].prices == () and found["anthropic/claude-opus-5-6"].prices
 
 
 def test_an_announced_price_that_makes_no_sense_ends_todays_and_nothing_else() -> None:
@@ -235,10 +236,29 @@ def test_an_announced_price_that_makes_no_sense_ends_todays_and_nothing_else() -
     assert "anthropic/claude-opus-5-6" in found
 
 
+def test_a_model_with_endless_announcements_has_no_price() -> None:
+    many = [period(f"{year}-01-01T00:00:00Z", input=4.0, output=20.0) for year in range(2027, 2047)]
+    odd = {"standard": [period(input=4.0, output=20.0), *many]}
+    good = price_list()["prices"]["anthropic"]
+    found = read(price_list(anthropic=good | {"odd": odd}))
+    assert found["anthropic/odd"].prices == ()
+    assert not [name for name in found if name.startswith("anthropic/odd@")]
+
+
+def test_an_endless_list_is_refused_whole() -> None:
+    good = price_list()["prices"]["openai"]["gpt-6.3-astra"]
+    with pytest.raises(ValueError, match="too many"):
+        read(price_list(openai={f"m{n}": good for n in range(3000)}))
+    model = facts()["openai"]["models"]["gpt-6.3-astra"]
+    many = {f"m{n}": model | {"id": f"m{n}"} for n in range(3000)}
+    with pytest.raises(ValueError, match="too many"):
+        fill.read_facts(exact(facts(openai={"models": many})), NOW)
+
+
 def test_an_ended_price_is_not_used() -> None:
     ended = {"standard": [period(input=4.0, output=20.0), {"start": "2026-12-01T00:00:00Z"}]}
     good = price_list()["prices"]["anthropic"]
-    assert "anthropic/old" not in read(price_list(anthropic=good | {"old": ended}))
+    assert read(price_list(anthropic=good | {"old": ended}))["anthropic/old"].prices == ()
 
 
 def test_pictures_that_cost_more_than_text_are_not_priced_as_text() -> None:
@@ -352,7 +372,9 @@ def test_a_price_without_a_second_opinion_is_not_used() -> None:
         assert fill.fill(offer, priced, known.model_copy(update={"prices": prices})).prices == ()
 
 
-@pytest.mark.parametrize("name", ["bad\0name", "x" * 10_000, "model@2027-01-01T00:00:00+00:00"])
+@pytest.mark.parametrize(
+    "name", ["bad\0name", "gpt-6.3-astra ", "x" * 10_000, "model@2027-01-01T00:00:00+00:00"]
+)
 def test_a_name_that_cannot_be_kept_is_left_out(name: str) -> None:
     good = price_list()["prices"]["openai"]
     data = price_list(openai=good | {name: good["gpt-6.3-astra"]})
@@ -638,6 +660,33 @@ async def test_a_list_that_is_down_for_weeks_does_not_stop_the_others(world: Wor
     await world.run(timedelta(hours=2))
     state = await world.store.state("openai")
     assert state is not None and state.last_success == world.now
+
+
+async def test_a_raise_that_cannot_be_read_ends_the_old_price_at_once(world: World) -> None:
+    models = world.prices["prices"]["openai"]
+    models["gpt-other"] = price_list()["prices"]["openai"]["gpt-6.3-astra"]
+    await world.run()
+    assert await world.price()
+    models["gpt-6.3-astra"]["standard"][0]["rates"] |= {"input": 16.0, "cache_read": 0}
+    await world.run(timedelta(hours=2))
+    assert await world.price() == ()
+
+
+async def test_a_list_that_takes_too_long_to_store_fails_alone(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = world.store.apply_reading
+
+    async def slow(connection: str, *rest: Any) -> Any:
+        if connection == "model-prices":
+            raise TimeoutError
+        return await store(connection, *rest)
+
+    monkeypatch.setattr(world.store, "apply_reading", slow)
+    await world.run()
+    state = await world.store.state("model-prices")
+    assert state is not None and state.failures == 1 and len(world.alerts) == 1
+    assert [offer.id for offer in await world.store.present("openai")] == ["gpt-6.3-astra"]
 
 
 async def test_a_lost_lease_does_not_stop_the_other_connections(

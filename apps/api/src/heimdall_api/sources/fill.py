@@ -28,6 +28,8 @@ MOST_APART = 4
 """A price is used only if the other list has one too. Further apart, one is badly wrong."""
 FORMATS = {"openai": frozenset({"responses"})}
 """OpenAI's newer models refuse the chat requests we send today, which use `max_tokens`."""
+MOST_ENTRIES = 2000
+"""Several times what either list holds. Far more would slow every request down."""
 NO_EFFORT = frozenset({"google-ai-studio"})
 """Its requests do not carry an effort level in a form it accepts yet."""
 
@@ -37,7 +39,7 @@ def read_facts(data: Any, read_at: datetime) -> Reading:
     if not isinstance(data, Mapping):
         raise ValueError("models.dev did not answer with an object")
     names = sorted(PROVIDERS.values())
-    reading = models_dev.read_models({n: data[n] for n in names if n in data}, read_at)
+    reading = _bounded(models_dev.read_models({n: data[n] for n in names if n in data}, read_at))
     for name in names:
         if not any(offer.id.startswith(f"{name}/") for offer in reading.offers):
             raise ValueError(f"models.dev lists no models for {name}")
@@ -45,7 +47,13 @@ def read_facts(data: Any, read_at: datetime) -> Reading:
 
 
 def read_prices(data: Any, read_at: datetime) -> Reading:
-    return model_prices.read_prices(data, frozenset(PROVIDERS.values()), read_at)
+    return _bounded(model_prices.read_prices(data, frozenset(PROVIDERS.values()), read_at))
+
+
+def _bounded(reading: Reading) -> Reading:
+    if len(reading.offers) + len(reading.skipped) > MOST_ENTRIES:
+        raise ValueError("the list has too many entries")
+    return reading
 
 
 def fill(offer: Offer, priced: Offer | None, facts: Offer | None) -> Offer:
