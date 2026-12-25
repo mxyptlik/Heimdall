@@ -250,15 +250,17 @@ async def test_openai_compatible_error_reason_is_refused() -> None:
 
 
 @pytest.mark.parametrize(
-    ("status", "answer"),
+    ("status", "answer", "expected"),
     [
         (
             402,
             b'{"error":{"message":"Monthly quota exceeded"}}',
+            "Monthly quota exceeded",
         ),
         (
             402,
             b'{"error":{"message":"Monthly allowance exhausted"}}',
+            "Monthly allowance exhausted",
         ),
         (
             403,
@@ -271,19 +273,24 @@ async def test_openai_compatible_error_reason_is_refused() -> None:
                     },
                 }
             ).encode(),
+            "OpenCode Go subscription required.",
         ),
         (
             429,
             b'{"error":{"message":"Too many requests"}}',
+            "Too many requests",
         ),
         (
             403,
             b'{"error":{"message":"Forbidden"}}',
+            "Forbidden",
         ),
-        (429, b""),
+        (429, b"", "rate limit or plan quota reached"),
     ],
 )
-async def test_plan_limit_errors_are_refused_and_marked(status: int, answer: bytes) -> None:
+async def test_plan_limit_errors_are_refused_and_marked(
+    status: int, answer: bytes, expected: str
+) -> None:
     async def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(status, content=answer)
 
@@ -291,10 +298,10 @@ async def test_plan_limit_errors_are_refused_and_marked(status: int, answer: byt
     with pytest.raises(ProviderRefused) as caught:
         await adapter.open(Chat(), BODY, stream=False)
     assert caught.value.status == status
-    assert caught.value.reason is not None
-    lowered = caught.value.reason.lower()
-    assert any(word in lowered for word in ("limit", "quota", "plan"))
+    assert caught.value.reason == expected
+    assert not caught.value.reason.lower().startswith("plan limit:")
     assert caught.value.privacy is False
+    assert caught.value.body == (answer or None)
 
 
 @pytest.mark.parametrize("status", [408, 500, 502, 503, 504])

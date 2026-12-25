@@ -35,7 +35,12 @@ from .model_list import model_list_route
 from .money import nanos_to_usd
 from .offer_store import OfferStore
 from .people import Wishes, operator_routes, sign_in_routes
-from .plan_routes import PlanUsageRefresher, keep_plan_usage, record_call_refusal
+from .plan_routes import (
+    PlanUsageRefresher,
+    keep_plan_usage,
+    record_call_refusal,
+    record_call_success,
+)
 from .plan_usage import PlanUsageStore
 from .preferences import PreferenceStore
 from .provider import OpenRouter, ProviderRefused
@@ -103,14 +108,17 @@ def create_app(settings: Settings) -> FastAPI:
             app.state.access = access
             app.state.preferences = PreferenceStore(pool)
             app.state.connections = ConnectionStore(pool, settings.connection_secret)
-            plan_usage = PlanUsageStore(pool)
+            backoff = settings.plan_backoff
+            plan_usage = PlanUsageStore(pool, backoff=backoff)
             app.state.plan_usage = plan_usage
+            app.state.plan_backoff = backoff
             app.state.offers = OfferStore(pool)
             connection_service = ConnectionService(
                 app.state.connections,
                 app.state.offers,
                 app.state.plan_usage,
                 cards=settings.catalog.cards if settings.catalog is not None else (),
+                backoff=backoff,
             )
             app.state.connection_service = connection_service
             if live is None and await app.state.preferences.anyone_limits():
@@ -142,6 +150,15 @@ def create_app(settings: Settings) -> FastAPI:
                     status=exc.status,
                     reason=exc.reason,
                     headers=exc.headers,
+                    body=exc.body,
+                    backoff=backoff,
+                )
+
+            async def observe_success(plan: Plan) -> None:
+                await record_call_success(
+                    plan_usage,
+                    connection_id=plan.connection_id,
+                    provider=plan.connection_provider,
                 )
 
             calls = Calls(
@@ -151,6 +168,7 @@ def create_app(settings: Settings) -> FastAPI:
                 settings.provider_timeout_s,
                 spawn,
                 observe_refusal=observe_refusal,
+                observe_success=observe_success,
                 client=client,
                 idle_timeout_s=settings.provider_idle_s,
                 connections=connection_service,
@@ -193,6 +211,7 @@ def create_app(settings: Settings) -> FastAPI:
                 plan_usage,
                 client,
                 interval=timedelta(seconds=interval_s),
+                backoff=backoff,
             )
             app.state.plan_refresher = plan_refresher
             keeper = asyncio.create_task(

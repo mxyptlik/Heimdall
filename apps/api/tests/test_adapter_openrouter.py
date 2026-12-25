@@ -162,7 +162,7 @@ async def test_refused_statuses_are_certain_and_bodies_are_cleaned_up(status: in
     assert refused.status == status
     assert refused.privacy is False
     assert refused.reason == ("no" if status in {400, 413, 422} else None)
-    assert reply_body.was_read is (status in {400, 413, 422, 404})
+    assert reply_body.was_read is (status in {400, 402, 403, 404, 413, 422, 429})
     assert reply_body.was_closed is True
 
 
@@ -286,7 +286,7 @@ async def test_ambiguous_5xx_replies_are_uncertain(
 
 
 @pytest.mark.parametrize("status", [402, 429])
-async def test_402_and_429_are_refused_without_reading_the_body(status: int) -> None:
+async def test_402_and_429_are_refused_and_read_for_limit_metadata(status: int) -> None:
     reply_body = TrackedStream(b'{"error":{"code":' + str(status).encode() + b"}}")
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -301,8 +301,9 @@ async def test_402_and_429_are_refused_without_reading_the_body(status: int) -> 
         None,
         False,
     )
-    assert reply_body.was_read is False
+    assert reply_body.was_read is True
     assert reply_body.was_closed is True
+    assert caught.value.body == b'{"error":{"code":' + str(status).encode() + b"}}"
 
 
 @pytest.mark.parametrize(

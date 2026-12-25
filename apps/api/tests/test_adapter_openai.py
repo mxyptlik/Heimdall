@@ -253,7 +253,7 @@ async def test_refused_statuses(status: int, reason: str | None) -> None:
     assert caught.value.reason == reason
     assert caught.value.privacy is False
     assert stream.closed
-    assert stream.was_read == (status in {400, 413, 422})
+    assert stream.was_read == (status in {400, 402, 403, 413, 422, 429})
 
 
 @pytest.mark.parametrize(

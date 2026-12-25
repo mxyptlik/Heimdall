@@ -84,7 +84,9 @@ class OpenCodeZenAdapter:
         finally:
             await reply.aclose()
         if status in _REFUSED:
-            raise ProviderRefused(status, _reason(content), headers=reply_headers)
+            raise ProviderRefused(
+                status, _reason(content), headers=reply_headers, body=content or None
+            )
         raise ProviderUncertain(generation)
 
     async def look_up(self, generation_id: str) -> Usage | None:

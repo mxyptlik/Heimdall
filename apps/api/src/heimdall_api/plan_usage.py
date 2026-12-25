@@ -31,9 +31,12 @@ A missing renewal time is ``None`` ("unknown"), never a made-up date.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -46,18 +49,119 @@ import httpx
 
 from .access import missing
 from .db import Database
-from .errors import invalid
+from .errors import ApiError, invalid
 from .refresh import TIMEOUT_S, download
 
 OPENCODE_GO_USAGE_URL = "https://opencode.ai/inference/go/v1/usage"
 OPENROUTER_CREDITS_URL = "https://openrouter.ai/api/v1/credits"
 OPENCODE_USER_AGENT = "heimdall"
 
-BACKOFF_START = timedelta(seconds=30)
-BACKOFF_CAP = timedelta(hours=1)
+BACKOFF_START = timedelta(minutes=15)
+BACKOFF_CAP = timedelta(hours=8)
 BACKOFF_BASE = BACKOFF_START
 BACKOFF_MAX = BACKOFF_CAP
 BACKOFF_FACTOR = 2
+_SAFE_STATUS = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+_KINDS = frozenset(
+    {"none", "rate_limit", "quota", "spend_limit", "credits", "entitlement", "unknown"}
+)
+_PLAN_COLUMNS = (
+    "connection_id, provider, state, limit_reached, observed_at, renews_at, next_check_at,"
+    " attempts, plan, source, windows, error, detail, code, kind, revision"
+)
+_PLAN_COLUMNS_P = ", ".join(f"p.{name.strip()}" for name in _PLAN_COLUMNS.split(","))
+_RECORD_SQL = """
+INSERT INTO core.plan_usage
+ (connection_id, provider, state, limit_reached, observed_at, renews_at, next_check_at,
+  attempts, plan, source, windows, error, detail, code, kind)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15)
+ ON CONFLICT (connection_id) DO UPDATE SET
+  provider = EXCLUDED.provider,
+  state = EXCLUDED.state,
+  limit_reached = EXCLUDED.limit_reached,
+  observed_at = EXCLUDED.observed_at,
+  renews_at = EXCLUDED.renews_at,
+  next_check_at = EXCLUDED.next_check_at,
+  attempts = EXCLUDED.attempts,
+  plan = EXCLUDED.plan,
+  source = EXCLUDED.source,
+  windows = EXCLUDED.windows,
+  error = EXCLUDED.error,
+  detail = EXCLUDED.detail,
+  code = EXCLUDED.code,
+  kind = EXCLUDED.kind,
+  revision = core.plan_usage.revision + 1,
+  updated_at = now()
+ WHERE EXCLUDED.observed_at IS NULL
+  OR core.plan_usage.observed_at IS NULL
+  OR EXCLUDED.observed_at >= core.plan_usage.observed_at
+ RETURNING connection_id, provider, state, limit_reached, observed_at, renews_at,
+  next_check_at, attempts, plan, source, windows, error, detail, code, kind, revision
+"""
+_REFRESH_NEW_SQL = """
+INSERT INTO core.plan_usage
+ (connection_id, provider, state, limit_reached, observed_at, renews_at, next_check_at,
+  attempts, plan, source, windows, error, detail, code, kind)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15)
+ ON CONFLICT (connection_id) DO UPDATE SET
+  provider = EXCLUDED.provider,
+  state = EXCLUDED.state,
+  limit_reached = EXCLUDED.limit_reached,
+  observed_at = EXCLUDED.observed_at,
+  renews_at = EXCLUDED.renews_at,
+  next_check_at = EXCLUDED.next_check_at,
+  attempts = EXCLUDED.attempts,
+  plan = EXCLUDED.plan,
+  source = EXCLUDED.source,
+  windows = EXCLUDED.windows,
+  error = EXCLUDED.error,
+  detail = EXCLUDED.detail,
+  code = EXCLUDED.code,
+  kind = EXCLUDED.kind,
+  revision = core.plan_usage.revision + 1,
+  updated_at = now()
+ WHERE core.plan_usage.observed_at IS NULL
+  OR (EXCLUDED.observed_at IS NOT NULL
+      AND EXCLUDED.observed_at > core.plan_usage.observed_at)
+ RETURNING connection_id, provider, state, limit_reached, observed_at, renews_at,
+  next_check_at, attempts, plan, source, windows, error, detail, code, kind, revision
+"""
+_REFRESH_PREVIOUS_SQL = """
+INSERT INTO core.plan_usage
+ (connection_id, provider, state, limit_reached, observed_at, renews_at, next_check_at,
+  attempts, plan, source, windows, error, detail, code, kind)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15)
+ ON CONFLICT (connection_id) DO UPDATE SET
+  provider = EXCLUDED.provider,
+  state = EXCLUDED.state,
+  limit_reached = EXCLUDED.limit_reached,
+  observed_at = EXCLUDED.observed_at,
+  renews_at = EXCLUDED.renews_at,
+  next_check_at = EXCLUDED.next_check_at,
+  attempts = EXCLUDED.attempts,
+  plan = EXCLUDED.plan,
+  source = EXCLUDED.source,
+  windows = EXCLUDED.windows,
+  error = EXCLUDED.error,
+  detail = EXCLUDED.detail,
+  code = EXCLUDED.code,
+  kind = EXCLUDED.kind,
+  revision = core.plan_usage.revision + 1,
+  updated_at = now()
+ WHERE core.plan_usage.revision = $16
+  AND (EXCLUDED.observed_at IS NULL
+       OR core.plan_usage.observed_at IS NULL
+       OR EXCLUDED.observed_at >= core.plan_usage.observed_at)
+ RETURNING connection_id, provider, state, limit_reached, observed_at, renews_at,
+  next_check_at, attempts, plan, source, windows, error, detail, code, kind, revision
+"""
+_PROBE_SQL = """
+UPDATE core.plan_usage
+ SET next_check_at = $2, revision = revision + 1, updated_at = now()
+ WHERE connection_id = $1
+ RETURNING connection_id, provider, state, limit_reached, observed_at, renews_at,
+  next_check_at, attempts, plan, source, windows, error, detail, code, kind, revision
+"""
 
 USED_UP_STATUSES = frozenset(
     {"rate-limited", "rate_limited", "limited", "exhausted", "blocked", "used_up", "used-up"}
@@ -127,6 +231,41 @@ def _aware_utc(at: datetime) -> datetime:
 
 
 @dataclass(frozen=True)
+class BackoffSchedule:
+    """Growing waits for a connection whose renewal time is unknown.
+
+    The defaults are 15 minutes, doubling, capped at 8 hours:
+    15m, 30m, 1h, 2h, 4h, 8h.
+    """
+
+    start: timedelta = BACKOFF_START
+    factor: int = BACKOFF_FACTOR
+    cap: timedelta = BACKOFF_CAP
+
+    def __post_init__(self) -> None:
+        if self.start <= timedelta(0) or self.cap <= timedelta(0):
+            raise ValueError("the backoff start and cap must be positive")
+        if isinstance(self.factor, bool) or not isinstance(self.factor, int) or self.factor < 1:
+            raise ValueError("the backoff factor must be a whole number of at least 1")
+
+    def delay(self, attempt: int) -> timedelta:
+        delay = min(self.start, self.cap)
+        for _ in range(max(0, attempt)):
+            if delay >= self.cap:
+                return self.cap
+            delay *= self.factor
+            if delay >= self.cap:
+                return self.cap
+        return min(delay, self.cap)
+
+    def next_check_at(self, at: datetime, attempt: int = 0) -> datetime:
+        return _aware_utc(at) + self.delay(attempt)
+
+
+DEFAULT_BACKOFF = BackoffSchedule()
+
+
+@dataclass(frozen=True)
 class PlanWindow:
     """One limit window of a plan, such as 5-hour, weekly, monthly or credits."""
 
@@ -176,6 +315,7 @@ class PlanSnapshot:
     detail: str | None = None
     code: str | None = None
     kind: str | None = None
+    revision: int = 0
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "windows", tuple(self.windows))
@@ -288,18 +428,14 @@ class ServingUsage:
 
 
 def backoff_delay(
-    attempt: int, *, start: timedelta = BACKOFF_START, cap: timedelta = BACKOFF_CAP
+    attempt: int,
+    *,
+    start: timedelta = BACKOFF_START,
+    cap: timedelta = BACKOFF_CAP,
+    factor: int = BACKOFF_FACTOR,
 ) -> timedelta:
-    """Short first wait, doubling each attempt up to the cap."""
-    if start <= timedelta(0) or cap <= timedelta(0):
-        raise ValueError("the backoff start and cap must be positive")
-    delay = min(start, cap)
-    steps = max(0, attempt)
-    for _ in range(steps):
-        if delay >= cap:
-            return cap
-        delay *= BACKOFF_FACTOR
-    return min(delay, cap)
+    """Short first wait, growing by the factor each attempt up to the cap."""
+    return BackoffSchedule(start=start, factor=factor, cap=cap).delay(attempt)
 
 
 def next_check_at(
@@ -308,8 +444,9 @@ def next_check_at(
     *,
     start: timedelta = BACKOFF_START,
     cap: timedelta = BACKOFF_CAP,
+    factor: int = BACKOFF_FACTOR,
 ) -> datetime:
-    return _aware_utc(at) + backoff_delay(attempt, start=start, cap=cap)
+    return BackoffSchedule(start=start, factor=factor, cap=cap).next_check_at(at, attempt)
 
 
 def backoff_at(
@@ -318,9 +455,10 @@ def backoff_at(
     *,
     start: timedelta = BACKOFF_START,
     cap: timedelta = BACKOFF_CAP,
+    factor: int = BACKOFF_FACTOR,
 ) -> Backoff:
     moment = _aware_utc(at)
-    delay = backoff_delay(attempt, start=start, cap=cap)
+    delay = backoff_delay(attempt, start=start, cap=cap, factor=factor)
     return Backoff(
         state=PlanState.UNKNOWN,
         attempt=max(0, attempt),
@@ -340,8 +478,9 @@ def unknown_snapshot(
     provider: str = "unknown",
     start: timedelta = BACKOFF_START,
     cap: timedelta = BACKOFF_CAP,
+    factor: int = BACKOFF_FACTOR,
 ) -> PlanSnapshot:
-    schedule = backoff_at(at, attempt, start=start, cap=cap)
+    schedule = backoff_at(at, attempt, start=start, cap=cap, factor=factor)
     return PlanSnapshot(
         connection_id=connection_id,
         provider=provider,
@@ -376,9 +515,15 @@ def _effective_window(window: PlanWindow, at: datetime) -> PlanWindow:
     return replace(window, renews_at=None)
 
 
-def effective_at(snapshot: PlanSnapshot, at: datetime) -> PlanSnapshot:
+def effective_at(
+    snapshot: PlanSnapshot,
+    at: datetime,
+    *,
+    backoff: BackoffSchedule | None = None,
+) -> PlanSnapshot:
     """The snapshot at time ``at``: a passed renewal clears the used-up status."""
     moment = _aware_utc(at)
+    schedule = DEFAULT_BACKOFF if backoff is None else backoff
     windows = tuple(_effective_window(window, moment) for window in snapshot.windows)
     exhausted = [window for window in windows if _window_used_up(window)]
     if windows:
@@ -393,7 +538,7 @@ def effective_at(snapshot: PlanSnapshot, at: datetime) -> PlanSnapshot:
                 check = snapshot.next_check_at
                 if check is None:
                     base = snapshot.observed_at or moment
-                    check = next_check_at(base, snapshot.attempts)
+                    check = schedule.next_check_at(base, snapshot.attempts)
                 return replace(
                     snapshot,
                     windows=windows,
@@ -438,21 +583,29 @@ def effective_at(snapshot: PlanSnapshot, at: datetime) -> PlanSnapshot:
                 next_check_at=None,
             )
         if snapshot.renews_at is not None:
+            kept = (
+                snapshot.state
+                if snapshot.state in {PlanState.LIMITED, PlanState.EXHAUSTED}
+                else PlanState.EXHAUSTED
+            )
             return replace(
                 snapshot,
                 windows=windows,
-                state=PlanState.EXHAUSTED,
+                state=kept,
                 limit_reached=True,
                 next_check_at=snapshot.renews_at,
             )
         check = snapshot.next_check_at
         if check is None:
             base = snapshot.observed_at or moment
-            check = next_check_at(base, snapshot.attempts)
+            check = schedule.next_check_at(base, snapshot.attempts)
+        active_state = (
+            PlanState.LIMITED if snapshot.state is PlanState.LIMITED else PlanState.UNKNOWN
+        )
         return replace(
             snapshot,
             windows=windows,
-            state=PlanState.UNKNOWN,
+            state=active_state,
             limit_reached=True,
             renews_at=None,
             next_check_at=check,
@@ -472,9 +625,15 @@ def effective_at(snapshot: PlanSnapshot, at: datetime) -> PlanSnapshot:
     )
 
 
-def availability_at(snapshot: PlanSnapshot, at: datetime) -> Availability:
+def availability_at(
+    snapshot: PlanSnapshot,
+    at: datetime,
+    *,
+    backoff: BackoffSchedule | None = None,
+) -> Availability:
     moment = _aware_utc(at)
-    effective = effective_at(snapshot, moment)
+    schedule = DEFAULT_BACKOFF if backoff is None else backoff
+    effective = effective_at(snapshot, moment, backoff=backoff)
     if effective.state is PlanState.OK:
         return Availability(
             state=PlanState.OK,
@@ -482,24 +641,22 @@ def availability_at(snapshot: PlanSnapshot, at: datetime) -> Availability:
             next_check_at=None,
             renews_at=effective.renews_at,
         )
-    if effective.state is PlanState.UNKNOWN:
-        due = effective.next_check_at
-        return Availability(
-            state=PlanState.UNKNOWN,
-            available=due is None or due <= moment,
-            next_check_at=due,
-            renews_at=effective.renews_at,
-        )
+    due = effective.renews_at if effective.renews_at is not None else effective.next_check_at
+    if due is None:
+        base = effective.observed_at or moment
+        due = schedule.next_check_at(base, effective.attempts)
     return Availability(
         state=effective.state,
-        available=False,
-        next_check_at=effective.renews_at,
+        available=due <= moment,
+        next_check_at=due,
         renews_at=effective.renews_at,
     )
 
 
-def is_available_at(snapshot: PlanSnapshot, at: datetime) -> bool:
-    return availability_at(snapshot, at).available
+def is_available_at(
+    snapshot: PlanSnapshot, at: datetime, *, backoff: BackoffSchedule | None = None
+) -> bool:
+    return availability_at(snapshot, at, backoff=backoff).available
 
 
 available_at = is_available_at
@@ -594,6 +751,9 @@ def parse_opencode_go_usage(
     *,
     connection_id: uuid.UUID | str | None = None,
     observed_at: datetime | None = None,
+    start: timedelta = BACKOFF_START,
+    cap: timedelta = BACKOFF_CAP,
+    factor: int = BACKOFF_FACTOR,
 ) -> PlanSnapshot:
     """Reads the documented OpenCode Go usage reply.
 
@@ -613,12 +773,7 @@ def parse_opencode_go_usage(
         percent = _decimal(node_map.get("percent"))
         if percent is None or percent < 0 or percent > 100:
             percent = None
-        raw_status = node_map.get("status")
-        status = (
-            raw_status.strip().lower().replace("_", "-")
-            if isinstance(raw_status, str) and raw_status.strip()
-            else "unknown"
-        )
+        status = safe_status(node_map.get("status"))
         windows.append(
             PlanWindow(
                 name=name,
@@ -639,6 +794,9 @@ def parse_opencode_go_usage(
         observed_at=observed_at,
         plan="opencode-go",
         source="opencode-go-usage",
+        start=start,
+        cap=cap,
+        factor=factor,
     )
 
 
@@ -653,6 +811,9 @@ def _snapshot_from_windows(
     observed_at: datetime | None,
     plan: str | None,
     source: str,
+    start: timedelta = BACKOFF_START,
+    cap: timedelta = BACKOFF_CAP,
+    factor: int = BACKOFF_FACTOR,
 ) -> PlanSnapshot:
     exhausted = [window for window in windows if _window_used_up(window)]
     moment = observed_at if observed_at is not None else datetime.now(UTC)
@@ -663,7 +824,7 @@ def _snapshot_from_windows(
         unknown = any(window.renews_at is None for window in exhausted)
         if unknown:
             state = PlanState.UNKNOWN
-            check = next_check_at(moment, 0)
+            check = next_check_at(moment, 0, start=start, cap=cap, factor=factor)
             renews = known[0] if known else None
         else:
             state = PlanState.EXHAUSTED
@@ -800,11 +961,20 @@ async def fetch_opencode_go_usage(
     url: str = OPENCODE_GO_USAGE_URL,
     at: datetime | None = None,
     timeout_s: float = TIMEOUT_S,
+    backoff: BackoffSchedule | None = None,
 ) -> PlanSnapshot:
     """Fetches and parses OpenCode Go usage with a Bearer key."""
     moment = _aware_utc(at) if at is not None else datetime.now(UTC)
     reply = await _get_json(client, url, api_key, timeout_s=timeout_s)
-    return parse_opencode_go_usage(reply, connection_id=connection_id, observed_at=moment)
+    schedule = DEFAULT_BACKOFF if backoff is None else backoff
+    return parse_opencode_go_usage(
+        reply,
+        connection_id=connection_id,
+        observed_at=moment,
+        start=schedule.start,
+        cap=schedule.cap,
+        factor=schedule.factor,
+    )
 
 
 fetch_opencode_usage = fetch_opencode_go_usage
@@ -975,10 +1145,10 @@ def _limit_kind(tokens: set[str], message: str) -> str:
         return "credits"
     if "spend" in message or "usage limit" in message:
         return "spend_limit"
+    if "rate limit" in message or "too many requests" in message or "slow down" in message:
+        return "rate_limit"
     if "quota" in message:
         return "quota"
-    if "rate limit" in message or "too many requests" in message:
-        return "rate_limit"
     return "unknown"
 
 
@@ -1006,12 +1176,7 @@ def _message_limit(message: str) -> bool:
 
 def _code(tokens: set[str]) -> str | None:
     named = sorted(tokens & LIMIT_CODES)
-    if named:
-        return named[0]
-    for token in sorted(tokens):
-        if token and not token.isdigit() and token not in {"error", "api_error"}:
-            return token
-    return None
+    return named[0] if named else None
 
 
 def _finish(
@@ -1025,6 +1190,7 @@ def _finish(
     attempt: int,
     start: timedelta,
     cap: timedelta,
+    factor: int = BACKOFF_FACTOR,
     explicit_reset: datetime | None = None,
     kind: str | None = None,
     used: Decimal | None = None,
@@ -1032,48 +1198,46 @@ def _finish(
     retryable: bool = True,
     allow_retry: bool = True,
 ) -> LimitObservation:
+    safe_code = _code(tokens) or (str(status) if status is not None else None)
     if not limit_reached:
         return LimitObservation(
             provider=provider,
             limit_reached=False,
             state=PlanState.OK,
             kind="none",
-            code=_code(tokens),
+            code=safe_code,
             retryable=True,
         )
     found_kind = kind or _limit_kind(tokens, "")
-    renews_at: datetime | None = None
     if explicit_reset is not None:
-        renews_at = explicit_reset
-    elif allow_retry and retry is not None:
-        try:
-            renews_at = now + retry
-        except OverflowError:
-            renews_at = None
-    if renews_at is not None:
         return LimitObservation(
             provider=provider,
             limit_reached=True,
             state=PlanState.LIMITED if found_kind == "rate_limit" else PlanState.EXHAUSTED,
-            renews_at=renews_at,
+            renews_at=explicit_reset,
             retry_after=retry if allow_retry else None,
-            next_check_at=renews_at,
+            next_check_at=explicit_reset,
             kind=found_kind,
-            code=_code(tokens) or (str(status) if status is not None else None),
+            code=safe_code,
             used=used,
             limit=limit,
             retryable=retryable,
         )
-    check = now + backoff_delay(attempt, start=start, cap=cap)
+    check = now + backoff_delay(attempt, start=start, cap=cap, factor=factor)
+    if allow_retry and retry is not None:
+        try:
+            check = now + retry
+        except OverflowError:
+            pass
     return LimitObservation(
         provider=provider,
         limit_reached=True,
-        state=PlanState.UNKNOWN,
+        state=PlanState.LIMITED if found_kind == "rate_limit" else PlanState.UNKNOWN,
         renews_at=None,
         retry_after=retry if allow_retry else None,
         next_check_at=check,
         kind=found_kind,
-        code=_code(tokens) or (str(status) if status is not None else None),
+        code=safe_code,
         used=used,
         limit=limit,
         retryable=retryable,
@@ -1099,6 +1263,7 @@ def classify_openai(
     attempt: int = 0,
     start: timedelta = BACKOFF_START,
     cap: timedelta = BACKOFF_CAP,
+    factor: int = BACKOFF_FACTOR,
 ) -> LimitObservation:
     """OpenAI/ChatGPT-style errors: 429, quota/spend codes, and Retry-After if stated."""
     moment = _aware_utc(now) if now is not None else datetime.now(UTC)
@@ -1120,9 +1285,10 @@ def classify_openai(
     kind = _limit_kind(tokens, message)
     if code == 429 and kind == "unknown" and not non_rate:
         kind = "rate_limit"
-    # Retrying billing, spend or quota errors does not restore access, and ChatGPT plan errors
-    # do not carry a reliable renewal time. Only a rate limit uses Retry-After.
-    allow_retry = not non_rate and kind != "credits"
+    # Only a rate limit uses Retry-After as a retry hint. Billing, spend and quota errors do not
+    # restore access and never become renewals.
+    allow_retry = kind == "rate_limit"
+    explicit = _reset_from_header(found_headers)
     return _finish(
         provider="openai",
         limit_reached=limit_reached,
@@ -1133,6 +1299,8 @@ def classify_openai(
         attempt=attempt,
         start=start,
         cap=cap,
+        factor=factor,
+        explicit_reset=explicit,
         kind=kind if limit_reached else None,
         allow_retry=allow_retry,
     )
@@ -1163,6 +1331,7 @@ def classify_anthropic(
     attempt: int = 0,
     start: timedelta = BACKOFF_START,
     cap: timedelta = BACKOFF_CAP,
+    factor: int = BACKOFF_FACTOR,
 ) -> LimitObservation:
     """Anthropic errors: 429 rate limits (Retry-After when sent), spend caps without one."""
     moment = _aware_utc(now) if now is not None else datetime.now(UTC)
@@ -1186,10 +1355,8 @@ def classify_anthropic(
         kind = "spend_limit"
     elif code == 429 and kind == "unknown":
         kind = "rate_limit"
-    explicit = None
-    allow_retry = not spend_cap and kind != "credits"
-    if allow_retry and retry is None and code == 429:
-        explicit = _anthropic_reset(found_headers)
+    allow_retry = kind == "rate_limit"
+    explicit = _anthropic_reset(found_headers) or _reset_from_header(found_headers)
     return _finish(
         provider="anthropic",
         limit_reached=limit_reached,
@@ -1200,6 +1367,7 @@ def classify_anthropic(
         attempt=attempt,
         start=start,
         cap=cap,
+        factor=factor,
         explicit_reset=explicit,
         kind=kind if limit_reached else None,
         allow_retry=allow_retry,
@@ -1218,6 +1386,7 @@ def classify_opencode(
     attempt: int = 0,
     start: timedelta = BACKOFF_START,
     cap: timedelta = BACKOFF_CAP,
+    factor: int = BACKOFF_FACTOR,
 ) -> LimitObservation:
     """OpenCode errors: 429 passes Retry-After, 402 means no balance, 403 entitlement."""
     moment = _aware_utc(now) if now is not None else datetime.now(UTC)
@@ -1230,6 +1399,33 @@ def classify_opencode(
     entitlement = "entitlementerror" in tokens or "subscription_required" in tokens
     limit_reached = (
         code in {402, 429} or entitlement or bool(tokens & LIMIT_CODES) or _message_limit(message)
+    )
+    if code == 403 and not entitlement:
+        limit_reached = False
+    retry = _retry_after(found_headers, moment)
+    kind = _limit_kind(tokens, message)
+    if entitlement:
+        kind = "entitlement"
+    elif code == 402:
+        kind = "credits"
+    elif code == 429 and kind == "unknown":
+        kind = "rate_limit"
+    allow_retry = kind == "rate_limit"
+    explicit = _reset_from_header(found_headers)
+    return _finish(
+        provider="opencode",
+        limit_reached=limit_reached,
+        tokens=tokens,
+        status=code,
+        retry=retry,
+        now=moment,
+        attempt=attempt,
+        start=start,
+        cap=cap,
+        factor=factor,
+        explicit_reset=explicit,
+        kind=kind if limit_reached else None,
+        allow_retry=allow_retry,
     )
     if code == 403 and not entitlement:
         limit_reached = False
@@ -1270,6 +1466,7 @@ def classify_openrouter(
     attempt: int = 0,
     start: timedelta = BACKOFF_START,
     cap: timedelta = BACKOFF_CAP,
+    factor: int = BACKOFF_FACTOR,
 ) -> LimitObservation:
     """OpenRouter errors: 402 credits, 429 rate limits, 403 budgets with resets_at."""
     moment = _aware_utc(now) if now is not None else datetime.now(UTC)
@@ -1295,17 +1492,18 @@ def classify_openrouter(
     if code == 403 and not budget:
         limit_reached = False
     retry = _retry_after(found_headers, moment)
-    if explicit is None and code == 429 and retry is None:
+    if explicit is None:
         reset = _reset_from_header(found_headers)
         if reset is not None and reset > moment:
             explicit = reset
     kind = _limit_kind(tokens, message)
-    if code == 429:
-        kind = "rate_limit"
-    elif code == 402 and not budget:
+    if code == 402 and not budget:
         kind = "credits"
     elif budget:
         kind = "spend_limit"
+    elif code == 429 and kind == "unknown":
+        kind = "rate_limit"
+    allow_retry = kind == "rate_limit"
     used = _money(metadata.get("spend_usd"))
     limit = _money(metadata.get("limit_usd"))
     retryable = found_headers.get("x-should-retry", "").strip().lower() != "false"
@@ -1319,11 +1517,13 @@ def classify_openrouter(
         attempt=attempt,
         start=start,
         cap=cap,
+        factor=factor,
         explicit_reset=explicit,
         kind=kind if limit_reached else None,
         used=used,
         limit=limit,
         retryable=retryable,
+        allow_retry=allow_retry,
     )
 
 
@@ -1337,28 +1537,30 @@ def classify_error(
     attempt: int = 0,
     start: timedelta = BACKOFF_START,
     cap: timedelta = BACKOFF_CAP,
+    factor: int = BACKOFF_FACTOR,
 ) -> LimitObservation:
     """Classifies a provider's limit error payload and headers.
 
-    Only an explicit provider reset or Retry-After becomes a renewal time. Otherwise the
-    observation is ``unknown`` with a growing ``next_check_at``.
+    Only an explicit provider reset field or header becomes a renewal time. Retry-After is
+    kept as a retry hint for a rate limit, never as a renewal. Otherwise the observation is
+    ``unknown`` (or ``limited`` for a rate limit) with a growing ``next_check_at``.
     """
     name = provider.strip().lower()
     if name == "chatgpt" or name.startswith("openai") or name.startswith("codex"):
         return classify_openai(
-            status, headers, body, now=now, attempt=attempt, start=start, cap=cap
+            status, headers, body, now=now, attempt=attempt, start=start, cap=cap, factor=factor
         )
     if name == "claude" or name.startswith("anthropic"):
         return classify_anthropic(
-            status, headers, body, now=now, attempt=attempt, start=start, cap=cap
+            status, headers, body, now=now, attempt=attempt, start=start, cap=cap, factor=factor
         )
     if name.startswith("opencode"):
         return classify_opencode(
-            status, headers, body, now=now, attempt=attempt, start=start, cap=cap
+            status, headers, body, now=now, attempt=attempt, start=start, cap=cap, factor=factor
         )
     if name.startswith("openrouter"):
         return classify_openrouter(
-            status, headers, body, now=now, attempt=attempt, start=start, cap=cap
+            status, headers, body, now=now, attempt=attempt, start=start, cap=cap, factor=factor
         )
     moment = _aware_utc(now) if now is not None else datetime.now(UTC)
     found_headers = _headers(headers)
@@ -1371,6 +1573,8 @@ def classify_error(
     kind = _limit_kind(tokens, message)
     if code == 429 and kind == "unknown":
         kind = "rate_limit"
+    allow_retry = kind == "rate_limit"
+    explicit = _reset_from_header(found_headers)
     return _finish(
         provider=provider,
         limit_reached=limit_reached,
@@ -1381,7 +1585,10 @@ def classify_error(
         attempt=attempt,
         start=start,
         cap=cap,
+        factor=factor,
+        explicit_reset=explicit,
         kind=kind if limit_reached else None,
+        allow_retry=allow_retry,
     )
 
 
@@ -1400,7 +1607,7 @@ def _windows_json(windows: tuple[PlanWindow, ...]) -> str:
             "limit": num(window.limit),
             "unit": window.unit,
             "renews_at": None if window.renews_at is None else window.renews_at.isoformat(),
-            "status": window.status,
+            "status": safe_status(window.status),
             "percent": num(window.percent),
             "key": window.key,
         }
@@ -1445,12 +1652,42 @@ def _windows_from_json(value: object) -> tuple[PlanWindow, ...]:
     return tuple(windows)
 
 
+def safe_status(value: object) -> str:
+    """A short lowercase status token, never arbitrary provider text."""
+    if isinstance(value, str):
+        cleaned = value.strip().lower().replace("_", "-")
+        if _SAFE_STATUS.fullmatch(cleaned):
+            return cleaned
+    return "unknown"
+
+
+def safe_code(value: object) -> str | None:
+    """A known limit code or an HTTP status, never arbitrary provider text."""
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip().lower()
+    if cleaned in LIMIT_CODES:
+        return cleaned
+    if cleaned.isdigit() and 100 <= int(cleaned) <= 599:
+        return cleaned
+    return None
+
+
+def safe_kind(value: object) -> str | None:
+    """A typed limit kind, never arbitrary provider text."""
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip().lower()
+    return cleaned if cleaned in _KINDS else None
+
+
 def _snapshot_of_row(row: asyncpg.Record) -> PlanSnapshot:
     state_raw = row["state"]
     try:
         state = PlanState(str(state_raw))
     except ValueError as exc:
         raise ValueError(f"unknown stored plan state {state_raw!r}") from exc
+    revision = row["revision"]
     return PlanSnapshot(
         connection_id=row["connection_id"],
         provider=row["provider"],
@@ -1467,17 +1704,32 @@ def _snapshot_of_row(row: asyncpg.Record) -> PlanSnapshot:
         detail=row["detail"],
         code=row["code"],
         kind=row["kind"],
+        revision=int(revision) if revision is not None else 0,
     )
+
+
+def _lease_key(connection_id: uuid.UUID) -> int:
+    digest = hashlib.sha256(b"heimdall:plan_usage:" + connection_id.bytes).digest()
+    return int.from_bytes(digest[:8], "big", signed=True)
 
 
 class PlanUsageStore:
     """Latest plan usage snapshot per connection, in PostgreSQL."""
 
     def __init__(
-        self, pool: Database, *, clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+        self,
+        pool: Database,
+        *,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        backoff: BackoffSchedule = DEFAULT_BACKOFF,
     ) -> None:
         self._pool = pool
         self._clock = clock
+        self._backoff = backoff
+
+    @property
+    def backoff(self) -> BackoffSchedule:
+        return self._backoff
 
     def _now(self) -> datetime:
         return _aware_utc(self._clock())
@@ -1493,59 +1745,158 @@ class PlanUsageStore:
         except (ValueError, AttributeError) as exc:
             raise invalid("That connection id is not valid.") from exc
 
-    async def record(self, snapshot: PlanSnapshot) -> PlanSnapshot:
-        """Writes the latest snapshot for its connection, in one transaction."""
-        connection_id = self._uuid(snapshot.connection_id)
-        if not snapshot.provider.strip():
-            raise invalid("A plan snapshot needs a provider.")
-        windows = _windows_json(snapshot.windows)
-        attempts = max(0, snapshot.attempts)
-        next_check = snapshot.next_check_at
-        state = snapshot.state.value
-        try:
-            async with self._pool.acquire() as conn, conn.transaction():
-                row = await conn.fetchrow(
-                    "INSERT INTO core.plan_usage"
-                    " (connection_id, provider, state, limit_reached, observed_at, renews_at,"
-                    "  next_check_at, attempts, plan, source, windows, error, detail, code, kind,"
-                    "  updated_at)"
-                    " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13,"
-                    "  $14, $15, now())"
-                    " ON CONFLICT (connection_id) DO UPDATE SET"
-                    "  provider = EXCLUDED.provider, state = EXCLUDED.state,"
-                    "  limit_reached = EXCLUDED.limit_reached, observed_at = EXCLUDED.observed_at,"
-                    "  renews_at = EXCLUDED.renews_at, next_check_at = EXCLUDED.next_check_at,"
-                    "  attempts = EXCLUDED.attempts, plan = EXCLUDED.plan,"
-                    "  source = EXCLUDED.source, windows = EXCLUDED.windows,"
-                    "  error = EXCLUDED.error, detail = EXCLUDED.detail, code = EXCLUDED.code,"
-                    "  kind = EXCLUDED.kind,"
-                    "  updated_at = now()"
-                    " RETURNING connection_id",
-                    connection_id,
-                    snapshot.provider,
-                    state,
-                    snapshot.limit_reached,
-                    snapshot.observed_at,
-                    snapshot.renews_at,
-                    next_check,
-                    attempts,
-                    snapshot.plan,
-                    snapshot.source,
-                    windows,
-                    snapshot.error,
-                    snapshot.detail,
-                    snapshot.code,
-                    snapshot.kind,
-                )
-        except asyncpg.ForeignKeyViolationError as exc:
-            raise missing("connection") from exc
-        if row is None:
-            raise missing("connection")
+    @staticmethod
+    def _arguments(
+        snapshot: PlanSnapshot, connection_id: uuid.UUID, attempts: int
+    ) -> tuple[Any, ...]:
+        return (
+            connection_id,
+            snapshot.provider,
+            snapshot.state.value,
+            snapshot.limit_reached,
+            snapshot.observed_at,
+            snapshot.renews_at,
+            snapshot.next_check_at,
+            attempts,
+            snapshot.plan,
+            snapshot.source,
+            _windows_json(snapshot.windows),
+            None,
+            None,
+            safe_code(snapshot.code),
+            safe_kind(snapshot.kind),
+        )
+
+    @staticmethod
+    def _returned(
+        snapshot: PlanSnapshot, row: asyncpg.Record, connection_id: uuid.UUID, attempts: int
+    ) -> PlanSnapshot:
+        revision = row["revision"]
         return replace(
             snapshot,
             connection_id=connection_id,
             attempts=attempts,
+            error=None,
+            detail=None,
+            code=safe_code(snapshot.code),
+            kind=safe_kind(snapshot.kind),
+            revision=int(revision) if revision is not None else 0,
         )
+
+    async def record(self, snapshot: PlanSnapshot) -> PlanSnapshot:
+        """Writes the latest snapshot for its connection, in one transaction.
+
+        An older observation never replaces a newer one.
+        """
+        connection_id = self._uuid(snapshot.connection_id)
+        if not snapshot.provider.strip():
+            raise invalid("A plan snapshot needs a provider.")
+        attempts = max(0, snapshot.attempts)
+        try:
+            async with self._pool.acquire() as conn, conn.transaction():
+                row = await conn.fetchrow(
+                    _RECORD_SQL, *self._arguments(snapshot, connection_id, attempts)
+                )
+                if row is None:
+                    existing = await conn.fetchrow(
+                        f"SELECT {_PLAN_COLUMNS} FROM core.plan_usage"  # noqa: S608
+                        " WHERE connection_id = $1",
+                        connection_id,
+                    )
+                    if existing is None:
+                        raise missing("connection")
+                    return _snapshot_of_row(existing)
+        except asyncpg.ForeignKeyViolationError as exc:
+            raise missing("connection") from exc
+        return self._returned(snapshot, row, connection_id, attempts)
+
+    async def record_refresh(
+        self, snapshot: PlanSnapshot, *, previous: PlanSnapshot | None = None
+    ) -> PlanSnapshot | None:
+        """Write a background refresh only when nothing newer changed the row first.
+
+        Returns the stored snapshot, or None when a newer observation won.
+        """
+        connection_id = self._uuid(snapshot.connection_id)
+        if not snapshot.provider.strip():
+            raise invalid("A plan snapshot needs a provider.")
+        attempts = max(0, snapshot.attempts)
+        args = self._arguments(snapshot, connection_id, attempts)
+        if previous is None:
+            sql = _REFRESH_NEW_SQL
+            values = args
+        else:
+            sql = _REFRESH_PREVIOUS_SQL
+            values = (*args, previous.revision)
+        try:
+            async with self._pool.acquire() as conn, conn.transaction():
+                row = await conn.fetchrow(sql, *values)
+        except asyncpg.ForeignKeyViolationError as exc:
+            raise missing("connection") from exc
+        if row is None:
+            return None
+        return self._returned(snapshot, row, connection_id, attempts)
+
+    @asynccontextmanager
+    async def lease(self, connection_id: uuid.UUID | str) -> AsyncIterator[bool]:
+        """A database advisory lock so two workers do not refresh one connection twice."""
+        wanted = self._uuid(connection_id)
+        key = _lease_key(wanted)
+        async with self._pool.acquire() as conn:
+            got = bool(await conn.fetchval("SELECT pg_try_advisory_lock($1)", key))
+            try:
+                yield got
+            finally:
+                if got:
+                    await conn.fetchval("SELECT pg_advisory_unlock($1)", key)
+
+    async def request_probe(
+        self,
+        connection_id: uuid.UUID | str,
+        *,
+        workspace: str | None = None,
+        at: datetime | None = None,
+    ) -> PlanSnapshot:
+        """Make an unknown-renewal limit due now without clearing the limit or its attempts."""
+        wanted = self._uuid(connection_id)
+        moment = self._now() if at is None else _aware_utc(at)
+        async with self._pool.acquire() as conn, conn.transaction():
+            known = await conn.fetchval(
+                "SELECT 1 FROM core.connections"
+                " WHERE id = $1 AND ($2::text IS NULL OR workspace_id = $2)",
+                wanted,
+                workspace,
+            )
+            if known is None:
+                raise missing("connection")
+            row = await conn.fetchrow(
+                f"SELECT {_PLAN_COLUMNS} FROM core.plan_usage"  # noqa: S608
+                " WHERE connection_id = $1 FOR UPDATE",
+                wanted,
+            )
+            if row is None:
+                raise ApiError(
+                    409,
+                    "NOT_LIMITED",
+                    "This connection is not limited, so there is nothing to try now.",
+                )
+            snapshot = _snapshot_of_row(row)
+            if not snapshot.limit_reached:
+                raise ApiError(
+                    409,
+                    "NOT_LIMITED",
+                    "This connection is not limited, so there is nothing to try now.",
+                )
+            if snapshot.renews_at is not None:
+                raise ApiError(
+                    409,
+                    "KNOWN_RESET_TIME",
+                    "This connection has a known reset time, so it is tried automatically then.",
+                )
+            updated = await conn.fetchrow(_PROBE_SQL, wanted, moment)
+            if updated is None:
+                raise missing("connection")
+            return _snapshot_of_row(updated)
 
     async def get(
         self,
@@ -1553,14 +1904,12 @@ class PlanUsageStore:
         *,
         workspace: str | None = None,
         at: datetime | None = None,
+        raw: bool = False,
     ) -> PlanSnapshot | None:
         """One connection's snapshot, with expired limits cleared at ``at`` or now."""
         wanted = self._uuid(connection_id)
         row = await self._pool.fetchrow(
-            "SELECT p.connection_id, p.provider, p.state, p.limit_reached, p.observed_at,"
-            " p.renews_at, p.next_check_at, p.attempts, p.plan, p.source, p.windows, p.error,"
-            " p.detail, p.code, p.kind"
-            " FROM core.plan_usage p"
+            f"SELECT {_PLAN_COLUMNS_P} FROM core.plan_usage p"  # noqa: S608
             " JOIN core.connections c ON c.id = p.connection_id"
             " WHERE p.connection_id = $1 AND ($2::text IS NULL OR c.workspace_id = $2)",
             wanted,
@@ -1568,24 +1917,27 @@ class PlanUsageStore:
         )
         if row is None:
             return None
-        return effective_at(_snapshot_of_row(row), at if at is not None else self._now())
+        snapshot = _snapshot_of_row(row)
+        if raw:
+            return snapshot
+        return effective_at(snapshot, at if at is not None else self._now(), backoff=self._backoff)
 
     async def for_workspace(
-        self, workspace: str, *, at: datetime | None = None
+        self, workspace: str, *, at: datetime | None = None, raw: bool = False
     ) -> list[PlanSnapshot]:
         """Every connection's snapshot in one workspace, in connection order."""
         moment = at if at is not None else self._now()
         rows = await self._pool.fetch(
-            "SELECT p.connection_id, p.provider, p.state, p.limit_reached, p.observed_at,"
-            " p.renews_at, p.next_check_at, p.attempts, p.plan, p.source, p.windows, p.error,"
-            " p.detail, p.code, p.kind"
-            " FROM core.plan_usage p"
+            f"SELECT {_PLAN_COLUMNS_P} FROM core.plan_usage p"  # noqa: S608
             " JOIN core.connections c ON c.id = p.connection_id"
             " WHERE c.workspace_id = $1"
             " ORDER BY c.position, c.created_at, p.connection_id",
             workspace,
         )
-        return [effective_at(_snapshot_of_row(row), moment) for row in rows]
+        snapshots = [_snapshot_of_row(row) for row in rows]
+        if raw:
+            return snapshots
+        return [effective_at(snapshot, moment, backoff=self._backoff) for snapshot in snapshots]
 
 
 PlanStore = PlanUsageStore

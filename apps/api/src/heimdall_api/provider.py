@@ -37,6 +37,7 @@ class ProviderRefused(Exception):
         *,
         privacy: bool = False,
         headers: Mapping[str, str] | None = None,
+        body: bytes | None = None,
     ) -> None:
         super().__init__("provider refused the call")
         self.status = status
@@ -45,6 +46,8 @@ class ProviderRefused(Exception):
         """Whether the privacy rule left the model without a host."""
         self.headers = {str(name).lower(): str(value) for name, value in (headers or {}).items()}
         """Provider response headers, for limit-observation metadata such as Retry-After."""
+        self.body = body
+        """The provider's error body for limit classification only. Never logged or stored raw."""
 
 
 class ProviderUncertain(Exception):

@@ -486,7 +486,8 @@ async def test_refusal_headers_alone_record_a_limited_plan(pool: db.Database) ->
     )
     assert snapshot is not None
     assert snapshot.state.value == "limited"
-    assert snapshot.renews_at == NOW + timedelta(seconds=7)
+    assert snapshot.renews_at is None
+    assert snapshot.next_check_at == NOW + timedelta(seconds=7)
 
 
 # --- Hold invariants during routing/failover ------------------------------------------------

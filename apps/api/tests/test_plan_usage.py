@@ -15,6 +15,7 @@ from heimdall_api.plan_usage import (
     BACKOFF_START,
     OPENCODE_GO_USAGE_URL,
     OPENROUTER_CREDITS_URL,
+    BackoffSchedule,
     PlanSnapshot,
     PlanState,
     PlanUsageStore,
@@ -251,25 +252,75 @@ async def test_fetch_helper_refuses_http_non_200_and_cross_host_redirect() -> No
             await fetch_openrouter_credits(client, "   ")
 
 
-def test_backoff_doubles_from_short_and_caps() -> None:
-    assert backoff_delay(0) == BACKOFF_START == timedelta(seconds=30)
-    assert backoff_delay(1) == timedelta(seconds=60)
-    assert backoff_delay(2) == timedelta(seconds=120)
-    assert backoff_delay(3) == timedelta(seconds=240)
-    assert backoff_delay(20) == BACKOFF_CAP == timedelta(hours=1)
+def test_backoff_doubles_from_15m_and_caps_at_8h() -> None:
+    assert BACKOFF_START == timedelta(minutes=15)
+    assert BACKOFF_CAP == timedelta(hours=8)
+    expected = [
+        timedelta(minutes=15),
+        timedelta(minutes=30),
+        timedelta(hours=1),
+        timedelta(hours=2),
+        timedelta(hours=4),
+        timedelta(hours=8),
+    ]
+    assert [backoff_delay(step) for step in range(6)] == expected
+    assert backoff_delay(6) == BACKOFF_CAP
+    assert backoff_delay(20) == BACKOFF_CAP
     assert backoff_delay(-5) == BACKOFF_START
     schedule = backoff_at(NOW, 4)
     assert schedule.state is PlanState.UNKNOWN
     assert schedule.state.value == "unknown"
     assert schedule.attempt == 4
-    assert schedule.delay == timedelta(minutes=8)
-    assert schedule.next_check_at == NOW + timedelta(minutes=8)
+    assert schedule.delay == timedelta(hours=4)
+    assert schedule.next_check_at == NOW + timedelta(hours=4)
     assert next_check_at(NOW, 4) == schedule.next_check_at
     assert next_check_at(NOW, 100) == NOW + BACKOFF_CAP
     with pytest.raises(ValueError):
         backoff_delay(0, start=timedelta(0))
     with pytest.raises(ValueError):
         backoff_delay(0, cap=timedelta(seconds=-1))
+    with pytest.raises(ValueError):
+        backoff_delay(0, factor=0)
+
+
+def test_backoff_schedule_is_configurable() -> None:
+    custom = BackoffSchedule(
+        start=timedelta(seconds=1),
+        factor=3,
+        cap=timedelta(seconds=10),
+    )
+    assert [custom.delay(step) for step in range(5)] == [
+        timedelta(seconds=1),
+        timedelta(seconds=3),
+        timedelta(seconds=9),
+        timedelta(seconds=10),
+        timedelta(seconds=10),
+    ]
+    assert custom.next_check_at(NOW, 2) == NOW + timedelta(seconds=9)
+    assert backoff_delay(
+        2, start=timedelta(seconds=2), factor=4, cap=timedelta(seconds=20)
+    ) == timedelta(seconds=20)
+    observation = classify_openai(
+        429,
+        {},
+        {"error": {"type": "rate_limit_error"}},
+        now=NOW,
+        attempt=2,
+        start=timedelta(seconds=2),
+        factor=3,
+        cap=timedelta(seconds=10),
+    )
+    assert observation.next_check_at == NOW + timedelta(seconds=10)
+    assert observation.renews_at is None
+    parsed = parse_opencode_go_usage(
+        {"usage": {"rolling": {"status": "rate-limited", "percent": 100}}},
+        connection_id=CONNECTION,
+        observed_at=NOW,
+        start=timedelta(seconds=2),
+        factor=3,
+        cap=timedelta(seconds=10),
+    )
+    assert parsed.next_check_at == NOW + timedelta(seconds=2)
 
 
 def test_unknown_snapshot_returns_next_check_and_unknown_state() -> None:
@@ -277,10 +328,10 @@ def test_unknown_snapshot_returns_next_check_and_unknown_state() -> None:
     assert snapshot.state is PlanState.UNKNOWN
     assert snapshot.limit_reached is True
     assert snapshot.renews_at is None
-    assert snapshot.next_check_at == NOW + timedelta(seconds=120)
-    before = availability_at(snapshot, NOW + timedelta(seconds=119))
+    assert snapshot.next_check_at == NOW + timedelta(hours=1)
+    before = availability_at(snapshot, NOW + timedelta(hours=1) - timedelta(seconds=1))
     assert (before.state, before.available) == (PlanState.UNKNOWN, False)
-    due = availability_at(snapshot, snapshot.next_check_at)
+    due = availability_at(snapshot, NOW + timedelta(hours=1))
     assert (due.state, due.available) == (PlanState.UNKNOWN, True)
 
 
@@ -300,7 +351,7 @@ def test_classify_openai_extracts_retry_after_and_never_guesses_quota_reset() ->
     assert rate_limited is not None
     assert rate_limited.limit_reached is True
     assert rate_limited.retry_after == timedelta(seconds=7)
-    assert rate_limited.renews_at == NOW + timedelta(seconds=7)
+    assert rate_limited.renews_at is None
     assert rate_limited.next_check_at == NOW + timedelta(seconds=7)
     assert rate_limited.state is PlanState.LIMITED
     assert rate_limited.kind == "rate_limit"
@@ -308,7 +359,17 @@ def test_classify_openai_extracts_retry_after_and_never_guesses_quota_reset() ->
     millis = classify_openai(
         429, {"Retry-After-Ms": "1500"}, {"error": {"type": "rate_limit_error"}}, now=NOW
     )
-    assert millis.renews_at == NOW + timedelta(milliseconds=1500)
+    assert millis.renews_at is None
+    assert millis.next_check_at == NOW + timedelta(milliseconds=1500)
+
+    explicit = classify_openai(
+        429,
+        {"Retry-After": "7", "x-ratelimit-reset": "2026-12-25T12:10:00Z"},
+        {"error": {"type": "rate_limit_error"}},
+        now=NOW,
+    )
+    assert explicit.renews_at == datetime(2026, 12, 25, 12, 10, tzinfo=UTC)
+    assert explicit.next_check_at == explicit.renews_at
 
     quota = classify_openai(
         429,
@@ -339,12 +400,13 @@ def test_classify_openai_extracts_retry_after_and_never_guesses_quota_reset() ->
     assert chatgpt.limit_reached is True
     assert chatgpt.renews_at is None
     assert chatgpt.state is PlanState.UNKNOWN
-    assert chatgpt.next_check_at == NOW + timedelta(seconds=60)
+    assert chatgpt.next_check_at == NOW + timedelta(minutes=30)
 
     no_header = classify_openai(429, {}, {"error": {"type": "rate_limit_error"}}, now=NOW)
     assert no_header.limit_reached is True
     assert no_header.renews_at is None
-    assert no_header.state is PlanState.UNKNOWN
+    assert no_header.state is PlanState.LIMITED
+    assert no_header.next_check_at == NOW + BACKOFF_START
 
     invalid = classify_openai(
         400,
@@ -370,7 +432,8 @@ def test_classify_anthropic_extracts_retry_after_and_keeps_spend_cap_unknown() -
     )
     assert rate_limited.limit_reached is True
     assert rate_limited.retry_after == timedelta(seconds=30)
-    assert rate_limited.renews_at == NOW + timedelta(seconds=30)
+    assert rate_limited.renews_at is None
+    assert rate_limited.next_check_at == NOW + timedelta(seconds=30)
     assert rate_limited.state is PlanState.LIMITED
     assert rate_limited.kind == "rate_limit"
 
@@ -436,7 +499,8 @@ def test_classify_opencode_limit_errors() -> None:
         now=NOW,
     )
     assert rate_limited.limit_reached is True
-    assert rate_limited.renews_at == NOW + timedelta(seconds=12)
+    assert rate_limited.renews_at is None
+    assert rate_limited.next_check_at == NOW + timedelta(seconds=12)
     assert rate_limited.state is PlanState.LIMITED
 
     no_header = classify_error(
@@ -444,7 +508,8 @@ def test_classify_opencode_limit_errors() -> None:
     )
     assert no_header.limit_reached is True
     assert no_header.renews_at is None
-    assert no_header.state is PlanState.UNKNOWN
+    assert no_header.state is PlanState.LIMITED
+    assert no_header.next_check_at == NOW + BACKOFF_START
 
     balance = classify_opencode(402, {}, {"error": {"type": "insufficient_balance"}}, now=NOW)
     assert balance.limit_reached is True
@@ -493,7 +558,8 @@ def test_classify_openrouter_errors() -> None:
     )
     assert rate_limited.limit_reached is True
     assert rate_limited.kind == "rate_limit"
-    assert rate_limited.renews_at == NOW + timedelta(seconds=5)
+    assert rate_limited.renews_at is None
+    assert rate_limited.next_check_at == NOW + timedelta(seconds=5)
     assert rate_limited.state is PlanState.LIMITED
 
     reset_at = NOW + timedelta(minutes=2)
@@ -543,7 +609,10 @@ def test_classify_openrouter_errors() -> None:
         now=NOW,
     )
     assert in_flight.limit_reached is True
-    assert in_flight.renews_at == NOW + timedelta(seconds=3)
+    assert in_flight.kind == "spend_limit"
+    assert in_flight.renews_at is None
+    assert in_flight.next_check_at == NOW + BACKOFF_START
+    assert in_flight.state is PlanState.UNKNOWN
 
     guardrail = classify_openrouter(
         403, {}, {"error": {"code": 403, "message": "Request blocked"}}, now=NOW
@@ -653,7 +722,64 @@ def test_effective_availability_clears_a_used_up_limit_after_renewal() -> None:
     due = effective_at(unscheduled, NOW + BACKOFF_CAP)
     assert due.next_check_at == NOW + BACKOFF_START
     assert is_available_at(unscheduled, NOW + BACKOFF_START) is True
-    assert is_available_at(unscheduled, NOW + timedelta(seconds=29)) is False
+    assert is_available_at(unscheduled, NOW + BACKOFF_START - timedelta(seconds=1)) is False
+
+
+def test_limited_backoff_excludes_until_next_check_and_stays_limited() -> None:
+    next_time = NOW + BACKOFF_START
+    limited = PlanSnapshot(
+        connection_id=CONNECTION,
+        provider="openai",
+        observed_at=NOW,
+        state=PlanState.LIMITED,
+        limit_reached=True,
+        renews_at=None,
+        next_check_at=next_time,
+    )
+    assert effective_at(limited, NOW).state is PlanState.LIMITED
+    assert effective_at(limited, NOW).limit_reached is True
+    assert is_available_at(limited, NOW) is False
+    assert is_available_at(limited, next_time - timedelta(seconds=1)) is False
+    assert is_available_at(limited, next_time) is True
+
+
+def test_classifier_keeps_only_a_sanitized_code_and_never_the_raw_message() -> None:
+    secret = "sk-raw-provider-message-never-store"
+    observation = classify_openai(
+        429,
+        {},
+        {
+            "error": {
+                "type": "rate_limit_error",
+                "message": f"rate limit reached for {secret}; retry at 2030-01-01T00:00:00Z",
+            }
+        },
+        now=NOW,
+    )
+    assert observation.limit_reached is True
+    assert observation.state is PlanState.LIMITED
+    assert observation.renews_at is None
+    assert observation.code == "rate_limit_error"
+    assert observation.detail is None
+    assert secret not in repr(observation)
+    assert secret not in str(observation)
+
+
+def test_prose_reset_guess_is_ignored_without_an_explicit_reset_field() -> None:
+    observation = classify_openai(
+        429,
+        {"Retry-After": "30"},
+        {
+            "error": {
+                "type": "rate_limit_error",
+                "message": "Limit reached. Access returns on 2030-01-01 at 00:00 UTC.",
+            }
+        },
+        now=NOW,
+    )
+    assert observation.renews_at is None
+    assert observation.next_check_at == NOW + timedelta(seconds=30)
+    assert observation.state is PlanState.LIMITED
 
 
 @pytest.fixture(scope="module")
@@ -745,7 +871,8 @@ async def test_store_records_gets_and_lists_by_workspace(pool: db.Database) -> N
     assert [s.connection_id for s in mine] == [first, second]
     theirs = await store.for_workspace(other)
     assert [s.connection_id for s in theirs] == [stranger]
-    assert theirs[0].renews_at == store_now + timedelta(seconds=20)
+    assert theirs[0].renews_at is None
+    assert theirs[0].next_check_at == store_now + timedelta(seconds=20)
 
     updated = replace_snapshot(credits, remaining=Decimal("50"))
     await store.record(updated)

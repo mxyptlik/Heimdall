@@ -1,8 +1,10 @@
 """Settings from the environment. Anything missing or malformed stops start-up."""
 
+import math
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -10,6 +12,7 @@ from urllib.parse import urlsplit
 from .catalog import Catalog, load_catalog
 from .mail import LOCAL, MailSettings
 from .money import MAX_CAP_NANOS, usd_to_nanos
+from .plan_usage import BackoffSchedule
 from .pool import Model, Pool, PoolError, load_pool
 from .signin import GOOGLE, SignInSettings, is_loopback
 
@@ -53,6 +56,12 @@ class Settings:
     workers: int
     offer_interval_s: float
     """How often the background offer and plan usage refreshes run. Zero turns them off."""
+    plan_backoff_start_s: float = 900.0
+    """First wait before re-checking a plan whose renewal time is unknown (15 minutes)."""
+    plan_backoff_factor: int = 2
+    """Multiplier for each further unknown-renewal check."""
+    plan_backoff_cap_s: float = 28800.0
+    """Largest wait between unknown-renewal checks (8 hours)."""
     connection_secret: str | None = field(default=None, repr=False)
     """Encrypts provider keys saved by workspace connections. None disables connecting."""
     openai_api_key: str | None = field(default=None, repr=False)
@@ -63,6 +72,14 @@ class Settings:
     def models(self) -> Mapping[str, Model]:
         source = self.pool or self.catalog
         return {} if source is None else source.models
+
+    @property
+    def plan_backoff(self) -> BackoffSchedule:
+        return BackoffSchedule(
+            start=timedelta(seconds=self.plan_backoff_start_s),
+            factor=self.plan_backoff_factor,
+            cap=timedelta(seconds=self.plan_backoff_cap_s),
+        )
 
 
 def _reader(env: Mapping[str, str]) -> ReaderSettings | None:
@@ -154,6 +171,33 @@ def _provider_url(env: Mapping[str, str]) -> str:
     return url
 
 
+def _plan_backoff(env: Mapping[str, str]) -> tuple[float, int, float]:
+    """Unknown-renewal waits: start seconds, growth factor and cap seconds.
+
+    Defaults are 900, 2 and 28800 (15m, 30m, 1h, 2h, 4h, 8h).
+    """
+    try:
+        start_s = float(env.get("HEIMDALL_PLAN_BACKOFF_START_S", "900"))
+        cap_s = float(env.get("HEIMDALL_PLAN_BACKOFF_CAP_S", "28800"))
+    except ValueError as exc:
+        raise ConfigError(
+            "HEIMDALL_PLAN_BACKOFF_START_S and HEIMDALL_PLAN_BACKOFF_CAP_S must be numbers"
+        ) from exc
+    if not math.isfinite(start_s) or not math.isfinite(cap_s) or start_s <= 0 or cap_s <= 0:
+        raise ConfigError(
+            "HEIMDALL_PLAN_BACKOFF_START_S and HEIMDALL_PLAN_BACKOFF_CAP_S must be positive"
+        )
+    try:
+        factor = int(env.get("HEIMDALL_PLAN_BACKOFF_FACTOR", "2"))
+    except ValueError as exc:
+        raise ConfigError(
+            "HEIMDALL_PLAN_BACKOFF_FACTOR must be a whole number from 1 to 100"
+        ) from exc
+    if not 1 <= factor <= 100:
+        raise ConfigError("HEIMDALL_PLAN_BACKOFF_FACTOR must be a whole number from 1 to 100")
+    return start_s, factor, cap_s
+
+
 def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
     def need(name: str) -> str:
         value = env.get(name, "").strip()
@@ -185,6 +229,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         raise ConfigError("HEIMDALL_OFFER_INTERVAL_S must be 0 (off) or from 60 to 86400") from exc
     if not (offer_interval == 0 or 60 <= offer_interval <= 86400):
         raise ConfigError("HEIMDALL_OFFER_INTERVAL_S must be 0 (off) or from 60 to 86400")
+    plan_backoff_start_s, plan_backoff_factor, plan_backoff_cap_s = _plan_backoff(env)
     if not 0 <= cap <= MAX_CAP_NANOS:
         raise ConfigError("HEIMDALL_CAP_USD must be between 0 and 1000000")
     if not 0 < timeout <= 7200 or not 0 < idle <= 7200:
@@ -236,6 +281,9 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         port=port,
         workers=workers,
         offer_interval_s=offer_interval,
+        plan_backoff_start_s=plan_backoff_start_s,
+        plan_backoff_factor=plan_backoff_factor,
+        plan_backoff_cap_s=plan_backoff_cap_s,
         connection_secret=connection_secret,
         openai_api_key=openai_api_key,
         anthropic_api_key=anthropic_api_key,

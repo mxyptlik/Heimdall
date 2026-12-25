@@ -21,7 +21,7 @@ from heimdall_api.access import Access, Limits
 from heimdall_api.adapters import Route
 from heimdall_api.calls import Call, Calls, Plan
 from heimdall_api.catalog import Catalog
-from heimdall_api.choosing import choose_connection
+from heimdall_api.choosing import choose_connection, diagnose_connections
 from heimdall_api.connection_service import (
     NO_SUITABLE_CONNECTION,
     ConnectionService,
@@ -425,7 +425,11 @@ def test_limited_and_exhausted_plans_without_renewal_time_are_excluded_until_due
         state=UsagePlanState.LIMITED,
         next_check_at=NOW + timedelta(seconds=30),
     )
-    exhausted = snapshot(cid(2), state=UsagePlanState.EXHAUSTED)
+    exhausted = snapshot(
+        cid(2),
+        state=UsagePlanState.EXHAUSTED,
+        next_check_at=NOW + timedelta(seconds=30),
+    )
     unknown = snapshot(
         cid(3),
         state=UsagePlanState.UNKNOWN,
@@ -460,6 +464,78 @@ def test_limited_and_exhausted_plans_without_renewal_time_are_excluded_until_due
     )
     assert retried is not None
     assert retried.connection_id == cid(1)
+
+
+def test_unknown_limited_and_exhausted_paid_connections_are_excluded_until_due() -> None:
+    limited = snapshot(
+        cid(1),
+        provider="openai",
+        state=UsagePlanState.LIMITED,
+        next_check_at=NOW + timedelta(seconds=30),
+    )
+    exhausted = snapshot(
+        cid(2),
+        provider="opencode-zen",
+        state=UsagePlanState.EXHAUSTED,
+        next_check_at=NOW + timedelta(seconds=30),
+    )
+    unknown = snapshot(
+        cid(3),
+        provider="google-ai-studio",
+        state=UsagePlanState.UNKNOWN,
+        next_check_at=NOW + timedelta(seconds=30),
+    )
+    paid_connections = [
+        connection("openai", id=cid(1), position=0),
+        connection("opencode-zen", id=cid(2), position=1),
+        connection("google-ai-studio", id=cid(3), position=2),
+    ]
+    offers = [
+        offer("openai"),
+        offer("opencode-zen"),
+        offer("google-ai-studio"),
+    ]
+    facts = facts_for_request(request_format="chat", now=NOW, ask=asking())
+    states = plan_states([limited, exhausted, unknown], NOW)
+    assert all(states[item.id].used_up for item in paid_connections)
+    assert choose_connection(facts, paid_connections, offers, states) is None
+    named_facts = facts_for_request(
+        request_format="chat", now=NOW, ask=asking(), named_connection=cid(1)
+    )
+    named = diagnose_connections(named_facts, paid_connections[:1], offers[:1], states)
+    assert named.choice is None
+    assert named.excluded[0].reason == "connection_used_up"
+
+    due = plan_states([limited, exhausted, unknown], NOW + timedelta(seconds=30))
+    assert not any(state.used_up for state in due.values())
+    retried = choose_connection(facts, paid_connections, offers, due)
+    assert retried is not None
+    assert retried.connection_id == cid(1)
+
+
+async def test_failover_re_reads_fresh_plan_snapshots() -> None:
+    first = connection("openai", id=cid(1), position=0)
+    second = connection("opencode-zen", id=cid(2), position=1)
+    connections = FakeConnectionStore([first, second], {cid(1): SECRET_ONE, cid(2): SECRET_TWO})
+    offers = FakeOfferStore(
+        {
+            "openai": [offer("openai")],
+            "opencode-zen": [offer("opencode-zen")],
+        }
+    )
+    plans = FakePlanStore([])
+    service = make_service(connections, offers, plans)
+    serving = await service.resolve("ws", model=MODEL, format_name="chat", ask=asking())
+    assert serving is not None and serving.choice.connection_id == cid(1)
+    plans.snapshots.append(
+        snapshot(
+            cid(2),
+            provider="opencode-zen",
+            state=UsagePlanState.EXHAUSTED,
+            next_check_at=NOW + timedelta(hours=1),
+        )
+    )
+    assert await service.failover(serving) is None
 
 
 # --- Offer matching ---------------------------------------------------------------------------

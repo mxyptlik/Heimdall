@@ -172,6 +172,7 @@ async def _caller_gone(request: Request) -> None:
 
 
 RefusalObserver = Callable[[Plan, ProviderRefused], Awaitable[None]]
+SuccessObserver = Callable[[Plan], Awaitable[None]]
 
 
 class Calls:
@@ -184,6 +185,7 @@ class Calls:
         spawn: Spawn,
         observe_refusal: RefusalObserver | None = None,
         *,
+        observe_success: SuccessObserver | None = None,
         client: httpx.AsyncClient | None = None,
         idle_timeout_s: float | None = None,
         connections: ConnectionService | None = None,
@@ -194,6 +196,7 @@ class Calls:
         self._timeout = timeout_s
         self._spawn = spawn
         self._observe_refusal = observe_refusal
+        self._observe_success = observe_success
         self._client = client
         self._idle_timeout_s = idle_timeout_s
         self._connections = connections
@@ -208,6 +211,17 @@ class Calls:
             raise
         except Exception as error:
             log.warning("plan usage observation failed: %s", type(error).__name__)
+
+    async def _succeed(self, call: Call) -> None:
+        """Tell the plan usage recorder about a successful call, without failing it."""
+        if self._observe_success is None:
+            return
+        try:
+            await self._observe_success(call.plan)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            log.warning("plan usage success observation failed: %s", type(error).__name__)
 
     def _sender(self, plan: Plan) -> Sender:
         """The adapter for this plan: its route's own adapter, or the legacy provider."""
@@ -268,6 +282,7 @@ class Calls:
             await self._finish(call, outcome, "unknown", "PROVIDER_FAILED", None)
             raise ApiError(502, "PROVIDER_FAILED", _FAILED, billed="maybe")
         await self._finish(call, outcome, "succeeded", None, content)
+        await self._succeed(call)
         return Response(content, media_type="application/json", headers=call.headers)
 
     async def stream(self, call: Call, request: Request) -> Response:
@@ -356,6 +371,7 @@ class Calls:
         if outcome.finished and not outcome.failed:
             reply = bytes(kept) if call.keep_reply else None
             await self._finish(call, outcome, "succeeded", None, reply)
+            await self._succeed(call)
         elif left:
             await self._finish(call, outcome, "cancelled", "CANCELLED", None)
         else:
