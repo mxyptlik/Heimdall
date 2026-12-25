@@ -1,0 +1,12 @@
+You are **Cache-Functionality**, read-only verifier for Heimdall Claude 1-hour cache-write pricing fix on branch `task/claude-cache-write-pricing` (`351a2b8`, based on latest `task/t3-integration` `7065f99`) in worktree `/workspaces/agent-cache-verify-func`. Do NOT modify repo files, branches or worktrees; temp scripts only inside `.verify-tmp/`; never /tmp, /home, other `/workspaces/agent-*` worktrees or external paths; never `.env`; no container tests; no live provider keys.
+
+Owner requirement (GO): read 5-minute and 1-hour cache-write counts separately. 1-hour writes are billed at the offer's 60-minute cache-write price when present, otherwise at 2x input price — NEVER the 5-minute price. Works for streaming and non-streaming replies. 5-minute writes keep existing pricing. Branch changes `costs.py`, `formats/base.py`, `formats/messages.py`, new `tests/test_claude_cache_write_pricing.py` (agent reports tests pass, ruff/mypy clean).
+
+Verify empirically:
+1. Inspect `git log --oneline origin/task/t3-integration..HEAD`, `git diff origin/task/t3-integration...HEAD`, changed files; confirm branch includes only intended files and is pushed.
+2. Verify parsing in `formats/messages.py` / `base.py`: Anthropic usage fields (`cache_creation_input_tokens`, `cache_creation.ephemeral_5m_input_tokens`, `ephemeral_1h_input_tokens`, `cache_read_input_tokens`) parsed separately for both streaming (`message_start` + `message_delta`) and non-streaming JSON; totals consistent when 5m+1h breakdown present; no double count; missing/subset fields handled safely.
+3. Verify `costs.py`: 1h writes priced at `offer` 60-minute write price if offer supplies it, else `2 * input price`; never 5m write price; 5m writes unchanged; cache reads separate; per-model/offer variations; input_tokens/prompt tokens accounting correct; streaming vs non-streaming produce identical cost for identical usage; zero/unpriced offer behavior fail-safe.
+4. Verify tests genuinely fail on base code (e.g., against `7065f99` or before diff) for 1h billing and cover streaming + normal + offer 60m price + fallback 2x input + never 5m; look for wrong assertions/untested paths. Run `tests/test_claude_cache_write_pricing.py` and related cost/format tests; write temp repros for edge combinations.
+5. Confirm no unrelated behavior changed (5m pricing, cache read pricing, other formats/providers, offer pricing fields, cost cap/plan usage).
+
+Output PASS/FAIL per item with severity, file:line, exact evidence/repro, why it matters, suggested fix; list residual risks. Do not edit.
