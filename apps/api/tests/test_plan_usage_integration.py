@@ -1,0 +1,770 @@
+"""Plan usage integration: background refresh, safe API shape, renewal and limit observations."""
+
+import asyncio
+import json
+import logging
+import uuid
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from typing import Annotated, cast
+
+import httpx
+import pytest
+from fastapi import FastAPI, Header, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from heimdall_api import app as app_module
+from heimdall_api import db
+from heimdall_api.access import Access, Limits, Person
+from heimdall_api.calls import Call, Calls, Plan
+from heimdall_api.config import load_settings
+from heimdall_api.connection_routes import connection_routes
+from heimdall_api.connections import Connection, ConnectionStore
+from heimdall_api.errors import ApiError, invalid
+from heimdall_api.formats import FORMATS
+from heimdall_api.ledger import Hold, Ledger
+from heimdall_api.plan_routes import (
+    PlanUsageRefresher,
+    keep_plan_usage,
+    record_call_refusal,
+    record_limit_observation,
+    record_provider_refusal,
+    show_plan_snapshot,
+    supports_plan_usage,
+)
+from heimdall_api.plan_usage import (
+    BACKOFF_START,
+    OPENCODE_GO_USAGE_URL,
+    OPENROUTER_CREDITS_URL,
+    PlanSnapshot,
+    PlanState,
+    PlanUsageStore,
+)
+from heimdall_api.provider import OpenRouter, ProviderRefused
+
+from .conftest import POOL, new_database
+
+NOW = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
+SEED = "plan-usage-connection-secret-for-tests-0001"
+GO_KEY = "sk-opencode-go-secret-key-123456"
+ROUTER_KEY = "sk-openrouter-secret-key-999999"
+OPENCODE_USAGE = {
+    "usage": {
+        "rolling": {"status": "ok", "percent": 30, "resetsAt": "2026-12-25T15:00:00.000Z"},
+        "weekly": {
+            "status": "rate-limited",
+            "percent": 100,
+            "resetsAt": "2026-12-27T00:00:00.000Z",
+        },
+        "monthly": {"status": "ok", "percent": 50, "resetsAt": "2027-01-01T00:00:00.000Z"},
+    }
+}
+
+
+@dataclass
+class World:
+    pool: db.Database
+    access: Access
+    store: ConnectionStore
+    plans: PlanUsageStore
+    now: list[datetime]
+    client: httpx.AsyncClient
+    people: dict[str, Person]
+
+    async def workspace(self) -> str:
+        suffix = uuid.uuid4().hex[:10]
+        made = await self.access.create_workspace(
+            f"Acme {suffix}", f"owner-{suffix}@a.example", Limits(1, 1, 1)
+        )
+        for role in ("owner", "admin", "developer", "viewer"):
+            await self.join(made, role)
+        return made
+
+    async def join(self, workspace: str, role: str) -> Person:
+        subject = f"{role}-{workspace}"
+        account = await self.pool.fetchval(
+            "INSERT INTO core.accounts (issuer, subject, email) VALUES ('test', $1, 'x')"
+            " RETURNING id",
+            subject,
+        )
+        await self.pool.execute(
+            "INSERT INTO core.members (workspace_id, account_id, role) VALUES ($1, $2, $3)",
+            workspace,
+            account,
+            role,
+        )
+        person = Person(account, "x")
+        self.people[subject] = person
+        return person
+
+    def headers(self, workspace: str, who: str = "owner") -> dict[str, str]:
+        return {"who": f"{who}-{workspace}"}
+
+    def path(self, workspace: str) -> str:
+        return f"/v1/workspaces/{workspace}/connections/usage"
+
+    async def usage(self, workspace: str, who: str = "owner") -> httpx.Response:
+        return await self.client.get(self.path(workspace), headers=self.headers(workspace, who))
+
+    async def create(self, workspace: str, provider: str, label: str, key: str) -> Connection:
+        return await self.store.create(workspace, provider, label, key, None)
+
+
+def make_app(
+    access: Access,
+    store: ConnectionStore,
+    plans: PlanUsageStore,
+    people: dict[str, Person],
+) -> FastAPI:
+    app = FastAPI()
+
+    @app.exception_handler(ApiError)
+    async def on_api_error(_: Request, exc: ApiError) -> JSONResponse:
+        return JSONResponse({"code": exc.code, "message": exc.message}, exc.status)
+
+    @app.exception_handler(RequestValidationError)
+    async def on_bad_input(_: Request, __: RequestValidationError) -> JSONResponse:
+        error = invalid("The request is not in the expected form.")
+        return JSONResponse({"code": error.code, "message": error.message}, error.status)
+
+    async def me(who: Annotated[str, Header()] = "") -> Person:
+        if who not in people:
+            raise ApiError(401, "UNAUTHENTICATED", "Please sign in.")
+        return people[who]
+
+    app.include_router(connection_routes(me, lambda: access, lambda: store, lambda: plans))
+    return app
+
+
+@pytest.fixture(scope="module")
+async def pool() -> AsyncIterator[db.Database]:
+    async with new_database() as found:
+        database = await db.connect(found.url)
+        await db.migrate(database)
+        yield database
+        await database.close()
+
+
+@pytest.fixture(scope="module")
+async def world(pool: db.Database) -> AsyncIterator[World]:
+    access = Access(pool)
+    store = ConnectionStore(pool, SEED)
+    current = [NOW]
+    plans = PlanUsageStore(pool, clock=lambda: current[0])
+    people: dict[str, Person] = {}
+    app = make_app(access, store, plans, people)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        yield World(pool, access, store, plans, current, client, people)
+
+
+def usage_handler(
+    calls: list[tuple[str, str]],
+    *,
+    opencode: object = OPENCODE_USAGE,
+    openrouter: bytes | httpx.Response = b'{"data":{"total_credits":100.50,"total_usage":25.75}}',
+) -> Callable[[httpx.Request], httpx.Response]:
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((str(request.url), request.headers.get("authorization", "")))
+        if str(request.url) == OPENCODE_GO_USAGE_URL:
+            if isinstance(opencode, httpx.Response):
+                return opencode
+            return httpx.Response(200, json=opencode)
+        if str(request.url) == OPENROUTER_CREDITS_URL:
+            if isinstance(openrouter, httpx.Response):
+                return openrouter
+            return httpx.Response(
+                200,
+                content=openrouter,
+                headers={"content-type": "application/json"},
+            )
+        return httpx.Response(404)
+
+    return handler
+
+
+def assert_no_secrets(text: str, *secrets: str) -> None:
+    for secret in secrets:
+        assert secret not in text
+
+
+async def test_background_refresh_is_a_no_op_without_a_secret_or_enabled_usage_connection(
+    world: World,
+) -> None:
+    calls: list[tuple[str, str]] = []
+    async with httpx.AsyncClient(transport=httpx.MockTransport(usage_handler(calls))) as client:
+        no_secret = ConnectionStore(world.pool, None)
+        without_secret = PlanUsageRefresher(no_secret, world.plans, client, clock=lambda: NOW)
+        assert await without_secret.run_due() == []
+        assert calls == []
+
+        workspace = await world.workspace()
+        go = await world.create(workspace, "opencode-go", "Go", GO_KEY)
+        openai = await world.create(workspace, "openai", "OpenAI", "sk-openai-secret-key-0001")
+        assert go.enabled and openai.enabled
+        disabled = await world.store.update(workspace, go.id, enabled=False)
+        assert disabled.enabled is False
+        refresher = PlanUsageRefresher(world.store, world.plans, client, clock=lambda: NOW)
+        assert await refresher.run_due() == []
+        assert calls == []
+        assert supports_plan_usage("opencode-go") is True
+        assert supports_plan_usage("openrouter") is True
+        assert supports_plan_usage("openai") is False
+        assert supports_plan_usage("anthropic") is False
+
+
+async def test_mocked_fetch_is_stored_and_api_returns_a_safe_shape(world: World) -> None:
+    world.now[0] = NOW
+    workspace = await world.workspace()
+    go = await world.create(workspace, "opencode-go", "Go", GO_KEY)
+    router = await world.create(workspace, "openrouter", "Paid", ROUTER_KEY)
+    calls: list[tuple[str, str]] = []
+    async with httpx.AsyncClient(transport=httpx.MockTransport(usage_handler(calls))) as client:
+        refresher = PlanUsageRefresher(
+            world.store,
+            world.plans,
+            client,
+            interval=timedelta(hours=1),
+            clock=lambda: NOW,
+        )
+        stored = await refresher.run_due()
+    assert [snapshot.provider for snapshot in stored] == ["opencode-go", "openrouter"]
+    assert calls == [
+        (OPENCODE_GO_USAGE_URL, f"Bearer {GO_KEY}"),
+        (OPENROUTER_CREDITS_URL, f"Bearer {ROUTER_KEY}"),
+    ]
+
+    go_snapshot = await world.plans.get(go.id, workspace=workspace, at=NOW)
+    assert go_snapshot is not None
+    assert go_snapshot.state is PlanState.EXHAUSTED
+    assert [window.name for window in go_snapshot.windows] == ["5_hours", "weekly", "monthly"]
+    router_snapshot = await world.plans.get(router.id, workspace=workspace, at=NOW)
+    assert router_snapshot is not None
+    assert router_snapshot.state is PlanState.OK
+    assert router_snapshot.renews_at is None
+    assert router_snapshot.remaining == Decimal("74.75")
+
+    reply = await world.usage(workspace)
+    assert reply.status_code == 200, reply.text
+    assert reply.headers["cache-control"] == "no-store"
+    body = reply.json()
+    assert [item["id"] for item in body["connections"]] == [str(go.id), str(router.id)]
+    go_shown, router_shown = body["connections"]
+
+    assert go_shown["provider"] == "opencode-go"
+    assert go_shown["provider_name"] == "OpenCode Go"
+    assert go_shown["paid_by"] == "plan"
+    assert go_shown["supported"] is True
+    assert go_shown["state"] == "exhausted"
+    assert go_shown["limit_reached"] is True
+    assert go_shown["renews_at"] == "2026-12-27T00:00:00+00:00"
+    assert go_shown["resets_at"] == go_shown["renews_at"]
+    assert go_shown["next_check_at"] == go_shown["renews_at"]
+    assert go_shown["observed_at"] == NOW.isoformat()
+    assert go_shown["windows"] == go_shown["usage"]["windows"]
+    assert [window["name"] for window in go_shown["windows"]] == [
+        "5_hours",
+        "weekly",
+        "monthly",
+    ]
+    weekly = go_shown["windows"][1]
+    assert weekly == {
+        "name": "weekly",
+        "key": "weekly",
+        "used": "100",
+        "remaining": "0",
+        "limit": "100",
+        "unit": "percent",
+        "renews_at": "2026-12-27T00:00:00+00:00",
+        "resets_at": "2026-12-27T00:00:00+00:00",
+        "status": "rate-limited",
+        "percent": "100",
+    }
+
+    assert router_shown["provider"] == "openrouter"
+    assert router_shown["paid_by"] == "use"
+    assert router_shown["supported"] is True
+    assert router_shown["state"] == "ok"
+    assert router_shown["limit_reached"] is False
+    assert router_shown["renews_at"] is None
+    assert router_shown["resets_at"] is None
+    assert router_shown["next_check_at"] is None
+    [credits] = router_shown["windows"]
+    assert credits["name"] == "credits"
+    assert credits["unit"] == "usd"
+    assert (credits["used"], credits["remaining"], credits["limit"]) == (
+        "25.75",
+        "74.75",
+        "100.50",
+    )
+    assert credits["renews_at"] is None
+
+    credential = await world.pool.fetchval(
+        "SELECT credential FROM core.connections WHERE id = $1", go.id
+    )
+    assert isinstance(credential, str)
+    assert_no_secrets(reply.text, GO_KEY, ROUTER_KEY, credential, SEED)
+    assert "credential" not in reply.text
+
+
+async def test_renewal_expiration_re_enables_a_connection_in_the_api(world: World) -> None:
+    world.now[0] = NOW
+    workspace = await world.workspace()
+    go = await world.create(workspace, "opencode-go", "Go", GO_KEY)
+    renews = NOW + timedelta(hours=1)
+    payload = {
+        "usage": {
+            "rolling": {
+                "status": "rate-limited",
+                "percent": 100,
+                "resetsAt": renews.isoformat(),
+            }
+        }
+    }
+    world.now[0] = NOW
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(usage_handler([], opencode=payload))
+    ) as client:
+        refresher = PlanUsageRefresher(
+            world.store,
+            world.plans,
+            client,
+            clock=lambda: world.now[0],
+        )
+        assert len(await refresher.run_due()) == 1
+
+    before = await world.usage(workspace)
+    assert before.status_code == 200, before.text
+    [shown] = before.json()["connections"]
+    assert shown["id"] == str(go.id)
+    assert shown["state"] == "exhausted"
+    assert shown["limit_reached"] is True
+    assert shown["renews_at"] == renews.isoformat()
+    assert shown["usage"]["windows"][0]["remaining"] == "0"
+
+    world.now[0] = renews
+    after = await world.usage(workspace)
+    assert after.status_code == 200, after.text
+    [renewed] = after.json()["connections"]
+    assert renewed["id"] == str(go.id)
+    assert renewed["state"] == "ok"
+    assert renewed["limit_reached"] is False
+    assert renewed["renews_at"] is None
+    assert renewed["next_check_at"] is None
+    [rolling] = renewed["windows"]
+    assert (rolling["status"], rolling["used"], rolling["remaining"]) == ("ok", "0", "100")
+    assert rolling["renews_at"] is None
+    assert renewed["usage"]["state"] == "ok"
+
+
+async def test_unknown_renewal_uses_growing_backoff_and_skips_until_due(world: World) -> None:
+    world.now[0] = NOW
+    workspace = await world.workspace()
+    await world.create(workspace, "opencode-go", "Go", GO_KEY)
+    payload = {
+        "usage": {
+            "rolling": {
+                "status": "rate-limited",
+                "percent": 100,
+            }
+        }
+    }
+    calls: list[tuple[str, str]] = []
+    world.now[0] = NOW
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(usage_handler(calls, opencode=payload))
+    ) as client:
+        refresher = PlanUsageRefresher(
+            world.store,
+            world.plans,
+            client,
+            interval=timedelta(hours=1),
+            clock=lambda: world.now[0],
+        )
+        [first] = await refresher.run_due()
+        assert first.state is PlanState.UNKNOWN
+        assert first.limit_reached is True
+        assert first.renews_at is None
+        assert first.next_check_at == NOW + BACKOFF_START
+        assert first.attempts == 0
+        assert len(calls) == 1
+
+        world.now[0] = NOW + timedelta(seconds=29)
+        assert await refresher.run_due() == []
+        assert len(calls) == 1
+
+        world.now[0] = NOW + timedelta(seconds=30)
+        [second] = await refresher.run_due()
+        assert second.state is PlanState.UNKNOWN
+        assert second.renews_at is None
+        assert second.attempts == 1
+        assert second.next_check_at == NOW + timedelta(seconds=90)
+        assert len(calls) == 2
+
+    reply = await world.usage(workspace)
+    assert reply.status_code == 200, reply.text
+    [shown] = reply.json()["connections"]
+    assert shown["state"] == "unknown"
+    assert shown["renews_at"] is None
+    assert shown["next_check_at"] == (NOW + timedelta(seconds=90)).isoformat()
+    assert shown["usage"]["next_check_at"] == shown["next_check_at"]
+
+
+async def test_limit_observations_mark_limited_or_unknown_with_backoff(world: World) -> None:
+    world.now[0] = NOW
+    workspace = await world.workspace()
+    router = await world.create(workspace, "openrouter", "Paid", ROUTER_KEY)
+    go = await world.create(workspace, "opencode-go", "Go", GO_KEY)
+
+    credits = await record_limit_observation(
+        world.plans,
+        connection_id=router.id,
+        provider="openrouter",
+        status=402,
+        body={"error": {"code": 402, "message": "Insufficient credits"}},
+        at=NOW,
+    )
+    assert credits is not None
+    assert credits.state is PlanState.UNKNOWN
+    assert credits.limit_reached is True
+    assert credits.kind == "credits"
+    assert credits.renews_at is None
+    assert credits.next_check_at == NOW + BACKOFF_START
+    assert credits.attempts == 1
+
+    rate_limited = await record_limit_observation(
+        world.plans,
+        connection_id=router.id,
+        provider="openrouter",
+        status=429,
+        headers={"Retry-After": "5"},
+        body={"error": {"code": 429, "message": "Rate limit exceeded"}},
+        at=NOW,
+    )
+    assert rate_limited is not None
+    assert rate_limited.state is PlanState.LIMITED
+    assert rate_limited.renews_at == NOW + timedelta(seconds=5)
+    assert rate_limited.next_check_at == rate_limited.renews_at
+    assert rate_limited.attempts == 0
+
+    refused = await record_provider_refusal(
+        world.plans,
+        go,
+        ProviderRefused(429, "rate limit or plan quota reached"),
+        at=NOW,
+    )
+    assert refused is not None
+    assert refused.state is PlanState.UNKNOWN
+    assert refused.limit_reached is True
+    assert refused.renews_at is None
+    assert refused.next_check_at == NOW + BACKOFF_START
+
+    not_a_limit = await record_call_refusal(
+        world.plans,
+        connection_id=go.id,
+        provider="opencode-go",
+        status=400,
+        reason="bad request",
+        at=NOW,
+    )
+    assert not_a_limit is None
+
+    reply = await world.usage(workspace)
+    assert reply.status_code == 200, reply.text
+    shown = {item["id"]: item for item in reply.json()["connections"]}
+    assert shown[str(router.id)]["state"] == "exhausted"
+    assert shown[str(router.id)]["renews_at"] == (NOW + timedelta(seconds=5)).isoformat()
+    assert shown[str(router.id)]["next_check_at"] == (NOW + timedelta(seconds=5)).isoformat()
+    assert shown[str(go.id)]["state"] == "unknown"
+    assert shown[str(go.id)]["next_check_at"] == (NOW + BACKOFF_START).isoformat()
+    assert_no_secrets(reply.text, GO_KEY, ROUTER_KEY)
+
+
+async def test_failed_refresh_logs_no_key_and_continues_with_other_connections(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    world.now[0] = NOW
+    workspace = await world.workspace()
+    go = await world.create(workspace, "opencode-go", "Go", GO_KEY)
+    router = await world.create(workspace, "openrouter", "Paid", ROUTER_KEY)
+    calls: list[tuple[str, str]] = []
+    handler = usage_handler(
+        calls,
+        opencode=httpx.Response(500, json={"error": {"message": "boom"}}),
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        refresher = PlanUsageRefresher(
+            world.store,
+            world.plans,
+            client,
+            clock=lambda: NOW,
+        )
+        stored = await refresher.run_due(at=NOW)
+    assert [snapshot.provider for snapshot in stored] == ["openrouter"]
+    assert len(calls) == 2
+    assert await world.plans.get(go.id, workspace=workspace, at=NOW) is None
+    assert await world.plans.get(router.id, workspace=workspace, at=NOW) is not None
+    assert "plan usage refresh failed for opencode-go" in caplog.text
+    assert "FetchError" in caplog.text
+    assert_no_secrets(caplog.text, GO_KEY, ROUTER_KEY, SEED)
+    assert_no_secrets(str(stored), GO_KEY, ROUTER_KEY, SEED)
+
+
+async def test_usage_route_allows_every_member_and_enforces_workspace_isolation(
+    world: World,
+) -> None:
+    world.now[0] = NOW
+    ours, theirs = await world.workspace(), await world.workspace()
+    mine = await world.create(ours, "openrouter", "Mine", ROUTER_KEY)
+    await world.create(theirs, "openrouter", "Theirs", "sk-theirs-secret-key-0001")
+    await world.plans.record(
+        PlanSnapshot(
+            connection_id=mine.id,
+            provider="openrouter",
+            observed_at=NOW,
+            plan="credits",
+            source="openrouter-credits",
+            state=PlanState.OK,
+            windows=(),
+        )
+    )
+    for who in ("owner", "admin", "developer", "viewer"):
+        reply = await world.usage(ours, who)
+        assert reply.status_code == 200, (who, reply.text)
+        assert reply.headers["cache-control"] == "no-store"
+        assert [item["id"] for item in reply.json()["connections"]] == [str(mine.id)]
+        assert_no_secrets(reply.text, ROUTER_KEY, "sk-theirs-secret-key-0001")
+    assert (await world.usage(ours, "nobody")).status_code == 401
+    stolen = await world.client.get(world.path(ours), headers=world.headers(theirs, "owner"))
+    assert (stolen.status_code, stolen.json()["code"]) == (404, "NOT_FOUND")
+
+
+async def test_cross_workspace_usage_read_is_not_found(world: World) -> None:
+    world.now[0] = NOW
+    ours, theirs = await world.workspace(), await world.workspace()
+    await world.create(ours, "opencode-go", "Ours", GO_KEY)
+    reply = await world.usage(ours, "owner")
+    assert reply.status_code == 200
+    # A member of another workspace gets the same NOT_FOUND as for a missing workspace.
+    foreign = await world.client.get(world.path(ours), headers=world.headers(theirs, "owner"))
+    assert (foreign.status_code, foreign.json()["code"]) == (404, "NOT_FOUND")
+    assert (
+        await world.client.get(world.path("ws_none"), headers=world.headers(theirs, "owner"))
+    ).json() == foreign.json()
+    assert_no_secrets(foreign.text, GO_KEY)
+
+
+async def test_keep_plan_usage_runs_until_cancelled_and_logs_failures(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    started = asyncio.Event()
+    runs = 0
+
+    class FakeRefresher:
+        async def run_due(self, at: datetime | None = None) -> list[PlanSnapshot]:
+            nonlocal runs
+            runs += 1
+            if runs == 1:
+                raise RuntimeError("a failure must not stop the loop or leak a key")
+            started.set()
+            return []
+
+    task = asyncio.create_task(
+        keep_plan_usage(cast(PlanUsageRefresher, FakeRefresher()), check_seconds=0.01)
+    )
+    await asyncio.wait_for(started.wait(), timeout=2)
+    assert runs >= 2
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert task.cancelled()
+    assert task.done()
+    assert "plan usage refresh failed unexpectedly" in caplog.text
+    assert runs >= 2
+
+
+async def test_forbidden_limit_observations_keep_provider_details(world: World) -> None:
+    world.now[0] = NOW
+    workspace = await world.workspace()
+    go = await world.create(workspace, "opencode-go", "Go", GO_KEY)
+    router = await world.create(workspace, "openrouter", "Paid", ROUTER_KEY)
+
+    entitlement = await record_limit_observation(
+        world.plans,
+        connection_id=go.id,
+        provider="opencode-go",
+        status=403,
+        body={
+            "type": "error",
+            "error": {
+                "type": "EntitlementError",
+                "message": "OpenCode Go subscription required.",
+            },
+        },
+        at=NOW,
+    )
+    assert entitlement is not None
+    assert entitlement.state is PlanState.UNKNOWN
+    assert entitlement.kind == "entitlement"
+    assert entitlement.limit_reached is True
+    assert entitlement.renews_at is None
+    assert entitlement.next_check_at == NOW + BACKOFF_START
+
+    resets = NOW + timedelta(minutes=10)
+    budget = await record_limit_observation(
+        world.plans,
+        connection_id=router.id,
+        provider="openrouter",
+        status=403,
+        body={
+            "error": {
+                "code": 403,
+                "message": "Budget limit exceeded",
+                "metadata": {
+                    "limit_source": "openrouter_guardrail_budget",
+                    "resets_at": resets.isoformat(),
+                },
+            }
+        },
+        at=NOW,
+    )
+    assert budget is not None
+    assert budget.state is PlanState.EXHAUSTED
+    assert budget.kind == "spend_limit"
+    assert budget.limit_reached is True
+    assert budget.renews_at == resets
+    assert budget.next_check_at == resets
+    assert budget.attempts == 0
+
+
+async def test_calls_observer_receives_a_refusal_and_never_breaks_the_call(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    connection_id = uuid.uuid4()
+    observed: list[tuple[uuid.UUID | None, str | None, int | None]] = []
+
+    class RefusingProvider:
+        async def open(
+            self, fmt: object, body: bytes, *, stream: bool, sent: object = None
+        ) -> object:
+            raise ProviderRefused(429)
+
+    class NoRest:
+        def rest(self, model: str, *, not_private: bool = False) -> None:
+            return None
+
+    class FakeLedger:
+        async def release(self, hold: Hold, code: str, session: object) -> None:
+            return None
+
+    async def observe(plan: Plan, exc: ProviderRefused) -> None:
+        observed.append((plan.connection_id, plan.connection_provider, exc.status))
+
+    calls = Calls(
+        cast(Ledger, FakeLedger()),
+        cast(OpenRouter, RefusingProvider()),
+        NoRest(),
+        1.0,
+        lambda work: asyncio.create_task(work),
+        observe_refusal=observe,
+    )
+    plan = Plan(
+        model="test/model",
+        effort=None,
+        payload=b"{}",
+        held_nanos=1,
+        decision={"data_collection": "allow", "reason": "test"},
+        session=None,
+        connection_id=connection_id,
+        connection_provider="opencode-go",
+    )
+    call = Call(
+        fmt=FORMATS[0],
+        hold=Hold(uuid.uuid4(), uuid.uuid4()),
+        plan=plan,
+        backups=(),
+        keep_reply=False,
+    )
+    with pytest.raises(ApiError) as caught:
+        await calls._whole(call)
+    assert caught.value.status == 429
+    assert observed == [(connection_id, "opencode-go", 429)]
+
+    async def broken(plan: Plan, exc: ProviderRefused) -> None:
+        raise RuntimeError("observer failed")
+
+    calls_broken = Calls(
+        cast(Ledger, FakeLedger()),
+        cast(OpenRouter, RefusingProvider()),
+        NoRest(),
+        1.0,
+        lambda work: asyncio.create_task(work),
+        observe_refusal=broken,
+    )
+    with pytest.raises(ApiError) as still_refused:
+        await calls_broken._whole(call)
+    assert still_refused.value.status == 429
+    assert "plan usage observation failed: RuntimeError" in caplog.text
+
+
+def app_env(database_url: str, pool_file: Path, **extra: str) -> dict[str, str]:
+    return {
+        "HEIMDALL_DATABASE_URL": database_url,
+        "HEIMDALL_API_KEY": "k" * 32,
+        "OPENROUTER_API_KEY": "stand-in",
+        "HEIMDALL_WORKSPACE_ID": "ws-plan",
+        "HEIMDALL_CAP_USD": "1",
+        "HEIMDALL_POOL_FILE": str(pool_file),
+        "HEIMDALL_CONNECTION_SECRET": SEED,
+        **extra,
+    }
+
+
+async def test_app_lifespan_starts_and_cancels_the_plan_refresher(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pool_file = tmp_path / "pool.json"
+    pool_file.write_text(json.dumps(POOL))
+    async with new_database() as database:
+        off = app_module.create_app(
+            load_settings(app_env(database.url, pool_file, HEIMDALL_OFFER_INTERVAL_S="0"))
+        )
+        async with off.router.lifespan_context(off):
+            assert isinstance(off.state.plan_refresher, PlanUsageRefresher)
+            assert isinstance(off.state.plan_usage, PlanUsageStore)
+
+        started = asyncio.Event()
+        stopped = asyncio.Event()
+
+        async def fake_keep(refresher: PlanUsageRefresher, *, check_seconds: float = 60.0) -> None:
+            assert isinstance(refresher, PlanUsageRefresher)
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+        monkeypatch.setattr(app_module, "keep_plan_usage", fake_keep)
+        on = app_module.create_app(
+            load_settings(app_env(database.url, pool_file, HEIMDALL_OFFER_INTERVAL_S="60"))
+        )
+        async with on.router.lifespan_context(on):
+            await asyncio.wait_for(started.wait(), timeout=2)
+        assert stopped.is_set()
+        assert off.state.plan_refresher is not on.state.plan_refresher
+
+
+async def test_show_plan_snapshot_without_a_snapshot_is_unknown_and_safe() -> None:
+    shown = show_plan_snapshot(None, provider="opencode-go")
+    assert shown["state"] == "unknown"
+    assert shown["windows"] == []
+    assert shown["renews_at"] is None
+    assert shown["next_check_at"] is None
+    assert_no_secrets(json.dumps(shown), GO_KEY, ROUTER_KEY, SEED)

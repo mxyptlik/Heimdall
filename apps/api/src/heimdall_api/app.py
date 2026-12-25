@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict
 from . import caller, db
 from .access import Access, Key, Limits
 from .books import DB_ERRORS, keep_books, keep_offers, ledger_down, ledger_errors
-from .calls import Calls
+from .calls import Calls, Plan
 from .config import ConfigError, Settings, load_settings
 from .connections import ConnectionStore
 from .errors import ApiError, invalid
@@ -33,8 +33,10 @@ from .mail import Mailer
 from .model_list import model_list_route
 from .money import nanos_to_usd
 from .people import Wishes, operator_routes, sign_in_routes
+from .plan_routes import PlanUsageRefresher, keep_plan_usage, record_call_refusal
+from .plan_usage import PlanUsageStore
 from .preferences import PreferenceStore
-from .provider import OpenRouter
+from .provider import OpenRouter, ProviderRefused
 from .reader import TaskReader
 from .receipts import show_receipt, show_tasks
 from .refresh import DEFAULT_INTERVAL, Refresher
@@ -99,6 +101,8 @@ def create_app(settings: Settings) -> FastAPI:
             app.state.access = access
             app.state.preferences = PreferenceStore(pool)
             app.state.connections = ConnectionStore(pool, settings.connection_secret)
+            plan_usage = PlanUsageStore(pool)
+            app.state.plan_usage = plan_usage
             if live is None and await app.state.preferences.anyone_limits():
                 raise ConfigError(
                     "a workspace has its own model list, which HEIMDALL_POOL_FILE would ignore"
@@ -119,7 +123,24 @@ def create_app(settings: Settings) -> FastAPI:
                 )
             rests = live or table
             assert rests is not None  # noqa: S101 - load_settings makes one of them
-            calls = Calls(ledger, provider, rests, settings.provider_timeout_s, spawn)
+
+            async def observe_refusal(plan: Plan, exc: ProviderRefused) -> None:
+                await record_call_refusal(
+                    plan_usage,
+                    connection_id=plan.connection_id,
+                    provider=plan.connection_provider,
+                    status=exc.status,
+                    reason=exc.reason,
+                )
+
+            calls = Calls(
+                ledger,
+                provider,
+                rests,
+                settings.provider_timeout_s,
+                spawn,
+                observe_refusal=observe_refusal,
+            )
             app.state.answers = Answers(
                 ledger, access, app.state.preferences, calls, reader, live, table, models, spawn
             )
@@ -144,9 +165,21 @@ def create_app(settings: Settings) -> FastAPI:
                 keys=keys,
             )
             app.state.refresher = refresher
+            plan_refresher = PlanUsageRefresher(
+                app.state.connections,
+                plan_usage,
+                client,
+                interval=timedelta(seconds=interval_s),
+            )
+            app.state.plan_refresher = plan_refresher
             keeper = asyncio.create_task(keep_books(ledger, access, provider))
             offer_keeper = (
                 asyncio.create_task(keep_offers(refresher))
+                if settings.offer_interval_s > 0
+                else None
+            )
+            plan_keeper = (
+                asyncio.create_task(keep_plan_usage(plan_refresher))
                 if settings.offer_interval_s > 0
                 else None
             )
@@ -156,11 +189,16 @@ def create_app(settings: Settings) -> FastAPI:
                 keeper.cancel()
                 if offer_keeper is not None:
                     offer_keeper.cancel()
+                if plan_keeper is not None:
+                    plan_keeper.cancel()
                 with suppress(asyncio.CancelledError):
                     await keeper
                 if offer_keeper is not None:
                     with suppress(asyncio.CancelledError):
                         await offer_keeper
+                if plan_keeper is not None:
+                    with suppress(asyncio.CancelledError):
+                        await plan_keeper
                 if background:
                     await asyncio.wait(background, timeout=10)
         finally:
@@ -337,6 +375,7 @@ def create_app(settings: Settings) -> FastAPI:
                 wishes,
                 sign_up,
                 lambda: app.state.connections,
+                lambda: app.state.plan_usage,
             )
         )
     if settings.operator_key:

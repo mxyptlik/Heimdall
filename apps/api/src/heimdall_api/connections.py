@@ -217,6 +217,14 @@ class ConnectionStore:
         )
         return [_row(row) for row in rows]
 
+    async def enabled(self) -> list[Connection]:
+        """Every enabled connection across all workspaces, for background refreshes."""
+        rows = await self._pool.fetch(
+            f"SELECT {_COLUMNS} FROM core.connections WHERE enabled"  # noqa: S608
+            " ORDER BY workspace_id, position, created_at, id"
+        )
+        return [_row(row) for row in rows]
+
     async def create(
         self,
         workspace: str,

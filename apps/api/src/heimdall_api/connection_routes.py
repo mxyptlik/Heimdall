@@ -9,6 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .access import MANAGES_PEOPLE, Access, Person
 from .connections import ConnectionStore, public_providers, show_connection
+from .plan_routes import show_connection_plan
+from .plan_usage import PlanUsageStore
 
 
 class NewConnection(BaseModel):
@@ -32,6 +34,7 @@ def connection_routes(
     me: Callable[..., Any],
     access: Callable[[], Access],
     store: Callable[[], ConnectionStore],
+    plans: Callable[[], PlanUsageStore] | None = None,
 ) -> APIRouter:
     from .people import _private, database
 
@@ -49,6 +52,21 @@ def connection_routes(
             "connections": [show_connection(each) for each in found],
             "providers": public_providers(),
             "available": store().available,
+        }
+
+    @routes.get("/usage")
+    async def usage(workspace: str, me: Me) -> dict[str, Any]:
+        """Plan usage and renewal for each connection. Any member may read it."""
+        async with database():
+            await access().workspace(me, workspace)
+            found = await store().every(workspace)
+            snapshots = await plans().for_workspace(workspace) if plans is not None else []
+        by_id = {str(snapshot.connection_id): snapshot for snapshot in snapshots}
+        return {
+            "connections": [
+                show_connection_plan(connection, by_id.get(str(connection.id)))
+                for connection in found
+            ]
         }
 
     @routes.post("", status_code=201)

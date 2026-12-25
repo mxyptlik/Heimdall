@@ -26,6 +26,7 @@ from .ledger import Ledger
 from .logs import log_routes
 from .mail import Mailer
 from .money import MAX_CAP_NANOS, nanos_to_usd, usd_to_nanos
+from .plan_usage import PlanUsageStore
 from .preferences import PreferenceStore, operator_preference_routes, preference_routes
 from .signin import SignIn, SignInSettings
 from .usage import usage_routes
@@ -143,6 +144,7 @@ def sign_in_routes(
     wishes: Wishes | None,
     sign_up: Limits | None = None,
     connections: Callable[[], ConnectionStore] | None = None,
+    plans: Callable[[], PlanUsageStore] | None = None,
 ) -> APIRouter:
     """`sign_up` is what the workspace of someone nobody invited may use, if they may join."""
     routes = APIRouter(dependencies=[Depends(_private)])
@@ -282,7 +284,7 @@ def sign_in_routes(
     if wishes is not None:
         routes.include_router(preference_routes(signed_in, access, wishes))
     if connections is not None:
-        routes.include_router(connection_routes(signed_in, access, connections))
+        routes.include_router(connection_routes(signed_in, access, connections, plans))
     return routes
 
 

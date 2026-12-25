@@ -158,6 +158,9 @@ async def _caller_gone(request: Request) -> None:
         pass
 
 
+RefusalObserver = Callable[[Plan, ProviderRefused], Awaitable[None]]
+
+
 class Calls:
     def __init__(
         self,
@@ -166,12 +169,25 @@ class Calls:
         router: Rests,
         timeout_s: float,
         spawn: Spawn,
+        observe_refusal: RefusalObserver | None = None,
     ) -> None:
         self._ledger = ledger
         self._provider = provider
         self._router = router
         self._timeout = timeout_s
         self._spawn = spawn
+        self._observe_refusal = observe_refusal
+
+    async def _observe(self, call: Call, exc: ProviderRefused) -> None:
+        """Tell the plan usage recorder about a refusal, without ever failing the call."""
+        if self._observe_refusal is None:
+            return
+        try:
+            await self._observe_refusal(call.plan, exc)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            log.warning("plan usage observation failed: %s", type(error).__name__)
 
     async def whole(self, call: Call) -> Response:
         # Finishes even if the caller leaves: it is paid for either way.
@@ -189,6 +205,7 @@ class Calls:
                     await upstream.reply.aclose()
             call.fmt.read(json.loads(content, parse_float=Decimal), outcome)
         except ProviderRefused as exc:
+            await self._observe(call, exc)
             backup = await self._fall_back(call, exc)
             if backup is not None:
                 return await self._whole(backup)
@@ -246,6 +263,7 @@ class Calls:
         try:
             upstream = opening.result()
         except ProviderRefused as exc:
+            await self._observe(call, exc)
             backup = None if gone.done() else await self._fall_back(call, exc)
             if backup is not None:
                 return await self._open_stream(backup, gone)

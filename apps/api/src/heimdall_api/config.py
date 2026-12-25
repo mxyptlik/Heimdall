@@ -52,7 +52,7 @@ class Settings:
     port: int
     workers: int
     offer_interval_s: float
-    """How often the background offer refresh runs. Zero turns it off."""
+    """How often the background offer and plan usage refreshes run. Zero turns them off."""
     connection_secret: str | None = field(default=None, repr=False)
     """Encrypts provider keys saved by workspace connections. None disables connecting."""
     openai_api_key: str | None = field(default=None, repr=False)
