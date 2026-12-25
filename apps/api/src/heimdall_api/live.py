@@ -348,6 +348,11 @@ class LiveRouter:
     ) -> Decision:
         model = self._catalog.models.get(ask.model)
         if model is None:
+            # A known model that this policy forbids is a policy refusal, even when the
+            # offer-backed view left it out because no allowed connection could serve it.
+            if ask.model in self._catalog.known and customer_refuses(ask.model, rules):
+                message = f"This workspace does not allow {ask.model}."
+                raise ApiError(403, "MODEL_NOT_ALLOWED", message)
             raise ApiError(404, "MODEL_NOT_FOUND", "That model is not available.")
         if self._lineups.forbidden(ask.model, rules):
             message = f"This workspace does not allow {ask.model}."

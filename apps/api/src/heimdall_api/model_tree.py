@@ -112,13 +112,11 @@ def _indexes(
 
 def family_matches(cards: Sequence[Card], name: str) -> list[str]:
     """Leaves under ``maker/family`` or an unambiguous bare family name."""
-    _, _, by_family, by_family_path = _indexes(cards)
+    _, _, _, by_family_path = _indexes(cards)
     if name in by_family_path:
         return sorted(by_family_path[name])
-    found = by_family.get(name)
-    if found and sum(1 for family in by_family if family == name) == 1:
-        return sorted(found)
-    return []
+    matches = [leaves for path, leaves in by_family_path.items() if path.split("/", 1)[1] == name]
+    return sorted(matches[0]) if len(matches) == 1 else []
 
 
 def expand_selection(
@@ -163,8 +161,9 @@ def expand_selection(
         elif resolved in by_family_path:
             add(sorted(by_family_path[resolved]))
         elif resolved in by_family:
-            if len({family for family in by_family if family == resolved}) == 1:
-                add(sorted(by_family[resolved]))
+            paths = [path for path in by_family_path if path.split("/", 1)[1] == resolved]
+            if len(paths) == 1:
+                add(sorted(by_family_path[paths[0]]))
             else:
                 raise ModelTreeError(
                     f"The family {resolved!r} exists under more than one maker; use maker/family."

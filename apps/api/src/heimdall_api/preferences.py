@@ -558,6 +558,9 @@ def policy_options(
         *parent_warnings(cards, selected, pinned=chosen.pinned_model),
     ]
     policy_allowed = chosen.connection_policy.allowed_providers
+    effective_allowed = (
+        policy_allowed if allowed_connection_providers is None else allowed_connection_providers
+    )
     return {
         "setting": chosen.setting,
         "model_mode": chosen.model_mode,
@@ -575,7 +578,7 @@ def policy_options(
         "connection_mode": chosen.connection_mode,
         "connection_targets": [target.as_dict() for target in chosen.connection_targets],
         "allowed_connection_providers": (
-            None if policy_allowed is None else sorted(policy_allowed)
+            None if effective_allowed is None else sorted(effective_allowed)
         ),
         "provider_groups": public_groups_for(allowed_connection_providers),
         "providers": public_providers_for(allowed_connection_providers),

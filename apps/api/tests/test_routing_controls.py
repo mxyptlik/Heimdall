@@ -406,6 +406,13 @@ async def test_connection_policy_validation(world: World) -> None:
     for body in refused_bodies:
         reply = await world.put(workspace, body)
         assert reply.status_code == 400, (body, reply.text)
+    for body in (
+        {"models": ["auto"]},
+        {"models": ["auto:best"]},
+        {"pinned_model": "auto"},
+        {"pinned_model": "Claude"},
+    ):
+        assert (await world.put(workspace, body)).status_code == 400, body
     # Exact repeats are removed and order is kept.
     saved = await world.put(
         workspace,

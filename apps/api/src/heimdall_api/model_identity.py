@@ -37,6 +37,10 @@ ALIASES: Mapping[str, str] = {
     "claude-sonnet-5.6": "anthropic/claude-sonnet-5.6",
     "claude-haiku-5.5": "anthropic/claude-haiku-5.5",
     "gpt-6.2-sol": "openai/gpt-6.2-sol",
+    "gpt-5.6-sol": "openai/gpt-5.6-sol",
+    "gpt-5": "openai/gpt-5",
+    "claude-sonnet-4.6": "anthropic/claude-sonnet-4.6",
+    "claude-opus-5": "anthropic/claude-opus-5",
     "gemini-3.8-flash": "google/gemini-3.8-flash",
     "deepseek-v4.1-flash": "deepseek/deepseek-v4.1-flash",
 }

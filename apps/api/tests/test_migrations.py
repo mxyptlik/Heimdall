@@ -1,7 +1,10 @@
 """The connection-routing migrations apply freshly, and 0021 removes offers safely."""
 
 import json
+import uuid
 from pathlib import Path
+
+import pytest
 
 from heimdall_api import db
 
@@ -107,5 +110,105 @@ async def test_removing_embedding_and_rerank_offers_also_clears_their_change_log
             assert [(row["connection"], row["offer_id"]) for row in changes] == [
                 ("openai", "chat-model")
             ]
+        finally:
+            await pool.close()
+
+
+async def test_routing_policy_migration_0022_applies_freshly_with_defaults() -> None:
+    async with new_database() as database:
+        pool = await db.connect(database.url)
+        try:
+            await db.migrate(pool)
+            applied = {row["name"] for row in await pool.fetch("SELECT name FROM core.migrations")}
+            assert "0022_routing_policy.sql" in applied
+            columns = {
+                (row["table_name"], row["column_name"]): (
+                    row["data_type"],
+                    row["is_nullable"],
+                    row["column_default"],
+                )
+                for row in await pool.fetch(
+                    "SELECT table_name, column_name, data_type, is_nullable, column_default"
+                    " FROM information_schema.columns"
+                    " WHERE table_schema = 'core'"
+                    " AND ((table_name = 'preferences'"
+                    "   AND column_name IN ('pinned_model', 'connection_mode',"
+                    "                       'connection_targets'))"
+                    "  OR (table_name = 'api_keys' AND column_name = 'connection_targets'))"
+                )
+            }
+            assert columns[("preferences", "pinned_model")] == ("text", "YES", None)
+            assert columns[("preferences", "connection_mode")][:2] == ("text", "NO")
+            assert "'any'" in str(columns[("preferences", "connection_mode")][2])
+            assert columns[("preferences", "connection_targets")][:2] == ("jsonb", "NO")
+            assert "[]" in str(columns[("preferences", "connection_targets")][2])
+            assert columns[("api_keys", "connection_targets")][:2] == ("jsonb", "NO")
+            assert "[]" in str(columns[("api_keys", "connection_targets")][2])
+
+            admitted = await pool.fetchval(
+                "SELECT pg_get_function_result(p.oid) FROM pg_proc p"
+                " JOIN pg_namespace n ON n.oid = p.pronamespace"
+                " WHERE n.nspname = 'core' AND p.proname = 'admit_key'"
+            )
+            assert "connection_targets" in str(admitted)
+
+            await pool.execute("INSERT INTO core.workspaces (id, cap_nanos) VALUES ('ws', 1)")
+            await pool.execute("INSERT INTO core.preferences (workspace_id) VALUES ('ws')")
+            row = await pool.fetchrow("SELECT * FROM core.preferences WHERE workspace_id = 'ws'")
+            assert row is not None
+            assert (row["pinned_model"], row["connection_mode"]) == (None, "any")
+            assert json.loads(row["connection_targets"]) == []
+            with pytest.raises(Exception, match="connection_mode"):
+                await pool.execute(
+                    "UPDATE core.preferences SET connection_mode = 'not-a-mode'"
+                    " WHERE workspace_id = 'ws'"
+                )
+        finally:
+            await pool.close()
+
+
+async def test_routing_policy_migration_0022_upgrades_existing_rows_without_widening() -> None:
+    async with new_database() as database:
+        pool = await db.connect(database.url)
+        try:
+            async with pool.acquire() as conn:
+                await conn.execute("CREATE SCHEMA IF NOT EXISTS core")
+                for path in sorted(MIGRATIONS.glob("*.sql")):
+                    if path.name >= "0022_routing_policy.sql":
+                        break
+                    await conn.execute(path.read_text(encoding="utf-8"))
+                await conn.execute("INSERT INTO core.workspaces (id, cap_nanos) VALUES ('ws', 100)")
+                await conn.execute(
+                    "INSERT INTO core.preferences"
+                    " (workspace_id, setting, models, blocked, no_training)"
+                    " VALUES ('ws', 'save', $1, $2, true)",
+                    ["anthropic/claude-opus-5.6", "openai/gpt-6.2-sol"],
+                    ["google/gemini-3.8-flash"],
+                )
+                await conn.execute(
+                    "INSERT INTO core.api_keys"
+                    " (id, workspace_id, name, digest, ending, models)"
+                    " VALUES ($1, 'ws', 'app', $2, '1234', $3)",
+                    uuid.uuid4(),
+                    b"digest",
+                    ["anthropic/claude-opus-5.6"],
+                )
+                await conn.execute(
+                    (MIGRATIONS / "0022_routing_policy.sql").read_text(encoding="utf-8")
+                )
+
+            prefs = await pool.fetchrow("SELECT * FROM core.preferences WHERE workspace_id = 'ws'")
+            assert prefs is not None
+            assert prefs["models"] == [
+                "anthropic/claude-opus-5.6",
+                "openai/gpt-6.2-sol",
+            ]
+            assert prefs["blocked"] == ["google/gemini-3.8-flash"]
+            assert (prefs["pinned_model"], prefs["connection_mode"]) == (None, "any")
+            assert json.loads(prefs["connection_targets"]) == []
+            key = await pool.fetchrow("SELECT * FROM core.api_keys WHERE workspace_id = 'ws'")
+            assert key is not None
+            assert key["models"] == ["anthropic/claude-opus-5.6"]
+            assert json.loads(key["connection_targets"]) == []
         finally:
             await pool.close()

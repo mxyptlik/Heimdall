@@ -296,11 +296,9 @@ class Answers:
         )
         record = {
             **record,
+            **snapshot,
             "policy": snapshot,
             "policy_why": policy_why(snapshot),
-            "requested_model": requested_model,
-            "resolved_model": chosen.choice.model,
-            "alias_used": alias_used,
         }
         rules = PlanRules(
             models,

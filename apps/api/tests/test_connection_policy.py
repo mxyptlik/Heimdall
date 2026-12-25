@@ -270,6 +270,18 @@ def test_key_targets_narrow_at_runtime_and_never_widen() -> None:
     assert (refused.value.status, refused.value.code) == (403, "KEY_HAS_NO_CONNECTION")
 
 
+def test_auto_switch_off_stays_hard_under_policy_and_named_allowed_overrides() -> None:
+    paid = connection("openai", id=cid(1), auto_switch=False, workspace="ws")
+    offers = [offer("openai")]
+    only = policy("only", ({"kind": "provider", "id": "openai"},))
+    automatic = diagnose_connections(with_policy(request(), only), [paid], offers)
+    assert automatic.choice is None
+    assert automatic.excluded[0].reason == "auto_switch_off"
+    named = choose_connection(with_policy(request(named_connection=paid.id), only), [paid], offers)
+    assert named is not None
+    assert (named.connection_id, named.reason) == (paid.id, "named_connection")
+
+
 def test_failover_stays_within_the_connection_policy() -> None:
     openai = connection("openai", id=cid(1), position=0)
     go = connection("opencode-go", id=cid(2), position=1)
@@ -305,10 +317,30 @@ def test_failover_stays_within_the_connection_policy() -> None:
     assert next_choice is not None and next_choice.connection_id == zen.id
     assert next_choice.provider_id == "opencode-zen"
 
+    # Key connection targets also filter same-model failover.
+    key_policy = policy(
+        "any",
+        (),
+        (
+            {"kind": "provider", "id": "openai"},
+            {"kind": "provider", "id": "opencode-zen"},
+        ),
+    )
+    key_facts = with_policy(request(), key_policy)
+    key_next = failover_connection(
+        key_facts,
+        connections,
+        offers,
+        failed_connection=openai.id,
+        answer_bytes_arrived=False,
+        certainly_unbilled=True,
+    )
+    assert key_next is not None and key_next.connection_id == zen.id
+
 
 async def test_named_connection_outside_policy_is_403_not_silent_fallback() -> None:
-    openai = connection("openai", id=cid(1), position=0)
-    zen = connection("opencode-zen", id=cid(2), position=1)
+    openai = connection("openai", id=cid(1), position=0, workspace="ws")
+    zen = connection("opencode-zen", id=cid(2), position=1, workspace="ws")
     connections = FakeConnectionStore([openai, zen], {cid(1): SECRET_ONE, cid(2): SECRET_TWO})
     offers = FakeOfferStore({"openai": [offer("openai")], "opencode-zen": [offer("opencode-zen")]})
     service = make_service(connections, offers)

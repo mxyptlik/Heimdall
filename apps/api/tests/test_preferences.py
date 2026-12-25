@@ -163,6 +163,10 @@ async def test_the_default_is_any_model_and_balanced(world: World) -> None:
         "models_left": 5,
         "warnings": [],
         "no_longer_available": [],
+        "model_mode": "auto",
+        "pinned_model": None,
+        "connection_mode": "any",
+        "connection_targets": [],
     }
 
 
@@ -179,6 +183,7 @@ async def test_a_put_replaces_everything(world: World) -> None:
     assert reply.headers["cache-control"] == "no-store"
     saved = reply.json()
     assert saved["models"] == ["acme/big", "acme/small", "bolt/fast"]
+    assert saved["model_mode"] == "only"
     assert (saved["setting"], saved["models_left"], saved["warnings"]) == ("save", 3, [])
     assert (await world.get(workspace)).json() == saved
     found = await world.store.get(workspace)
@@ -192,9 +197,16 @@ async def test_a_put_replaces_everything(world: World) -> None:
     )
     assert row["updated_by"] == world.people[f"owner-{workspace}"].account_id
 
+    # An omitted models list keeps the saved list; an explicit empty list clears it.
     assert (await world.put(workspace, {"blocked": ["acme/big"]})).status_code == 200
-    assert await world.store.get(workspace) == chosen(blocked={"acme/big"})
+    assert await world.store.get(workspace) == chosen(
+        models={"bolt/fast", "acme/big", "acme/small"}, blocked={"acme/big"}
+    )
     assert (await world.put(workspace, {})).status_code == 200
+    assert await world.store.get(workspace) == chosen(
+        models={"bolt/fast", "acme/big", "acme/small"}
+    )
+    assert (await world.put(workspace, {"models": []})).status_code == 200
     assert await world.store.get(workspace) == Preferences()
 
 
