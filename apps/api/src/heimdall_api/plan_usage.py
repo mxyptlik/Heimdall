@@ -674,18 +674,71 @@ available_at = is_available_at
 effective_availability = availability_at
 
 
-_RAN_OUT_KINDS = frozenset({"spend_limit", "quota", "credits"})
+# What counts as proof, for what a receipt says, that a plan ran out. It is stricter than the
+# classification above, which routing uses and which matches parts of words. When in doubt the
+# answer is no, and the neutral sentence is shown.
+_RAN_OUT_CODES = frozenset(
+    {
+        "api_key_spend_limit_exceeded",
+        "billing_hard_limit_reached",
+        "budget_exceeded",
+        "credit_balance_exhausted",
+        "credits_exhausted",
+        "enforced_spend_limit_reached",
+        "insufficient_balance",
+        "insufficient_credits",
+        "insufficient_funds",
+        "insufficient_quota",
+        "organization_spend_limit_exceeded",
+    }
+)
+_RAN_OUT_WORDS = re.compile(
+    r"\b(insufficient (quota|balance|credits?|funds)|exceeded your current quota|out of credits"
+    r"|credit balance is too low|billing hard limit|quota (has been )?exceeded"
+    r"|(spend|usage) limit (has been )?(reached|exceeded))\b"
+)
+_PASSING_WORDS = re.compile(r"\b(rate[ _-]?limit\w*|too many requests|per (second|minute))\b")
+_NOT_USED_UP_WORDS = re.compile(r"\b(subscription|entitlement\w*)\b")
+
+
+def refusal_proves_used_up(
+    provider: str | None, status: int | None, reason: str | None = None, body: object = None
+) -> bool:
+    """Whether this refusal of a call shows that the plan behind it ran out."""
+    if body is None and reason:
+        body = {"error": {"message": reason}}
+    tokens = _error_tokens(body)
+    message = _message(body)
+    source = _limit_source(body)
+    if status == 403:
+        return (
+            provider == "openrouter"
+            and source in _BUDGET_SOURCES
+            and source != "openrouter_in_flight_budget"
+        )
+    if status not in {402, 429} or source == "openrouter_in_flight_budget":
+        return False
+    words = " ".join([message, *sorted(tokens)])
+    if status == 402:
+        return _NOT_USED_UP_WORDS.search(words) is None
+    if _PASSING_WORDS.search(words):
+        return False
+    return bool(tokens & _RAN_OUT_CODES) or _RAN_OUT_WORDS.search(message) is not None
 
 
 def proves_used_up(snapshot: PlanSnapshot | None) -> bool:
-    """Whether this shows a plan ran out, not merely that it could not be used just now.
-
-    Rate limits, unclassified limits and missing entitlements prove nothing of the kind.
-    """
+    """Whether a stored snapshot shows that a plan ran out."""
     if snapshot is None or not snapshot.limit_reached:
         return False
-    if snapshot.kind is not None:
-        return snapshot.kind in _RAN_OUT_KINDS
+    if snapshot.source == "error":
+        # Only the code and kind of a refusal are kept. A code naming the limit has lost the
+        # status it came with, and the kind alone rests on parts of words, so only a 402 counts.
+        if snapshot.code != "402":
+            return False
+        if snapshot.provider == "openrouter":
+            return snapshot.kind == "credits"
+        return snapshot.kind != "entitlement"
+    # Otherwise the provider's own usage figures.
     return snapshot.state is PlanState.EXHAUSTED or any(map(_window_used_up, snapshot.windows))
 
 

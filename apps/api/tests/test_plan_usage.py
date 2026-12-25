@@ -37,6 +37,8 @@ from heimdall_api.plan_usage import (
     parse_opencode_go_usage,
     parse_opencode_serving_usage,
     parse_openrouter_credits,
+    proves_used_up,
+    refusal_proves_used_up,
     unknown_snapshot,
 )
 from heimdall_api.refresh import FetchError
@@ -997,3 +999,54 @@ async def test_store_get_clears_status_once_renews_at_has_passed(pool: db.Databa
     assert renewed.is_available_at(renews) is True
     listed = await store.for_workspace(workspace)
     assert [s.state for s in listed] == [PlanState.OK]
+
+
+@pytest.mark.parametrize(
+    ("provider", "status", "message", "proven"),
+    [
+        ("opencode-go", 402, "no balance", True),
+        ("openai", 429, "You exceeded your current quota", True),
+        ("opencode-go", 429, "usage limit reached", True),
+        ("opencode-go", 429, "upstream load balancer is busy", False),
+        ("opencode-go", 429, "Request suspended, rate limit", False),
+        ("opencode-go", 429, "request suspended", False),
+        ("opencode-go", 429, "an unbalanced queue; misspend limit reachedness", False),
+        ("opencode-go", 429, "see your accredits", False),
+        ("opencode-go", 401, "Invalid API key. Check your credits dashboard", False),
+        ("opencode-go", 401, "insufficient balance", False),
+        ("opencode-go", 402, "subscription required", False),
+        ("openrouter", 403, "forbidden", False),
+    ],
+)
+def test_only_a_strict_refusal_proves_a_plan_ran_out(
+    provider: str, status: int, message: str, proven: bool
+) -> None:
+    assert refusal_proves_used_up(provider, status, message) is proven
+
+
+def test_an_openrouter_budget_403_proves_it() -> None:
+    body = {"error": {"metadata": {"limit_source": "openrouter_key_limit"}}}
+    assert refusal_proves_used_up("openrouter", 403, None, body)
+
+
+@pytest.mark.parametrize(
+    ("code", "kind", "proven"),
+    [
+        ("402", "credits", True),
+        ("401", "credits", False),
+        ("429", "credits", False),
+        ("429", "spend_limit", False),
+        ("402", "entitlement", False),
+    ],
+)
+def test_a_stored_refusal_proves_it_only_for_a_402(code: str, kind: str, proven: bool) -> None:
+    snapshot = PlanSnapshot(
+        connection_id=uuid.uuid4(),
+        provider="opencode-go",
+        source="error",
+        state=PlanState.UNKNOWN,
+        limit_reached=True,
+        code=code,
+        kind=kind,
+    )
+    assert proves_used_up(snapshot) is proven

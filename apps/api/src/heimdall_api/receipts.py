@@ -139,7 +139,12 @@ def show_receipt(found: dict[str, Any]) -> dict[str, Any]:
     request = found["request"]
     decision = None if request["decision"] is None else json.loads(request["decision"])
     ran_out = bool((decision or {}).get("plan_ran_out"))
-    attempts = [_attempt(a, ran_out) for a in found["attempts"]]
+    # A move from one paid connection to another is not the plan running out.
+    paid_before = [None, *(_field(a, "connection_paid_by") for a in found["attempts"])]
+    attempts = [
+        _attempt(a, ran_out and before != "use")
+        for a, before in zip(found["attempts"], paid_before, strict=False)
+    ]
     known = [_field(a, "cost_nanos") for a in found["attempts"]]
     finished = request["finished_at"]
     return {

@@ -41,7 +41,7 @@ from .plan_routes import (
     record_call_refusal,
     record_call_success,
 )
-from .plan_usage import PlanUsageStore, proves_used_up
+from .plan_usage import PlanUsageStore, refusal_proves_used_up
 from .preferences import PreferenceStore
 from .provider import OpenRouter, ProviderRefused
 from .reader import TaskReader
@@ -143,7 +143,7 @@ def create_app(settings: Settings) -> FastAPI:
             assert rests is not None  # noqa: S101 - load_settings makes one of them
 
             async def observe_refusal(plan: Plan, exc: ProviderRefused) -> bool:
-                snapshot = await record_call_refusal(
+                await record_call_refusal(
                     plan_usage,
                     connection_id=plan.connection_id,
                     provider=plan.connection_provider,
@@ -153,7 +153,9 @@ def create_app(settings: Settings) -> FastAPI:
                     body=exc.body,
                     backoff=backoff,
                 )
-                return proves_used_up(snapshot)
+                return refusal_proves_used_up(
+                    plan.connection_provider, exc.status, exc.reason, exc.body
+                )
 
             async def observe_success(plan: Plan) -> None:
                 await record_call_success(

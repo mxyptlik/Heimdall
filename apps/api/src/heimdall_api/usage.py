@@ -65,7 +65,12 @@ FROM (
     coalesce(a.cost_nanos, CASE WHEN a.state = 'unknown' THEN a.held_nanos END) AS cost,
     coalesce(a.connection_fallback AND a.state <> 'released', false) AS fallback,
     a.connection_id, a.connection_provider, a.connection_reason, a.connection_paid_by,
-    CASE WHEN r.decision->>'plan_ran_out' = 'true' THEN 'ran_out' END AS ran_out
+    -- A move from one paid connection to another is not the plan running out.
+    CASE WHEN r.decision->>'plan_ran_out' = 'true' AND 'use' IS DISTINCT FROM (
+      SELECT b.connection_paid_by FROM core.attempts b
+      WHERE b.request_id = r.id AND (b.created_at, b.id) < (a.created_at, a.id)
+      ORDER BY b.created_at DESC, b.id DESC LIMIT 1
+    ) THEN 'ran_out' END AS ran_out
   FROM core.requests r
   -- A released call was never billed, so that model did not do the work.
   LEFT JOIN core.attempts a ON a.request_id = r.id AND (a.state <> 'released' OR {refused})
