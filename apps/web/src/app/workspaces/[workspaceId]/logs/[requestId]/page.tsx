@@ -1,9 +1,10 @@
 import Link from 'next/link';
+import { ConnectionUsed } from '@/components/workspace/connection-used';
 import { CopyButton } from '@/components/copy-button';
 import { LocalTime } from '@/components/workspace/local-time';
 import { StateBadge } from '@/components/workspace/request-rows';
 import { PageHead, Shell } from '@/components/workspace/shell';
-import { api, type Receipt } from '@/lib/workspace-api';
+import { api, getConnections, type Receipt } from '@/lib/workspace-api';
 import { load, Problem } from '@/lib/workspace-page';
 import { dollars, errorText, reasonText, words } from '@/lib/workspace-words';
 
@@ -31,6 +32,8 @@ export default async function RequestPage({
   const found = await api<Receipt>(`/v1${home}/requests/${encodeURIComponent(requestId)}`);
   if (!found.ok) return <Problem what="Request" why={found} email={me.email} />;
   const request = found.value;
+  // Only for the connections' names. The receipt still shows the provider without them.
+  const connections = await getConnections(workspace.id);
   const last = request.attempts.at(-1);
   const missed = request.attempts.slice(0, -1).map((each) => each.model);
   const reason = reasonText(request.decision?.['reason']);
@@ -64,6 +67,11 @@ export default async function RequestPage({
           {outcome ? <p>{outcome}</p> : null}
         </section>
       ) : null}
+      <ConnectionUsed
+        attempts={request.attempts}
+        succeeded={request.state === 'succeeded'}
+        known={connections.ok ? connections.value : null}
+      />
       <dl className="hd-facts hd-panel">
         <div>
           <dt>Cost</dt>

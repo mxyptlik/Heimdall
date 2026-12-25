@@ -441,7 +441,8 @@ async def test_usage_connection_route_filters_and_key_scope(
     assert group["id"] == str(connection_id)
     assert group["name"] == "Paid account"
     assert group["provider"] == "openrouter"
-    assert "plan ran out" in group["why"].lower()
+    # The two calls were chosen for different reasons, so neither is given for both.
+    assert group["why"] == "Chose this connection because it is paid by use."
     assert "plan ran out" in group["fallback_why"].lower()
     assert group["fallback_requests"] == 1
 

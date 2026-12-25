@@ -108,6 +108,13 @@ export interface Receipt {
     readonly input_tokens: number | null;
     readonly output_tokens: number | null;
     readonly cache_read_tokens: number | null;
+    /** All null for calls recorded before connections were noted. */
+    readonly connection_id?: string | null;
+    readonly connection_provider?: string | null;
+    readonly connection_fallback?: boolean;
+    /** Plain words from the server. */
+    readonly why?: string | null;
+    readonly fallback_why?: string | null;
   }[];
 }
 /** A model as the server lists it, 50 at a time. */
@@ -208,7 +215,14 @@ export interface Usage {
   readonly step: 'hour' | 'day' | 'month';
   readonly total: Used;
   readonly steps: readonly (Used & { readonly at: string })[];
-  readonly groups: readonly (Used & { readonly id: string | null; readonly name: string | null })[];
+  readonly groups: readonly (Used & {
+    readonly id: string | null;
+    readonly name: string | null;
+    /** Sent for every split. */
+    readonly fallback_requests?: number;
+    /** Only when split by connection. */
+    readonly fallback_why?: string | null;
+  })[];
   readonly groups_left_out: number;
 }
 export interface People {
