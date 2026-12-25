@@ -16,6 +16,7 @@ from . import caller
 from .access import Access, Key
 from .books import DB_ERRORS, book, key_limit_reached, ledger_errors
 from .calls import Call, Calls, Plan
+from .connection_policy import ConnectionPolicy
 from .connection_service import (
     NO_SUITABLE_CONNECTION,
     ConnectionService,
@@ -307,7 +308,26 @@ class Answers:
         )
         plan = make_plan(fmt, body, chosen.choice, asked, rules)
 
+        async def _fresh_state() -> tuple[Preferences, ConnectionPolicy] | None:
+            try:
+                fresh_key = await self._access.key_for(secret)
+                now_wishes = await self.preferences(fresh_key)
+                fresh_policy = connection_policy_for(now_wishes, fresh_key)
+            except ApiError:
+                return None
+            if memory is not None:
+                memory.allowed_providers = fresh_policy.allowed_providers
+            return now_wishes, fresh_policy
+
         async def backup(choice: Choice) -> Plan | None:
+            state = await _fresh_state()
+            if state is None:
+                return None
+            now_wishes, fresh_policy = state
+            if now_wishes.no_training and not wishes.no_training:
+                return None  # The backup would be sent under the old rule.
+            if customer_refuses(choice.model, now_wishes.rules) is not None:
+                return None
             session = "switched" if chosen.session in ("stayed", "locked") else chosen.session
             instead = {**record, "reason": "backup", "session": session}
             if routing is not None:
@@ -320,10 +340,10 @@ class Answers:
                         model=choice.model,
                         format_name=fmt.name,
                         ask=ask,
-                        no_training=wishes.no_training,
+                        no_training=now_wishes.no_training,
                         named_connection=named_connection,
                         conversation_connection=sticky_connection,
-                        connection_policy=connection_policy,
+                        connection_policy=fresh_policy,
                     )
                 except ApiError as exc:
                     if exc.code == NO_SUITABLE_CONNECTION:
@@ -335,7 +355,12 @@ class Answers:
                     body,
                     choice,
                     asked,
-                    replace(rules, record=instead, **serving_fields(backup_serving)),
+                    replace(
+                        rules,
+                        record=instead,
+                        no_training=now_wishes.no_training,
+                        **serving_fields(backup_serving),
+                    ),
                 )
             except ApiError as exc:
                 if exc.code == NO_SUITABLE_CONNECTION:
@@ -346,14 +371,37 @@ class Answers:
         backups = tuple(partial(backup, choice) for choice in chosen.backups)
 
         async def allowed(model: str) -> bool:
-            """Asked again just before a backup is used: a refusal can take minutes to come."""
+            """Asked again just before a failover or backup: a refusal can take minutes."""
+            state = await _fresh_state()
+            if state is None:
+                return False
+            now_wishes, fresh_policy = state
+            if now_wishes.no_training and not wishes.no_training:
+                return False  # The backup would be sent under the old rule.
+            if customer_refuses(model, now_wishes.rules) is not None:
+                return False
+            if self._connections is None:
+                return True
             try:
-                now = await self.preferences(api_key)
+                return await self._connections.can_serve(
+                    workspace_id,
+                    model=model,
+                    format_name=fmt.name,
+                    ask=ask,
+                    no_training=now_wishes.no_training,
+                    named_connection=None,
+                    conversation_connection=sticky_connection,
+                    connection_policy=fresh_policy,
+                )
             except ApiError:
                 return False
-            if now.no_training and not wishes.no_training:
-                return False  # The backup would be sent under the old rule.
-            return customer_refuses(model, now.rules) is None
+
+        async def refreshed() -> tuple[ConnectionPolicy, bool] | None:
+            state = await _fresh_state()
+            if state is None:
+                return None
+            now_wishes, fresh_policy = state
+            return fresh_policy, now_wishes.no_training
 
         await _still_there(request)
         hold = Hold(uuid.uuid4(), uuid.uuid4(), api_key.id)
@@ -381,6 +429,15 @@ class Answers:
                 raise
         if isinstance(claim, Replay):
             return replayed(claim, stream)
-        call = Call(fmt, claim, plan, backups, key is not None, tuple(ignored), allowed)
+        call = Call(
+            fmt,
+            claim,
+            plan,
+            backups,
+            key is not None,
+            tuple(ignored),
+            allowed=allowed,
+            refresh=refreshed,
+        )
         calls: Calls = self._calls
         return await (calls.stream(call, request) if stream else calls.whole(call))

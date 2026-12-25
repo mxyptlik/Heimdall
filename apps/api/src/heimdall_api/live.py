@@ -64,6 +64,12 @@ MARGIN_TO_MOVE = 0.5
 REPAY = 2
 """With a warm cache a move must cost under 1/REPAY of staying: it may have to come back."""
 CUSTOMER = {"not_on_the_customers_list", "blocked_by_the_customer", "not_open_weights"}
+MOST_EXPLANATION = 1000
+"""Longest 503 explanation returned to a caller, after which it is shortened."""
+MAX_DIAGNOSED_MODELS = 5
+"""How many ineligible models one 503 diagnoses before sharing the remaining text."""
+MAX_EXPLANATIONS = 3
+"""How many distinct explanations one multi-model 503 lists."""
 
 
 @dataclass(frozen=True)
@@ -130,6 +136,7 @@ class LiveRouter:
         request: RequestFacts,
         connections: Sequence[Connection],
         plans: Mapping[uuid.UUID, PlanState] | None = None,
+        today: date | None = None,
     ) -> "LiveRouter":
         """An offer-backed view of this router for one request.
 
@@ -145,15 +152,21 @@ class LiveRouter:
         copied from this router. The view is for one request because its limits and cost come
         from the eligible offer for that request.
         """
-        if offers is None or offers.is_empty or not connections:
+        if offers is None or not offers.has_offers or not connections:
             return self
+        now = request.now
+        day = (
+            today
+            if today is not None
+            else (now.replace(tzinfo=UTC) if now.tzinfo is None else now).astimezone(UTC).date()
+        )
         catalog = offer_backed_catalog(
             self._catalog,
             offers,
             request=request,
             connections=connections,
             plans=plans,
-            today=self._today(),
+            today=day,
         )
         view = LiveRouter(catalog, clock=self._clock, today=self._today)
         view._resting = dict(self._resting)
@@ -163,7 +176,7 @@ class LiveRouter:
             request=request,
             connections=tuple(connections),
             plans=plans,
-            today=self._today(),
+            today=day,
         )
         return view
 
@@ -220,9 +233,7 @@ class LiveRouter:
                 found.record["task_from"] = "earlier"
             return found
         if view.best is None:
-            if self._offer_context is not None and not self._catalog.models:
-                raise self._no_offer_models()
-            raise _nothing(view)
+            raise self._no_best(view)
         return self._done(view, view.best.place.who, view.best.reason, "new")
 
     def _look(
@@ -325,7 +336,7 @@ class LiveRouter:
                 retry_after=5,
             )
         if best is None:
-            raise _nothing(view)
+            raise self._no_best(view)
         if pin.model in view.lineup.found.out:
             why = next(r.name for r in view.lineup.found.out[pin.model] if r.strength == "never")
             return self._done(view, best.place.who, why, "switched")
@@ -405,26 +416,45 @@ class LiveRouter:
         context = self._offer_context
         if context is None:
             return ChoiceDiagnosis(None, ()), ()
-        group = context.offers.get(model)
+        group = context.offers.matched.get(model) or context.offers.models.get(model)
         if group is None:
             diagnosis = diagnose_connections(
                 context.request, context.connections, (), context.plans
             )
-            return diagnosis, ()
+            return diagnosis, context.offers.problems.get(model, ())
         diagnosis = diagnose_offer(
             context.offers, model, context.request, context.connections, context.plans
         )
-        problems = tuple(
-            found
-            for item in group.offers
-            if (
-                found := offer_problem(
-                    item, group.card, model_id=group.model_id, today=context.today
+        stored = context.offers.problems.get(model)
+        if stored is not None:
+            problems = stored
+        else:
+            problems = tuple(
+                found
+                for item in group.offers
+                if (
+                    found := offer_problem(
+                        item, group.card, model_id=group.model_id, today=context.today
+                    )
                 )
+                is not None
             )
-            is not None
-        )
         return diagnosis, problems
+
+    def _no_best(self, view: _View) -> ApiError:
+        """Explain a missing choice, preferring offer/connection reasons over the model list."""
+        context = self._offer_context
+        if context is not None:
+            known = (
+                set(self._catalog.known) | set(context.offers.matched) | set(context.offers.models)
+            )
+            allowed = [
+                model for model in sorted(known) if customer_refuses(model, view.rules) is None
+            ]
+            missing = [model for model in allowed if model not in self._catalog.models]
+            if missing:
+                return self._unavailable_models(missing)
+        return _nothing(view)
 
     def _unavailable(self, model: str) -> ApiError:
         diagnosis, problems = self._offer_diagnosis(model)
@@ -439,36 +469,62 @@ class LiveRouter:
         return ApiError(
             503,
             "NO_SUITABLE_CONNECTION",
-            f"No connection can serve {model}. {explanation}",
+            _bounded(f"No connection can serve {model}. {explanation}"),
         )
 
-    def _no_offer_models(self) -> ApiError:
-        context = self._offer_context
-        if context is None or not context.offers.models:
-            return ApiError(
-                503,
-                "NO_SUITABLE_CONNECTION",
-                "No connection can serve this request.",
-            )
+    def _unavailable_models(self, models: Sequence[str]) -> ApiError:
+        chosen = sorted(set(models))
+        if len(chosen) == 1:
+            return self._unavailable(chosen[0])
         explanations: list[str] = []
-        for model in sorted(context.offers.models):
+        seen: set[str] = set()
+        diagnosed = 0
+        for model in chosen:
+            if diagnosed >= MAX_DIAGNOSED_MODELS or len(explanations) >= MAX_EXPLANATIONS:
+                break
             diagnosis, problems = self._offer_diagnosis(model)
+            diagnosed += 1
             parts: list[str] = []
             if diagnosis.choice is None:
                 parts.append(diagnosis.explain())
             if problems:
                 parts.append("Unusable offers: " + "; ".join(problems) + ".")
             text = " ".join(part for part in parts if part).strip()
-            if text and text not in explanations:
-                explanations.append(text)
-        joined = " ".join(explanations).strip()
-        if not joined:
-            joined = "No connection can serve this request."
+            if not text or text in seen:
+                continue
+            seen.add(text)
+            explanations.append(text)
+        sample = ", ".join(chosen[:3])
+        more = f" and {len(chosen) - 3} more" if len(chosen) > 3 else ""
+        joined = " ".join(explanations).strip() or "No connection can serve this request."
         return ApiError(
             503,
             "NO_SUITABLE_CONNECTION",
-            f"No connection can serve this request. {joined}",
+            _bounded(
+                f"No connection can serve any of the allowed models ({sample}{more}). {joined}"
+            ),
         )
+
+    def _no_offer_models(self, models: Sequence[str] | None = None) -> ApiError:
+        context = self._offer_context
+        if context is None:
+            return ApiError(
+                503,
+                "NO_SUITABLE_CONNECTION",
+                _bounded("No connection can serve this request."),
+            )
+        chosen = (
+            list(models)
+            if models is not None
+            else sorted(set(context.offers.matched) | set(context.offers.models))
+        )
+        if not chosen:
+            return ApiError(
+                503,
+                "NO_SUITABLE_CONNECTION",
+                _bounded("No connection can serve this request."),
+            )
+        return self._unavailable_models(chosen)
 
     def _done(self, view: _View, to: Candidate, reason: str, session: SessionState) -> Decision:
         best = view.best
@@ -531,6 +587,12 @@ def _considered(view: _View, to: Candidate, others: list[Place]) -> list[dict[st
         }
         for who, p in shown.items()
     ]
+
+
+def _bounded(text: str, limit: int = MOST_EXPLANATION) -> str:
+    if len(text) <= limit:
+        return text
+    return text[: limit - 3].rstrip() + "..."
 
 
 def _nothing(view: _View) -> ApiError:

@@ -23,6 +23,7 @@ from starlette.types import Receive, Scope, Send
 
 from .adapters import Route, adapter_for
 from .books import DB_ERRORS, book
+from .connection_policy import ConnectionPolicy
 from .connection_service import ConnectionService
 from .costs import cost_of
 from .errors import ApiError
@@ -119,6 +120,8 @@ class Call:
     ignored: tuple[str, ...] = ()
     allowed: Callable[[str], Awaitable[bool]] | None = None
     """Whether the workspace still allows a model, asked before a backup is used."""
+    refresh: Callable[[], Awaitable[tuple[ConnectionPolicy, bool] | None]] | None = None
+    """Reloads the workspace/key policy and privacy setting just before failover."""
 
     @property
     def headers(self) -> dict[str, str]:
@@ -163,7 +166,7 @@ def _why(exc: ProviderRefused) -> str:
 _FAILED = "The provider failed part-way."
 # Auth and transient refusals: the connection cools down and another model may still answer.
 # Request faults (400, 413, 422) are the caller's request, so they never rest the connection.
-_UNAVAILABLE = frozenset({None, 401, 403, 404, 429, 502, 503, 504, 529})
+_UNAVAILABLE = frozenset({None, 401, 403, 404, 408, 425, 429, 500, 502, 503, 504, 529})
 # Only the model knows how many tokens a text has, so a guess can turn out too low.
 _TOO_LONG = re.compile(
     r"context[ _](length|window)|prompt is too long|too many (input )?tokens", re.IGNORECASE
@@ -350,12 +353,25 @@ class Calls:
             with suppress(asyncio.CancelledError, ProviderRefused, ProviderUncertain):
                 late = await opening
                 await late.reply.aclose()
+            if not left:
+                self._rest_transient_connection(call.plan)
+            if not sent.is_set():
+                if left:
+                    self._not_attempted(call.plan)
+                    await self._release(call, "CANCELLED")
+                    raise ApiError(499, "CANCELLED", "The call was stopped.")
+                self._mark_attempted(call.plan)
+                try:
+                    moved = await self._fail_over_connection(call)
+                except ApiError:
+                    moved = None
+                if moved is not None:
+                    return await self._open_stream(moved, gone)
+                self._not_attempted(call.plan)
+                await self._release(call, "PROVIDER_FAILED")
+                raise ApiError(502, "PROVIDER_FAILED", "The call was stopped.")
             state: FinalState = "cancelled" if left else "unknown"
             code = "CANCELLED" if left else "PROVIDER_FAILED"
-            if not sent.is_set():
-                self._not_attempted(call.plan)
-                await self._release(call, code)
-                raise ApiError(499 if left else 502, code, "The call was stopped.")
             self._mark_attempted(call.plan)
             await self._finish(call, Outcome(), state, code, None)
             raise ApiError(499 if left else 502, code, "The call was stopped.", billed="maybe")
@@ -363,6 +379,7 @@ class Calls:
             upstream = opening.result()
         except ProviderRefused as exc:
             self._mark_attempted(call.plan)
+            self._rest_connection(call.plan, exc.status)
             await self._observe(call, exc)
             try:
                 backup = None if gone.done() else await self._fall_back(call, exc)
@@ -453,6 +470,7 @@ class Calls:
             ArithmeticError,
             RecursionError,
         ) as exc:
+            self._rest_transient_connection(call.plan)
             log.warning("stream ended early: %s", type(exc).__name__)
         except OSError:
             return  # the caller's connection broke while writing
@@ -557,10 +575,21 @@ class Calls:
             return None
         if call.allowed is not None and not await call.allowed(call.plan.model):
             return None
+        policy: ConnectionPolicy | None = None
+        no_training: bool | None = None
+        if call.refresh is not None:
+            updated = await call.refresh()
+            if updated is None:
+                return None
+            policy, no_training = updated
         serving = call.plan.serving
         while True:
             try:
-                next_serving = await self._connections.failover(serving)
+                next_serving = await self._connections.failover(
+                    serving,
+                    connection_policy=policy,
+                    no_training=no_training,
+                )
             except ApiError:
                 return None
             if next_serving is None:
