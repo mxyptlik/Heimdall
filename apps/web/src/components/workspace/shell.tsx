@@ -9,6 +9,7 @@ import { Toaster } from './toast';
 const PAGES = [
   { path: '', name: 'Overview' },
   { path: '/keys', name: 'API keys' },
+  { path: '/connections', name: 'Connections' },
   { path: '/models', name: 'Models' },
   { path: '/people', name: 'People' },
   { path: '/logs', name: 'Requests' },

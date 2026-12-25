@@ -156,6 +156,94 @@ export interface People {
     readonly expires_at: string;
   }[];
 }
+/** How a provider account is paid for: by a plan, or by what is used. */
+export type PaidBy = 'plan' | 'use';
+/** A provider account connected to a workspace. The key itself is never returned. */
+export interface Connection {
+  readonly id: string;
+  readonly provider: string;
+  readonly provider_name: string;
+  readonly description: string;
+  readonly paid_by: PaidBy;
+  readonly label: string;
+  readonly ending: string;
+  readonly auto_switch: boolean;
+  readonly enabled: boolean;
+  readonly created_at: string;
+}
+/** A provider this server can connect. */
+export interface ConnectionProvider {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly paid_by: PaidBy;
+  readonly formats: readonly string[];
+}
+export interface ConnectionsData {
+  readonly connections: readonly Connection[];
+  readonly providers: readonly ConnectionProvider[];
+  readonly available: boolean;
+}
+/** One limit window of a provider plan, such as a rolling 5-hour or monthly window. */
+export interface PlanUsageWindow {
+  readonly name: string;
+  readonly key: string;
+  readonly used: string | null;
+  readonly remaining: string | null;
+  readonly limit: string | null;
+  readonly unit: string;
+  readonly renews_at: string | null;
+  readonly resets_at: string | null;
+  readonly status: string;
+  readonly percent: string | null;
+}
+/** The latest known plan usage for one connection. A missing time is null, never a guess. */
+export interface PlanUsageSnapshot {
+  readonly connection_id: string | null;
+  readonly provider: string;
+  readonly state: 'ok' | 'limited' | 'exhausted' | 'unknown' | string;
+  readonly limit_reached: boolean;
+  readonly observed_at: string | null;
+  readonly renews_at: string | null;
+  readonly resets_at: string | null;
+  readonly next_check_at: string | null;
+  readonly attempts: number;
+  readonly plan: string | null;
+  readonly source: string;
+  readonly windows: readonly PlanUsageWindow[];
+  readonly error: string | null;
+  readonly detail: string | null;
+  readonly code: string | null;
+  readonly kind: string | null;
+  readonly used: string | null;
+  readonly remaining: string | null;
+  readonly limit: string | null;
+}
+/** A connection with the plan usage the server has for it, if any. */
+export interface ConnectionWithUsage extends Connection {
+  readonly supported?: boolean;
+  readonly usage?: PlanUsageSnapshot | null;
+}
+export interface ConnectionsUsageData {
+  readonly connections: readonly (Connection & {
+    readonly supported: boolean;
+    readonly usage: PlanUsageSnapshot;
+  })[];
+}
+
+/** The connections of one workspace, and the providers this server can connect. */
+export async function getConnections(workspaceId: string): Promise<Result<ConnectionsData>> {
+  return api<ConnectionsData>(`/v1/workspaces/${encodeURIComponent(workspaceId)}/connections`);
+}
+
+/** Plan usage and renewal for each connection. Any member may read it. */
+export async function getConnectionsUsage(
+  workspaceId: string,
+): Promise<Result<ConnectionsUsageData>> {
+  return api<ConnectionsUsageData>(
+    `/v1/workspaces/${encodeURIComponent(workspaceId)}/connections/usage`,
+  );
+}
 
 export type Result<T> =
   | { readonly ok: true; readonly value: T }

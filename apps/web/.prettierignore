@@ -1,0 +1,6 @@
+# Keep in step with the web entries in the repository root .prettierignore.
+next-env.d.ts
+public/docs-search.json
+public/llms.txt
+public/sitemap.xml
+public/generated/
