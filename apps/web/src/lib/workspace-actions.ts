@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import type { ActionState } from './action-state';
-import { api, type Routing } from './workspace-api';
+import { api, type Connection, type Routing } from './workspace-api';
 
 /** Changes made on the `/workspaces` pages. Each passes one request to the API. */
 
@@ -197,6 +197,63 @@ export async function setRouting(_: ActionState | null, form: FormData): Promise
     },
     ({ models_left: left }) => ({ message: `Saved. Heimdall can choose from ${left} models.` }),
   );
+}
+
+function flag(form: FormData, name: string): boolean {
+  const value = text(form, name).toLowerCase();
+  return value === 'true' || value === 'on' || value === '1' || value === 'yes';
+}
+
+function connectionPath(form: FormData): string {
+  return `/connections/${encodeURIComponent(text(form, 'connection'))}`;
+}
+
+/** Connect a provider account. The key is sent once on this request and never returned. */
+export async function addConnection(_: ActionState | null, form: FormData): Promise<ActionState> {
+  const provider = text(form, 'provider');
+  const label = text(form, 'label');
+  const apiKey = text(form, 'api_key');
+  const autoSwitch = form.has('auto_switch') ? flag(form, 'auto_switch') : true;
+  return change<Connection>(
+    form,
+    '/connections',
+    'POST',
+    { provider, label, api_key: apiKey, auto_switch: autoSwitch },
+    (made) => ({ message: `${made.provider_name || made.provider} connected.` }),
+  );
+}
+
+/** Change a connection's name, whether it is used, or whether a paid one takes over from a plan. */
+export async function changeConnection(
+  _: ActionState | null,
+  form: FormData,
+): Promise<ActionState> {
+  const body: Record<string, unknown> = {};
+  if (form.has('label')) body['label'] = text(form, 'label');
+  if (form.has('enabled')) body['enabled'] = flag(form, 'enabled');
+  if (form.has('auto_switch')) body['auto_switch'] = flag(form, 'auto_switch');
+  if (Object.keys(body).length === 0) return { ok: false, message: 'Nothing to change.' };
+  return change<Connection>(form, connectionPath(form), 'PATCH', body, () => ({
+    message:
+      'label' in body
+        ? 'Renamed.'
+        : 'enabled' in body
+          ? body['enabled']
+            ? 'Connection turned on.'
+            : 'Connection turned off.'
+          : body['auto_switch']
+            ? 'Auto-switch turned on.'
+            : 'Auto-switch turned off.',
+  }));
+}
+
+export async function removeConnection(
+  _: ActionState | null,
+  form: FormData,
+): Promise<ActionState> {
+  return change(form, connectionPath(form), 'DELETE', undefined, () => ({
+    message: 'Connection deleted.',
+  }));
 }
 
 export async function signOut(form: FormData): Promise<void> {
