@@ -5,16 +5,19 @@ import json
 import logging
 import random
 import uuid
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from hashlib import sha256
 from typing import Protocol
 from urllib.parse import SplitResult, urljoin, urlsplit
 
+import asyncpg
 import httpx
 
 from .db import Database
-from .offer_store import OfferStore, RefreshResult
+from .offer_store import LostLease, OfferStore, ReadingState, RefreshResult
+from .sources import REFERENCES, fill
 from .sources._common import Reading as Reading
 
 log = logging.getLogger("heimdall")
@@ -28,6 +31,14 @@ RECENT = timedelta(seconds=60)
 """A second button press within this time returns the last result without asking again."""
 DEFAULT_INTERVAL = timedelta(hours=1)
 DEFAULT_LEASE = timedelta(seconds=60)
+ALERT_AFTER = (timedelta(days=1), fill.LONGEST)
+"""When a reference list has been unreadable this long, someone has to know."""
+STORE_ERRORS = (
+    OSError,
+    asyncpg.PostgresError,
+    asyncpg.InterfaceError,
+    asyncpg.InternalClientError,
+)
 READ_ERRORS = (
     ValueError,
     TypeError,
@@ -55,6 +66,10 @@ class FetchError(Exception):
     """A reply that could not be fetched or understood, with a message for people."""
 
 
+async def _log_alert(message: str) -> None:
+    log.error(message)
+
+
 class Refresher:
     """Reads due connections and keeps offers, changes and reading state up to date."""
 
@@ -70,6 +85,7 @@ class Refresher:
         random_fraction: Callable[[], float] = random.random,
         max_bytes: int = MAX_BYTES,
         keys: Mapping[str, str] | None = None,
+        alert: Callable[[str], Awaitable[None]] = _log_alert,
     ) -> None:
         if lease <= timedelta(0):
             raise ValueError("the lease must be positive")
@@ -78,22 +94,34 @@ class Refresher:
             if source.connection in self._sources:
                 raise ValueError(f"two sources for connection {source.connection!r}")
             self._sources[source.connection] = source
+        needed = fill.PROVIDERS.keys() & self._sources.keys()
+        self._references: dict[str, Source] = (
+            {source.connection: source for source in REFERENCES} if needed else {}
+        )
         self._client = client
         self._clock = clock
         self._lease = lease
         self._max_bytes = max_bytes
         self._keys = dict(keys or {})
-        self.store = OfferStore(pool, interval=interval, random_fraction=random_fraction)
+        self._alert = alert
+        self.store = OfferStore(
+            pool, interval=interval, random_fraction=random_fraction, clock=clock
+        )
 
     async def run_due(self) -> list[RefreshResult]:
         """Reads every connection whose next reading is due, one at a time."""
-        connections = list(self._sources)
+        connections = [*self._sources, *self._references]
         if not connections:
             return []
         await self.store.ensure(connections)
         found: list[RefreshResult] = []
         for connection in await self.store.due(connections, self._now()):
-            result = await self._refresh(connection)
+            try:
+                result = await self._refresh(connection)
+            except LostLease:
+                # Another process took over. The other connections still need their turn.
+                log.warning("reading %s took longer than its lease", connection)
+                continue
             if result is not None:
                 found.append(result)
         return found
@@ -134,20 +162,53 @@ class Refresher:
         raise TimeoutError(f"another refresh of {source.connection!r} is still running")
 
     async def _read(self, source: Source, token: uuid.UUID) -> RefreshResult:
+        if source.connection not in self._references:
+            return await self._read_list(source, token)
+        before = await self.store.state(source.connection)
+        result = await self._read_list(source, token)
+        if not result.ok and (message := _overdue(source.connection, before, result.at)):
+            try:
+                await self._alert(message)
+            except Exception as exc:
+                log.error("%s (the alert was not sent: %s)", message, type(exc).__name__)
+        return result
+
+    async def _read_list(self, source: Source, token: uuid.UUID) -> RefreshResult:
         at = self._now()
+        began = asyncio.get_running_loop().time()
         try:
             headers = self._headers(source)
             reply = await download(
                 self._client, source.url, max_bytes=self._max_bytes, headers=headers
             )
-            reading = _check_reading(source.connection, source.read(reply, at))
+            if (follow := getattr(source, "follow", None)) is not None:
+                url, digest = follow(reply, at)
+                # Both downloads share one time limit, so that they end well within the lease.
+                left = TIMEOUT_S - (asyncio.get_running_loop().time() - began)
+                reply = await download(
+                    self._client, url, max_bytes=self._max_bytes, timeout_s=left, digest=digest
+                )
+            # Reading a long list takes a while too, so it also leaves the loop free.
+            reading = _check_reading(
+                source.connection, await asyncio.to_thread(source.read, reply, at)
+            )
         except (FetchError, *READ_ERRORS) as exc:
             message = _explain(exc)
-            log.warning("reading %s failed: %s", source.connection, message)
-            return await self.store.fail_reading(source.connection, token, at, message)
-        return await self.store.apply_reading(
-            source.connection, token, at, reading.offers, reading.skipped
-        )
+            return await self._failed(source, token, at, message)
+        try:
+            return await self.store.apply_reading(
+                source.connection, token, at, reading.offers, reading.skipped
+            )
+        except (*STORE_ERRORS, *READ_ERRORS) as exc:
+            # A list that is refused, or takes too long, must not stop the other connections.
+            message = f"The list could not be stored ({type(exc).__name__})."
+            return await self._failed(source, token, at, message)
+
+    async def _failed(
+        self, source: Source, token: uuid.UUID, at: datetime, message: str
+    ) -> RefreshResult:
+        log.warning("reading %s failed: %s", source.connection, message)
+        return await self.store.fail_reading(source.connection, token, at, message)
 
     def _headers(self, source: Source) -> dict[str, str]:
         if not getattr(source, "needs_key", False):
@@ -163,7 +224,7 @@ class Refresher:
         return {"Authorization": f"Bearer {key}"}
 
     def _source(self, connection: str) -> Source:
-        source = self._sources.get(connection)
+        source = self._sources.get(connection) or self._references.get(connection)
         if source is None:
             raise ValueError(f"there is no source for connection {connection!r}")
         return source
@@ -173,6 +234,26 @@ class Refresher:
         if now.tzinfo is None:
             raise ValueError("the clock must return an aware datetime")
         return now.astimezone(UTC)
+
+
+def _overdue(connection: str, before: ReadingState | None, at: datetime) -> str | None:
+    """What to say when this failure is the first one past a limit, so each is said once."""
+    if before is None or before.last_try is None:
+        return f"The {connection} list could not be read. Models that need it cannot be used yet."
+    if before.last_success is None:
+        return None
+    was, now = before.last_try - before.last_success, at - before.last_success
+    if not any(was < limit <= now for limit in ALERT_AFTER):
+        return None
+    if now >= fill.LONGEST:
+        return (
+            f"The {connection} list has been unreadable for {now.days} days. Models that need it"
+            " are no longer used until it is back."
+        )
+    return (
+        f"The {connection} list has been unreadable since {before.last_success:%Y-%m-%d %H:%M} UTC."
+        f" The last good copy is used for {fill.LONGEST.days} days, then models that need it stop."
+    )
 
 
 def _check_reading(connection: str, reading: object) -> Reading:
@@ -197,8 +278,12 @@ async def download(
     max_bytes: int = MAX_BYTES,
     timeout_s: float = TIMEOUT_S,
     headers: Mapping[str, str] | None = None,
+    digest: str | None = None,
 ) -> object:
-    """Reads one JSON reply: https only, same host only, at most max_bytes, exact decimals."""
+    """Reads one JSON reply: https only, same host only, at most max_bytes, exact decimals.
+
+    With `digest`, a reply with another SHA-256 is refused.
+    """
     try:
         async with asyncio.timeout(timeout_s):
             raw = await _body(client, url, max_bytes, headers)
@@ -210,7 +295,10 @@ async def download(
         raise FetchError(f"The provider could not be reached ({type(exc).__name__}).") from exc
     except ValueError as exc:
         raise FetchError(f"The address is not valid: {exc}.") from exc
-    return _parse(raw)
+    if digest is not None and sha256(raw).hexdigest() != digest:
+        raise FetchError("The reply is not the file that was asked for.")
+    # A long list takes seconds, and other requests must not wait for it.
+    return await asyncio.to_thread(_parse, raw)
 
 
 async def _body(
