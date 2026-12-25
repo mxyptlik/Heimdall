@@ -1,0 +1,207 @@
+"""Match provider offers to scorecard cards, only when identity is provable.
+
+An offer is tied to a card by exact model identifiers only. Nothing here matches on a display
+name, family, release date, version prefix, alias or case-folded spelling: a wrong match would
+let Heimdall send a request to a different model than the one it chose, so no match is safer.
+
+Matching rules
+----------------
+`match_card(offer, cards)` returns the one card in `cards` that `offer` provably names, or `None`.
+
+Exact identity proofs, each an exact string comparison with `card["model_id"]`:
+
+1. Canonical id: `offer.canonical_id` equals `card["model_id"]`.
+2. Provider-qualified id: `offer.id`, when it contains ``/``, equals `card["model_id"]`.
+3. Maker + id: `f"{offer.maker}/{offer.id}"` equals `card["model_id"]`, when `offer.id` has no
+   ``/``.
+
+Provider agreement is required for every proof. The card must have a non-empty string
+`model_id` and `provider`. The offer must state a provider through its `maker`, the part before
+``/`` in `offer.id`, or the part before ``/`` in `offer.canonical_id`; all provider names it
+states must be identical to each other and to `card["provider"]`.
+
+Variant guards:
+
+- A card's suffix after ``:`` and its `variant` field must agree, and must equal the suffix of
+  `offer.id` (which is absent when there is no colon). A free, batch or router listing therefore
+  cannot match a differently sold card.
+- A canonical id is used only when it has no variant suffix, or the same suffix as `offer.id`. A
+  canonical id with a different suffix makes the offer unprovable. So a free offer whose
+  canonical id drops ``:free`` cannot match the paid card, while its own exact id can still match
+  the free card.
+- Aliases never match: an offer with `alias_of` set, or an id or canonical id starting with
+  ``~``, returns `None`. A name that moves on to newer models has no fixed identity.
+- Ambiguity is no match: if two or more card entries in `cards` match (including duplicate
+  entries with the same model id), `match_card` returns `None`.
+- No normalization is performed. Whitespace, letter case and punctuation must already be
+  identical.
+
+Join helper
+------------
+`group_offers(offers, cards)` groups offers by the matched card's `model_id`, or by
+`(offer.connection, offer.id)` when unmatched. Each offer is kept whole and unchanged, so its
+limits, prices, doors, privacy and connection remain its own facts and are never overwritten by
+another offer for the same model. Groups come back in a deterministic order: matched groups by
+`model_id`, then unmatched groups by `(connection, offer.id)`; offers inside a group by
+`(connection, offer.id, read_at)` and their input position.
+"""
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from .offer import Offer
+
+type Card = Mapping[str, Any]
+
+__all__ = ["OfferGroup", "group_offers", "join_offers", "match_card", "match_offer"]
+
+
+@dataclass(frozen=True)
+class OfferGroup:
+    """Every offer for one matched model, or one unmatched offer's own group."""
+
+    card: Card | None
+    offers: tuple[Offer, ...]
+
+    @property
+    def model_id(self) -> str | None:
+        """The matched card's model id, or None for an unmatched offer group."""
+        if self.card is None:
+            return None
+        return _card_model_id(self.card)
+
+
+def _card_model_id(card: Card) -> str | None:
+    value = card.get("model_id")
+    return value if isinstance(value, str) and value else None
+
+
+def _provider(name: str) -> str | None:
+    """The provider before the first slash, or None when the name is not qualified."""
+    provider, slash, _ = name.partition("/")
+    return provider if slash else None
+
+
+def _variant(name: str) -> str | None:
+    """The suffix after the first colon, or None when there is no colon."""
+    _, colon, suffix = name.partition(":")
+    return suffix if colon else None
+
+
+def _stated_providers(offer: Offer) -> frozenset[str]:
+    """Every provider name the offer's own identity fields state."""
+    found: set[str] = set()
+    if offer.maker is not None:
+        found.add(offer.maker)
+    for name in (offer.id, offer.canonical_id):
+        if name is None:
+            continue
+        provider = _provider(name)
+        if provider is not None:
+            found.add(provider)
+    return frozenset(found)
+
+
+def _is_alias(offer: Offer) -> bool:
+    if offer.alias_of is not None or offer.id.startswith("~"):
+        return True
+    return offer.canonical_id is not None and offer.canonical_id.startswith("~")
+
+
+def _card_variant(card: Card, model_id: str) -> tuple[bool, str | None]:
+    """(consistent, variant): whether the card's variant field and id suffix agree."""
+    suffix = _variant(model_id)
+    declared = card.get("variant")
+    if declared is None:
+        return True, suffix
+    if not isinstance(declared, str):
+        return False, None
+    if suffix is not None and declared != suffix:
+        return False, None
+    return True, declared if suffix is None else suffix
+
+
+def _candidate(offer: Offer, card: Card) -> bool:
+    model_id = _card_model_id(card)
+    if model_id is None:
+        return False
+    provider = card.get("provider")
+    if not isinstance(provider, str) or not provider:
+        return False
+    if _stated_providers(offer) != frozenset({provider}):
+        return False
+
+    offer_variant = _variant(offer.id)
+    variant_ok, card_variant = _card_variant(card, model_id)
+    if not variant_ok or card_variant != offer_variant:
+        return False
+
+    canonical = offer.canonical_id
+    if canonical is not None:
+        canonical_variant = _variant(canonical)
+        if canonical_variant is not None and canonical_variant != offer_variant:
+            return False
+        if canonical_variant == offer_variant and canonical == model_id:
+            return True
+
+    if _provider(offer.id) is not None:
+        return offer.id == model_id
+    if offer.maker is not None:
+        return f"{offer.maker}/{offer.id}" == model_id
+    return False
+
+
+def match_card(offer: Offer, cards: Iterable[Card]) -> Card | None:
+    """The one card the offer provably names, or None when none or several could match."""
+    if _is_alias(offer):
+        return None
+    if len(_stated_providers(offer)) != 1:
+        return None
+    matches = [card for card in cards if _candidate(offer, card)]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _ordered(items: list[tuple[int, Offer]]) -> tuple[Offer, ...]:
+    return tuple(
+        offer
+        for _, offer in sorted(
+            items,
+            key=lambda item: (
+                item[1].connection,
+                item[1].id,
+                item[1].read_at,
+                item[0],
+            ),
+        )
+    )
+
+
+def group_offers(offers: Iterable[Offer], cards: Iterable[Card]) -> tuple[OfferGroup, ...]:
+    """Group offers by matched card model id, or by connection and id when unmatched."""
+    card_list = list(cards)
+    matched: dict[str, tuple[Card, list[tuple[int, Offer]]]] = {}
+    unmatched: dict[tuple[str, str], list[tuple[int, Offer]]] = {}
+    for index, offer in enumerate(offers):
+        card = match_card(offer, card_list)
+        if card is None:
+            unmatched.setdefault((offer.connection, offer.id), []).append((index, offer))
+            continue
+        model_id = _card_model_id(card)
+        if model_id is None:
+            continue
+        if model_id not in matched:
+            matched[model_id] = (card, [])
+        matched[model_id][1].append((index, offer))
+    groups = [
+        OfferGroup(card=matched[model_id][0], offers=_ordered(matched[model_id][1]))
+        for model_id in sorted(matched)
+    ]
+    groups.extend(
+        OfferGroup(card=None, offers=_ordered(unmatched[key])) for key in sorted(unmatched)
+    )
+    return tuple(groups)
+
+
+match_offer = match_card
+join_offers = group_offers
