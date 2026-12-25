@@ -677,7 +677,7 @@ async def test_auto_switch_off_blocks_until_named_and_no_eligible_connection_is_
         assert len(world.upstream.requests) == before
 
 
-async def test_sticky_conversation_connection_persists_and_named_model_does_not(
+async def test_sticky_conversation_connection_persists_and_is_shared_with_named_model(
     database_url: str, tmp_path: Path
 ) -> None:
     async with running_app(database_url, tmp_path) as world:
@@ -728,7 +728,7 @@ async def test_sticky_conversation_connection_persists_and_named_model_does_not(
         assert attempt["connection_paid_by"] == "use"
         assert world.upstream.requests[-1].url.path == "/openai/chat/completions"
 
-        # Named model requests do not use or save the conversation's connection pin.
+        # Named model requests share the connection memory but never write an auto model pin.
         named_body = {**body, "model": MODEL}
         named_headers = {"Heimdall-Session": "named-model-conversation-1"}
         named_first = await world.client.post(
@@ -749,8 +749,8 @@ async def test_sticky_conversation_connection_persists_and_named_model_does_not(
             headers=named_headers,
         )
         named_second_found, _ = await receipt_for(world, named_second)
-        assert named_second_found["attempts"][0]["connection_id"] == str(plan_connection.id)
-        assert named_second_found["attempts"][0]["connection_reason"] == "plan_renews_soonest"
+        assert named_second_found["attempts"][0]["connection_id"] == str(paid_connection.id)
+        assert named_second_found["attempts"][0]["connection_reason"] == "same_conversation"
 
 
 async def test_same_model_failover_only_before_bytes_and_when_certainly_unbilled(
@@ -1271,3 +1271,437 @@ async def test_exhausted_paid_connection_is_excluded(database_url: str, tmp_path
         assert "connection_used_up" in error["message"]
         assert "no allowance left" in error["message"]
         assert len(world.upstream.requests) == 1
+
+
+async def remembered_connections(world: Client) -> list[uuid.UUID | None]:
+    rows = await world.pool.fetch(
+        "SELECT connection_id FROM core.session_connections WHERE workspace_id = $1 ORDER BY key",
+        world.workspace,
+    )
+    return [row["connection_id"] for row in rows]
+
+
+def chat_body(model: str = MODEL, messages: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    return {
+        "model": model,
+        "max_tokens": 10,
+        "messages": messages or [{"role": "user", "content": "hi"}],
+    }
+
+
+FOLLOW_UP = [
+    {"role": "user", "content": "hi"},
+    {"role": "assistant", "content": "hello"},
+    {"role": "user", "content": "again"},
+]
+
+
+async def test_auto_success_saves_connection_and_failover_commits_the_final_connection(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        plan_connection = await world.connect(
+            "opencode-go",
+            KEYS["opencode-go"],
+            label="Plan",
+            offers=[offer("opencode-go", usd_in="1", usd_out="2")],
+        )
+        paid_connection = await world.connect(
+            "openai",
+            KEYS["openai"],
+            label="Paid",
+            offers=[offer("openai", usd_in="5", usd_out="10")],
+        )
+        await world.plan(
+            plan_connection.id,
+            provider="opencode-go",
+            remaining=Decimal(50),
+            renews_at=datetime.now(UTC) + timedelta(hours=2),
+        )
+        headers = {"Heimdall-Session": "auto-failover-conversation"}
+        first = await world.client.post(
+            "/v1/chat/completions", json=chat_body("auto"), headers=headers
+        )
+        first_found, _ = await receipt_for(world, first)
+        assert first_found["attempts"][0]["connection_id"] == str(plan_connection.id)
+        assert await remembered_connections(world) == [plan_connection.id]
+
+        def fail_plan(request: httpx.Request) -> httpx.Response:
+            if request.url.path.startswith("/opencode-go/"):
+                return httpx.Response(402, json={"error": {"message": "plan limit"}})
+            return httpx.Response(200, json=reply_for(request.url.path))
+
+        world.upstream.respond = fail_plan
+        second = await world.client.post(
+            "/v1/chat/completions",
+            json=chat_body("auto", FOLLOW_UP),
+            headers=headers,
+        )
+        found, _ = await receipt_for(world, second)
+        assert [a["connection_provider"] for a in found["attempts"]] == [
+            "opencode-go",
+            "openai",
+        ]
+        assert [a["state"] for a in found["attempts"]] == ["released", "settled"]
+        assert await remembered_connections(world) == [paid_connection.id]
+
+
+@pytest.mark.parametrize("status", [429, 401, 503, 400, 413, 422])
+async def test_prior_connection_is_cleared_when_all_attempts_fail_unbilled(
+    status: int, database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        first = await world.connect(
+            "openai", KEYS["openai"], label="First", offers=[offer("openai", usd_in="1")]
+        )
+        second = await world.connect(
+            "openrouter",
+            KEYS["openrouter"],
+            label="Second",
+            offers=[offer("openrouter", usd_in="5", usd_out="10")],
+        )
+        headers = {"Heimdall-Session": f"clear-on-failure-{status}"}
+        seeded = await world.client.post(
+            "/v1/chat/completions",
+            json=chat_body(),
+            headers={**headers, "Heimdall-Connection": str(first.id)},
+        )
+        assert seeded.status_code == 200, seeded.text
+        assert await remembered_connections(world) == [first.id]
+
+        def fail_all(request: httpx.Request) -> httpx.Response:
+            if request.url.path.startswith("/openai/"):
+                return httpx.Response(status, json={"error": {"message": "refused"}})
+            return httpx.Response(400, json={"error": {"message": "bad request"}})
+
+        world.upstream.respond = fail_all
+        failed = await world.client.post(
+            "/v1/chat/completions",
+            json=chat_body(messages=FOLLOW_UP),
+            headers=headers,
+        )
+        assert failed.status_code >= 400
+        assert await remembered_connections(world) == []
+        tried = {r.url.host for r in world.upstream.requests[-2:]}
+        assert "api.openai.com" in tried
+        assert second.id is not None
+
+
+async def test_prior_connection_is_restored_when_named_header_and_other_tried_connection_fail(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        prior = await world.connect(
+            "openai", KEYS["openai"], label="Prior", offers=[offer("openai")]
+        )
+        first = await world.connect(
+            "openrouter",
+            KEYS["openrouter"],
+            label="First",
+            offers=[offer("openrouter", model="test/strong")],
+        )
+        await world.connect(
+            "vercel",
+            "sk-vercel-e2e-secret-0007",
+            label="Second",
+            offers=[offer("vercel", model="test/strong")],
+        )
+        headers = {"Heimdall-Session": "restore-untried-prior"}
+        seeded = await world.client.post(
+            "/v1/chat/completions",
+            json=chat_body(),
+            headers={**headers, "Heimdall-Connection": str(prior.id)},
+        )
+        assert seeded.status_code == 200, seeded.text
+        assert await remembered_connections(world) == [prior.id]
+
+        def fail_both(request: httpx.Request) -> httpx.Response:
+            if request.url.path.startswith("/openrouter/"):
+                return httpx.Response(400, json={"error": {"message": "bad request"}})
+            return httpx.Response(503, json={"error": {"message": "unavailable"}})
+
+        world.upstream.respond = fail_both
+        failed = await world.client.post(
+            "/v1/chat/completions",
+            json=chat_body("test/strong", FOLLOW_UP),
+            headers={**headers, "Heimdall-Connection": str(first.id)},
+        )
+        assert failed.status_code >= 400
+        tried = {r.url.host for r in world.upstream.requests[-2:]}
+        assert tried == {"openrouter.ai", "vercel.ai"}
+        assert await remembered_connections(world) == [prior.id]
+
+
+async def test_no_prior_failure_leaves_no_row_and_single_failure_clears_prior(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        connection = await world.connect(
+            "openai", KEYS["openai"], label="Only", offers=[offer("openai")]
+        )
+        headers = {"Heimdall-Session": "single-failure"}
+        world.upstream.respond = lambda request: httpx.Response(
+            400, json={"error": {"message": "bad request"}}
+        )
+        failed = await world.client.post("/v1/chat/completions", json=chat_body(), headers=headers)
+        assert failed.status_code >= 400
+        assert await remembered_connections(world) == []
+
+        world.upstream.respond = None
+        saved = await world.client.post("/v1/chat/completions", json=chat_body(), headers=headers)
+        assert saved.status_code == 200, saved.text
+        assert await remembered_connections(world) == [connection.id]
+
+        world.upstream.respond = lambda request: httpx.Response(
+            400, json={"error": {"message": "bad request"}}
+        )
+        failed_again = await world.client.post(
+            "/v1/chat/completions", json=chat_body(messages=FOLLOW_UP), headers=headers
+        )
+        assert failed_again.status_code >= 400
+        assert await remembered_connections(world) == []
+
+
+async def test_uncertain_billing_retains_the_last_written_connection(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        prior = await world.connect(
+            "openai", KEYS["openai"], label="Prior", offers=[offer("openai")]
+        )
+        other = await world.connect(
+            "vercel",
+            "sk-vercel-e2e-secret-0007",
+            label="Other",
+            offers=[offer("vercel")],
+        )
+        headers = {"Heimdall-Session": "uncertain-billing"}
+        seeded = await world.client.post(
+            "/v1/chat/completions",
+            json=chat_body(),
+            headers={**headers, "Heimdall-Connection": str(prior.id)},
+        )
+        assert seeded.status_code == 200, seeded.text
+        assert await remembered_connections(world) == [prior.id]
+
+        world.upstream.respond = lambda request: httpx.Response(
+            500, json={"error": {"message": "boom"}}
+        )
+        failed = await world.client.post(
+            "/v1/chat/completions",
+            json=chat_body(messages=FOLLOW_UP),
+            headers={**headers, "Heimdall-Connection": str(other.id)},
+        )
+        assert failed.status_code == 502
+        found, _ = await receipt_for(world, failed) if failed.status_code == 200 else (None, None)
+        assert found is None
+        rows = await world.pool.fetch(
+            "SELECT connection_id, written_by_request FROM core.session_connections"
+            " WHERE workspace_id = $1",
+            world.workspace,
+        )
+        assert len(rows) == 1
+        assert rows[0]["connection_id"] == other.id
+        assert rows[0]["written_by_request"] is None
+
+
+async def test_named_model_reuses_eligible_saved_auto_connection_without_touching_auto_pin(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        connection = await world.connect(
+            "openai",
+            KEYS["openai"],
+            label="Shared",
+            offers=[offer("openai"), offer("openai", model="test/strong")],
+        )
+        headers = {"Heimdall-Session": "shared-auto-named"}
+        auto = await world.client.post(
+            "/v1/chat/completions", json=chat_body("auto"), headers=headers
+        )
+        auto_found, _ = await receipt_for(world, auto)
+        assert auto_found["attempts"][0]["connection_id"] == str(connection.id)
+        assert await remembered_connections(world) == [connection.id]
+        pin = await world.pool.fetchrow(
+            "SELECT model, effort, task, task_id FROM core.sessions WHERE workspace_id = $1",
+            world.workspace,
+        )
+        assert pin is not None
+        task_count = await world.pool.fetchval(
+            "SELECT count(*) FROM core.tasks WHERE workspace_id = $1", world.workspace
+        )
+        assert task_count
+
+        named = await world.client.post(
+            "/v1/chat/completions",
+            json=chat_body("test/strong", FOLLOW_UP),
+            headers=headers,
+        )
+        named_found, _ = await receipt_for(world, named)
+        (attempt,) = named_found["attempts"]
+        assert attempt["model"] == "test/strong"
+        assert attempt["connection_id"] == str(connection.id)
+        assert attempt["connection_reason"] == "same_conversation"
+        assert world.upstream.bodies[-1]["model"] == "test/strong"
+
+        after = await world.pool.fetchrow(
+            "SELECT model, effort, task, task_id FROM core.sessions WHERE workspace_id = $1",
+            world.workspace,
+        )
+        assert after == pin
+        assert (
+            await world.pool.fetchval(
+                "SELECT count(*) FROM core.tasks WHERE workspace_id = $1", world.workspace
+            )
+            == task_count
+        )
+        assert await remembered_connections(world) == [connection.id]
+
+
+async def test_named_model_falls_back_and_saves_its_serving_connection(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        auto_connection = await world.connect(
+            "openai", KEYS["openai"], label="Auto", offers=[offer("openai")]
+        )
+        named_connection = await world.connect(
+            "openrouter",
+            KEYS["openrouter"],
+            label="Named",
+            offers=[offer("openrouter", model="test/strong")],
+        )
+        headers = {"Heimdall-Session": "auto-then-named-fallback"}
+        auto = await world.client.post(
+            "/v1/chat/completions", json=chat_body("auto"), headers=headers
+        )
+        assert auto.status_code == 200, auto.text
+        assert await remembered_connections(world) == [auto_connection.id]
+        pin = await world.pool.fetchrow(
+            "SELECT model, effort, task, task_id FROM core.sessions WHERE workspace_id = $1",
+            world.workspace,
+        )
+
+        named = await world.client.post(
+            "/v1/chat/completions",
+            json=chat_body("test/strong", FOLLOW_UP),
+            headers=headers,
+        )
+        named_found, _ = await receipt_for(world, named)
+        (attempt,) = named_found["attempts"]
+        assert attempt["model"] == "test/strong"
+        assert attempt["connection_id"] == str(named_connection.id)
+        assert attempt["connection_reason"] == "cheapest_paid_by_use"
+        assert world.upstream.bodies[-1]["model"] == "test/strong"
+        assert await remembered_connections(world) == [named_connection.id]
+        assert (
+            await world.pool.fetchrow(
+                "SELECT model, effort, task, task_id FROM core.sessions WHERE workspace_id = $1",
+                world.workspace,
+            )
+            == pin
+        )
+
+        named_again = await world.client.post(
+            "/v1/chat/completions",
+            json=chat_body("test/strong", FOLLOW_UP),
+            headers=headers,
+        )
+        again_found, _ = await receipt_for(world, named_again)
+        assert again_found["attempts"][0]["connection_id"] == str(named_connection.id)
+        assert again_found["attempts"][0]["connection_reason"] == "same_conversation"
+
+
+async def test_tightening_auto_switch_still_excludes_restored_sticky_connection(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        prior = await world.connect(
+            "openai", KEYS["openai"], label="Prior", offers=[offer("openai")]
+        )
+        plan_connection = await world.connect(
+            "opencode-go",
+            KEYS["opencode-go"],
+            label="Plan",
+            offers=[offer("opencode-go")],
+        )
+        named_failure = await world.connect(
+            "vercel",
+            "sk-vercel-e2e-secret-0007",
+            label="Named",
+            offers=[offer("vercel", model="test/strong")],
+        )
+        await world.plan(
+            plan_connection.id,
+            provider="opencode-go",
+            remaining=Decimal(50),
+            renews_at=datetime.now(UTC) + timedelta(hours=2),
+        )
+        headers = {"Heimdall-Session": "tighten-policy"}
+        seeded = await world.client.post(
+            "/v1/chat/completions",
+            json=chat_body("auto"),
+            headers={**headers, "Heimdall-Connection": str(prior.id)},
+        )
+        assert seeded.status_code == 200, seeded.text
+        assert await remembered_connections(world) == [prior.id]
+
+        world.upstream.respond = lambda request: httpx.Response(
+            400, json={"error": {"message": "bad request"}}
+        )
+        failed = await world.client.post(
+            "/v1/chat/completions",
+            json=chat_body("test/strong", FOLLOW_UP),
+            headers={**headers, "Heimdall-Connection": str(named_failure.id)},
+        )
+        assert failed.status_code >= 400
+        assert await remembered_connections(world) == [prior.id]
+
+        await world.app.state.connections.update(world.workspace, prior.id, auto_switch=False)
+        world.upstream.respond = None
+        later = await world.client.post(
+            "/v1/chat/completions",
+            json=chat_body("auto", FOLLOW_UP),
+            headers=headers,
+        )
+        later_found, _ = await receipt_for(world, later)
+        (attempt,) = later_found["attempts"]
+        assert attempt["connection_id"] == str(plan_connection.id)
+        assert attempt["connection_provider"] == "opencode-go"
+        assert attempt["connection_reason"] == "plan_renews_soonest"
+
+
+async def test_deleting_a_connection_nulls_memory_and_rollback_does_not_recreate_it(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        prior = await world.connect(
+            "openai", KEYS["openai"], label="Prior", offers=[offer("openai")]
+        )
+        headers = {"Heimdall-Session": "deleted-connection"}
+        seeded = await world.client.post(
+            "/v1/chat/completions",
+            json=chat_body(),
+            headers={**headers, "Heimdall-Connection": str(prior.id)},
+        )
+        assert seeded.status_code == 200, seeded.text
+        await world.app.state.connections.delete(world.workspace, prior.id)
+        rows = await world.pool.fetch(
+            "SELECT connection_id FROM core.session_connections WHERE workspace_id = $1",
+            world.workspace,
+        )
+        assert [row["connection_id"] for row in rows] == [None]
+
+        world.upstream.respond = lambda request: httpx.Response(
+            400, json={"error": {"message": "bad request"}}
+        )
+        failed = await world.client.post(
+            "/v1/chat/completions",
+            json=chat_body(messages=FOLLOW_UP),
+            headers=headers,
+        )
+        assert failed.status_code >= 400
+        assert not await world.pool.fetch(
+            "SELECT 1 FROM core.session_connections WHERE connection_id = $1", prior.id
+        )
+        assert not await world.pool.fetch("SELECT 1 FROM core.connections WHERE id = $1", prior.id)

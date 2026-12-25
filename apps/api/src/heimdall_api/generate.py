@@ -28,7 +28,7 @@ from .errors import ApiError, invalid
 from .formats import Format, Json
 from .gates import customer_refuses
 from .guard import read_body
-from .ledger import Balance, Hold, Ledger, Replay
+from .ledger import Balance, ConnectionMemory, Hold, Ledger, Replay
 from .live import AUTO_NAMES, LiveRouter
 from .money import nanos_to_usd
 from .plan import PlanRules, make_plan, parse, serialise, work_of
@@ -215,16 +215,26 @@ class Answers:
         ask = Ask(wanted, task, risk == "high", size, asked, turns, hour_cache, fmt.effort(body))
         named = fmt.session_id(body) or caller.conversation(request.headers) or fmt.user_id(body)
         own = caller.own_name(request.headers)
-        keys = session_keys(own, named, turns) if ask.model == AUTO else []
+        keys = session_keys(own, named, turns)
         pin = before = None
         # An answer before the first message is a greeting, not a conversation to go on with.
         looks = turns.first_reply or (own is not None and turns.assistant_turns)
-        asking_about = keys if looks else []
+        asking_about = keys if ask.model == AUTO and looks else []
         reading: Json = {}
         wishes, balance, saved = await self.preferences_and_balance(api_key, asking_about)
         if saved is not None:
             pin, under = saved
             before = pin if under == keys[0] else None
+        memory: ConnectionMemory | None = None
+        if keys:
+            async with ledger_errors():
+                store: PreferenceStore = self._preferences
+                memory = await store.connection_for(workspace_id, keys)
+        if before is not None and memory is not None:
+            before = replace(before, connection_id=memory.before)
+        sticky_connection = (
+            memory.before if memory is not None and (looks or named is not None) else None
+        )
         routing: LiveRouter | None = None
         if live is not None:
             before_task = pin.task if pin else None
@@ -240,7 +250,7 @@ class Answers:
                     ask=ask,
                     no_training=wishes.no_training,
                     named_connection=named_connection,
-                    conversation_connection=pin.connection_id if pin is not None else None,
+                    conversation_connection=sticky_connection,
                 )
                 routing = live.with_offers(
                     catalog, request=facts, connections=connections, plans=plans
@@ -272,21 +282,24 @@ class Answers:
                 ask=ask,
                 no_training=wishes.no_training,
                 named_connection=named_connection,
-                conversation_connection=pin.connection_id if pin is not None else None,
+                conversation_connection=sticky_connection,
             )
+        if serving is None:
+            memory = None
         rules = PlanRules(
             models,
             wishes.no_training,
             record,
-            keys[0] if keys else None,
+            keys[0] if keys and ask.model == AUTO else None,
             before,
             # Nothing new was said, so it is still the work it was, also under a newer key.
             ask.task or (pin.task if pin else None),
             live is not None,
             fmt.media(body),
             ask.input_tokens,
-            work_of(ask, pin, reading) if keys else None,
+            work_of(ask, pin, reading) if keys and ask.model == AUTO else None,
             **_serving_fields(serving),
+            connection_memory=memory,
         )
         plan = make_plan(fmt, body, chosen.choice, asked, rules)
 
@@ -305,7 +318,7 @@ class Answers:
                         ask=ask,
                         no_training=wishes.no_training,
                         named_connection=named_connection,
-                        conversation_connection=pin.connection_id if pin is not None else None,
+                        conversation_connection=sticky_connection,
                     )
                 except ApiError as exc:
                     if exc.code == NO_SUITABLE_CONNECTION:
@@ -348,10 +361,13 @@ class Answers:
                     plan.session,
                     hold=hold,
                     attribution=plan.attribution,
+                    memory=memory,
                 )
             except DB_ERRORS:
                 # It may have been saved all the same, and nothing will be sent for it.
-                self._spawn(book(lambda: ledger.undo(hold, plan.session)))
+                if memory is not None and plan.connection_id is not None:
+                    memory.attempted.discard(plan.connection_id)
+                self._spawn(book(lambda: ledger.undo(hold, plan.session, memory=memory)))
                 raise
         if isinstance(claim, Replay):
             return replayed(claim, stream)

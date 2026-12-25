@@ -15,6 +15,7 @@ _ERASE = (
     "DELETE FROM core.attempts WHERE workspace_id = $1",
     "DELETE FROM core.requests WHERE workspace_id = $1",
     "DELETE FROM core.sessions WHERE workspace_id = $1",
+    "DELETE FROM core.session_connections WHERE workspace_id = $1",
     "DELETE FROM core.tasks WHERE workspace_id = $1",
     "DELETE FROM core.key_events WHERE workspace_id = $1",
     "DELETE FROM core.connections WHERE workspace_id = $1",

@@ -94,6 +94,15 @@ async def add_task_and_attribute_attempt(
         uuid.uuid4().bytes,
         task_id,
     )
+    await pool.execute(
+        "INSERT INTO core.session_connections"
+        " (workspace_id, key, connection_id, written_by_request, revision)"
+        " VALUES ($1, $2, $3, $4, 1)",
+        workspace,
+        uuid.uuid4().bytes,
+        connection_id,
+        uuid.uuid4(),
+    )
     updated = await pool.execute(
         "UPDATE core.attempts SET connection_id = $2, connection_provider = 'openai',"
         " connection_reason = 'only', connection_paid_by = 'use', connection_fallback = false"
@@ -129,7 +138,7 @@ async def test_deleting_a_workspace_erases_connections_plan_usage_and_history(
             "SELECT count(*) FROM core.connections WHERE id = $1", connection_id
         )
         assert await pool.fetchval("SELECT count(*) FROM core.tasks WHERE id = $1", task_id)
-        for table in ("sessions", "requests", "attempts"):
+        for table in ("sessions", "session_connections", "requests", "attempts"):
             assert await pool.fetchval(
                 f"SELECT count(*) FROM core.{table} WHERE workspace_id = $1",  # noqa: S608
                 workspace,
@@ -149,7 +158,7 @@ async def test_deleting_a_workspace_erases_connections_plan_usage_and_history(
         assert not await pool.fetch("SELECT 1 FROM core.workspaces WHERE id = $1", workspace)
         assert not await pool.fetch("SELECT 1 FROM core.connections WHERE id = $1", connection_id)
         assert not await pool.fetch("SELECT 1 FROM core.tasks WHERE id = $1", task_id)
-        for table in ("sessions", "requests", "attempts"):
+        for table in ("sessions", "session_connections", "requests", "attempts"):
             rows = await pool.fetch(
                 f"SELECT 1 FROM core.{table} WHERE workspace_id = $1",  # noqa: S608
                 workspace,

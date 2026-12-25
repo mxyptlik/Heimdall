@@ -12,7 +12,7 @@ from .effort import that_fits
 from .errors import invalid
 from .formats import Format, Json, Media
 from .guard import refuse_too_many_parts
-from .ledger import Session, Work
+from .ledger import ConnectionMemory, Session, Work
 from .live import DEFAULT_OUTPUT_TOKENS
 from .money import nanos_to_usd
 from .offer import Offer
@@ -79,6 +79,8 @@ class PlanRules:
     connection_fallback: bool = False
     serving: Any = None
     """The connection service's resolution, kept for same-model failover."""
+    connection_memory: ConnectionMemory | None = None
+    """The conversation's sticky connection memory for this request, if any."""
 
 
 def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules: PlanRules) -> Plan:
@@ -148,6 +150,7 @@ def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules:
         pricing=pricing,
         route=rules.route,
         serving=rules.serving,
+        connection_memory=rules.connection_memory,
     )
 
 

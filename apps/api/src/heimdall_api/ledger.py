@@ -7,7 +7,7 @@ unknown cost keeps the whole hold as spent, because silence never proves a call 
 import json
 import uuid
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import asyncpg
@@ -162,6 +162,30 @@ class Session:
     """The provider connection serving this conversation, if known."""
 
 
+@dataclass
+class ConnectionMemory:
+    """The sticky connection memory one request reads and writes in core.session_connections.
+
+    ``before`` is S0: the committed pre-request connection, ignoring another request's pending
+    write. ``snapshot_revision`` is the row's revision when read (None when there was no row),
+    and ``revision`` is the revision this request currently owns after writing, or None when it
+    does not own the row. ``attempted`` holds the connections actually tried in this request.
+    """
+
+    key: bytes
+    before: uuid.UUID | None = None
+    snapshot_revision: int | None = None
+    revision: int | None = None
+    snapshotted: bool = False
+    connection_id: uuid.UUID | None = None
+    attempted: set[uuid.UUID] = field(default_factory=set)
+    workspace: str = ""
+
+    def mark_attempted(self, connection_id: uuid.UUID | None) -> None:
+        if connection_id is not None:
+            self.attempted.add(connection_id)
+
+
 @dataclass(frozen=True)
 class Lookup:
     """A call whose cost should be asked for again."""
@@ -191,6 +215,7 @@ class Ledger:
     def __init__(self, pool: Database, lease_seconds: float) -> None:
         self.pool = self._pool = pool
         self._lease = lease_seconds
+        self._memories: dict[uuid.UUID, ConnectionMemory] = {}
 
     async def balance(self, workspace: str) -> Balance:
         row = await self._pool.fetchrow(
@@ -235,11 +260,14 @@ class Ledger:
         *,
         hold: Hold | None = None,
         attribution: Attribution | None = None,
+        memory: ConnectionMemory | None = None,
     ) -> Hold | Replay:
         """Claim the key and hold the money together, or do neither.
 
         Give `hold` to know what to `undo` if the database fails before it answers.
         `attribution` records which connection served the attempt and why.
+        `memory` is the conversation's connection memory, written optimistically here under
+        this request's token and a CAS revision.
         """
         hold = hold or Hold(uuid.uuid4(), uuid.uuid4())
         work = session.work if session is not None else None
@@ -276,7 +304,16 @@ class Ledger:
             self._lease,
         )
         has_attribution = attribution is not None and not attribution.is_empty()
-        if not has_attribution and session is None:
+        derived = memory is None and session is not None and session.connection_id is not None
+        chosen_memory = memory
+        if derived and session is not None:
+            before = (
+                session.before[3]
+                if session.before is not None and len(session.before) > 3
+                else None
+            )
+            chosen_memory = ConnectionMemory(key=session.key, before=before, workspace=workspace)
+        if not has_attribution and session is None and chosen_memory is None:
             row = await self._call(sql, *args)
         else:
             try:
@@ -305,6 +342,20 @@ class Ledger:
                                 session.key,
                                 session.connection_id,
                             )
+                        if chosen_memory is not None:
+                            if not chosen_memory.workspace:
+                                chosen_memory.workspace = workspace
+                            chosen = (
+                                attribution.connection_id
+                                if attribution is not None and attribution.connection_id is not None
+                                else session.connection_id
+                                if session is not None
+                                else None
+                            )
+                            if chosen is not None and await self._write_pending(
+                                conn, workspace, hold.request_id, chosen_memory, chosen
+                            ):
+                                chosen_memory.mark_attempted(chosen)
             except asyncpg.PostgresError as exc:
                 known = self._refusal(exc)
                 if known is None:
@@ -313,7 +364,189 @@ class Ledger:
         if row is None or not row["claimed"]:
             async with self._pool.acquire(timeout=10) as conn:
                 return await self._earlier(conn, workspace, key, body_hash)
+        if chosen_memory is not None:
+            self._memories[hold.request_id] = chosen_memory
         return hold
+
+    async def _write_pending(
+        self,
+        conn: asyncpg.pool.PoolConnectionProxy,
+        workspace: str,
+        request_id: uuid.UUID,
+        memory: ConnectionMemory,
+        connection_id: uuid.UUID,
+    ) -> bool:
+        """Write a request's optimistic connection with a CAS revision."""
+        if not memory.snapshotted:
+            row = await conn.fetchrow(
+                "SELECT connection_id, written_by_request, revision"
+                " FROM core.session_connections"
+                " WHERE workspace_id = $1 AND key = $2 FOR UPDATE",
+                workspace,
+                memory.key,
+            )
+            if row is None:
+                memory.snapshot_revision = None
+            else:
+                if memory.before is None and row["written_by_request"] is None:
+                    memory.before = row["connection_id"]
+                memory.snapshot_revision = int(row["revision"])
+            memory.snapshotted = True
+        if memory.snapshot_revision is None:
+            found = await conn.fetchval(
+                "INSERT INTO core.session_connections"
+                " (workspace_id, key, connection_id, written_by_request, revision, updated_at)"
+                " SELECT $1, $2, c.id, $4, 1, now() FROM core.connections c"
+                " WHERE c.id = $3 AND c.workspace_id = $1"
+                " ON CONFLICT (workspace_id, key) DO NOTHING RETURNING revision",
+                workspace,
+                memory.key,
+                connection_id,
+                request_id,
+            )
+        else:
+            found = await conn.fetchval(
+                "UPDATE core.session_connections sc"
+                " SET connection_id = $3, written_by_request = $4,"
+                " revision = sc.revision + 1, updated_at = now()"
+                " WHERE sc.workspace_id = $1 AND sc.key = $2 AND sc.revision = $5"
+                " AND EXISTS (SELECT 1 FROM core.connections c"
+                "  WHERE c.id = $3 AND c.workspace_id = $1)"
+                " RETURNING sc.revision",
+                workspace,
+                memory.key,
+                connection_id,
+                request_id,
+                memory.snapshot_revision,
+            )
+        if found is None:
+            memory.revision = None
+            return False
+        memory.revision = int(found)
+        memory.connection_id = connection_id
+        return True
+
+    async def _update_pending(
+        self,
+        conn: asyncpg.pool.PoolConnectionProxy,
+        workspace: str,
+        request_id: uuid.UUID,
+        memory: ConnectionMemory | None,
+        connection_id: uuid.UUID | None,
+    ) -> bool:
+        """Update this request's own pending connection after a same-model failover."""
+        if memory is None or memory.revision is None or connection_id is None:
+            return False
+        found = await conn.fetchval(
+            "UPDATE core.session_connections sc"
+            " SET connection_id = $3, written_by_request = $4,"
+            " revision = sc.revision + 1, updated_at = now()"
+            " WHERE sc.workspace_id = $1 AND sc.key = $2"
+            " AND sc.written_by_request = $4 AND sc.revision = $5"
+            " AND EXISTS (SELECT 1 FROM core.connections c"
+            "  WHERE c.id = $3 AND c.workspace_id = $1)"
+            " RETURNING sc.revision",
+            workspace,
+            memory.key,
+            connection_id,
+            request_id,
+            memory.revision,
+        )
+        if found is None:
+            memory.revision = None
+            return False
+        memory.revision = int(found)
+        memory.connection_id = connection_id
+        return True
+
+    async def _finalize_pending_safe(
+        self,
+        conn: asyncpg.pool.PoolConnectionProxy,
+        workspace: str,
+        request_id: uuid.UUID,
+        memory: ConnectionMemory | None,
+        connection_id: uuid.UUID | None = None,
+    ) -> bool:
+        """Finalize without recreating a connection that has since been deleted."""
+        if memory is None or memory.revision is None:
+            return False
+        target = memory.connection_id if connection_id is None else connection_id
+        found = await conn.fetchval(
+            "UPDATE core.session_connections sc"
+            " SET connection_id = (SELECT c.id FROM core.connections c"
+            "  WHERE c.id = coalesce($3, sc.connection_id) AND c.workspace_id = $1),"
+            " written_by_request = NULL, revision = sc.revision + 1, updated_at = now()"
+            " WHERE sc.workspace_id = $1 AND sc.key = $2"
+            " AND sc.written_by_request = $4 AND sc.revision = $5"
+            " RETURNING sc.revision",
+            workspace,
+            memory.key,
+            target,
+            request_id,
+            memory.revision,
+        )
+        if found is None:
+            memory.revision = None
+            return False
+        memory.revision = None
+        memory.connection_id = target
+        return True
+
+    async def _roll_back_pending(
+        self,
+        conn: asyncpg.pool.PoolConnectionProxy,
+        workspace: str,
+        request_id: uuid.UUID,
+        memory: ConnectionMemory | None,
+        *,
+        ignore_attempted: bool = False,
+    ) -> tuple[bool, uuid.UUID | None]:
+        """Restore S0 or clear, only while this request still owns the pending write.
+
+        Returns whether this request's write was still current, and the restored connection.
+        """
+        if memory is None or memory.revision is None:
+            return False, None
+        restore = False
+        if memory.before is not None and (
+            ignore_attempted or memory.before not in memory.attempted
+        ):
+            exists = await conn.fetchval(
+                "SELECT id FROM core.connections WHERE id = $1 AND workspace_id = $2",
+                memory.before,
+                workspace,
+            )
+            restore = exists is not None
+        if restore:
+            found = await conn.fetchval(
+                "UPDATE core.session_connections"
+                " SET connection_id = $3, written_by_request = NULL,"
+                " revision = revision + 1, updated_at = now()"
+                " WHERE workspace_id = $1 AND key = $2"
+                " AND written_by_request = $4 AND revision = $5"
+                " RETURNING revision",
+                workspace,
+                memory.key,
+                memory.before,
+                request_id,
+                memory.revision,
+            )
+            memory.revision = None
+            memory.connection_id = memory.before if found is not None else None
+            return found is not None, memory.before if found is not None else None
+        found = await conn.fetchval(
+            "DELETE FROM core.session_connections"
+            " WHERE workspace_id = $1 AND key = $2"
+            " AND written_by_request = $3 AND revision = $4"
+            " RETURNING key",
+            workspace,
+            memory.key,
+            request_id,
+            memory.revision,
+        )
+        memory.revision = None
+        memory.connection_id = None
+        return found is not None, None
 
     async def _hold(
         self,
@@ -483,12 +716,23 @@ class Ledger:
         *,
         fresh: Hold,
         attribution: Attribution | None = None,
+        memory: ConnectionMemory | None = None,
     ) -> None:
         """Swap a call that certainly cost nothing for one to another model, in one step."""
+        stored = memory or self._memories.get(hold.request_id)
+        if stored is None and session is not None and session.connection_id is not None:
+            before = (
+                session.before[3]
+                if session.before is not None and len(session.before) > 3
+                else None
+            )
+            stored = ConnectionMemory(key=session.key, before=before, snapshotted=False)
         async with self._pool.acquire(timeout=10) as conn, conn.transaction():
             attempt = await self._lock(conn, hold.attempt_id)
             if attempt["state"] != "held":
                 raise LookupError("the first attempt is already closed")
+            if stored is not None and not stored.workspace:
+                stored.workspace = attempt["workspace_id"]
             await self._free(conn, attempt)
             await self._hold(
                 conn, fresh, attempt["workspace_id"], model, hold_nanos, attribution=attribution
@@ -500,6 +744,20 @@ class Ledger:
             )
             if session is not None:
                 await self._stay(conn, attempt["workspace_id"], session)
+            if stored is not None:
+                chosen = (
+                    attribution.connection_id
+                    if attribution is not None and attribution.connection_id is not None
+                    else session.connection_id
+                    if session is not None
+                    else None
+                )
+                if chosen is not None and await self._update_pending(
+                    conn, attempt["workspace_id"], hold.request_id, stored, chosen
+                ):
+                    stored.mark_attempted(chosen)
+        if stored is not None:
+            self._memories[hold.request_id] = stored
 
     async def _free(self, conn: asyncpg.pool.PoolConnectionProxy, attempt: asyncpg.Record) -> None:
         await self._move(conn, attempt, 0)
@@ -595,11 +853,16 @@ class Ledger:
         usage: Usage,
         ending: Ending,
         cost_source: CostSource = "response",
+        *,
+        memory: ConnectionMemory | None = None,
     ) -> None:
         """Replace the hold with the real cost, even if a crash sweep already ran."""
-        await self._call(
+        stored = memory or self._memories.get(hold.request_id)
+        sql = (
             "SELECT core.settle($1, $2, false, $3, $4, $5, $6, $7, $8, $9, $10,"
-            " $11, $12::text[], $13, $14)",
+            " $11, $12::text[], $13, $14)"
+        )
+        args = (
             hold.attempt_id,
             hold.request_id,
             usage.cost_nanos,
@@ -615,12 +878,30 @@ class Ledger:
             RESPONSE_TTL_HOURS,
             cost_source,
         )
+        if stored is None:
+            await self._call(sql, *args)
+            return
+        try:
+            async with self._pool.acquire(timeout=10) as conn, conn.transaction():
+                await conn.fetchrow(sql, *args)
+                await self._finalize_pending_safe(conn, stored.workspace, hold.request_id, stored)
+        except asyncpg.PostgresError as exc:
+            known = self._refusal(exc)
+            if known is None:
+                raise
+            raise known from exc
+        self._memories.pop(hold.request_id, None)
 
-    async def settle_unknown(self, hold: Hold, ending: Ending) -> None:
+    async def settle_unknown(
+        self, hold: Hold, ending: Ending, *, memory: ConnectionMemory | None = None
+    ) -> None:
         """The call may have been billed: count the whole hold as spent."""
-        await self._call(
+        stored = memory or self._memories.get(hold.request_id)
+        sql = (
             "SELECT core.settle($1, $2, true, NULL, NULL, NULL, NULL, NULL, NULL, $3,"
-            " $4, $5, $6::text[], $7)",
+            " $4, $5, $6::text[], $7)"
+        )
+        args = (
             hold.attempt_id,
             hold.request_id,
             ending.state,
@@ -629,6 +910,19 @@ class Ledger:
             list(ending.signs),
             RESPONSE_TTL_HOURS,
         )
+        if stored is None:
+            await self._call(sql, *args)
+            return
+        try:
+            async with self._pool.acquire(timeout=10) as conn, conn.transaction():
+                await conn.fetchrow(sql, *args)
+                await self._finalize_pending_safe(conn, stored.workspace, hold.request_id, stored)
+        except asyncpg.PostgresError as exc:
+            known = self._refusal(exc)
+            if known is None:
+                raise
+            raise known from exc
+        self._memories.pop(hold.request_id, None)
 
     async def due_lookups(self) -> list[Lookup]:
         rows = await self._pool.fetch(
@@ -668,13 +962,23 @@ class Ledger:
             if attempt["state"] == "unknown":
                 await self._charge(conn, attempt, usage, "lookup")
 
-    async def undo(self, hold: Hold, session: Session | None) -> None:
+    async def undo(
+        self, hold: Hold, session: Session | None, *, memory: ConnectionMemory | None = None
+    ) -> None:
         """Release a hold that may never have been made, for a call that was never sent."""
         with suppress(LookupError):
-            await self.release(hold, "NOT_SENT", session)
+            await self.release(hold, "NOT_SENT", session, memory=memory)
 
-    async def release(self, hold: Hold, error_code: str, session: Session | None = None) -> None:
+    async def release(
+        self,
+        hold: Hold,
+        error_code: str,
+        session: Session | None = None,
+        *,
+        memory: ConnectionMemory | None = None,
+    ) -> None:
         """The call certainly cost nothing: free the hold and let the key be retried."""
+        stored = memory or self._memories.get(hold.request_id)
         async with self._pool.acquire(timeout=10) as conn, conn.transaction():
             attempt = await self._lock(conn, hold.attempt_id)
             if attempt["state"] not in ("held", "unknown"):
@@ -686,14 +990,33 @@ class Ledger:
                 hold.request_id,
                 error_code,
             )
+            owned, restored = await self._roll_back_pending(
+                conn,
+                attempt["workspace_id"],
+                hold.request_id,
+                stored,
+                ignore_attempted=error_code == "NOT_SENT",
+            )
             if session is not None:
-                await self._go_back(conn, attempt["workspace_id"], session)
+                await self._go_back(
+                    conn,
+                    attempt["workspace_id"],
+                    session,
+                    connection=restored,
+                    set_connection=owned,
+                )
                 if session.work is not None:
                     await self._unlog(conn, hold.request_id, session.work)
+        self._memories.pop(hold.request_id, None)
 
     @staticmethod
     async def _go_back(
-        conn: asyncpg.pool.PoolConnectionProxy, workspace: str, session: Session
+        conn: asyncpg.pool.PoolConnectionProxy,
+        workspace: str,
+        session: Session,
+        *,
+        connection: uuid.UUID | None = None,
+        set_connection: bool = False,
     ) -> None:
         """The model never answered, so the conversation is still on the one before it."""
         here = (workspace, session.key, session.model)
@@ -704,7 +1027,13 @@ class Ledger:
             )
         else:
             model, effort, task = session.before[:3]
-            connection = session.before[3] if len(session.before) > 3 else None
+            target = (
+                connection
+                if set_connection
+                else session.before[3]
+                if len(session.before) > 3
+                else None
+            )
             await conn.execute(
                 "UPDATE core.sessions SET model = $4, effort = $5, task = $6,"
                 " connection_id = (SELECT id FROM core.connections WHERE id = $7)"
@@ -713,7 +1042,7 @@ class Ledger:
                 model,
                 effort,
                 task,
-                connection,
+                target,
             )
 
     @staticmethod
