@@ -627,6 +627,89 @@ async def test_failed_background_refresh_uses_backoff_and_keeps_provider_data(
         assert_no_secrets(str(second), key)
 
 
+async def test_failed_first_refresh_without_snapshot_uses_backoff(world: World) -> None:
+    world.now[0] = NOW
+    workspace = await world.workspace()
+    key = "sk-first-refresh-backoff-unique-00001"
+    go = await world.create(workspace, "opencode-go", "Go", key)
+    calls: list[tuple[str, str]] = []
+    handler = usage_handler(
+        calls,
+        opencode=httpx.Response(500, json={"error": {"message": "boom"}}),
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        refresher = PlanUsageRefresher(
+            world.store,
+            world.plans,
+            client,
+            clock=lambda: world.now[0],
+        )
+        assert all(snapshot.connection_id != go.id for snapshot in await refresher.run_due())
+        ours = [url for url, auth in calls if auth == f"Bearer {key}"]
+        assert ours == [OPENCODE_GO_USAGE_URL]
+        assert await world.plans.get(go.id, workspace=workspace, raw=True) is None
+
+        # Still inside the 15 minute first backoff: no 60s retry hammer.
+        for seconds in (60, 120, 14 * 60 + 59):
+            world.now[0] = NOW + timedelta(seconds=seconds)
+            assert all(snapshot.connection_id != go.id for snapshot in await refresher.run_due())
+        ours = [url for url, auth in calls if auth == f"Bearer {key}"]
+        assert ours == [OPENCODE_GO_USAGE_URL]
+        assert await world.plans.get(go.id, workspace=workspace, raw=True) is None
+
+        # The next attempt is due after the configured first wait, then doubles.
+        world.now[0] = NOW + BACKOFF_START
+        assert all(snapshot.connection_id != go.id for snapshot in await refresher.run_due())
+        ours = [url for url, auth in calls if auth == f"Bearer {key}"]
+        assert ours == [OPENCODE_GO_USAGE_URL, OPENCODE_GO_USAGE_URL]
+        world.now[0] = NOW + BACKOFF_START + timedelta(minutes=29, seconds=59)
+        assert all(snapshot.connection_id != go.id for snapshot in await refresher.run_due())
+        ours = [url for url, auth in calls if auth == f"Bearer {key}"]
+        assert len(ours) == 2
+        world.now[0] = NOW + BACKOFF_START + timedelta(minutes=30)
+        assert all(snapshot.connection_id != go.id for snapshot in await refresher.run_due())
+        ours = [url for url, auth in calls if auth == f"Bearer {key}"]
+        assert len(ours) == 3
+
+
+async def test_first_refresh_success_clears_no_snapshot_retry(world: World) -> None:
+    world.now[0] = NOW
+    workspace = await world.workspace()
+    key = "sk-first-refresh-recovery-unique-01"
+    go = await world.create(workspace, "opencode-go", "Go", key)
+    failing = usage_handler([], opencode=httpx.Response(500, json={"error": {"message": "boom"}}))
+    async with httpx.AsyncClient(transport=httpx.MockTransport(failing)) as client:
+        failing_refresher = PlanUsageRefresher(
+            world.store, world.plans, client, clock=lambda: world.now[0]
+        )
+        await failing_refresher.run_due()
+    assert await world.plans.get(go.id, workspace=workspace, raw=True) is None
+
+    calls: list[tuple[str, str]] = []
+    working = usage_handler(calls, opencode=OPENCODE_OK)
+    world.now[0] = NOW + BACKOFF_START
+    async with httpx.AsyncClient(transport=httpx.MockTransport(working)) as client:
+        refresher = PlanUsageRefresher(world.store, world.plans, client, clock=lambda: world.now[0])
+        stored = await refresher.run_due()
+    assert any(snapshot.connection_id == go.id for snapshot in stored)
+    assert [url for url, auth in calls if auth == f"Bearer {key}"] == [OPENCODE_GO_USAGE_URL]
+    saved = await world.plans.get(go.id, workspace=workspace, raw=True)
+    assert saved is not None and saved.state is PlanState.OK
+
+    # A later failure is now scheduled through the row's snapshot, not the no-row map.
+    world.now[0] = NOW + BACKOFF_START + timedelta(hours=2)
+    broken_calls: list[tuple[str, str]] = []
+    broken = usage_handler(
+        broken_calls,
+        opencode=httpx.Response(500, json={"error": {"message": "boom"}}),
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(broken)) as client:
+        again = PlanUsageRefresher(world.store, world.plans, client, clock=lambda: world.now[0])
+        await again.run_due()
+    assert await world.plans.get(go.id, workspace=workspace, raw=True) is not None
+    assert [url for url, auth in broken_calls if auth == f"Bearer {key}"] == [OPENCODE_GO_USAGE_URL]
+
+
 async def test_failed_background_refresh_after_expired_renewal_waits_for_backoff(
     world: World,
 ) -> None:

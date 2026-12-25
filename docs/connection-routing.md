@@ -80,7 +80,8 @@ Decided from the completed local feasibility report (2026-12-25):
 ## Status report — 2026-12-25 (merged Task 3)
 
 This is the merged Task 3 state on `task/t3-integration`: workstreams 1a–1d plus model identity
-and key controls. It supersedes the earlier foundation report below.
+and key controls. It supersedes the earlier foundation report below. The migrations directory
+for this state ends at `0026_session_connection_ticket.sql`; no `0027_*.sql` is present.
 
 ### Merged behavior
 
@@ -102,18 +103,22 @@ and key controls. It supersedes the earlier foundation report below.
   started and cancelled by the app lifespan. Unknown-renewal waits default to 15 minutes doubling
   to 8 hours (`HEIMDALL_PLAN_BACKOFF_START_S`, `HEIMDALL_PLAN_BACKOFF_FACTOR`,
   `HEIMDALL_PLAN_BACKOFF_CAP_S`); `POST
-  /v1/workspaces/{workspace}/connections/{connection}/try-now` is the manual bypass for a
+/v1/workspaces/{workspace}/connections/{connection}/try-now` is the manual bypass for a
   still-active unknown-renewal limit. Background writes are revision-checked, and a failed
-  background refresh also schedules its next check with the configured backoff through CAS
-  without overwriting newer provider data. `try-now` evaluates the snapshot at the current time,
+  background refresh schedules its next check with the configured backoff without overwriting
+  newer provider data: through CAS when a snapshot row exists, and through a process-shared
+  retry schedule on `PlanUsageRefresher` when the first refresh fails before any row exists
+  (cleared on success or connection removal), so a new failing connection is not retried every
+  60 seconds. `try-now` evaluates the snapshot at the current time,
   so an expired stored renewal is treated as not limited (`NOT_LIMITED`) rather than
   `KNOWN_RESET_TIME`. `Retry-After` is only a retry hint (`next_check_at`, `renews_at = None`);
   only explicit provider reset fields/headers set `renews_at`. Live refusal observations now
   carry provider headers/body transiently on `ProviderRefused`, and `Calls.observe_refusal`
   forwards them to the classifier; they are never logged or stored raw.
-- **1c — sticky conversation connections:** migration `0023_session_connections.sql` and
-  `core.session_connections` store a conversation's connection with CAS pending writes and
-  rollback on refusal. Both `auto` and named-model requests read and share this connection
+- **1c — sticky conversation connections:** migrations `0023_session_connections.sql` and
+  `0026_session_connection_ticket.sql` store a conversation's connection in
+  `core.session_connections` with ordered ticket CAS pending writes and rollback on refusal.
+  Both `auto` and named-model requests read and share this connection
   memory; named-model requests do not touch the auto model/effort/task pin in `core.sessions`.
   A conversation on another workspace's connection id never reaches that workspace's
   connection. A renewed plan is preferred for a new conversation; an ongoing conversation stays
@@ -149,10 +154,12 @@ state.
 - **Offer-fact enrichment:** some direct-provider readers still omit facts the chooser requires
   for every request. OpenAI offers have no context/output limits, Anthropic offers have
   input/output limits but no combined context window, and Anthropic/OpenAI offers have no prices
-  (Google offers also have no prices, but do provide context/output limits). The chooser
-  therefore conservatively excludes OpenAI/Anthropic offers with `context_window_unknown`, while
-  a known-limit offer with an unknown price is ranked after known-price paid connections; these
-  providers need live-verified list data before they can serve normally.
+  (Google offers also have no prices, but do provide context/output limits). Current serving
+  excludes unknown-price offers fail-closed (`ConnectionService._usable_offers`,
+  `offer_problem`, and `select_offer`), as well as OpenAI/Anthropic offers with
+  `context_window_unknown`; direct `choosing` calls rank an unknown-price paid-by-use
+  connection after known-price paid connections only when called directly, never in serving.
+  These providers need live-verified list data before they can serve normally.
 - **Workspace-keyed refresh:** keyed model-list refresh still uses the server environment keys
   (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`/`GOOGLE_API_KEY`), not the workspace's
   stored encrypted connections.
@@ -232,9 +239,10 @@ plan-usage pages.
   `HEIMDALL_PLAN_BACKOFF_CAP_S`); effective state clearing after `renews_at`; and `PlanUsageStore`
   (`record`, `record_refresh`, `request_probe`, `get`, `for_workspace`) with cascade deletion when
   a connection is removed. Background refresh uses an advisory lease and monotonic revision
-  (migration `0025_plan_usage_probe.sql`), and `POST
+  (migration `0025_plan_usage_probe.sql`), and failed refreshes back off whether or not a
+  snapshot row already exists. `POST
 /v1/workspaces/{workspace}/connections/{connection}/try-now` lets an owner/admin probe an
-  unknown-renewal limit now without clearing it. The background `PlanUsageRefresher` is started
+  unknown-renewal limit now without clearing it or attempts. The background `PlanUsageRefresher` is started
   and cancelled by the app lifespan, and the signed-in usage route reports safe shapes without
   keys, ciphertext or raw provider text.
 - **Cost fallback:** `costs.py` (`price_from_model`, `price_from_offer`, `cost_of`) calculates
@@ -289,9 +297,11 @@ plan-usage pages.
   OpenAI offers have no context/output limits, Anthropic offers have input/output limits but no
   combined context window, and Anthropic/OpenAI offers have no prices (Google offers also have
   no prices but do provide context/output limits). The chooser therefore conservatively excludes
-  OpenAI/Anthropic offers with `context_window_unknown`, while a known-limit offer with an
-  unknown price is ranked after known-price paid connections; these providers need
-  live-verified list data before they can serve normally.
+  OpenAI/Anthropic offers with `context_window_unknown`; at the time of this historical report,
+  direct `choosing` calls ranked a known-limit offer with an unknown price after known-price
+  paid connections. Current serving instead filters unknown-price offers fail-closed (see
+  Remaining gaps above), and these providers need live-verified list data before they can serve
+  normally.
 - Cost lookups now go to the connection's own adapter: OpenRouter and Vercel implement
   `look_up`; OpenAI, Anthropic, Google AI Studio, OpenCode Go and OpenCode Zen have no lookup
   endpoint and return nothing. `Plan.route` uses `Route.session = None`; OpenCode sessions are
