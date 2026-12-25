@@ -26,6 +26,7 @@ CONNECTION_MIGRATIONS = (
     "0025_plan_usage_probe.sql",
     "0026_session_connection_ticket.sql",
     "0027_session_pin_ticket.sql",
+    "0028_session_task_ticket.sql",
 )
 
 
@@ -79,6 +80,7 @@ async def test_connection_migrations_0016_to_0021_apply_freshly_with_their_schem
                 ("sessions", "committed_model"),
                 ("sessions", "committed_effort"),
                 ("sessions", "committed_task"),
+                ("sessions", "committed_task_id"),
                 ("sessions", "committed_connection_id"),
                 ("sessions", "committed_ticket"),
                 ("session_connections", "connection_id"),
@@ -512,5 +514,93 @@ async def test_0027_upgrades_populated_0026_rows_and_keeps_committed_pins() -> N
             assert pin["revision"] == 0
             assert pin["committed_ticket"] == 0
             assert await pool.fetchval("SELECT nextval('core.session_connection_ticket')") >= 1
+        finally:
+            await pool.close()
+
+
+async def test_0028_upgrades_populated_0027_rows_with_committed_task_id() -> None:
+    async with new_database() as database:
+        pool = await db.connect(database.url)
+        try:
+            await _apply_through(pool, "0027_session_pin_ticket.sql")
+            await pool.execute("INSERT INTO core.workspaces (id, cap_nanos) VALUES ('ws', 1)")
+            connection_id = uuid.uuid4()
+            await pool.execute(
+                "INSERT INTO core.connections"
+                " (id, workspace_id, provider, label, credential, ending)"
+                " VALUES ($1, 'ws', 'openai', 'OpenAI', 'ciphertext', '0001')",
+                connection_id,
+            )
+            committed_task, pending_task = uuid.uuid4(), uuid.uuid4()
+            for task_id, number in ((committed_task, 1), (pending_task, 2)):
+                await pool.execute(
+                    "INSERT INTO core.tasks"
+                    " (id, workspace_id, conversation, number, messages)"
+                    " VALUES ($1, 'ws', $2, $3, 1)",
+                    task_id,
+                    uuid.UUID("11111111-1111-1111-1111-111111111111"),
+                    number,
+                )
+            committed_key, pending_key = b"c" * 32, b"p" * 32
+            pending_request = uuid.uuid4()
+            await pool.execute(
+                "INSERT INTO core.sessions"
+                " (workspace_id, key, model, effort, task, task_id, connection_id)"
+                " VALUES"
+                " ('ws', $1, 'model/one', 'high', 'write', $3, $5),"
+                " ('ws', $2, 'model/two', 'low', 'chat', $4, $5)",
+                committed_key,
+                pending_key,
+                committed_task,
+                pending_task,
+                connection_id,
+            )
+            await pool.execute(
+                "UPDATE core.sessions SET written_by_request = $2, written_ticket = 4"
+                " WHERE workspace_id = 'ws' AND key = $1",
+                pending_key,
+                pending_request,
+            )
+
+            await db.migrate(pool)
+
+            applied = {row["name"] for row in await pool.fetch("SELECT name FROM core.migrations")}
+            assert "0028_session_task_ticket.sql" in applied
+            column = await pool.fetchrow(
+                "SELECT data_type, is_nullable, column_default"
+                " FROM information_schema.columns"
+                " WHERE table_schema = 'core' AND table_name = 'sessions'"
+                " AND column_name = 'committed_task_id'"
+            )
+            assert column is not None
+            assert (column["data_type"], column["is_nullable"], column["column_default"]) == (
+                "uuid",
+                "YES",
+                None,
+            )
+            delete_rule = await pool.fetchval(
+                "SELECT confdeltype FROM pg_constraint"
+                " WHERE conname = 'sessions_committed_task_id_fkey'"
+            )
+            assert delete_rule == b"n"
+
+            committed = await pool.fetchrow(
+                "SELECT task_id, committed_task_id, written_by_request"
+                " FROM core.sessions WHERE workspace_id = 'ws' AND key = $1",
+                committed_key,
+            )
+            assert committed is not None
+            assert committed["task_id"] == committed_task
+            assert committed["committed_task_id"] == committed_task
+            assert committed["written_by_request"] is None
+            pending = await pool.fetchrow(
+                "SELECT task_id, committed_task_id, written_by_request"
+                " FROM core.sessions WHERE workspace_id = 'ws' AND key = $1",
+                pending_key,
+            )
+            assert pending is not None
+            assert pending["task_id"] == pending_task
+            assert pending["committed_task_id"] is None
+            assert pending["written_by_request"] == pending_request
         finally:
             await pool.close()

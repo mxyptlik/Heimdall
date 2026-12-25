@@ -1979,10 +1979,7 @@ async def test_session_persists_connection_and_rolls_back_with_preferences() -> 
             assert (row["model"], row["connection_id"]) == (MODEL, first_id)
             key = await access.key_for(api_key)
             _, _, saved = await PreferenceStore(pool).with_balance(key, [session_key])
-            assert saved is not None
-            pin, under = saved
-            assert under == session_key
-            assert (pin.model, pin.connection_id) == (MODEL, first_id)
+            assert saved is None
 
             second = Session(
                 session_key,
@@ -2008,7 +2005,7 @@ async def test_session_persists_connection_and_rolls_back_with_preferences() -> 
                 workspace,
                 session_key,
             )
-            assert restored == first_id
+            assert restored is None
 
             fresh = Hold(hold.request_id, uuid.uuid4())
             moved = Session(

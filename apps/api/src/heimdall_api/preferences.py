@@ -60,10 +60,17 @@ _WITH_BALANCE = (
     " FROM core.workspaces w LEFT JOIN core.preferences p ON p.workspace_id = w.id"
     " LEFT JOIN core.api_keys k ON k.id = $2"
     " LEFT JOIN LATERAL ("
-    "SELECT key, model, effort, task, task_id, connection_id,"
+    "SELECT key,"
+    " CASE WHEN written_by_request IS NOT NULL THEN committed_model ELSE model END AS model,"
+    " CASE WHEN written_by_request IS NOT NULL THEN committed_effort ELSE effort END AS effort,"
+    " CASE WHEN written_by_request IS NOT NULL THEN committed_task ELSE task END AS task,"
+    " CASE WHEN written_by_request IS NOT NULL THEN committed_task_id ELSE task_id END AS task_id,"
+    " CASE WHEN written_by_request IS NOT NULL THEN committed_connection_id"
+    "  ELSE connection_id END AS connection_id,"
     " extract(epoch FROM now() - used_at)::float8 AS idle_seconds"
     " FROM core.sessions WHERE workspace_id = $1 AND cardinality($3::bytea[]) > 0"
     " AND key = ANY($3::bytea[])"
+    " AND (written_by_request IS NULL OR committed_model IS NOT NULL)"
     " ORDER BY array_position($3::bytea[], key) LIMIT 1"
     ") s ON true"
     " WHERE w.id = $1"
@@ -217,7 +224,7 @@ class PreferenceStore:
             own = Balance(row["limit_nanos"], row["key_held"], row["key_spent"], True)
             balance = min(balance, own, key=lambda b: b.left_nanos)
         saved: tuple[Pin, bytes] | None = None
-        if row["session_key"] is not None:
+        if row["session_key"] is not None and row["session_model"] is not None:
             saved = (
                 Pin(
                     row["session_model"],
