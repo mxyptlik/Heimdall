@@ -142,17 +142,23 @@ class Work:
     """How many answers the conversation holds, to tell a next step from a second try."""
 
 
+Before = tuple[str, str | None, str | None] | tuple[str, str | None, str | None, uuid.UUID | None]
+"""The model, effort and task (and optionally connection) a conversation was on."""
+
+
 @dataclass(frozen=True)
 class Session:
-    """Which model a conversation is to stay on."""
+    """Which model a conversation is to stay on, and which connection served it."""
 
     key: bytes
     model: str
     effort: str | None
     task: str | None
-    before: tuple[str, str | None, str | None] | None = None
-    """The model, effort and task it was on, to go back to if this call is refused."""
+    before: Before | None = None
+    """The model, effort, task and connection it was on, to go back to if this call is refused."""
     work: Work | None = None
+    connection_id: uuid.UUID | None = None
+    """The provider connection serving this conversation, if known."""
 
 
 @dataclass(frozen=True)
@@ -265,25 +271,36 @@ class Ledger:
             work.turns if work is not None else 0,
             self._lease,
         )
-        if attribution is None or attribution.is_empty():
+        has_attribution = attribution is not None and not attribution.is_empty()
+        if not has_attribution and session is None:
             row = await self._call(sql, *args)
         else:
             try:
                 async with self._pool.acquire(timeout=10) as conn, conn.transaction():
                     row = await conn.fetchrow(sql, *args)
                     if row is not None and row["claimed"]:
-                        await conn.execute(
-                            "UPDATE core.attempts SET connection_id = $2,"
-                            " connection_provider = $3, connection_reason = $4,"
-                            " connection_paid_by = $5, connection_fallback = $6"
-                            " WHERE id = $1",
-                            hold.attempt_id,
-                            attribution.connection_id,
-                            attribution.provider,
-                            attribution.reason,
-                            attribution.paid_by,
-                            attribution.fallback,
-                        )
+                        if has_attribution:
+                            assert attribution is not None  # noqa: S101
+                            await conn.execute(
+                                "UPDATE core.attempts SET connection_id = $2,"
+                                " connection_provider = $3, connection_reason = $4,"
+                                " connection_paid_by = $5, connection_fallback = $6"
+                                " WHERE id = $1",
+                                hold.attempt_id,
+                                attribution.connection_id,
+                                attribution.provider,
+                                attribution.reason,
+                                attribution.paid_by,
+                                attribution.fallback,
+                            )
+                        if session is not None:
+                            await conn.execute(
+                                "UPDATE core.sessions SET connection_id = $3"
+                                " WHERE workspace_id = $1 AND key = $2",
+                                workspace,
+                                session.key,
+                                session.connection_id,
+                            )
             except asyncpg.PostgresError as exc:
                 known = self._refusal(exc)
                 if known is None:
@@ -367,15 +384,18 @@ class Ledger:
         conn: asyncpg.pool.PoolConnectionProxy, workspace: str, session: Session
     ) -> None:
         await conn.execute(
-            "INSERT INTO core.sessions (workspace_id, key, model, effort, task)"
-            " VALUES ($1, $2, $3, $4, $5) ON CONFLICT (workspace_id, key) DO UPDATE"
+            "INSERT INTO core.sessions"
+            " (workspace_id, key, model, effort, task, connection_id)"
+            " VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (workspace_id, key) DO UPDATE"
             " SET model = excluded.model, effort = excluded.effort,"
-            " task = coalesce(excluded.task, core.sessions.task), used_at = now()",
+            " task = coalesce(excluded.task, core.sessions.task),"
+            " connection_id = excluded.connection_id, used_at = now()",
             workspace,
             session.key,
             session.model,
             session.effort,
             session.task,
+            session.connection_id,
         )
 
     async def tasks(
@@ -441,7 +461,7 @@ class Ledger:
     async def session(self, workspace: str, *keys: bytes) -> asyncpg.Record | None:
         """What is saved under the first of these keys that is known."""
         return await self._pool.fetchrow(
-            "SELECT key, model, effort, task, task_id,"
+            "SELECT key, model, effort, task, task_id, connection_id,"
             " extract(epoch FROM now() - used_at)::float8 AS idle_seconds"
             " FROM core.sessions WHERE workspace_id = $1 AND key = ANY($2::bytea[])"
             " ORDER BY array_position($2::bytea[], key) LIMIT 1",
@@ -661,11 +681,17 @@ class Ledger:
                 *here,
             )
         else:
+            model, effort, task = session.before[:3]
+            connection = session.before[3] if len(session.before) > 3 else None
             await conn.execute(
-                "UPDATE core.sessions SET model = $4, effort = $5, task = $6"
+                "UPDATE core.sessions SET model = $4, effort = $5, task = $6,"
+                " connection_id = (SELECT id FROM core.connections WHERE id = $7)"
                 " WHERE workspace_id = $1 AND key = $2 AND model = $3",
                 *here,
-                *session.before,
+                model,
+                effort,
+                task,
+                connection,
             )
 
     @staticmethod

@@ -48,6 +48,8 @@ class Pin:
     idle_seconds: float
     task_id: UUID | None = None
     """Its place in the log of tasks."""
+    connection_id: UUID | None = None
+    """The provider connection serving this conversation, if known."""
 
 
 @dataclass(frozen=True)

@@ -1,10 +1,12 @@
 """Turning a request and a chosen model into the exact call to send, and what to record."""
 
 import json
+import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from .adapters import Route
 from .calls import Plan
 from .effort import that_fits
 from .errors import invalid
@@ -63,6 +65,17 @@ class PlanRules:
     input_tokens: int
     """A rough guess."""
     work: Work | None
+    route: Route | None = None
+    """Where to send the call, when a workspace connection was chosen."""
+    sent_model: str | None = None
+    """The provider's own model name, when a connection's offer spells it differently."""
+    connection_id: uuid.UUID | None = None
+    connection_provider: str | None = None
+    connection_reason: str | None = None
+    connection_paid_by: str | None = None
+    connection_fallback: bool = False
+    serving: Any = None
+    """The connection service's resolution, kept for same-model failover."""
 
 
 def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules: PlanRules) -> Plan:
@@ -75,7 +88,7 @@ def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules:
     sent = {
         **body,
         fmt.limit_field: limit,
-        "model": model.id,
+        "model": rules.sent_model or model.id,
         "provider": host_rules(model, no_training=rules.no_training),
     }
     callers_effort = fmt.has_effort(body)
@@ -112,10 +125,25 @@ def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules:
             model.id,
             choice.effort,
             rules.task,
-            None if was is None else (was.model, was.effort, was.task),
+            None if was is None else (was.model, was.effort, was.task, was.connection_id),
             rules.work,
+            connection_id=rules.connection_id,
         )
-    return Plan(model.id, effort, payload, held, decision, session)
+    return Plan(
+        model.id,
+        effort,
+        payload,
+        held,
+        decision,
+        session,
+        connection_id=rules.connection_id,
+        connection_provider=rules.connection_provider,
+        connection_reason=rules.connection_reason,
+        connection_paid_by=rules.connection_paid_by,
+        connection_fallback=rules.connection_fallback,
+        route=rules.route,
+        serving=rules.serving,
+    )
 
 
 def work_of(ask: Ask, pin: Pin | None, reading: Json) -> Work:

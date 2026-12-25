@@ -1,7 +1,7 @@
 """One HTTP adapter for every provider connection, with each provider's auth and wires."""
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import httpx
 
@@ -16,7 +16,7 @@ class Route:
     connection_id: uuid.UUID | None
     provider: str
     base_url: str
-    api_key: str
+    api_key: str = field(repr=False)
     session: str | None = None
 
 
@@ -38,9 +38,7 @@ def route_for(
     )
 
 
-def adapter_for(
-    client: httpx.AsyncClient, route: Route, idle_timeout_s: float
-) -> OpenRouter:
+def adapter_for(client: httpx.AsyncClient, route: Route, idle_timeout_s: float) -> OpenRouter:
     """Build the request sender for one routed call."""
     provider: Provider = provider_of(route.provider)
     extra: dict[str, str] = {}

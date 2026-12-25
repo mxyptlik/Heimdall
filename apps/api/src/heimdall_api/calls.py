@@ -5,13 +5,14 @@ provider or is cancelled by the caller.
 """
 
 import asyncio
+import inspect
 import json
 import logging
 import re
 import uuid
 from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import suppress
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from functools import partial
 from typing import Any, Protocol
@@ -20,7 +21,9 @@ import httpx
 from fastapi import Request, Response
 from starlette.types import Receive, Scope, Send
 
+from .adapters import Route, adapter_for
 from .books import DB_ERRORS, book
+from .connection_service import ConnectionService, payload_for_offer
 from .errors import ApiError
 from .formats import Format, Outcome
 from .ledger import (
@@ -48,6 +51,12 @@ class Rests(Protocol):
     def rest(self, model: str, *, not_private: bool = False) -> None: ...
 
 
+class Sender(Protocol):
+    async def open(
+        self, fmt: Format, body: bytes, *, stream: bool, sent: asyncio.Event | None = None
+    ) -> Upstream: ...
+
+
 class Spawn(Protocol):
     def __call__[T](self, work: Coroutine[Any, Any, T]) -> asyncio.Task[T]: ...
 
@@ -67,6 +76,10 @@ class Plan:
     connection_reason: str | None = None
     connection_paid_by: str | None = None
     connection_fallback: bool = False
+    route: Route | None = field(default=None, repr=False, compare=False)
+    """The ephemeral route for a chosen connection. Never part of a decision or receipt."""
+    serving: Any = field(default=None, repr=False, compare=False)
+    """The connection service's resolution, kept for same-model failover."""
 
     @property
     def no_training(self) -> bool:
@@ -89,7 +102,7 @@ class Call:
     fmt: Format
     hold: Hold
     plan: Plan
-    backups: tuple[Callable[[], Plan], ...]
+    backups: tuple[Callable[[], Plan | None | Awaitable[Plan | None]], ...]
     """What to try next, in order, after an outage that certainly cost nothing."""
     keep_reply: bool
     ignored: tuple[str, ...] = ()
@@ -160,12 +173,32 @@ class Calls:
         router: Rests,
         timeout_s: float,
         spawn: Spawn,
+        *,
+        client: httpx.AsyncClient | None = None,
+        idle_timeout_s: float | None = None,
+        connections: ConnectionService | None = None,
     ) -> None:
         self._ledger = ledger
         self._provider = provider
         self._router = router
         self._timeout = timeout_s
         self._spawn = spawn
+        self._client = client
+        self._idle_timeout_s = idle_timeout_s
+        self._connections = connections
+
+    def _sender(self, plan: Plan) -> Sender:
+        """The adapter for this plan: its route's own adapter, or the legacy provider."""
+        if plan.route is None:
+            return self._provider
+        if self._client is None:
+            raise ApiError(
+                503,
+                "CONNECTIONS_UNAVAILABLE",
+                "Connecting provider accounts is not set up on this server.",
+            )
+        idle = self._timeout if self._idle_timeout_s is None else self._idle_timeout_s
+        return adapter_for(self._client, plan.route, idle)
 
     async def whole(self, call: Call) -> Response:
         # Finishes even if the caller leaves: it is paid for either way.
@@ -175,7 +208,8 @@ class Calls:
         outcome = Outcome()
         try:
             async with asyncio.timeout(self._timeout):
-                upstream = await self._provider.open(call.fmt, call.plan.payload, stream=False)
+                sender = self._sender(call.plan)
+                upstream = await sender.open(call.fmt, call.plan.payload, stream=False)
                 try:
                     self._note(call, upstream)
                     content = await read_all(upstream.reply)
@@ -218,8 +252,9 @@ class Calls:
 
     async def _open_stream(self, call: Call, gone: asyncio.Task[None]) -> tuple[Call, Upstream]:
         sent = asyncio.Event()
+        sender = self._sender(call.plan)
         opening = asyncio.create_task(
-            self._provider.open(call.fmt, call.plan.payload, stream=True, sent=sent)
+            sender.open(call.fmt, call.plan.payload, stream=True, sent=sent)
         )
         await asyncio.wait(
             {opening, gone}, timeout=self._timeout, return_when=asyncio.FIRST_COMPLETED
@@ -329,7 +364,10 @@ class Calls:
             await book(lambda: self._ledger.accepted(call.hold, generation_id))
 
     async def _fall_back(self, call: Call, exc: ProviderRefused) -> Call | None:
-        """After an outage that certainly cost nothing, hold and prepare the backup model."""
+        """After a certain refusal, try another connection first, then a backup model."""
+        moved = await self._fail_over_connection(call)
+        if moved is not None:
+            return moved
         if exc.status in _UNAVAILABLE:
             theirs = exc.privacy and call.plan.no_training
             self._router.rest(call.plan.model, not_private=theirs)
@@ -337,7 +375,12 @@ class Calls:
             return None
         first = call.plan.decision.get("instead_of", call.plan.model)
         for tried, make in enumerate(call.backups, 1):
-            plan = make()
+            made = make()
+            if inspect.isawaitable(made):
+                made = await made
+            if made is None:
+                continue
+            plan = made
             if not (call.allowed is None or await call.allowed(plan.model)):
                 continue
             plan = replace(plan, decision={**plan.decision, "instead_of": first})
@@ -370,6 +413,56 @@ class Calls:
             log.warning("%s unavailable (%s); using backup", call.plan.model, _why(exc))
             return replace(call, hold=fresh, plan=plan, backups=call.backups[tried:])
         return None
+
+    async def _fail_over_connection(self, call: Call) -> Call | None:
+        """Move to the next eligible connection for the same model after a certain refusal."""
+        if self._connections is None or call.plan.route is None or call.plan.serving is None:
+            return None
+        next_serving = await self._connections.failover(call.plan.serving)
+        if next_serving is None:
+            return None
+        choice = next_serving.choice
+        fallback = (
+            call.plan.connection_fallback
+            or next_serving.fallback
+            or (call.plan.connection_paid_by == "plan" and choice.paid_by == "use")
+        )
+        new_plan = replace(
+            call.plan,
+            route=next_serving.route,
+            serving=next_serving,
+            payload=payload_for_offer(call.plan.payload, choice.offer),
+            connection_id=choice.connection_id,
+            connection_provider=choice.provider_id,
+            connection_reason=choice.reason,
+            connection_paid_by=choice.paid_by,
+            connection_fallback=fallback,
+            session=(
+                None
+                if call.plan.session is None
+                else replace(call.plan.session, connection_id=choice.connection_id)
+            ),
+        )
+        fresh = replace(call.hold, attempt_id=uuid.uuid4())
+        try:
+            await self._ledger.replace(
+                call.hold,
+                new_plan.model,
+                new_plan.held_nanos,
+                new_plan.decision,
+                new_plan.session,
+                fresh=fresh,
+                attribution=new_plan.attribution,
+            )
+        except OverCap:
+            return None
+        except (Suspended, KeyRevoked, TooManyRunning, LookupError):
+            return None
+        except DB_ERRORS:
+            await book(partial(self._ledger.undo, fresh, new_plan.session))
+            return None
+        log.warning("%s refused on one connection; using another", call.plan.model)
+        return replace(call, hold=fresh, plan=new_plan)
 
     async def _release(self, call: Call, code: str) -> None:
         await book(lambda: self._ledger.release(call.hold, code, call.plan.session))
