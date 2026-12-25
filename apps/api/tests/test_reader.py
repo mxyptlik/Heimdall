@@ -14,6 +14,7 @@ import pytest
 
 from heimdall_api import db
 from heimdall_api.access import Access, Limits
+from heimdall_api.adapters import LOOKUP_PROVIDERS
 from heimdall_api.formats import FORMATS, Format
 from heimdall_api.ledger import Balance, Ledger
 from heimdall_api.ranking import load_tasks
@@ -465,7 +466,7 @@ async def test_receipts_and_book_keeping_cope_with_a_reading(bench: Bench) -> No
 
     # A reading whose cost is unknown has no provider id, so it is never asked about.
     await bench.pool.execute("UPDATE core.attempts SET next_lookup_at = now() - interval '1 hour'")
-    assert await bench.ledger.due_lookups() == []
+    assert await bench.ledger.due_lookups(LOOKUP_PROVIDERS) == []
 
     # One that a crash left behind is counted as spent by the sweep.
     before = (await bench.balance()).spent_nanos

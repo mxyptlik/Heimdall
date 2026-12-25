@@ -45,6 +45,9 @@ class Route:
     session: str | None = None
 
 
+# Providers whose adapter can ask what a finished call cost. The others always answer None.
+LOOKUP_PROVIDERS = frozenset({"openrouter", "vercel"})
+
 AdapterFactory = Callable[[httpx.AsyncClient, Route, float], Adapter]
 
 
