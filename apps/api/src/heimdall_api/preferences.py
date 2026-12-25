@@ -243,7 +243,7 @@ class PreferenceStore:
         if not keys:
             return None
         row = await self._pool.fetchrow(
-            "SELECT key, connection_id, written_by_request, revision"
+            "SELECT key, connection_id, committed_connection_id, written_by_request, revision"
             " FROM core.session_connections"
             " WHERE workspace_id = $1 AND key = ANY($2::bytea[])"
             " ORDER BY array_position($2::bytea[], key) LIMIT 1",
@@ -252,7 +252,12 @@ class PreferenceStore:
         )
         if row is None:
             return ConnectionMemory(key=keys[0], snapshotted=True, workspace=workspace)
-        before = row["connection_id"] if row["written_by_request"] is None else None
+        if row["committed_connection_id"] is not None:
+            before = row["committed_connection_id"]
+        elif row["written_by_request"] is None:
+            before = row["connection_id"]
+        else:
+            before = None
         return ConnectionMemory(
             key=row["key"],
             before=before,
