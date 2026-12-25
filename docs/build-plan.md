@@ -30,7 +30,7 @@ Someone with any agent changes one address and one key. Nothing else.
 | Accounts, keys, sign-in, invitations | `access.py`, `people.py`, `signin.py`, `mail.py`      | Same                                      |
 | Receipts                             | `receipts.py`                                         | Gains fields, keeps its shape             |
 | Database and its history             | `migrations/`                                         | New tables are added on top               |
-| Scorecard                            | `lab/scorecard.py`, `src/heimdall_api/scorecard.json` | 770 models. The raw material for rankings |
+| Scorecard                            | `lab/scorecard.py`, `src/heimdall_api/scorecard.json` | 708 models. The raw material for rankings |
 | Test lab                             | `lab/`                                                | Used for both checkpoints                 |
 | The console's workspace pages        | `apps/web/src/app/workspaces`                         | Already use the Python service            |
 
@@ -162,7 +162,7 @@ Two more changes came out of this: up to three backups are tried instead of one,
 
 Not tried yet: Claude Code and Codex with real models, Pi, longer work, and any paid model.
 
-**Phase 1 status, 2026-12-23: built, passes its test.** 36 tasks, all of the scorecard's 770 models, a full order for every task, also with 80% of scores and 30% of prices and facts removed. It is not connected to live requests; that is phase 3. How close to the best counts as "close" is a setting that has not been tuned.
+**Phase 1 status, 2026-12-23: built, passes its test.** 36 tasks, all of the scorecard's 770 models (708 since 2026-12-25, when 48 embedding and 14 reranking models were removed), a full order for every task, also with 80% of scores and 30% of prices and facts removed. It is not connected to live requests; that is phase 3. How close to the best counts as "close" is a setting that has not been tuned.
 
 **Phase 3 status, 2026-12-24: built; tried on free models only.** `auto` runs the gates, ranking and value rule on live requests, with each customer's own model list, and still chooses with the reader off or broken. The tests run against a stand-in provider. `routing.py` and the `pool.json` table were kept, not replaced: the evaluation lab uses them through `HEIMDALL_POOL_FILE`. Open: only one decision model is set at a time, so tasks go unread while it is busy; the pass mark, closeness and tokens per effort level are guesses, and there is no page for choosing models.
 
