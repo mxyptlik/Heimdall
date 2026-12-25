@@ -29,11 +29,13 @@ from typing import Any
 import httpx
 
 from .adapters import Adapter, Route, adapter_for
+from .catalog import Unusable
 from .choosing import (
     ChoiceDiagnosis,
     ConnectionChoice,
     RequestFacts,
     diagnose_connections,
+    effective_output_tokens,
     failover_decision,
 )
 from .choosing import (
@@ -41,9 +43,9 @@ from .choosing import (
 )
 from .connections import BY_ID, Connection, ConnectionStore, FormatName
 from .errors import ApiError, invalid
-from .live import LiveRouter
+from .live import DEFAULT_OUTPUT_TOKENS, LiveRouter
 from .offer import Media, Offer
-from .offer_catalog import OfferCatalog, build_offer_catalog
+from .offer_catalog import OfferCatalog, build_offer_catalog, model_for_offer
 from .offer_matching import group_offers
 from .offer_store import OfferStore
 from .plan_usage import PlanSnapshot, PlanUsageStore, availability_at, effective_at
@@ -122,7 +124,7 @@ def facts_for_request(
         format=format_name(request_format),
         now=now,
         input_tokens=ask.input_tokens,
-        output_tokens=ask.output_limit or 0,
+        output_tokens=(ask.output_limit if ask.output_limit is not None else DEFAULT_OUTPUT_TOKENS),
         reads=media_needs(ask.turns.needs),
         writes=frozenset(),
         tools=ask.turns.tools > 0,
@@ -132,6 +134,7 @@ def facts_for_request(
         conversation_connection=conversation_connection,
         refused=refused,
         resting=resting,
+        output_default=ask.output_limit is None,
     )
 
 
@@ -243,6 +246,8 @@ class Serving:
     tried: frozenset[uuid.UUID] = frozenset()
     fallback: bool = False
     """Whether the chosen paid connection serves because a plan connection was used up."""
+    card: Mapping[str, Any] | None = None
+    """The matched scorecard card for this model, when one exists."""
 
 
 class ConnectionService:
@@ -266,6 +271,33 @@ class ConnectionService:
     def _now(self) -> datetime:
         now = self._clock()
         return now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
+
+    def _card_for(self, model: str) -> Mapping[str, Any] | None:
+        return next((card for card in self._cards if card.get("model_id") == model), None)
+
+    def _offer_problem(
+        self, offer: Offer, model: str, card: Mapping[str, Any] | None
+    ) -> str | None:
+        try:
+            model_for_offer(offer, card, model_id=model)
+        except Unusable as exc:
+            return f"{offer.connection}/{offer.id}: {exc}"
+        except (KeyError, TypeError, ValueError, ArithmeticError, AttributeError) as exc:
+            return f"{offer.connection}/{offer.id}: {type(exc).__name__}"
+        return None
+
+    def _usable_offers(
+        self, offers: Sequence[Offer], model: str, card: Mapping[str, Any] | None
+    ) -> tuple[tuple[Offer, ...], tuple[str, ...]]:
+        usable: list[Offer] = []
+        problems: list[str] = []
+        for offer in offers:
+            problem = self._offer_problem(offer, model, card)
+            if problem is None:
+                usable.append(offer)
+            else:
+                problems.append(problem)
+        return tuple(usable), tuple(problems)
 
     async def resolve(
         self,
@@ -291,27 +323,35 @@ class ConnectionService:
             named_connection=named_connection,
             conversation_connection=conversation_connection,
         )
-        offers = await self._offers_of_workspace(stored, model)
+        card = self._card_for(model)
+        usable, problems = self._usable_offers(
+            await self._offers_of_workspace(stored, model), model, card
+        )
         plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
         if stored and self._plans is not None:
             plans = plan_states(await self._plans.for_workspace(workspace, at=now), now)
-        diagnosis = diagnose_connections(facts, stored, offers, plans)
+        diagnosis = diagnose_connections(facts, stored, usable, plans)
         if diagnosis.choice is None:
+            if problems and not usable:
+                raise _unusable_offers(model, problems)
             raise _no_connection(model, diagnosis)
-        route = await self._route(workspace, diagnosis.choice)
-        fallback = diagnosis.choice.paid_by == "use" and any(
+        chosen = diagnosis.choice
+        chosen_facts = replace(facts, output_tokens=effective_output_tokens(facts, chosen.offer))
+        route = await self._route(workspace, chosen)
+        fallback = chosen.paid_by == "use" and any(
             entry.reason == "plan_used_up" for entry in diagnosis.excluded
         )
         return Serving(
             workspace=workspace,
             model=model,
-            facts=facts,
+            facts=chosen_facts,
             connections=stored,
-            offers=offers,
+            offers=usable,
             plans=plans,
-            choice=diagnosis.choice,
+            choice=chosen,
             route=route,
             fallback=fallback,
+            card=card,
         )
 
     async def with_offers(
@@ -357,6 +397,8 @@ class ConnectionService:
         """
         refused = frozenset({*serving.facts.refused, *serving.tried, serving.choice.connection_id})
         facts = replace(serving.facts, refused=refused)
+        if facts.output_default:
+            facts = replace(facts, output_tokens=DEFAULT_OUTPUT_TOKENS)
         decision = failover_decision(
             facts,
             serving.connections,
@@ -372,13 +414,18 @@ class ConnectionService:
         fallback = serving.fallback or (
             serving.choice.paid_by == "plan" and decision.choice.paid_by == "use"
         )
+        next_facts = replace(
+            facts,
+            output_tokens=effective_output_tokens(facts, decision.choice.offer),
+        )
         return replace(
             serving,
-            facts=facts,
+            facts=next_facts,
             choice=decision.choice,
             route=route,
             tried=refused,
             fallback=fallback,
+            card=serving.card or self._card_for(serving.model),
         )
 
     async def _stored_offers(self, stored: Sequence[Connection]) -> tuple[Offer, ...]:
@@ -475,6 +522,17 @@ class ConnectionService:
             base_url=provider.base_url,
             api_key=secret,
         )
+
+
+def _unusable_offers(model: str, problems: Sequence[str]) -> ApiError:
+    explanation = "; ".join(problems)
+    if len(explanation) > MOST_EXPLANATION:
+        explanation = explanation[: MOST_EXPLANATION - 3] + "..."
+    return ApiError(
+        503,
+        NO_SUITABLE_CONNECTION,
+        f"No connection can hold {model}: {explanation}.",
+    )
 
 
 def _no_connection(model: str, diagnosis: ChoiceDiagnosis) -> ApiError:

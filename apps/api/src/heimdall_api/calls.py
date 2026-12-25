@@ -23,7 +23,7 @@ from starlette.types import Receive, Scope, Send
 
 from .adapters import Route, adapter_for
 from .books import DB_ERRORS, book
-from .connection_service import ConnectionService, payload_for_offer
+from .connection_service import ConnectionService
 from .costs import cost_of
 from .errors import ApiError
 from .formats import Format, Outcome
@@ -86,6 +86,8 @@ class Plan:
     """The ephemeral route for a chosen connection. Never part of a decision or receipt."""
     serving: Any = field(default=None, repr=False, compare=False)
     """The connection service's resolution, kept for same-model failover."""
+    replan: Callable[[Any], "Plan"] | None = field(default=None, repr=False, compare=False)
+    """Rebuilds this plan for another connection, when one is chosen."""
 
     @property
     def no_training(self) -> bool:
@@ -462,59 +464,62 @@ class Calls:
 
     async def _fail_over_connection(self, call: Call) -> Call | None:
         """Move to the next eligible connection for the same model after a certain refusal."""
-        if self._connections is None or call.plan.route is None or call.plan.serving is None:
-            return None
-        try:
-            next_serving = await self._connections.failover(call.plan.serving)
-        except ApiError:
-            return None
-        if next_serving is None:
+        if (
+            self._connections is None
+            or call.plan.route is None
+            or call.plan.serving is None
+            or call.plan.replan is None
+        ):
             return None
         if call.allowed is not None and not await call.allowed(call.plan.model):
             return None
-        choice = next_serving.choice
-        fallback = (
-            call.plan.connection_fallback
-            or next_serving.fallback
-            or (call.plan.connection_paid_by == "plan" and choice.paid_by == "use")
-        )
-        new_plan = replace(
-            call.plan,
-            route=next_serving.route,
-            serving=next_serving,
-            payload=payload_for_offer(call.plan.payload, choice.offer),
-            pricing=choice.offer,
-            connection_id=choice.connection_id,
-            connection_provider=choice.provider_id,
-            connection_reason=choice.reason,
-            connection_paid_by=choice.paid_by,
-            connection_fallback=fallback,
-            session=(
-                None
-                if call.plan.session is None
-                else replace(call.plan.session, connection_id=choice.connection_id)
-            ),
-        )
-        fresh = replace(call.hold, attempt_id=uuid.uuid4())
-        try:
-            await self._ledger.replace(
-                call.hold,
-                new_plan.model,
-                new_plan.held_nanos,
-                new_plan.decision,
-                new_plan.session,
-                fresh=fresh,
-                attribution=new_plan.attribution,
+        serving = call.plan.serving
+        while True:
+            try:
+                next_serving = await self._connections.failover(serving)
+            except ApiError:
+                return None
+            if next_serving is None:
+                return None
+            try:
+                candidate = call.plan.replan(next_serving)
+            except ApiError:
+                serving = next_serving
+                continue
+            fallback = (
+                call.plan.connection_fallback
+                or next_serving.fallback
+                or (call.plan.connection_paid_by == "plan" and next_serving.choice.paid_by == "use")
             )
-        except OverCap:
-            return None
-        except (Suspended, KeyRevoked, TooManyRunning, LookupError):
-            return None
-        except DB_ERRORS:
-            await book(partial(self._ledger.undo, fresh, new_plan.session))
-            return None
-        log.warning("%s refused on one connection; using another", call.plan.model)
-        return replace(call, hold=fresh, plan=new_plan)
+            decision = dict(candidate.decision)
+            if "instead_of" in call.plan.decision and "instead_of" not in decision:
+                decision["instead_of"] = call.plan.decision["instead_of"]
+            new_plan = replace(
+                candidate,
+                connection_fallback=fallback,
+                decision=decision,
+            )
+            fresh = replace(call.hold, attempt_id=uuid.uuid4())
+            try:
+                await self._ledger.replace(
+                    call.hold,
+                    new_plan.model,
+                    new_plan.held_nanos,
+                    new_plan.decision,
+                    new_plan.session,
+                    fresh=fresh,
+                    attribution=new_plan.attribution,
+                )
+            except OverCap:
+                serving = next_serving
+                continue
+            except (Suspended, KeyRevoked, TooManyRunning, LookupError):
+                return None
+            except DB_ERRORS:
+                await book(partial(self._ledger.undo, fresh, new_plan.session))
+                return None
+            log.warning("%s refused on one connection; using another", call.plan.model)
+            return replace(call, hold=fresh, plan=new_plan)
 
     async def _release(self, call: Call, code: str) -> None:
         await book(lambda: self._ledger.release(call.hold, code, call.plan.session))

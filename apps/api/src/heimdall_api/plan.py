@@ -3,19 +3,21 @@
 import json
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from .adapters import Route
 from .calls import Plan
+from .catalog import Unusable
 from .effort import that_fits
-from .errors import invalid
+from .errors import ApiError, invalid
 from .formats import Format, Json, Media
 from .guard import refuse_too_many_parts
 from .ledger import Session, Work
 from .live import DEFAULT_OUTPUT_TOKENS
 from .money import nanos_to_usd
 from .offer import Offer
+from .offer_catalog import model_for_offer
 from .pool import Choice, Model
 from .provider import data_rule, host_rules
 from .routing import EXPECTED_OUTPUT_TOKENS, Ask, Pin
@@ -23,6 +25,55 @@ from .signs import COMPLAINT, signs
 
 # Room for the template and tool instructions a provider wraps around the request.
 OVERHEAD_TOKENS = 2048
+_NO_SUITABLE_CONNECTION = "NO_SUITABLE_CONNECTION"
+
+
+def _offer_model(offer: Offer, model_id: str, card: Mapping[str, Any] | None) -> Model:
+    """The chosen offer's own limits, prices and abilities as a Model, or fail closed."""
+    try:
+        return model_for_offer(offer, card, model_id=model_id)
+    except Unusable as exc:
+        raise ApiError(
+            503,
+            _NO_SUITABLE_CONNECTION,
+            f"The offer for {model_id} on {offer.connection} cannot hold this request: {exc}.",
+        ) from exc
+    except (KeyError, TypeError, ValueError, ArithmeticError, AttributeError) as exc:
+        raise ApiError(
+            503,
+            _NO_SUITABLE_CONNECTION,
+            f"The offer for {model_id} on {offer.connection} has unusable limits or prices.",
+        ) from exc
+
+
+def serving_fields(serving: Any | None) -> dict[str, Any]:
+    """Plan rule fields for a chosen connection, or the legacy defaults."""
+    if serving is None:
+        return {
+            "route": None,
+            "sent_model": None,
+            "connection_id": None,
+            "connection_provider": None,
+            "connection_reason": None,
+            "connection_paid_by": None,
+            "connection_fallback": False,
+            "offer": None,
+            "offer_card": None,
+            "serving": None,
+        }
+    choice = serving.choice
+    return {
+        "route": serving.route,
+        "sent_model": choice.offer.id,
+        "connection_id": choice.connection_id,
+        "connection_provider": choice.provider_id,
+        "connection_reason": choice.reason,
+        "connection_paid_by": choice.paid_by,
+        "connection_fallback": serving.fallback,
+        "offer": choice.offer,
+        "offer_card": serving.card,
+        "serving": serving,
+    }
 
 
 def _no_constants(name: str) -> None:
@@ -67,7 +118,9 @@ class PlanRules:
     """A rough guess."""
     work: Work | None
     offer: Offer | None = None
-    """The chosen connection's offer, when its pricing should be used instead of the pool model."""
+    """The chosen connection's offer, when its facts should be used instead of the pool model."""
+    offer_card: Mapping[str, Any] | None = None
+    """The matched card for the offer, when known."""
     route: Route | None = None
     """Where to send the call, when a workspace connection was chosen."""
     sent_model: str | None = None
@@ -83,7 +136,11 @@ class PlanRules:
 
 def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules: PlanRules) -> Plan:
     """The exact call to send for one choice of model, and the most it could cost."""
-    model = rules.models[choice.model]
+    model = (
+        rules.models[choice.model]
+        if rules.offer is None
+        else _offer_model(rules.offer, choice.model, rules.offer_card)
+    )
     limit = min(asked or DEFAULT_OUTPUT_TOKENS, model.max_output_tokens)
     # The prompt and the answer share one window. The size is a guess, so never squeeze to nothing.
     room = model.context_tokens - int(rules.input_tokens * 1.1)
@@ -119,6 +176,15 @@ def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules:
         "data_collection": data_rule(rules.no_training),
         "held": nanos_to_usd(held),
     }
+    if rules.offer is not None:
+        evidence = {
+            "id": rules.offer.id,
+            "connection": rules.offer.connection,
+            "read_at": rules.offer.read_at.isoformat(),
+        }
+        decision["offer"] = evidence
+        decision["offer_id"] = rules.offer.id
+        decision["offer_read_at"] = rules.offer.read_at.isoformat()
     session = None
     if rules.session_key is not None:
         was = rules.before
@@ -133,6 +199,10 @@ def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules:
             connection_id=rules.connection_id,
         )
     pricing: Model | Offer = model if rules.offer is None else rules.offer
+
+    def replan(target: Any) -> Plan:
+        return make_plan(fmt, body, choice, asked, replace(rules, **serving_fields(target)))
+
     return Plan(
         model.id,
         effort,
@@ -148,6 +218,7 @@ def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules:
         pricing=pricing,
         route=rules.route,
         serving=rules.serving,
+        replan=replan,
     )
 
 

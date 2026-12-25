@@ -44,6 +44,7 @@ from .choosing import (
     RequestFacts,
     TokenPrice,
     diagnose_connections,
+    effective_output_tokens,
     price_for_request,
 )
 from .connections import Connection, PaidBy
@@ -70,6 +71,7 @@ __all__ = [
     "cost_for_offer",
     "cost_nanos_for_offer",
     "diagnose_offer",
+    "model_for_offer",
     "nanos_for_offer",
     "offer_backed_catalog",
     "price_for_model_offer",
@@ -151,7 +153,29 @@ class OfferFacts:
         Unknown limits or prices make it unusable rather than guessed.
         """
         day = today if today is not None else datetime.now(UTC).date()
-        return make_model(self.as_card(), day, image_ceiling(self.model_id))
+        return model_for_offer(self.offer, self.card, model_id=self.model_id, today=day)
+
+
+def model_for_offer(
+    offer: Offer,
+    card: Card | None = None,
+    *,
+    model_id: str | None = None,
+    today: date | None = None,
+) -> Model:
+    """One offer's router model built only from that offer's card facts.
+
+    Limits, abilities and prices come from ``offer``; ``card`` supplies identity and scores.
+    Raises :class:`~heimdall_api.catalog.Unusable` when limits or prices are unknown or cannot
+    be bounded.
+    """
+    source: dict[str, Any] = dict(card) if card is not None else {}
+    target: Any = model_id if model_id is not None else source.get("model_id", offer.id)
+    if not isinstance(target, str) or not target:
+        target = offer.id
+    source["model_id"] = target
+    day = today if today is not None else datetime.now(UTC).date()
+    return make_model(as_card(offer, source), day, image_ceiling(target))
 
 
 @dataclass(frozen=True)
@@ -428,7 +452,7 @@ def select_offer(
     price = price_for_offer(
         choice.offer,
         request.input_tokens,
-        request.output_tokens,
+        effective_output_tokens(request, choice.offer),
         request.now,
     )
     standard = nanos_for_offer(choice.offer, request.input_tokens)

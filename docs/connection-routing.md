@@ -103,6 +103,12 @@ This section supersedes the earlier foundation report below.
 - A renewed plan window no longer keeps a stale `remaining = 0` in `plan_states`.
 - Paid connections whose stored plan state is exhausted or limited are now ruled out by
   `choosing` as well as plan connections.
+- Requests on stored connections are planned and held from the chosen offer's own limits,
+  prices and abilities, including same-model connection failover and backup models. Omitted
+  `max_tokens` uses the effective default output limit, selected offer evidence is recorded in
+  the decision, and unknown or unusable offer facts fail closed. Same-model failover skips
+  offers that cannot hold the request or exceed the cap and updates the ledger hold in one
+  transaction.
 
 ### Verification run
 
@@ -122,9 +128,6 @@ isolation. Required targeted run: `134 passed` across `test_integration_e2e.py`,
 
 - `ConnectionService._route` leaves `Route.session` unset, so OpenCode Go/Zen generate a fresh
   `x-opencode-session` for each call rather than reusing one per conversation.
-- `make_plan` still takes hold amounts and output limits from the catalog/pool model; the chosen
-  offer is used for calculated cost and attribution, not for the worst-case hold. Same-model
-  failover keeps the original hold amount.
 - `/v1/models` still lists the full router catalog, not the offer-backed view.
 - The web pages for connecting accounts, showing plan usage and the auto-switch switch remain
   frontend work; the API routes exist.
