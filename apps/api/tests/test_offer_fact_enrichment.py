@@ -270,7 +270,7 @@ def test_an_endless_list_is_refused_whole() -> None:
         read(price_list(openai={f"m{n}": both for n in range(200)}))
     model = facts()["openai"]["models"]["gpt-6.3-astra"]
     many = {f"m{n}": model | {"id": f"m{n}"} for n in range(3000)}
-    with pytest.raises(ValueError, match="too large"):
+    with pytest.raises(ValueError, match="too many"):
         fill.read_facts(exact(facts(openai={"models": many})), NOW)
     levels = [{"type": "effort", "values": [f"level-{n}" for n in range(200_000)]}]
     huge = {"gpt-6.3-astra": model | {"reasoning_options": levels}}
