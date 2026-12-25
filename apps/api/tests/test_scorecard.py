@@ -92,6 +92,8 @@ def test_embedders_and_rerankers_get_no_card(output: str) -> None:
     "architecture",
     [
         None,
+        "text->text",
+        ["text"],
         {},
         {"input_modalities": ["text"]},
         {"input_modalities": ["text"], "output_modalities": None},
@@ -101,7 +103,7 @@ def test_embedders_and_rerankers_get_no_card(output: str) -> None:
     ],
 )
 def test_a_model_that_does_not_say_what_it_reads_and_writes_gets_no_card(
-    architecture: dict[str, Any] | None,
+    architecture: object,
 ) -> None:
     models = [model("a/chat"), model("a/odd", architecture=architecture)]
     cards = scorecard.build(models, [], {"a/chat": [], "a/odd": []}, DAY)

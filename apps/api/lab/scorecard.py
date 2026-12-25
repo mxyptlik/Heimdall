@@ -207,7 +207,9 @@ def has_card(model: Mapping[str, Any]) -> bool:
     """
     if model["id"].startswith("~"):
         return False
-    about = model.get("architecture") or {}
+    about = model.get("architecture")
+    if not isinstance(about, Mapping):
+        return False
     reads, writes = about.get("input_modalities"), about.get("output_modalities")
     if not isinstance(reads, list) or not isinstance(writes, list):
         return False
