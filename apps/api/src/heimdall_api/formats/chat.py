@@ -148,6 +148,25 @@ class Chat(Format):
     def has_effort(self, body: Json) -> bool:
         return super().has_effort(body) or body.get("reasoning_effort") is not None
 
+    @staticmethod
+    def for_openai(body: Json) -> bool:
+        """Rename what OpenAI's own API calls differently. True if anything changed.
+
+        The output limit keeps its value, so holds and billing still describe it.
+        """
+        changed = False
+        if "max_tokens" in body:
+            body["max_completion_tokens"] = body.pop("max_tokens")
+            changed = True
+        asked = body.get("reasoning")
+        # Without an effort there is nothing to translate, so OpenAI gets to refuse it.
+        if isinstance(asked, dict) and asked.get("effort") is not None:
+            del body["reasoning"]
+            if body.get("reasoning_effort") is None:
+                body["reasoning_effort"] = asked["effort"]
+            changed = True
+        return changed
+
     def error_event(self, code: str, message: str) -> bytes:
         body = {
             "object": "chat.completion.chunk",

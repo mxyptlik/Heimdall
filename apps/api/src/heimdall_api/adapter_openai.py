@@ -9,6 +9,7 @@ from typing import Any, Protocol, cast
 import httpx
 
 from .formats.base import Format
+from .formats.chat import Chat
 from .ledger import Usage
 from .provider import ProviderRefused, ProviderUncertain, Upstream, read_all
 
@@ -36,6 +37,7 @@ class _Route(Protocol):
 class OpenAIAdapter:
     def __init__(self, client: httpx.AsyncClient, route: _Route, idle_timeout_s: float) -> None:
         self._client = client
+        self._provider = route.provider
         self._base = (route.base_url or DEFAULT_BASE_URL).rstrip("/")
         self._key = route.api_key
         self._idle = idle_timeout_s
@@ -56,7 +58,7 @@ class OpenAIAdapter:
             if step.endswith("send_request_headers.started"):
                 started.set()
 
-        payload = _without_openrouter_fields(body)
+        payload = _for_openai(body, chat=fmt.name == "chat" and self._provider == "openai")
         # Without streaming nothing arrives until the end, so only the overall limit applies.
         timeout = httpx.Timeout(self._idle if stream else None, connect=10, pool=30)
         request = self._client.build_request(
@@ -117,16 +119,17 @@ def _reason_given(content: bytes) -> str | None:
     return message[:500] if isinstance(message, str) else None
 
 
-def _without_openrouter_fields(body: bytes) -> bytes:
-    """OpenRouter-only routing fields are not understood by OpenAI."""
+def _for_openai(body: bytes, *, chat: bool) -> bytes:
+    """Drop OpenRouter-only routing fields, and use OpenAI's own names in chat calls."""
     try:
         data = json.loads(body)
     except (ValueError, TypeError, RecursionError):
         return body
     if not isinstance(data, dict):
         return body
-    if "provider" in data or "plugins" in data:
-        data.pop("provider", None)
-        data.pop("plugins", None)
-        return json.dumps(data, separators=(",", ":")).encode()
-    return body
+    changed = "provider" in data or "plugins" in data
+    data.pop("provider", None)
+    data.pop("plugins", None)
+    if chat:
+        changed = Chat.for_openai(data) or changed
+    return json.dumps(data, separators=(",", ":")).encode() if changed else body
