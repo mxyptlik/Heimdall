@@ -260,6 +260,7 @@ class Answers:
                     plan.decision,
                     plan.session,
                     hold=hold,
+                    attribution=plan.attribution,
                 )
             except DB_ERRORS:
                 # It may have been saved all the same, and nothing will be sent for it.

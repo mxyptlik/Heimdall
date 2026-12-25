@@ -74,6 +74,26 @@ class Hold:
 
 
 @dataclass(frozen=True)
+class Attribution:
+    """A snapshot of the connection that served an attempt, so history survives deletion."""
+
+    connection_id: uuid.UUID | None = None
+    provider: str | None = None
+    reason: str | None = None
+    paid_by: str | None = None
+    fallback: bool = False
+
+    def is_empty(self) -> bool:
+        return (
+            self.connection_id is None
+            and self.provider is None
+            and self.reason is None
+            and self.paid_by is None
+            and not self.fallback
+        )
+
+
+@dataclass(frozen=True)
 class Replay:
     request_id: uuid.UUID
     response: bytes
@@ -171,18 +191,25 @@ class Ledger:
             raise LookupError("unknown workspace")
         return Balance(row["cap_nanos"], row["held_nanos"], row["spent_nanos"])
 
+    @staticmethod
+    def _refusal(exc: asyncpg.PostgresError) -> Exception | None:
+        kind = _REFUSALS.get(exc.sqlstate or "")
+        if kind is None:
+            return None
+        if kind is LookupError:
+            return LookupError("unknown attempt")
+        return kind()
+
     async def _call(self, sql: str, *args: Any) -> asyncpg.Record | None:
         """Run one ledger function, turning its SQLSTATE refusals back into exceptions."""
         try:
             async with self._pool.acquire(timeout=10) as conn:
                 return await conn.fetchrow(sql, *args)
         except asyncpg.PostgresError as exc:
-            kind = _REFUSALS.get(exc.sqlstate or "")
-            if kind is None:
+            known = self._refusal(exc)
+            if known is None:
                 raise
-            if kind is LookupError:
-                raise LookupError("unknown attempt") from exc
-            raise kind from exc
+            raise known from exc
 
     async def reserve(
         self,
@@ -197,17 +224,21 @@ class Ledger:
         session: Session | None,
         *,
         hold: Hold | None = None,
+        attribution: Attribution | None = None,
     ) -> Hold | Replay:
         """Claim the key and hold the money together, or do neither.
 
         Give `hold` to know what to `undo` if the database fails before it answers.
+        `attribution` records which connection served the attempt and why.
         """
         hold = hold or Hold(uuid.uuid4(), uuid.uuid4())
         work = session.work if session is not None else None
-        row = await self._call(
+        sql = (
             "SELECT core.reserve($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb,"
             " $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)"
-            " AS claimed",
+            " AS claimed"
+        )
+        args = (
             hold.request_id,
             hold.attempt_id,
             workspace,
@@ -234,6 +265,30 @@ class Ledger:
             work.turns if work is not None else 0,
             self._lease,
         )
+        if attribution is None or attribution.is_empty():
+            row = await self._call(sql, *args)
+        else:
+            try:
+                async with self._pool.acquire(timeout=10) as conn, conn.transaction():
+                    row = await conn.fetchrow(sql, *args)
+                    if row is not None and row["claimed"]:
+                        await conn.execute(
+                            "UPDATE core.attempts SET connection_id = $2,"
+                            " connection_provider = $3, connection_reason = $4,"
+                            " connection_paid_by = $5, connection_fallback = $6"
+                            " WHERE id = $1",
+                            hold.attempt_id,
+                            attribution.connection_id,
+                            attribution.provider,
+                            attribution.reason,
+                            attribution.paid_by,
+                            attribution.fallback,
+                        )
+            except asyncpg.PostgresError as exc:
+                known = self._refusal(exc)
+                if known is None:
+                    raise
+                raise known from exc
         if row is None or not row["claimed"]:
             async with self._pool.acquire(timeout=10) as conn:
                 return await self._earlier(conn, workspace, key, body_hash)
@@ -246,6 +301,7 @@ class Ledger:
         workspace: str,
         model: str,
         nanos: int,
+        attribution: Attribution | None = None,
     ) -> None:
         # Each refusal rolls everything back, so the idempotency key stays usable. The row stays
         # locked from here, so two calls cannot both take the last slot.
@@ -288,8 +344,10 @@ class Ledger:
         await conn.execute(
             "INSERT INTO core.attempts"
             " (id, request_id, workspace_id, model, state, held_nanos, lease_expires_at,"
-            " api_key_id)"
-            " VALUES ($1, $2, $3, $4, 'held', $5, now() + make_interval(secs => $6), $7)",
+            "  api_key_id, connection_id, connection_provider, connection_reason,"
+            "  connection_paid_by, connection_fallback)"
+            " VALUES ($1, $2, $3, $4, 'held', $5, now() + make_interval(secs => $6), $7,"
+            "  $8, $9, $10, $11, $12)",
             hold.attempt_id,
             hold.request_id,
             workspace,
@@ -297,6 +355,11 @@ class Ledger:
             nanos,
             self._lease,
             hold.api_key,
+            attribution.connection_id if attribution is not None else None,
+            attribution.provider if attribution is not None else None,
+            attribution.reason if attribution is not None else None,
+            attribution.paid_by if attribution is not None else None,
+            attribution.fallback if attribution is not None else False,
         )
 
     @staticmethod
@@ -395,6 +458,7 @@ class Ledger:
         session: Session | None,
         *,
         fresh: Hold,
+        attribution: Attribution | None = None,
     ) -> None:
         """Swap a call that certainly cost nothing for one to another model, in one step."""
         async with self._pool.acquire(timeout=10) as conn, conn.transaction():
@@ -402,7 +466,9 @@ class Ledger:
             if attempt["state"] != "held":
                 raise LookupError("the first attempt is already closed")
             await self._free(conn, attempt)
-            await self._hold(conn, fresh, attempt["workspace_id"], model, hold_nanos)
+            await self._hold(
+                conn, fresh, attempt["workspace_id"], model, hold_nanos, attribution=attribution
+            )
             await conn.execute(
                 "UPDATE core.requests SET decision = $2::jsonb WHERE id = $1",
                 hold.request_id,

@@ -24,6 +24,7 @@ from .books import DB_ERRORS, book
 from .errors import ApiError
 from .formats import Format, Outcome
 from .ledger import (
+    Attribution,
     Ending,
     FinalState,
     Hold,
@@ -61,10 +62,26 @@ class Plan:
     held_nanos: int
     decision: dict[str, Any]
     session: Session | None
+    connection_id: uuid.UUID | None = None
+    connection_provider: str | None = None
+    connection_reason: str | None = None
+    connection_paid_by: str | None = None
+    connection_fallback: bool = False
 
     @property
     def no_training(self) -> bool:
         return bool(self.decision["data_collection"] == "deny")
+
+    @property
+    def attribution(self) -> Attribution | None:
+        found = Attribution(
+            self.connection_id,
+            self.connection_provider,
+            self.connection_reason,
+            self.connection_paid_by,
+            self.connection_fallback,
+        )
+        return None if found.is_empty() else found
 
 
 @dataclass(frozen=True)
@@ -324,10 +341,23 @@ class Calls:
             if not (call.allowed is None or await call.allowed(plan.model)):
                 continue
             plan = replace(plan, decision={**plan.decision, "instead_of": first})
+            fallback = (
+                plan.connection_fallback
+                or call.plan.connection_fallback
+                or (call.plan.connection_paid_by == "plan" and plan.connection_paid_by == "use")
+            )
+            if fallback:
+                plan = replace(plan, connection_fallback=True)
             fresh = replace(call.hold, attempt_id=uuid.uuid4())
             try:
                 await self._ledger.replace(
-                    call.hold, plan.model, plan.held_nanos, plan.decision, plan.session, fresh=fresh
+                    call.hold,
+                    plan.model,
+                    plan.held_nanos,
+                    plan.decision,
+                    plan.session,
+                    fresh=fresh,
+                    attribution=plan.attribution,
                 )
             except OverCap:
                 continue  # A cheaper one may still fit.

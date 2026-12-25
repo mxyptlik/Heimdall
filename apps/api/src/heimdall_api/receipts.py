@@ -11,7 +11,65 @@ def _money(nanos: int | None) -> str | None:
     return None if nanos is None else nanos_to_usd(nanos)
 
 
+def _field(row: Any, name: str, default: Any = None) -> Any:
+    try:
+        return row[name]
+    except (KeyError, IndexError, TypeError):
+        return default
+
+
+_REASONS: dict[str, str] = {
+    "sticky": "Kept this connection because the conversation is already using it.",
+    "conversation": "Kept this connection because the conversation is already using it.",
+    "same_conversation": "Kept this connection because the conversation is already using it.",
+    "plan": "Chose this connection because its plan has allowance left.",
+    "plan_allowance": "Chose this connection because its plan has allowance left.",
+    "cheapest": "Chose this connection because it is the cheapest one that can serve this model.",
+    "cheapest_paid": "Chose this connection because it is the cheapest paid one for this model.",
+    "named": "Chose this connection because you named it.",
+    "named_by_user": "Chose this connection because you named it.",
+    "ordered": "Chose this connection because it is first in your saved order.",
+    "backup": "The first connection could not serve this request, so this backup was used.",
+    "fallback": "The first connection could not serve this request, so this backup was used.",
+    "plan_exhausted": "The plan ran out, so this request was sent through a paid connection.",
+    "plan_ran_out": "The plan ran out, so this request was sent through a paid connection.",
+}
+_PLAN_RAN_OUT = "A plan ran out, so this request was sent through a paid connection."
+
+
+def _explain_connection(
+    reason: str | None, paid_by: str | None, fallback: bool
+) -> tuple[str | None, str | None]:
+    why: str | None = None
+    if reason is not None:
+        why = _REASONS.get(reason, f"Chose this connection for this reason: {reason}.")
+    if why is None and paid_by == "plan":
+        why = "Chose this connection because it is paid by a plan."
+    elif why is None and paid_by == "use":
+        why = "Chose this connection because it is paid by use."
+    fallback_why = _PLAN_RAN_OUT if fallback else None
+    return why, fallback_why
+
+
 def _attempt(row: Any) -> dict[str, Any]:
+    connection_id = _field(row, "connection_id")
+    provider = _field(row, "connection_provider")
+    reason = _field(row, "connection_reason")
+    paid_by = _field(row, "connection_paid_by")
+    fallback = bool(_field(row, "connection_fallback", False))
+    known = any(value is not None for value in (connection_id, provider, reason, paid_by))
+    connection = (
+        {
+            "id": None if connection_id is None else str(connection_id),
+            "provider": provider,
+            "reason": reason,
+            "paid_by": paid_by,
+            "fallback": fallback,
+        }
+        if known or fallback
+        else None
+    )
+    why, fallback_why = _explain_connection(reason, paid_by, fallback)
     return {
         "model": row["model"],
         "served_model": row["served_model"],
@@ -24,6 +82,19 @@ def _attempt(row: Any) -> dict[str, Any]:
         "output_tokens": row["output_tokens"],
         "cache_read_tokens": row["cache_read_tokens"],
         "cache_write_tokens": row["cache_write_tokens"],
+        # Null for calls recorded before connections were attributed.
+        "connection": connection,
+        "connection_id": None if connection_id is None else str(connection_id),
+        "connection_provider": provider,
+        "connection_reason": reason,
+        "connection_paid_by": paid_by,
+        "connection_fallback": fallback,
+        "why": why,
+        "explanation": why,
+        "connection_explanation": why,
+        "fallback_why": fallback_why,
+        "fallback_explanation": fallback_why,
+        "connection_fallback_explanation": fallback_why,
     }
 
 

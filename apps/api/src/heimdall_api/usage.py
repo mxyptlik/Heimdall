@@ -1,4 +1,4 @@
-"""What was spent over time, and by which model, key, person or kind of work.
+"""What was spent over time, and by which model, key, person, kind of work or connection.
 
 The amounts add up to what counts against the workspace's cap: a call whose real cost is not known
 counts in full, and the calls Heimdall makes to see what kind of work a request is are included.
@@ -19,7 +19,7 @@ from .money import nanos_to_usd
 from .reader import API as READER
 
 type Period = Literal["day", "week", "month", "year"]
-type Group = Literal["model", "key", "person", "task"]
+type Group = Literal["model", "key", "person", "task", "connection"]
 MOST_GROUPS = 100
 
 _STEPS: dict[str, tuple[str, int]] = {
@@ -35,19 +35,28 @@ _GROUPS: dict[str, str] = {
     "task": f"CASE WHEN r.api = '{READER}' THEN '{READER}' ELSE r.decision->>'task' END",
     "key": "r.api_key_id::text",
     "person": "k.created_by::text",
+    "connection": "a.connection_id::text",
 }
 
 _USAGE = """
 SELECT bucket, part, grouping(bucket) = 0 AS is_step, grouping(part) = 0 AS is_part,
   count(DISTINCT id) FILTER (WHERE api <> $2) AS requests,
   count(DISTINCT id) FILTER (WHERE api <> $2 AND state = 'failed') AS failed,
+  count(DISTINCT id) FILTER (WHERE api <> $2 AND fallback) AS fallback_requests,
   coalesce(sum(cost), 0)::bigint AS cost,
+  coalesce(sum(cost) FILTER (WHERE fallback), 0)::bigint AS fallback_cost,
   coalesce(sum(input_tokens), 0)::bigint AS input_tokens,
-  coalesce(sum(output_tokens), 0)::bigint AS output_tokens
+  coalesce(sum(output_tokens), 0)::bigint AS output_tokens,
+  max(connection_id::text) AS connection_id,
+  max(connection_provider) AS connection_provider,
+  max(connection_reason) AS connection_reason,
+  max(connection_paid_by) AS connection_paid_by
 FROM (
   SELECT r.id, r.api, r.state, a.input_tokens, a.output_tokens, {part} AS part,
     date_trunc('{step}', r.created_at, 'UTC') AS bucket,
-    coalesce(a.cost_nanos, CASE WHEN a.state = 'unknown' THEN a.held_nanos END) AS cost
+    coalesce(a.cost_nanos, CASE WHEN a.state = 'unknown' THEN a.held_nanos END) AS cost,
+    coalesce(a.connection_fallback, false) AS fallback,
+    a.connection_id, a.connection_provider, a.connection_reason, a.connection_paid_by
   FROM core.requests r
   -- A released call was never billed, so that model did not do the work.
   LEFT JOIN core.attempts a ON a.request_id = r.id AND a.state <> 'released'
@@ -62,6 +71,7 @@ GROUP BY GROUPING SETS ((bucket), (part), ())
 _NAMES = {
     "key": "SELECT id::text, name FROM core.api_keys WHERE id::text = ANY($1)",
     "person": "SELECT id::text, email AS name FROM core.accounts WHERE id::text = ANY($1)",
+    "connection": "SELECT id::text, label AS name FROM core.connections WHERE id::text = ANY($1)",
 }
 
 
@@ -83,12 +93,27 @@ def _show(row: Any) -> dict[str, Any]:
         return {
             "requests": 0,
             "failed": 0,
+            "fallback_requests": 0,
             "cost": nanos_to_usd(0),
+            "fallback_cost": nanos_to_usd(0),
             "input_tokens": 0,
             "output_tokens": 0,
         }
-    counts = {name: row[name] for name in ("requests", "failed", "input_tokens", "output_tokens")}
-    return {**counts, "cost": nanos_to_usd(row["cost"])}
+    counts = {
+        name: row[name]
+        for name in (
+            "requests",
+            "failed",
+            "fallback_requests",
+            "input_tokens",
+            "output_tokens",
+        )
+    }
+    return {
+        **counts,
+        "cost": nanos_to_usd(row["cost"]),
+        "fallback_cost": nanos_to_usd(row["fallback_cost"]),
+    }
 
 
 async def read_usage(
@@ -104,7 +129,8 @@ async def read_usage(
     query = _USAGE.format(part=_GROUPS[by], step=step)  # both from the fixed tables above
     rows = await pool.fetch(query, workspace, READER, starts[0], key, person)
     parts = sorted(
-        (r for r in rows if r["is_part"]), key=lambda r: (-r["cost"], -r["requests"], r["part"])
+        (r for r in rows if r["is_part"]),
+        key=lambda r: (-r["cost"], -r["requests"], r["part"] is None, r["part"] or ""),
     )
     names: dict[str, str] = {}
     if by in _NAMES:
@@ -112,6 +138,32 @@ async def read_usage(
         names = {r["id"]: r["name"] for r in await pool.fetch(_NAMES[by], ids)}
     steps = {r["bucket"]: r for r in rows if r["is_step"]}
     total = next(r for r in rows if not r["is_step"] and not r["is_part"])
+
+    def group(r: Any) -> dict[str, Any]:
+        name = names.get(r["part"], r["part"])
+        if by == "connection":
+            provider = r["connection_provider"]
+            if names.get(r["part"]) or provider is None:
+                shown_name = name
+            else:
+                shown_name = provider
+            return {
+                "id": r["part"],
+                "name": shown_name,
+                "provider": provider,
+                "reason": r["connection_reason"],
+                "paid_by": r["connection_paid_by"],
+                "connection": {
+                    "id": r["part"],
+                    "provider": provider,
+                    "reason": r["connection_reason"],
+                    "paid_by": r["connection_paid_by"],
+                    "fallback": bool(r["fallback_requests"]),
+                },
+                **_show(r),
+            }
+        return {"id": r["part"], "name": name, **_show(r)}
+
     return {
         "currency": "USD",
         "period": period,
@@ -120,10 +172,7 @@ async def read_usage(
         "total": _show(total),
         "steps": [{"at": at.isoformat(), **_show(steps.get(at))} for at in starts],
         # Null where no model answered, the work was not recognised, or no person made the key.
-        "groups": [
-            {"id": r["part"], "name": names.get(r["part"], r["part"]), **_show(r)}
-            for r in parts[:MOST_GROUPS]
-        ],
+        "groups": [group(r) for r in parts[:MOST_GROUPS]],
         "groups_left_out": max(0, len(parts) - MOST_GROUPS),
     }
 
@@ -160,7 +209,7 @@ def key_usage_route(key_used: Callable[..., Any], ledger: Callable[[], Ledger]) 
     async def history(
         used: Annotated[Key, Depends(key_used)],
         period: Period = "month",
-        by: Literal["model", "key", "task"] = "model",
+        by: Literal["model", "key", "task", "connection"] = "model",
         key: uuid.UUID | None = None,
     ) -> dict[str, Any]:
         async with ledger_errors():
