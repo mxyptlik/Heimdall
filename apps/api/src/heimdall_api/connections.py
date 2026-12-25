@@ -4,6 +4,7 @@ import base64
 import hashlib
 import re
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
@@ -318,6 +319,57 @@ class ConnectionStore:
         )
         if found is None:
             raise missing("connection")
+
+    async def reorder(
+        self,
+        workspace: str,
+        connection_ids: Sequence[uuid.UUID],
+        *,
+        conn: asyncpg.pool.PoolConnectionProxy | None = None,
+    ) -> list[Connection]:
+        """Put every workspace connection in this exact order, or change nothing."""
+        ordered = list(connection_ids)
+        seen: set[uuid.UUID] = set()
+        for connection_id in ordered:
+            if connection_id in seen:
+                raise invalid("Each connection can appear only once in the order.")
+            seen.add(connection_id)
+
+        async def apply(runner: asyncpg.pool.PoolConnectionProxy) -> list[Connection]:
+            found = await runner.fetchval(
+                "SELECT 1 FROM core.workspaces WHERE id = $1 FOR NO KEY UPDATE", workspace
+            )
+            if found is None:
+                raise missing("workspace")
+            rows = await runner.fetch(
+                "SELECT id FROM core.connections WHERE workspace_id = $1 FOR UPDATE",
+                workspace,
+            )
+            existing = {row["id"] for row in rows}
+            if seen - existing:
+                raise missing("connection")
+            if existing - seen:
+                raise invalid("List every connection in the workspace in the new order.")
+            if ordered:
+                await runner.execute(
+                    "UPDATE core.connections AS c"
+                    " SET position = (ordered.position - 1)::integer, updated_at = now()"
+                    " FROM unnest($2::uuid[]) WITH ORDINALITY AS ordered(id, position)"
+                    " WHERE c.workspace_id = $1 AND c.id = ordered.id",
+                    workspace,
+                    ordered,
+                )
+            updated = await runner.fetch(
+                f"SELECT {_COLUMNS} FROM core.connections WHERE workspace_id = $1"  # noqa: S608
+                " ORDER BY position, created_at, id",
+                workspace,
+            )
+            return [_row(row) for row in updated]
+
+        if conn is not None:
+            return await apply(conn)
+        async with self._pool.acquire() as own, own.transaction():
+            return await apply(own)
 
     async def secret_for(self, workspace: str, connection_id: uuid.UUID) -> str:
         """The provider key, decrypted for server use only."""

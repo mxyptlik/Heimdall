@@ -32,6 +32,12 @@ class ConnectionChange(BaseModel):
     auto_switch: bool | None = None
 
 
+class ConnectionOrder(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    connection_ids: list[uuid.UUID]
+
+
 def connection_routes(
     me: Callable[..., Any],
     access: Callable[[], Access],
@@ -91,6 +97,19 @@ def connection_routes(
                 conn=conn,
             )
         return show_connection(made)
+
+    @routes.put("/order")
+    async def reorder(workspace: str, body: ConnectionOrder, me: Me) -> dict[str, Any]:
+        """Put every connection in the requested order. Only owners and admins may."""
+        async with (
+            database(),
+            access().as_member(me, workspace, MANAGES_PEOPLE, grants=True) as (
+                conn,
+                _,
+            ),
+        ):
+            found = await store().reorder(workspace, body.connection_ids, conn=conn)
+        return {"connections": [show_connection(each) for each in found]}
 
     @routes.post("/{connection}/try-now")
     async def try_now(workspace: str, connection: uuid.UUID, me: Me) -> dict[str, Any]:
