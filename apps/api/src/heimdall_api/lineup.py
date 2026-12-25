@@ -114,7 +114,7 @@ class Lineups:
         for card in self._cards.values():
             longer = card["price_usd_per_million"]["long_prompt"]
             found |= {int(p["above_tokens"]) for p in longer}
-        return sorted(found)
+        return sorted(found) or [0]
 
     def _cannot(self, model: str, kind: Kind, *, too_dear: bool) -> tuple[Reason, ...]:
         """What the gates cannot tell from a scorecard: the form of a file, and the exact hold."""

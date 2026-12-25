@@ -1,0 +1,586 @@
+"""Offer-backed model choices for the router.
+
+This module is the pure adapter between stored provider :class:`~heimdall_api.offer.Offer` records,
+the scorecard cards and the existing router shapes:
+
+* :func:`build_offer_catalog` calls :func:`~heimdall_api.offer_matching.group_offers` unchanged.
+  Only an exact, provable identity match attaches an offer to a card. Unmatched offers stay in
+  :attr:`OfferCatalog.unmatched`, never merged into another card or into each other across
+  connections.
+* :class:`ModelOffers` exposes one matched model card with every offer that names it.
+  :class:`OfferFacts` exposes each offer's own limits, doors/formats, prices, privacy, paid-by
+  and allowances. Facts are never copied from another offer for the same model.
+* :func:`select_offer` chooses one matched offer for a request with
+  :func:`~heimdall_api.choosing.diagnose_connections`, so connection eligibility, privacy,
+  ordering and failover stay in ``choosing.py``. It refuses to fall back to unmatched offers.
+* :func:`price_for_offer` and :func:`cost_for_offer` delegate to
+  :func:`~heimdall_api.choosing.price_for_request` and keep exact ``Decimal`` money.
+  :func:`nanos_for_offer` and :func:`cost_nanos_for_offer` delegate to
+  :func:`~heimdall_api.costs.price_from_offer` for ledger units. Unknown prices stay ``None``.
+* :func:`offer_backed_catalog` builds a per-request :class:`~heimdall_api.catalog.Catalog` view
+  with only matched, eligible offers' models. :meth:`~heimdall_api.live.LiveRouter.with_offers`
+  uses it; when no offers are supplied, or no connections exist, the existing scorecard-only
+  router is returned unchanged.
+
+The request path is responsible for assembling the workspace's connections, the present offers
+from :class:`~heimdall_api.offer_store.OfferStore` for those connections, and a
+:class:`~heimdall_api.choosing.RequestFacts` from the request. Nothing in this module reads the
+database, network, clock or randomness.
+"""
+
+import uuid
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from typing import Any, Literal
+
+from .catalog import Catalog, Unusable, image_ceiling, make_model
+from .choosing import (
+    ChoiceDiagnosis,
+    ChoiceReason,
+    ConnectionChoice,
+    PlanState,
+    RequestFacts,
+    TokenPrice,
+    diagnose_connections,
+    price_for_request,
+)
+from .connections import Connection, PaidBy
+from .costs import TokenPrice as NanosTokenPrice
+from .costs import price_from_offer as standard_price_from_offer
+from .gates import find_replaced
+from .money import token_cost_ceiling
+from .offer import Allowance, Door, Limits, Offer, Price, Privacy
+from .offer_card import as_card
+from .offer_matching import OfferGroup, group_offers
+from .pool import Model
+
+type Card = Mapping[str, Any]
+
+__all__ = [
+    "ModelOffers",
+    "OfferCatalog",
+    "OfferFacts",
+    "OfferSelection",
+    "best_cost",
+    "best_price",
+    "build_offer_catalog",
+    "choose_offer",
+    "cost_for_offer",
+    "cost_nanos_for_offer",
+    "diagnose_offer",
+    "nanos_for_offer",
+    "offer_backed_catalog",
+    "price_for_model_offer",
+    "price_for_offer",
+    "select_offer",
+]
+
+
+@dataclass(frozen=True)
+class OfferFacts:
+    """One matched offer's own facts under its card.
+
+    ``offer`` is the whole stored offer. Every property reads that same offer; nothing is
+    filled in from another offer or from the scorecard. ``None`` means unknown, never zero.
+    """
+
+    offer: Offer
+    card: Card
+
+    @property
+    def model_id(self) -> str:
+        value = self.card.get("model_id")
+        return value if isinstance(value, str) and value else self.offer.id
+
+    @property
+    def connection(self) -> str:
+        return self.offer.connection
+
+    @property
+    def provider(self) -> str:
+        """The provider id this offer is sold through (the offer's connection)."""
+        return self.offer.connection
+
+    @property
+    def offer_id(self) -> str:
+        return self.offer.id
+
+    @property
+    def limits(self) -> Limits:
+        return self.offer.limits
+
+    @property
+    def doors(self) -> tuple[Door, ...]:
+        return self.offer.doors
+
+    @property
+    def formats(self) -> tuple[str, ...]:
+        """Every request format the offer has a door for, sorted and without repeats."""
+        return tuple(sorted({door.format for door in self.offer.doors}))
+
+    @property
+    def base_urls(self) -> tuple[str, ...]:
+        """Every base URL named by the offer's doors, sorted and without repeats."""
+        return tuple(sorted({door.base_url for door in self.offer.doors}))
+
+    @property
+    def prices(self) -> tuple[Price, ...]:
+        return self.offer.prices
+
+    @property
+    def privacy(self) -> Privacy:
+        return self.offer.privacy
+
+    @property
+    def paid_by(self) -> Literal["use", "plan"] | None:
+        return self.offer.paid_by
+
+    @property
+    def allowances(self) -> tuple[Allowance, ...]:
+        return self.offer.allowances
+
+    def as_card(self) -> dict[str, Any]:
+        """This offer in the scorecard shape, keeping identity and scores from ``card``."""
+        return as_card(self.offer, self.card)
+
+    def as_model(self, *, today: date | None = None) -> Model:
+        """This offer's router model, or raise :class:`~heimdall_api.catalog.Unusable`.
+
+        Unknown limits or prices make it unusable rather than guessed.
+        """
+        day = today if today is not None else datetime.now(UTC).date()
+        return make_model(self.as_card(), day, image_ceiling(self.model_id))
+
+
+@dataclass(frozen=True)
+class ModelOffers:
+    """One matched scorecard card and every offer that provably names it.
+
+    ``offers`` keeps ``group_offers`` order: by ``connection``, ``id``, ``read_at`` and input
+    position. Each offer stays whole and individual.
+    """
+
+    model_id: str
+    card: Card
+    offers: tuple[Offer, ...]
+
+    @property
+    def facts(self) -> tuple[OfferFacts, ...]:
+        return tuple(OfferFacts(offer, self.card) for offer in self.offers)
+
+    @property
+    def connections(self) -> tuple[str, ...]:
+        return tuple(sorted({offer.connection for offer in self.offers}))
+
+    def on_connection(self, connection: str) -> tuple[Offer, ...]:
+        return tuple(offer for offer in self.offers if offer.connection == connection)
+
+    def facts_on(self, connection: str) -> tuple[OfferFacts, ...]:
+        return tuple(facts for facts in self.facts if facts.connection == connection)
+
+    def has_offer(self, offer: Offer) -> bool:
+        return any(known == offer for known in self.offers)
+
+    def facts_for(self, offer: Offer) -> OfferFacts:
+        """The facts of one of this model's matched offers, or raise ``ValueError``."""
+        if not self.has_offer(offer):
+            raise ValueError(
+                f"offer {offer.connection!r}/{offer.id!r} is not a matched offer of"
+                f" {self.model_id!r}"
+            )
+        return OfferFacts(offer, self.card)
+
+    def as_card(self, offer: Offer) -> dict[str, Any]:
+        return self.facts_for(offer).as_card()
+
+    def as_model(self, offer: Offer, *, today: date | None = None) -> Model:
+        return self.facts_for(offer).as_model(today=today)
+
+
+@dataclass(frozen=True)
+class OfferCatalog:
+    """Matched models by card model id, and unmatched offer groups kept apart.
+
+    ``models`` is ordered by model id. ``unmatched`` contains the card-less groups returned by
+    :func:`~heimdall_api.offer_matching.group_offers`.
+    """
+
+    models: Mapping[str, ModelOffers]
+    unmatched: tuple[OfferGroup, ...]
+
+    @property
+    def model_ids(self) -> tuple[str, ...]:
+        return tuple(self.models)
+
+    @property
+    def is_empty(self) -> bool:
+        return not self.models and not self.unmatched
+
+    @property
+    def has_offers(self) -> bool:
+        return not self.is_empty
+
+    @property
+    def unmatched_offers(self) -> tuple[Offer, ...]:
+        return tuple(offer for group in self.unmatched for offer in group.offers)
+
+    def get(self, model_id: str) -> ModelOffers | None:
+        return self.models.get(model_id)
+
+    def offers_for(self, model_id: str, connection: str | None = None) -> tuple[Offer, ...]:
+        """Matched offers for a model, optionally only those on one connection."""
+        group = self.models.get(model_id)
+        if group is None:
+            return ()
+        return group.offers if connection is None else group.on_connection(connection)
+
+    def facts_for(self, model_id: str, connection: str | None = None) -> tuple[OfferFacts, ...]:
+        """Per-offer facts for a model, optionally only those on one connection."""
+        group = self.models.get(model_id)
+        if group is None:
+            return ()
+        return group.facts if connection is None else group.facts_on(connection)
+
+    def connections_for(self, model_id: str) -> tuple[str, ...]:
+        group = self.models.get(model_id)
+        return () if group is None else group.connections
+
+    def unmatched_on(self, connection: str) -> tuple[Offer, ...]:
+        return tuple(
+            offer
+            for group in self.unmatched
+            for offer in group.offers
+            if offer.connection == connection
+        )
+
+    def diagnose(
+        self,
+        model_id: str,
+        request: RequestFacts,
+        connections: Sequence[Connection],
+        plans: Mapping[uuid.UUID, PlanState] | None = None,
+    ) -> ChoiceDiagnosis:
+        return diagnose_offer(self, model_id, request, connections, plans)
+
+    def select(
+        self,
+        model_id: str,
+        request: RequestFacts,
+        connections: Sequence[Connection],
+        plans: Mapping[uuid.UUID, PlanState] | None = None,
+    ) -> "OfferSelection | None":
+        return select_offer(self, model_id, request, connections, plans)
+
+    def backed_catalog(
+        self,
+        base: Catalog,
+        *,
+        request: RequestFacts,
+        connections: Sequence[Connection],
+        plans: Mapping[uuid.UUID, PlanState] | None = None,
+        today: date | None = None,
+    ) -> Catalog:
+        return offer_backed_catalog(
+            base,
+            self,
+            request=request,
+            connections=connections,
+            plans=plans,
+            today=today,
+        )
+
+
+def build_offer_catalog(offers: Iterable[Offer], cards: Iterable[Card]) -> OfferCatalog:
+    """Group stored offers onto scorecard cards using :func:`group_offers` strictly.
+
+    A group without a card stays in ``unmatched``; it never creates a model entry.
+    """
+    grouped = group_offers(list(offers), list(cards))
+    models: dict[str, ModelOffers] = {}
+    unmatched: list[OfferGroup] = []
+    for group in grouped:
+        if group.card is None or group.model_id is None:
+            unmatched.append(group)
+            continue
+        models[group.model_id] = ModelOffers(group.model_id, group.card, group.offers)
+    return OfferCatalog(models=models, unmatched=tuple(unmatched))
+
+
+def price_for_offer(
+    offer: Offer,
+    input_tokens: int,
+    output_tokens: int,
+    now: datetime,
+) -> TokenPrice | None:
+    """The request price in exact USD Decimals for one offer, or None when unknown.
+
+    Uses :func:`heimdall_api.choosing.price_for_request`: only per-million input/output lines
+    apply, long-prompt lines are strict ``above_tokens``, hourly lines follow ``now``, and
+    conditional lines are ignored. Missing input or output price returns None.
+    """
+    return price_for_request(offer, input_tokens, output_tokens, now)
+
+
+def cost_for_offer(
+    offer: Offer,
+    input_tokens: int,
+    output_tokens: int,
+    now: datetime,
+) -> Decimal | None:
+    """The exact request cost in USD for one offer, or None when its price is unknown."""
+    price = price_for_offer(offer, input_tokens, output_tokens, now)
+    return None if price is None else price.cost_usd
+
+
+def nanos_for_offer(offer: Offer, input_tokens: int) -> NanosTokenPrice | None:
+    """The standard on-demand prices of one offer in nanos per million tokens, or None.
+
+    Uses :func:`heimdall_api.costs.price_from_offer`: tiers, batch, regions, details, hourly
+    lines and non-standard cache lifetimes are ignored. Missing input or output price returns
+    None; missing cache prices fall back to input in ``costs.py``.
+    """
+    return standard_price_from_offer(offer, input_tokens)
+
+
+def cost_nanos_for_offer(
+    offer: Offer,
+    input_tokens: int,
+    output_tokens: int,
+) -> int | None:
+    """Exact standard on-demand cost in nano-dollars, rounded up, or None when unknown."""
+    if input_tokens < 0 or output_tokens < 0:
+        raise ValueError("token counts must not be negative")
+    price = nanos_for_offer(offer, input_tokens)
+    if price is None:
+        return None
+    return token_cost_ceiling(input_tokens, price.input) + token_cost_ceiling(
+        output_tokens, price.output
+    )
+
+
+def _diagnose(
+    group: ModelOffers,
+    request: RequestFacts,
+    connections: Sequence[Connection],
+    plans: Mapping[uuid.UUID, PlanState] | None,
+) -> ChoiceDiagnosis:
+    """Diagnose one matched group, bridging provider-specific offer ids for ``choosing``.
+
+    ``choosing.diagnose_connections`` requires every offer in its sequence to share one
+    ``Offer.id``. Offers matched to the same card legitimately use different provider names
+    (for example ``anthropic/claude-haiku-5.5`` and ``claude-haiku-5.5``), so each is presented
+    to ``choosing`` under the card's model id and a chosen copy is mapped back to the stored
+    offer. No fact of the chosen offer is changed or borrowed from another offer.
+    """
+    originals: dict[int, Offer] = {}
+    presented: list[Offer] = []
+    for offer in group.offers:
+        shown = (
+            offer if offer.id == group.model_id else offer.model_copy(update={"id": group.model_id})
+        )
+        originals[id(shown)] = offer
+        presented.append(shown)
+    diagnosis = diagnose_connections(request, connections, presented, plans)
+    choice = diagnosis.choice
+    if choice is None:
+        return diagnosis
+    original = originals.get(id(choice.offer), choice.offer)
+    if original is choice.offer:
+        return diagnosis
+    return ChoiceDiagnosis(replace(choice, offer=original), diagnosis.excluded)
+
+
+def diagnose_offer(
+    catalog: OfferCatalog,
+    model_id: str,
+    request: RequestFacts,
+    connections: Sequence[Connection],
+    plans: Mapping[uuid.UUID, PlanState] | None = None,
+) -> ChoiceDiagnosis:
+    """Diagnose a connection choice for one matched model, or no choice if it is unmatched."""
+    group = catalog.models.get(model_id)
+    if group is None:
+        return ChoiceDiagnosis(None, ())
+    return _diagnose(group, request, connections, plans)
+
+
+def select_offer(
+    catalog: OfferCatalog,
+    model_id: str,
+    request: RequestFacts,
+    connections: Sequence[Connection],
+    plans: Mapping[uuid.UUID, PlanState] | None = None,
+) -> "OfferSelection | None":
+    """Choose the best eligible matched offer for this model and request, or None.
+
+    Only offers in the model's matched group are passed to ``choosing.diagnose_connections``.
+    An unknown model, a model with only unmatched offers, or a request no connection can serve
+    returns None.
+    """
+    group = catalog.models.get(model_id)
+    if group is None:
+        return None
+    choice = _diagnose(group, request, connections, plans).choice
+    if choice is None:
+        return None
+    price = price_for_offer(
+        choice.offer,
+        request.input_tokens,
+        request.output_tokens,
+        request.now,
+    )
+    standard = nanos_for_offer(choice.offer, request.input_tokens)
+    return OfferSelection(group, choice, price, standard)
+
+
+choose_offer = select_offer
+
+
+@dataclass(frozen=True)
+class OfferSelection:
+    """The chosen matched offer and its exact prices for one request."""
+
+    model: ModelOffers
+    choice: ConnectionChoice
+    price: TokenPrice | None
+    standard: NanosTokenPrice | None
+    """Standard on-demand prices in nanos per million tokens, or None when unknown."""
+
+    @property
+    def model_id(self) -> str:
+        return self.model.model_id
+
+    @property
+    def offer(self) -> Offer:
+        return self.choice.offer
+
+    @property
+    def facts(self) -> OfferFacts:
+        return self.model.facts_for(self.choice.offer)
+
+    @property
+    def connection(self) -> str:
+        return self.choice.offer.connection
+
+    @property
+    def connection_id(self) -> uuid.UUID:
+        return self.choice.connection_id
+
+    @property
+    def provider_id(self) -> str:
+        return self.choice.provider_id
+
+    @property
+    def base_url(self) -> str:
+        return self.choice.base_url
+
+    @property
+    def reason(self) -> ChoiceReason:
+        return self.choice.reason
+
+    @property
+    def paid_by(self) -> PaidBy:
+        return self.choice.paid_by
+
+    @property
+    def why(self) -> str:
+        return self.choice.why
+
+    @property
+    def cost_usd(self) -> Decimal | None:
+        return None if self.price is None else self.price.cost_usd
+
+
+def price_for_model_offer(
+    catalog: OfferCatalog,
+    model_id: str,
+    offer: Offer,
+    input_tokens: int,
+    output_tokens: int,
+    now: datetime,
+) -> TokenPrice | None:
+    """Price one offer only when it is a matched offer of ``model_id``.
+
+    Raises ``ValueError`` for an unknown model, an unmatched offer or an offer matched to a
+    different model, so an offer can never be priced under the wrong card.
+    """
+    group = catalog.models.get(model_id)
+    if group is None or not group.has_offer(offer):
+        raise ValueError(
+            f"offer {offer.connection!r}/{offer.id!r} is not a matched offer of {model_id!r}"
+        )
+    return price_for_offer(offer, input_tokens, output_tokens, now)
+
+
+def best_price(
+    catalog: OfferCatalog,
+    model_id: str,
+    request: RequestFacts,
+    connections: Sequence[Connection],
+    plans: Mapping[uuid.UUID, PlanState] | None = None,
+) -> TokenPrice | None:
+    """The price of the best eligible matched offer for a model, or None when unknown."""
+    selection = select_offer(catalog, model_id, request, connections, plans)
+    return None if selection is None else selection.price
+
+
+def best_cost(
+    catalog: OfferCatalog,
+    model_id: str,
+    request: RequestFacts,
+    connections: Sequence[Connection],
+    plans: Mapping[uuid.UUID, PlanState] | None = None,
+) -> Decimal | None:
+    """The exact USD cost through the best eligible matched offer, or None."""
+    price = best_price(catalog, model_id, request, connections, plans)
+    return None if price is None else price.cost_usd
+
+
+def offer_backed_catalog(
+    base: Catalog,
+    offers: OfferCatalog,
+    *,
+    request: RequestFacts,
+    connections: Sequence[Connection],
+    plans: Mapping[uuid.UUID, PlanState] | None = None,
+    today: date | None = None,
+) -> Catalog:
+    """A per-request catalog using only offers matched to cards and eligible for this request.
+
+    For each matched model id, :func:`select_offer` picks the best eligible offer on this
+    workspace's connections, then :func:`offer_card.as_card` and :func:`catalog.make_model`
+    build the model. A model with no matched offer, no eligible connection, unknown limits or
+    unknown prices is left out: nothing is borrowed from the scorecard model or from an
+    unmatched offer. Ranking, tasks and version come from ``base``; cards and replaced-model
+    links are rebuilt from the chosen offers' cards.
+
+    Returns a Catalog with no models when offers exist but none can serve. A caller that wants
+    the scorecard-only fallback when there are no offers or connections should check those
+    first (as :meth:`heimdall_api.live.LiveRouter.with_offers` does).
+    """
+    day = today if today is not None else request.now.astimezone(UTC).date()
+    cards: list[Card] = []
+    models: dict[str, Model] = {}
+    for model_id in sorted(offers.models):
+        group = offers.models[model_id]
+        selection = select_offer(offers, model_id, request, connections, plans)
+        if selection is None:
+            continue
+        built = as_card(selection.offer, group.card)
+        try:
+            model = make_model(built, day, image_ceiling(model_id))
+        except Unusable:
+            continue
+        cards.append(built)
+        models[model_id] = model
+    return Catalog(
+        version=base.version,
+        cards=tuple(cards),
+        models=models,
+        ranker=base.ranker,
+        tasks=base.tasks,
+        replaced=find_replaced(cards),
+        known=base.known | frozenset(models),
+    )
