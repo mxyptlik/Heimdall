@@ -535,9 +535,9 @@ async def test_legacy_zero_connections_keeps_the_environment_openrouter_path(
             },
             headers={"Heimdall-Connection": str(uuid.uuid4())},
         )
-        assert named.status_code == 503
-        assert named.json()["error"]["code"] == "NO_SUITABLE_CONNECTION"
-        assert "named_connection_not_found" in named.json()["error"]["message"]
+        assert named.status_code == 403
+        assert named.json()["error"]["code"] == "CONNECTION_NOT_ALLOWED"
+        assert "named_connection_not_found" not in named.json()["error"]["message"]
 
 
 async def test_plan_connection_then_exhausted_plan_falls_back_to_paid_and_usage_shows_it(
@@ -841,6 +841,256 @@ async def test_same_model_failover_only_before_bytes_and_when_certainly_unbilled
         assert (row["connection_id"], row["state"]) == (plan_connection.id, "unknown")
 
 
+async def test_named_connection_unknown_or_disabled_is_refused_without_fallback(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        openai = await world.connect(
+            "openai",
+            KEYS["openai"],
+            label="OpenAI",
+            offers=[offer("openai", usd_in="1", usd_out="2")],
+        )
+        zen = await world.connect(
+            "opencode-zen",
+            "sk-opencode-zen-e2e-secret-0005",
+            label="Zen",
+            offers=[offer("opencode-zen", usd_in="5", usd_out="10")],
+        )
+        before = len(world.upstream.requests)
+        unknown = await world.client.post(
+            "/v1/chat/completions",
+            json=chat_body(),
+            headers={"Heimdall-Connection": str(uuid.uuid4())},
+        )
+        assert (unknown.status_code, unknown.json()["error"]["code"]) == (
+            403,
+            "CONNECTION_NOT_ALLOWED",
+        )
+        assert "openai" not in unknown.json()["error"]["message"].lower()
+        assert len(world.upstream.requests) == before
+
+        await world.app.state.connections.update(world.workspace, openai.id, enabled=False)
+        disabled = await world.client.post(
+            "/v1/chat/completions",
+            json=chat_body(),
+            headers={"Heimdall-Connection": str(openai.id)},
+        )
+        assert (disabled.status_code, disabled.json()["error"]["code"]) == (
+            503,
+            "NO_SUITABLE_CONNECTION",
+        )
+        assert "disabled" in disabled.json()["error"]["message"]
+        assert len(world.upstream.requests) == before
+
+        automatic = await world.client.post("/v1/chat/completions", json=chat_body())
+        found, _ = await receipt_for(world, automatic)
+        assert found["attempts"][0]["connection_id"] == str(zen.id)
+
+
+async def test_named_connection_failover_tries_next_eligible_connection(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        openai = await world.connect(
+            "openai",
+            KEYS["openai"],
+            label="OpenAI",
+            offers=[offer("openai", usd_in="1", usd_out="2")],
+        )
+        zen = await world.connect(
+            "opencode-zen",
+            "sk-opencode-zen-e2e-secret-0005",
+            label="Zen",
+            offers=[offer("opencode-zen", usd_in="5", usd_out="10")],
+        )
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            if request.url.path.startswith("/openai/"):
+                return httpx.Response(429, json={"error": {"message": "busy"}})
+            return httpx.Response(200, json=reply_for(request.url.path))
+
+        world.upstream.respond = respond
+        reply = await world.client.post(
+            "/v1/chat/completions",
+            json=chat_body(),
+            headers={"Heimdall-Connection": str(openai.id)},
+        )
+        found, _ = await receipt_for(world, reply)
+        attempts = {
+            attempt["connection_id"]: (attempt["state"], attempt["connection_provider"])
+            for attempt in found["attempts"]
+        }
+        assert attempts == {
+            str(openai.id): ("released", "openai"),
+            str(zen.id): ("settled", "opencode-zen"),
+        }
+        assert [request.url.path for request in world.upstream.requests] == [
+            "/openai/chat/completions",
+            "/opencode-zen/chat/completions",
+        ]
+
+        world.upstream.respond = None
+        world.upstream.requests.clear()
+        after = await world.client.post("/v1/chat/completions", json=chat_body())
+        after_found, _ = await receipt_for(world, after)
+        assert after_found["attempts"][0]["connection_id"] == str(zen.id)
+        assert world.upstream.requests[-1].url.path == "/opencode-zen/chat/completions"
+
+
+async def test_live_offer_backed_ineligible_named_and_pinned_models_are_503(
+    database_url: str, tmp_path: Path
+) -> None:
+    from .test_offer_catalog import make_card
+
+    catalog = custom_catalog(make_card(MODEL, provider="test", input_price=1, output_price=2))
+    async with running_app(database_url, tmp_path, pool_file=False, catalog=catalog) as world:
+        conn = await world.connect(
+            "openai",
+            KEYS["openai"],
+            label="OpenAI",
+            offers=[offer("openai")],
+        )
+        await world.app.state.connections.update(world.workspace, conn.id, auto_switch=False)
+        for model in ("auto", MODEL):
+            reply = await world.client.post("/v1/chat/completions", json=chat_body(model))
+            assert (reply.status_code, reply.json()["error"]["code"]) == (
+                503,
+                "NO_SUITABLE_CONNECTION",
+            )
+            assert "auto_switch_off" in reply.json()["error"]["message"]
+            assert reply.json()["error"]["message"]
+        assert world.upstream.requests == []
+
+        named = await world.client.post(
+            "/v1/chat/completions",
+            json=chat_body(MODEL),
+            headers={"Heimdall-Connection": str(conn.id)},
+        )
+        assert named.status_code == 200, named.text
+
+        await world.app.state.connections.update(
+            world.workspace, conn.id, enabled=False, auto_switch=True
+        )
+        from heimdall_api.preferences import Preferences
+
+        await world.app.state.preferences.save(world.workspace, Preferences(pinned_model=MODEL))
+        pinned = await world.client.post("/v1/chat/completions", json=chat_body("auto"))
+        assert (pinned.status_code, pinned.json()["error"]["code"]) == (
+            503,
+            "NO_SUITABLE_CONNECTION",
+        )
+        assert "disabled" in pinned.json()["error"]["message"]
+        disabled_named = await world.client.post(
+            "/v1/chat/completions",
+            json=chat_body(MODEL),
+            headers={"Heimdall-Connection": str(conn.id)},
+        )
+        assert (disabled_named.status_code, disabled_named.json()["error"]["code"]) == (
+            503,
+            "NO_SUITABLE_CONNECTION",
+        )
+        assert "disabled" in disabled_named.json()["error"]["message"]
+
+
+async def test_live_offer_backed_skips_unusable_plan_offer_for_auto_and_named(
+    database_url: str, tmp_path: Path
+) -> None:
+    from .test_offer_catalog import make_card
+
+    catalog = custom_catalog(make_card(MODEL, provider="test", input_price=1, output_price=2))
+    async with running_app(database_url, tmp_path, pool_file=False, catalog=catalog) as world:
+        plan_bad = offer("opencode-go", model=MODEL, maker="test").model_copy(update={"prices": ()})
+        plan_connection = await world.connect(
+            "opencode-go",
+            KEYS["opencode-go"],
+            label="Plan",
+            offers=[plan_bad],
+        )
+        paid = await world.connect(
+            "openai",
+            KEYS["openai"],
+            label="Paid",
+            offers=[offer("openai", model=MODEL, maker="test", usd_in="5", usd_out="10")],
+        )
+        for model in ("auto", MODEL):
+            reply = await world.client.post("/v1/chat/completions", json=chat_body(model))
+            found, _ = await receipt_for(world, reply)
+            (attempt,) = found["attempts"]
+            assert attempt["connection_id"] == str(paid.id)
+            assert attempt["connection_provider"] == "openai"
+        blocked = await world.client.post(
+            "/v1/chat/completions",
+            json=chat_body(MODEL),
+            headers={"Heimdall-Connection": str(plan_connection.id)},
+        )
+        assert (blocked.status_code, blocked.json()["error"]["code"]) == (
+            503,
+            "NO_SUITABLE_CONNECTION",
+        )
+
+
+@pytest.mark.parametrize(
+    "status, rests",
+    [
+        (None, True),
+        (401, True),
+        (403, True),
+        (404, True),
+        (429, True),
+        (502, True),
+        (503, True),
+        (504, True),
+        (529, True),
+        (400, False),
+        (413, False),
+        (422, False),
+    ],
+)
+async def test_refusal_cools_connection_for_the_next_request(
+    status: int | None,
+    rests: bool,
+    database_url: str,
+    tmp_path: Path,
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        await world.connect(
+            "openai",
+            KEYS["openai"],
+            label="First",
+            offers=[offer("openai", usd_in="0.1", usd_out="0.2")],
+        )
+        await world.connect(
+            "opencode-zen",
+            "sk-opencode-zen-e2e-secret-0005",
+            label="Second",
+            offers=[offer("opencode-zen", usd_in="5", usd_out="10")],
+        )
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            if request.url.path.startswith("/openai/"):
+                if status is None:
+                    raise httpx.ConnectError("unreachable")
+                return httpx.Response(status, json={"error": {"message": "refused"}})
+            return httpx.Response(200, json=reply_for(request.url.path))
+
+        world.upstream.respond = respond
+        first = await world.client.post("/v1/chat/completions", json=chat_body())
+        if status in (502, 504, 529):
+            assert first.status_code == 502, first.text
+        else:
+            assert first.status_code == 200, first.text
+
+        world.upstream.respond = None
+        world.upstream.requests.clear()
+        second = await world.client.post("/v1/chat/completions", json=chat_body())
+        assert second.status_code == 200, second.text
+        if rests:
+            assert world.upstream.requests[-1].url.path == "/opencode-zen/chat/completions"
+        else:
+            assert world.upstream.requests[-1].url.path == "/openai/chat/completions"
+
+
 async def test_cross_workspace_connections_are_never_used(
     database_url: str, tmp_path: Path
 ) -> None:
@@ -871,9 +1121,9 @@ async def test_cross_workspace_connections_are_never_used(
         named = await world.client.post(
             "/v1/chat/completions", json=body, headers={"Heimdall-Connection": str(theirs.id)}
         )
-        assert named.status_code == 503
-        assert named.json()["error"]["code"] == "NO_SUITABLE_CONNECTION"
-        assert "named_connection_not_found" in named.json()["error"]["message"]
+        assert named.status_code == 403
+        assert named.json()["error"]["code"] == "CONNECTION_NOT_ALLOWED"
+        assert "named_connection_not_found" not in named.json()["error"]["message"]
         assert KEYS["openai"] not in named.text
         assert len(world.upstream.requests) == before
 
@@ -960,9 +1210,9 @@ async def test_stored_offer_resolves_only_by_proven_card_identity(
                 "messages": [{"role": "user", "content": "hi"}],
             },
         )
-        assert response.status_code == 404
+        assert response.status_code == 503
         error = response.json()["error"]
-        assert error["code"] == "MODEL_NOT_FOUND"
+        assert error["code"] == "NO_SUITABLE_CONNECTION"
         assert world.upstream.requests == []
         assert KEYS["openai"] not in response.text
 

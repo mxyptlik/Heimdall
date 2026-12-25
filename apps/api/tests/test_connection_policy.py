@@ -355,6 +355,8 @@ async def test_named_connection_outside_policy_is_403_not_silent_fallback() -> N
             connection_policy=only_zen,
         )
     assert (refused.value.status, refused.value.code) == (403, CONNECTION_NOT_ALLOWED)
+    assert "openai" not in refused.value.message.lower()
+    assert str(openai.id) not in refused.value.message
     assert connections.decrypted == []
 
     # A key narrowing has the same no-fallback rule.
@@ -368,4 +370,17 @@ async def test_named_connection_outside_policy_is_403_not_silent_fallback() -> N
             connection_policy=policy("any", (), ({"kind": "provider", "id": "opencode-zen"},)),
         )
     assert (key_refused.value.status, key_refused.value.code) == (403, CONNECTION_NOT_ALLOWED)
+    assert key_refused.value.message == refused.value.message
     assert connections.decrypted == []
+
+    # An unknown or foreign id gets the very same generic refusal, leaking nothing.
+    with pytest.raises(ApiError) as unknown:
+        await service.resolve(
+            "ws",
+            model="maker/model",
+            format_name="chat",
+            ask=asking(),
+            named_connection=cid(999),
+        )
+    assert (unknown.value.status, unknown.value.code) == (403, CONNECTION_NOT_ALLOWED)
+    assert unknown.value.message == refused.value.message

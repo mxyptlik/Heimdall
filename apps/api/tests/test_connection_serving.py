@@ -23,6 +23,7 @@ from heimdall_api.calls import Call, Calls, Plan
 from heimdall_api.catalog import Catalog
 from heimdall_api.choosing import choose_connection, diagnose_connections
 from heimdall_api.connection_service import (
+    CONNECTION_NOT_ALLOWED,
     NO_SUITABLE_CONNECTION,
     ConnectionService,
     Serving,
@@ -30,7 +31,6 @@ from heimdall_api.connection_service import (
     format_name,
     named_connection,
     offers_for_model,
-    payload_for_offer,
     plan_states,
 )
 from heimdall_api.connections import BY_ID, Connection, ConnectionStore
@@ -38,6 +38,7 @@ from heimdall_api.errors import ApiError
 from heimdall_api.formats.base import Media as RequestMedia
 from heimdall_api.formats.base import Turns
 from heimdall_api.formats.chat import Chat
+from heimdall_api.gates import Rules
 from heimdall_api.generate import Answers
 from heimdall_api.ledger import Attribution, Ending, Hold, Ledger, Session, Usage
 from heimdall_api.live import LiveRouter
@@ -56,7 +57,7 @@ from heimdall_api.plan_usage import (
 )
 from heimdall_api.pool import Choice, Model, Prices, load_pool
 from heimdall_api.preferences import Preferences, PreferenceStore
-from heimdall_api.provider import OpenRouter
+from heimdall_api.provider import OpenRouter, ProviderRefused
 from heimdall_api.ranking import Ranker, load_tasks
 from heimdall_api.routing import Ask, Router
 
@@ -608,15 +609,6 @@ async def test_anthropic_route_uses_provider_base_url_with_v1() -> None:
     assert serving.route.api_key == SECRET_ONE
 
 
-def test_payload_for_offer_only_changes_the_provider_model_spelling() -> None:
-    payload = b'{"model":"maker/model","messages":[]}'
-    same = offer("openai", model="maker/model")
-    assert payload_for_offer(payload, same) == payload
-    other = offer("openai", model="maker/other")
-    assert json.loads(payload_for_offer(payload, other))["model"] == "maker/other"
-    assert payload_for_offer(b"not json", other) == b"not json"
-
-
 # --- Connection choice ------------------------------------------------------------------------
 
 
@@ -642,8 +634,8 @@ async def test_named_connection_with_zero_connections_is_refused_not_silently_le
             ask=asking(),
             named_connection=cid(9),
         )
-    assert (refused.value.status, refused.value.code) == (503, NO_SUITABLE_CONNECTION)
-    assert "named_connection_not_found" in refused.value.message
+    assert (refused.value.status, refused.value.code) == (403, CONNECTION_NOT_ALLOWED)
+    assert "named_connection_not_found" not in refused.value.message
     assert connections.decrypted == []
 
 
@@ -855,6 +847,295 @@ async def test_failover_chooses_next_connection_for_same_model_and_never_reuses_
     assert again is not None and again.choice.connection_id == cid(3)
     end = await service.failover(again)
     assert end is None
+
+
+async def test_named_connection_unknown_or_foreign_is_generic_403_with_another_eligible() -> None:
+    openai = connection("openai", id=cid(1), position=0, label="OpenAI")
+    openrouter = connection("openrouter", id=cid(2), position=1, label="OpenRouter")
+    connections = FakeConnectionStore(
+        [openai, openrouter], {cid(1): SECRET_ONE, cid(2): SECRET_TWO}
+    )
+    offers = FakeOfferStore({"openai": [offer("openai")], "openrouter": [offer("openrouter")]})
+    service = make_service(connections, offers)
+    for unknown in (cid(99), uuid.uuid4()):
+        with pytest.raises(ApiError) as refused:
+            await service.resolve(
+                "ws",
+                model=MODEL,
+                format_name="chat",
+                ask=asking(),
+                named_connection=unknown,
+            )
+        assert (refused.value.status, refused.value.code) == (403, CONNECTION_NOT_ALLOWED)
+        message = refused.value.message
+        assert str(unknown) not in message
+        assert "openai" not in message.lower()
+        assert "openrouter" not in message.lower()
+    assert connections.decrypted == []
+
+
+async def test_named_disabled_or_exhausted_connection_is_503_without_fallback() -> None:
+    disabled = connection("openai", id=cid(1), position=0, enabled=False, label="Off")
+    plan = connection("opencode-go", id=cid(2), position=1, label="Plan")
+    other = connection("openrouter", id=cid(3), position=2, label="Other")
+    connections = FakeConnectionStore(
+        [disabled, plan, other],
+        {cid(1): SECRET_ONE, cid(2): SECRET_TWO, cid(3): "sk-connection-secret-three"},
+    )
+    offers = FakeOfferStore(
+        {
+            "openai": [offer("openai")],
+            "opencode-go": [offer("opencode-go")],
+            "openrouter": [offer("openrouter")],
+        }
+    )
+    plans = FakePlanStore(
+        [
+            snapshot(
+                cid(2),
+                provider="opencode-go",
+                state=UsagePlanState.EXHAUSTED,
+                remaining=Decimal(0),
+                renews_at=NOW + timedelta(hours=1),
+            )
+        ]
+    )
+    service = make_service(connections, offers, plans)
+    with pytest.raises(ApiError) as off:
+        await service.resolve(
+            "ws", model=MODEL, format_name="chat", ask=asking(), named_connection=cid(1)
+        )
+    assert (off.value.status, off.value.code) == (503, NO_SUITABLE_CONNECTION)
+    assert "disabled" in off.value.message
+    with pytest.raises(ApiError) as used:
+        await service.resolve(
+            "ws", model=MODEL, format_name="chat", ask=asking(), named_connection=cid(2)
+        )
+    assert (used.value.status, used.value.code) == (503, NO_SUITABLE_CONNECTION)
+    assert "plan_used_up" in used.value.message
+    assert connections.decrypted == []
+
+
+async def test_auto_switch_off_is_skipped_automatically_but_named_allowed_overrides() -> None:
+    paid = connection("openai", id=cid(1), position=0, auto_switch=False, label="Paid")
+    other = connection("openrouter", id=cid(2), position=1, label="Other")
+    connections = FakeConnectionStore([paid, other], {cid(1): SECRET_ONE, cid(2): SECRET_TWO})
+    offers = FakeOfferStore(
+        {
+            "openai": [offer("openai", prices=price_lines("0.1", "0.2"))],
+            "openrouter": [offer("openrouter", prices=price_lines("5", "6"))],
+        }
+    )
+    service = make_service(connections, offers)
+    automatic = await service.resolve("ws", model=MODEL, format_name="chat", ask=asking())
+    assert automatic is not None
+    assert automatic.choice.connection_id == cid(2)
+    assert automatic.choice.reason == "cheapest_paid_by_use"
+    named = await service.resolve(
+        "ws", model=MODEL, format_name="chat", ask=asking(), named_connection=cid(1)
+    )
+    assert named is not None
+    assert named.choice.connection_id == cid(1)
+    assert named.choice.reason == "named_connection"
+
+
+async def test_named_connection_failover_tries_next_eligible_connection_for_same_model() -> None:
+    first = connection("openai", id=cid(1), position=0)
+    second = connection("openrouter", id=cid(2), position=1)
+    connections = FakeConnectionStore([first, second], {cid(1): SECRET_ONE, cid(2): SECRET_TWO})
+    offers = FakeOfferStore(
+        {
+            "openai": [offer("openai", prices=price_lines("1", "2"))],
+            "openrouter": [offer("openrouter", prices=price_lines("5", "6"))],
+        }
+    )
+    service = make_service(connections, offers)
+    serving = await service.resolve(
+        "ws", model=MODEL, format_name="chat", ask=asking(), named_connection=cid(1)
+    )
+    assert serving is not None
+    assert serving.choice.connection_id == cid(1)
+    assert serving.facts.named_connection == cid(1)
+    moved = await service.failover(serving)
+    assert moved is not None
+    assert moved.model == MODEL
+    assert moved.choice.connection_id == cid(2)
+    assert moved.facts.named_connection is None
+
+
+async def test_catalog_for_and_with_offers_skip_unusable_offers_per_model() -> None:
+    from .test_offer_catalog import make_base_catalog, make_card
+
+    openrouter = connection("openrouter", id=cid(1), position=0)
+    openai = connection("openai", id=cid(2), position=1)
+    connections = FakeConnectionStore(
+        [openrouter, openai], {cid(1): SECRET_ONE, cid(2): SECRET_TWO}
+    )
+    bad_cheap = offer(
+        "openrouter",
+        prices=(
+            *price_lines("0.1", "0.2"),
+            Price(what="custom_fee", usd=Decimal("0.01")),
+        ),
+    )
+    good = offer("openai", prices=price_lines("1", "2"))
+    offers = FakeOfferStore({"openrouter": [bad_cheap], "openai": [good]})
+    service = make_service(connections, offers)
+
+    catalog, stored, plans, facts = await service.catalog_for(
+        "ws", format_name="chat", ask=asking()
+    )
+    assert [item.connection for item in catalog.offers_for(MODEL)] == ["openai"]
+    assert stored == (openrouter, openai)
+    assert plans == {}
+    assert facts.resting == frozenset()
+
+    serving = await service.resolve(
+        "ws", model=MODEL, format_name="chat", ask=asking(), named_connection=cid(2)
+    )
+    assert serving is not None
+    assert serving.choice.connection_id == cid(2)
+    assert serving.choice.offer == good
+    with pytest.raises(ApiError) as bad_named:
+        await service.resolve(
+            "ws", model=MODEL, format_name="chat", ask=asking(), named_connection=cid(1)
+        )
+    assert (bad_named.value.status, bad_named.value.code) == (503, NO_SUITABLE_CONNECTION)
+
+    card = make_card(MODEL, provider="maker")
+    base = make_base_catalog(card)
+    live = LiveRouter(base)
+    view = await service.with_offers(live, "ws", format_name="chat", ask=asking())
+    assert view is not live
+    assert view.allowed(Rules()) == [MODEL]
+
+
+async def test_catalog_for_skips_unknown_price_plan_offer_and_keeps_paid_offer() -> None:
+    plan = connection("opencode-go", id=cid(1), position=0)
+    paid = connection("openai", id=cid(2), position=1)
+    connections = FakeConnectionStore([plan, paid], {cid(1): SECRET_ONE, cid(2): SECRET_TWO})
+    plan_bad = offer("opencode-go", prices=())
+    paid_good = offer("openai", prices=price_lines("1", "2"))
+    offers = FakeOfferStore({"opencode-go": [plan_bad], "openai": [paid_good]})
+    service = make_service(connections, offers)
+
+    catalog, _, _, _ = await service.catalog_for("ws", format_name="chat", ask=asking())
+    assert catalog.offers_for(MODEL) == (paid_good,)
+    serving = await service.resolve("ws", model=MODEL, format_name="chat", ask=asking())
+    assert serving is not None
+    assert serving.choice.connection_id == cid(2)
+    assert serving.choice.offer == paid_good
+    named = await service.resolve(
+        "ws", model=MODEL, format_name="chat", ask=asking(), named_connection=cid(2)
+    )
+    assert named is not None
+    assert named.choice.connection_id == cid(2)
+    assert named.choice.offer == paid_good
+    with pytest.raises(ApiError) as bad_named:
+        await service.resolve(
+            "ws", model=MODEL, format_name="chat", ask=asking(), named_connection=cid(1)
+        )
+    assert (bad_named.value.status, bad_named.value.code) == (503, NO_SUITABLE_CONNECTION)
+
+
+async def test_resting_connections_are_exposed_in_request_facts_and_expire() -> None:
+    now = [NOW]
+    first = connection("openai", id=cid(1), position=0)
+    second = connection("openrouter", id=cid(2), position=1)
+    connections = FakeConnectionStore([first, second], {cid(1): SECRET_ONE, cid(2): SECRET_TWO})
+    offers = FakeOfferStore(
+        {
+            "openai": [offer("openai", prices=price_lines("1", "2"))],
+            "openrouter": [offer("openrouter", prices=price_lines("5", "6"))],
+        }
+    )
+    service = ConnectionService(
+        cast(ConnectionStore, connections),
+        cast(OfferStore, offers),
+        cast(PlanUsageStore, FakePlanStore()),
+        cards=CARDS,
+        clock=lambda: now[0],
+        cooldown_s=30,
+    )
+    initial = await service.resolve("ws", model=MODEL, format_name="chat", ask=asking())
+    assert initial is not None
+    assert initial.choice.connection_id == cid(1)
+    service.rest_connection(cid(1))
+    assert service.resting_connections() == frozenset({cid(1)})
+    avoided = await service.resolve("ws", model=MODEL, format_name="chat", ask=asking())
+    assert avoided is not None
+    assert avoided.facts.resting == frozenset({cid(1)})
+    assert avoided.choice.connection_id == cid(2)
+    now[0] = NOW + timedelta(seconds=31)
+    assert service.resting_connections() == frozenset()
+    recovered = await service.resolve("ws", model=MODEL, format_name="chat", ask=asking())
+    assert recovered is not None
+    assert recovered.choice.connection_id == cid(1)
+
+
+@pytest.mark.parametrize(
+    "status, rests",
+    [
+        (None, True),
+        (401, True),
+        (403, True),
+        (404, True),
+        (429, True),
+        (502, True),
+        (503, True),
+        (504, True),
+        (529, True),
+        (400, False),
+        (413, False),
+        (422, False),
+    ],
+)
+async def test_calls_classify_refusal_statuses_for_connection_cooldown(
+    status: int | None, rests: bool
+) -> None:
+    conn = connection("openai", id=cid(1), workspace="ws")
+    connections = FakeConnectionStore([conn], {cid(1): SECRET_ONE})
+    offers = FakeOfferStore({"openai": [offer("openai")]})
+    service = make_service(connections, offers, FakePlanStore())
+    plan = Plan(
+        model=MODEL,
+        effort=None,
+        payload=b"{}",
+        held_nanos=1,
+        decision={"data_collection": "allow"},
+        session=None,
+        connection_id=cid(1),
+        connection_provider="openai",
+        connection_reason="cheapest_paid_by_use",
+        connection_paid_by="use",
+    )
+
+    class RecordingRouter:
+        def __init__(self) -> None:
+            self.rested: list[tuple[str, bool]] = []
+
+        def rest(self, model: str, *, not_private: bool = False) -> None:
+            self.rested.append((model, not_private))
+
+    router = RecordingRouter()
+    calls = Calls(
+        cast(Ledger, None),
+        cast(OpenRouter, None),
+        router,
+        5.0,
+        spawn,
+        connections=service,
+    )
+    call = Call(
+        fmt=Chat(),
+        hold=Hold(uuid.uuid4(), uuid.uuid4()),
+        plan=plan,
+        backups=(),
+        keep_reply=True,
+    )
+    await calls._fall_back(call, ProviderRefused(status))
+    assert (cid(1) in service.resting_connections()) is rests
+    assert bool(router.rested) is rests
 
 
 # --- Plan safety ------------------------------------------------------------------------------

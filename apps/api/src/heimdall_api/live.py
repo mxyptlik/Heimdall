@@ -19,7 +19,7 @@ from functools import lru_cache
 from typing import Any
 
 from .catalog import GENERAL, Catalog
-from .choosing import PlanState, RequestFacts
+from .choosing import ChoiceDiagnosis, PlanState, RequestFacts, diagnose_connections
 from .connections import Connection
 from .effort import FULL_THINKING, ROOM_TO_THINK, likely_output
 from .errors import ApiError
@@ -27,7 +27,7 @@ from .gates import Needs, Rules, customer_refuses
 from .lineup import OVER_CAP, Kind, Lineup, Lineups
 from .model_identity import resolve_model_id
 from .money import nanos_to_usd
-from .offer_catalog import OfferCatalog, offer_backed_catalog
+from .offer_catalog import OfferCatalog, diagnose_offer, offer_backed_catalog, offer_problem
 from .pool import Choice
 from .preferences import Preferences
 from .ranking import Candidate, EffortRanker, Task
@@ -67,6 +67,17 @@ CUSTOMER = {"not_on_the_customers_list", "blocked_by_the_customer", "not_open_we
 
 
 @dataclass(frozen=True)
+class _OfferContext:
+    """What the offer-backed view needs to explain why a known model has no choice."""
+
+    offers: OfferCatalog
+    request: RequestFacts
+    connections: tuple[Connection, ...]
+    plans: Mapping[uuid.UUID, PlanState] | None
+    today: date
+
+
+@dataclass(frozen=True)
 class _View:
     """Everything worked out for one request."""
 
@@ -100,6 +111,7 @@ class LiveRouter:
         self._resting: dict[str, float] = {}
         self._not_private: dict[str, float] = {}
         """Models that no host offered to customers who refuse training, and until when."""
+        self._offer_context: _OfferContext | None = None
 
     def rest(self, model: str, *, not_private: bool = False) -> None:
         """Put a model last for a while after it was unavailable.
@@ -146,6 +158,13 @@ class LiveRouter:
         view = LiveRouter(catalog, clock=self._clock, today=self._today)
         view._resting = dict(self._resting)
         view._not_private = dict(self._not_private)
+        view._offer_context = _OfferContext(
+            offers=offers,
+            request=request,
+            connections=tuple(connections),
+            plans=plans,
+            today=self._today(),
+        )
         return view
 
     def _resting_now(self, no_training: bool) -> frozenset[str]:
@@ -176,6 +195,14 @@ class LiveRouter:
                 ask, chosen.rules, requested=resolved.requested, alias_used=resolved.alias_used
             )
         if chosen.pinned_model is not None and chosen.pinned_model not in self._catalog.models:
+            if chosen.pinned_model in self._catalog.known:
+                if customer_refuses(chosen.pinned_model, chosen.rules) is not None:
+                    raise ApiError(
+                        403,
+                        "MODEL_NOT_ALLOWED",
+                        f"This workspace does not allow {chosen.pinned_model}.",
+                    )
+                raise self._unavailable(chosen.pinned_model)
             raise ApiError(
                 404,
                 "MODEL_NOT_FOUND",
@@ -193,6 +220,8 @@ class LiveRouter:
                 found.record["task_from"] = "earlier"
             return found
         if view.best is None:
+            if self._offer_context is not None and not self._catalog.models:
+                raise self._no_offer_models()
             raise _nothing(view)
         return self._done(view, view.best.place.who, view.best.reason, "new")
 
@@ -348,11 +377,13 @@ class LiveRouter:
     ) -> Decision:
         model = self._catalog.models.get(ask.model)
         if model is None:
-            # A known model that this policy forbids is a policy refusal, even when the
-            # offer-backed view left it out because no allowed connection could serve it.
-            if ask.model in self._catalog.known and customer_refuses(ask.model, rules):
-                message = f"This workspace does not allow {ask.model}."
-                raise ApiError(403, "MODEL_NOT_ALLOWED", message)
+            if ask.model in self._catalog.known:
+                # A known model that this policy forbids is a policy refusal, even when the
+                # offer-backed view left it out because no allowed connection could serve it.
+                if customer_refuses(ask.model, rules):
+                    message = f"This workspace does not allow {ask.model}."
+                    raise ApiError(403, "MODEL_NOT_ALLOWED", message)
+                raise self._unavailable(ask.model)
             raise ApiError(404, "MODEL_NOT_FOUND", "That model is not available.")
         if self._lineups.forbidden(ask.model, rules):
             message = f"This workspace does not allow {ask.model}."
@@ -369,6 +400,75 @@ class LiveRouter:
             "alias_used": alias_used,
         }
         return Decision(Choice(ask.model, None), "named_by_caller", "none", (), record)
+
+    def _offer_diagnosis(self, model: str) -> tuple[ChoiceDiagnosis, tuple[str, ...]]:
+        context = self._offer_context
+        if context is None:
+            return ChoiceDiagnosis(None, ()), ()
+        group = context.offers.get(model)
+        if group is None:
+            diagnosis = diagnose_connections(
+                context.request, context.connections, (), context.plans
+            )
+            return diagnosis, ()
+        diagnosis = diagnose_offer(
+            context.offers, model, context.request, context.connections, context.plans
+        )
+        problems = tuple(
+            found
+            for item in group.offers
+            if (
+                found := offer_problem(
+                    item, group.card, model_id=group.model_id, today=context.today
+                )
+            )
+            is not None
+        )
+        return diagnosis, problems
+
+    def _unavailable(self, model: str) -> ApiError:
+        diagnosis, problems = self._offer_diagnosis(model)
+        parts: list[str] = []
+        if diagnosis.choice is None:
+            parts.append(diagnosis.explain())
+        if problems:
+            parts.append("Unusable offers: " + "; ".join(problems) + ".")
+        explanation = " ".join(part for part in parts if part).strip()
+        if not explanation:
+            explanation = "No connection can serve this request."
+        return ApiError(
+            503,
+            "NO_SUITABLE_CONNECTION",
+            f"No connection can serve {model}. {explanation}",
+        )
+
+    def _no_offer_models(self) -> ApiError:
+        context = self._offer_context
+        if context is None or not context.offers.models:
+            return ApiError(
+                503,
+                "NO_SUITABLE_CONNECTION",
+                "No connection can serve this request.",
+            )
+        explanations: list[str] = []
+        for model in sorted(context.offers.models):
+            diagnosis, problems = self._offer_diagnosis(model)
+            parts: list[str] = []
+            if diagnosis.choice is None:
+                parts.append(diagnosis.explain())
+            if problems:
+                parts.append("Unusable offers: " + "; ".join(problems) + ".")
+            text = " ".join(part for part in parts if part).strip()
+            if text and text not in explanations:
+                explanations.append(text)
+        joined = " ".join(explanations).strip()
+        if not joined:
+            joined = "No connection can serve this request."
+        return ApiError(
+            503,
+            "NO_SUITABLE_CONNECTION",
+            f"No connection can serve this request. {joined}",
+        )
 
     def _done(self, view: _View, to: Candidate, reason: str, session: SessionState) -> Decision:
         best = view.best

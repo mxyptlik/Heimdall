@@ -74,6 +74,7 @@ __all__ = [
     "model_for_offer",
     "nanos_for_offer",
     "offer_backed_catalog",
+    "offer_problem",
     "price_for_model_offer",
     "price_for_offer",
     "select_offer",
@@ -176,6 +177,27 @@ def model_for_offer(
     source["model_id"] = target
     day = today if today is not None else datetime.now(UTC).date()
     return make_model(as_card(offer, source), day, image_ceiling(target))
+
+
+def offer_problem(
+    offer: Offer,
+    card: Card | None = None,
+    *,
+    model_id: str | None = None,
+    today: date | None = None,
+) -> str | None:
+    """Why one offer cannot be built into a model, or None when it is usable.
+
+    Uses the same :func:`model_for_offer` check as serving, so unknown or unbounded
+    prices and limits fail closed.
+    """
+    try:
+        model_for_offer(offer, card, model_id=model_id, today=today)
+    except Unusable as exc:
+        return f"{offer.connection}/{offer.id}: {exc}"
+    except (KeyError, TypeError, ValueError, ArithmeticError, AttributeError) as exc:
+        return f"{offer.connection}/{offer.id}: {type(exc).__name__}"
+    return None
 
 
 @dataclass(frozen=True)
@@ -436,27 +458,38 @@ def select_offer(
     request: RequestFacts,
     connections: Sequence[Connection],
     plans: Mapping[uuid.UUID, PlanState] | None = None,
+    *,
+    today: date | None = None,
 ) -> "OfferSelection | None":
     """Choose the best eligible matched offer for this model and request, or None.
 
     Only offers in the model's matched group are passed to ``choosing.diagnose_connections``.
     An unknown model, a model with only unmatched offers, or a request no connection can serve
-    returns None.
+    returns None. A selected offer whose own limits or prices cannot be bounded is skipped and
+    the next eligible offer is tried, so one unusable offer never hides a serviceable one.
     """
     group = catalog.models.get(model_id)
     if group is None:
         return None
-    choice = _diagnose(group, request, connections, plans).choice
-    if choice is None:
-        return None
-    price = price_for_offer(
-        choice.offer,
-        request.input_tokens,
-        effective_output_tokens(request, choice.offer),
-        request.now,
-    )
-    standard = nanos_for_offer(choice.offer, request.input_tokens)
-    return OfferSelection(group, choice, price, standard)
+    day = today if today is not None else request.now.astimezone(UTC).date()
+    remaining = group.offers
+    while remaining:
+        candidate_group = ModelOffers(group.model_id, group.card, remaining)
+        choice = _diagnose(candidate_group, request, connections, plans).choice
+        if choice is None:
+            return None
+        if offer_problem(choice.offer, group.card, model_id=group.model_id, today=day) is not None:
+            remaining = tuple(item for item in remaining if item is not choice.offer)
+            continue
+        price = price_for_offer(
+            choice.offer,
+            request.input_tokens,
+            effective_output_tokens(request, choice.offer),
+            request.now,
+        )
+        standard = nanos_for_offer(choice.offer, request.input_tokens)
+        return OfferSelection(group, choice, price, standard)
+    return None
 
 
 choose_offer = select_offer
@@ -589,7 +622,7 @@ def offer_backed_catalog(
     models: dict[str, Model] = {}
     for model_id in sorted(offers.models):
         group = offers.models[model_id]
-        selection = select_offer(offers, model_id, request, connections, plans)
+        selection = select_offer(offers, model_id, request, connections, plans, today=day)
         if selection is None:
             continue
         built = as_card(selection.offer, group.card)
