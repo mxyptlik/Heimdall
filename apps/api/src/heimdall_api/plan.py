@@ -4,6 +4,7 @@ import json
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime
 from typing import Any
 
 from .adapters import Route
@@ -28,10 +29,24 @@ OVERHEAD_TOKENS = 2048
 _NO_SUITABLE_CONNECTION = "NO_SUITABLE_CONNECTION"
 
 
-def _offer_model(offer: Offer, model_id: str, card: Mapping[str, Any] | None) -> Model:
+def _serving_day(serving: Any | None) -> date | None:
+    facts = getattr(serving, "facts", None)
+    now = getattr(facts, "now", None)
+    if not isinstance(now, datetime):
+        return None
+    return (now.replace(tzinfo=UTC) if now.tzinfo is None else now).astimezone(UTC).date()
+
+
+def _offer_model(
+    offer: Offer,
+    model_id: str,
+    card: Mapping[str, Any] | None,
+    *,
+    today: date | None = None,
+) -> Model:
     """The chosen offer's own limits, prices and abilities as a Model, or fail closed."""
     try:
-        return model_for_offer(offer, card, model_id=model_id)
+        return model_for_offer(offer, card, model_id=model_id, today=today)
     except Unusable as exc:
         raise ApiError(
             503,
@@ -60,6 +75,7 @@ def serving_fields(serving: Any | None) -> dict[str, Any]:
             "offer": None,
             "offer_card": None,
             "serving": None,
+            "today": None,
         }
     choice = serving.choice
     return {
@@ -73,6 +89,7 @@ def serving_fields(serving: Any | None) -> dict[str, Any]:
         "offer": choice.offer,
         "offer_card": serving.card,
         "serving": serving,
+        "today": _serving_day(serving),
     }
 
 
@@ -134,14 +151,17 @@ class PlanRules:
     """The connection service's resolution, kept for same-model failover."""
     connection_memory: ConnectionMemory | None = None
     """The conversation's sticky connection memory for this request, if any."""
+    today: date | None = None
+    """The effective request date for offer retirement and dated facts."""
 
 
 def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules: PlanRules) -> Plan:
     """The exact call to send for one choice of model, and the most it could cost."""
+    day = rules.today if rules.today is not None else _serving_day(rules.serving)
     model = (
         rules.models[choice.model]
         if rules.offer is None
-        else _offer_model(rules.offer, choice.model, rules.offer_card)
+        else _offer_model(rules.offer, choice.model, rules.offer_card, today=day)
     )
     limit = min(asked or DEFAULT_OUTPUT_TOKENS, model.max_output_tokens)
     # The prompt and the answer share one window. The size is a guess, so never squeeze to nothing.
