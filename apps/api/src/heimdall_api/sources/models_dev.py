@@ -26,6 +26,7 @@ from ._common import (
     read_entries,
     read_limits,
     read_modalities,
+    reject_removed_kind,
     stage,
     text,
     unknown_paths,
@@ -203,6 +204,7 @@ def _one(provider_id: str, entry: Mapping[str, Any], read_at: datetime) -> Offer
     item_id, name = identity(entry)
     facts = _facts(entry, provider_id)
     raw_type = entry.get("type")
+    reject_removed_kind(item_id, raw_type)
     kind = KINDS.get(raw_type.lower(), "other") if isinstance(raw_type, str) else "chat"
     modalities = mapping(entry.get("modalities"))
     reads, writes = read_modalities(entry, modalities)

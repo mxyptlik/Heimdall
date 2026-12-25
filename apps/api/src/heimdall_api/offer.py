@@ -22,8 +22,6 @@ Usd = Annotated[Decimal, Field(ge=0, allow_inf_nan=False)]
 Kind = Literal[
     "chat",
     "decision",
-    "embedding",
-    "reranking",
     "image",
     "video",
     "speech",
@@ -113,7 +111,7 @@ class Door(Part):
     """A request format the model answers in, and where to send it."""
 
     format: Word
-    """chat_completions, messages, responses, generate_content, embeddings..."""
+    """chat_completions, messages, responses, generate_content..."""
     base_url: Annotated[str, StringConstraints(pattern=r"^https://", max_length=300)]
 
 

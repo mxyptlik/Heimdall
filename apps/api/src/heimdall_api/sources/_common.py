@@ -19,11 +19,10 @@ DayName = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 Stage = Literal["preview", "active", "deprecated", "retired"]
 MILLION = Decimal(1_000_000)
 WORD = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
+REMOVED_KINDS = frozenset({"embedding", "embeddings", "reranking", "rerank"})
 KINDS: dict[str, Kind] = {
     "chat": "chat",
     "decision": "decision",
-    "embedding": "embedding",
-    "reranking": "reranking",
     "image": "image",
     "video": "video",
     "speech": "speech",
@@ -81,6 +80,12 @@ def model_id(entry: Mapping[str, Any]) -> str:
     if not isinstance(raw, str) or not raw.strip():
         raise Skip("<unknown>", "missing id")
     return raw.strip()
+
+
+def reject_removed_kind(item_id: str, raw: Any) -> None:
+    """Embedders and rerankers are outside Heimdall's chat-routing objective."""
+    if isinstance(raw, str) and raw.strip().lower() in REMOVED_KINDS:
+        raise Skip(item_id, "embedding and reranking models are not supported")
 
 
 def identity(entry: Mapping[str, Any], name_key: str = "name") -> tuple[str, str]:

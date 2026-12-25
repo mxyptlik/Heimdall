@@ -131,8 +131,10 @@ def test_google_constants_and_reader_alias() -> None:
 
 def test_google_reads_the_documented_model_list() -> None:
     reading = google.read_models(GOOGLE, READ_AT)
-    assert len(reading.offers) == 6
-    assert reading.skipped == ()
+    assert len(reading.offers) == 5
+    assert reading.skipped == (
+        ("gemini-embedding-001", "embedding and reranking models are not supported"),
+    )
     assert all(offer.not_understood == () for offer in reading.offers)
     offers = {offer.id: offer for offer in reading.offers}
 
@@ -154,11 +156,7 @@ def test_google_reads_the_documented_model_list() -> None:
     assert chat.retires is None
     assert chat.can == Abilities()
 
-    embedding = offers["gemini-embedding-001"]
-    assert embedding.name == "Gemini Embedding 001"
-    assert embedding.kind == "embedding"
-    assert embedding.limits.context == 2048
-    assert embedding.limits.output is None
+    assert "gemini-embedding-001" not in offers
 
     image = offers["imagen-4.0-generate-001"]
     assert image.name == "Imagen 4"
@@ -189,8 +187,6 @@ def test_google_kind_follows_supported_generation_methods() -> None:
     cases: tuple[tuple[Any, str], ...] = (
         (["generateContent"], "chat"),
         (["streamGenerateContent", "countTokens"], "chat"),
-        (["embedContent"], "embedding"),
-        (["batchEmbedContents"], "embedding"),
         (["predict"], "image"),
         (["generateImage"], "image"),
         (["predictLongRunning"], "video"),
@@ -203,6 +199,12 @@ def test_google_kind_follows_supported_generation_methods() -> None:
     for methods, expected in cases:
         reading = google.read_models({"models": [_entry(methods)]}, READ_AT)
         assert reading.offers[0].kind == expected, methods
+    for methods in (["embedContent"], ["batchEmbedContents"]):
+        reading = google.read_models({"models": [_entry(methods)]}, READ_AT)
+        assert reading.offers == ()
+        assert reading.skipped == (
+            ("test-model", "embedding and reranking models are not supported"),
+        )
 
 
 def test_google_reports_unknown_entry_and_envelope_fields() -> None:
@@ -210,13 +212,13 @@ def test_google_reports_unknown_entry_and_envelope_fields() -> None:
     data["models"][0]["a_new_field"] = True
     offers = _by_id(data)
     assert offers["gemini-3.6-flash"].not_understood == ("a_new_field",)
-    assert offers["gemini-embedding-001"].not_understood == ()
+    assert "gemini-embedding-001" not in offers
 
     data = copy.deepcopy(GOOGLE)
     data["a_new_envelope_field"] = True
     offers = _by_id(data)
     assert offers["gemini-3.6-flash"].not_understood == ("a_new_envelope_field",)
-    assert offers["gemini-embedding-001"].not_understood == ("a_new_envelope_field",)
+    assert offers["gemma-3-27b-it"].not_understood == ("a_new_envelope_field",)
 
     data = copy.deepcopy(GOOGLE)
     data["a_new_envelope_field"] = {"nested": 1}
@@ -226,7 +228,7 @@ def test_google_reports_unknown_entry_and_envelope_fields() -> None:
         "a_new_envelope_field",
         "a_new_field",
     )
-    assert offers["gemini-embedding-001"].not_understood == ("a_new_envelope_field",)
+    assert offers["gemma-3-27b-it"].not_understood == ("a_new_envelope_field",)
 
 
 def test_google_skips_bad_entries_and_keeps_the_others() -> None:

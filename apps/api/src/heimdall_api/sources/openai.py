@@ -5,7 +5,17 @@ from datetime import datetime
 from typing import Any
 
 from ..offer import Door, Kind, Offer
-from ._common import Reading, day, model_id, read_envelope, unix_day, unknown_paths, word
+from ._common import (
+    Reading,
+    Skip,
+    day,
+    model_id,
+    read_envelope,
+    reject_removed_kind,
+    unix_day,
+    unknown_paths,
+    word,
+)
 
 CONNECTION = "openai"
 URL = "https://api.openai.com/v1/models"
@@ -29,8 +39,6 @@ DOORS = (
 def _kind(item_id: str) -> Kind:
     """The list carries no type; only unambiguous documented families are named, else other."""
     name = item_id.lower()
-    if name.startswith(("text-embedding", "text-similarity")) or "embedding" in name:
-        return "embedding"
     if name.startswith(("dall-e", "gpt-image")):
         return "image"
     if name.startswith("sora"):
@@ -48,6 +56,10 @@ def _kind(item_id: str) -> Kind:
 
 def _one(entry: Mapping[str, Any], read_at: datetime) -> Offer:
     item_id = model_id(entry)
+    lowered = item_id.lower()
+    if lowered.startswith(("text-embedding", "text-similarity")) or "embedding" in lowered:
+        raise Skip(item_id, "embedding and reranking models are not supported")
+    reject_removed_kind(item_id, entry.get("type"))
     return Offer(
         connection=CONNECTION,
         id=item_id,

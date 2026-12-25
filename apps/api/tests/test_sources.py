@@ -772,8 +772,10 @@ def test_openrouter_reads_per_token_dollars_time_and_long_prompt_overrides() -> 
 
 def test_opencode_go_is_a_monthly_plan_and_multipliers_make_full_price_lines() -> None:
     reading = opencode.read_go(OPENCODE_GO, READ_AT)
-    assert len(reading.offers) == 5
-    assert reading.skipped == ()
+    assert len(reading.offers) == 4
+    assert reading.skipped == (
+        ("text-embedding-3-small", "embedding and reranking models are not supported"),
+    )
     assert all(offer.not_understood == () for offer in reading.offers)
 
     deepseek = by_id(reading, "deepseek-v4.1-flash")
@@ -821,12 +823,7 @@ def test_opencode_go_is_a_monthly_plan_and_multipliers_make_full_price_lines() -
     assert subq.can.caching == "automatic"
     assert subq.can.settings == ("top_p",)
 
-    embedding = by_id(reading, "text-embedding-3-small")
-    assert embedding.kind == "embedding"
-    assert embedding.limits.context == 8192
-    assert embedding.limits.output is None
-    assert embedding.writes == frozenset()
-    assert price_at(embedding, "output").usd == Decimal(0)
+    assert all(offer.id != "text-embedding-3-small" for offer in reading.offers)
 
     free = by_id(reading, "iceman-contributor-free")
     assert free.maker == "opencode"
@@ -1163,8 +1160,10 @@ def test_anthropic_uses_lifecycle_when_present_and_deprecated_at_otherwise() -> 
 
 def test_openai_reads_the_documented_example() -> None:
     reading = openai.read_models(OPENAI, READ_AT)
-    assert len(reading.offers) == 5
-    assert reading.skipped == ()
+    assert len(reading.offers) == 4
+    assert reading.skipped == (
+        ("text-embedding-3-large", "embedding and reranking models are not supported"),
+    )
     assert all(offer.not_understood == () for offer in reading.offers)
     by_name = {offer.id: offer for offer in reading.offers}
 
@@ -1182,7 +1181,7 @@ def test_openai_reads_the_documented_example() -> None:
     assert gpt.limits.context is None and gpt.can.tools is None
 
     assert by_name["gpt-6.3-astra"].retires is None
-    assert by_name["text-embedding-3-large"].kind == "embedding"
+    assert "text-embedding-3-large" not in by_name
     assert by_name["custom-fine-tune"].kind == "other"
     assert by_name["custom-fine-tune"].maker == "organization-owner"
 

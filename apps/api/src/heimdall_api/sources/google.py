@@ -56,8 +56,6 @@ def _kind(raw: Any) -> Kind:
     methods = {item.strip().lower() for item in raw if isinstance(item, str)}
     if methods & _CHAT:
         return "chat"
-    if methods & _EMBEDDING:
-        return "embedding"
     if methods & _IMAGE:
         return "image"
     if methods & _VIDEO:
@@ -77,11 +75,16 @@ def _identity(entry: Mapping[str, Any]) -> tuple[str, str]:
 
 def _one(entry: Mapping[str, Any], read_at: datetime) -> Offer:
     item_id, name = _identity(entry)
+    methods = entry.get("supportedGenerationMethods")
+    if isinstance(methods, list) and {
+        item.strip().lower() for item in methods if isinstance(item, str)
+    } & _EMBEDDING:
+        raise Skip(item_id, "embedding and reranking models are not supported")
     return Offer(
         connection=CONNECTION,
         id=item_id,
         name=name,
-        kind=_kind(entry.get("supportedGenerationMethods")),
+        kind=_kind(methods),
         read_at=read_at,
         maker="google",
         limits=Limits(

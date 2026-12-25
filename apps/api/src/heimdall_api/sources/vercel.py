@@ -20,6 +20,7 @@ from ._common import (
     read_envelope,
     read_limits,
     read_modalities,
+    reject_removed_kind,
     unix_day,
     unknown_paths,
     word,
@@ -297,6 +298,7 @@ def _one(entry: Mapping[str, Any], read_at: datetime) -> Offer:
     raw_type = entry.get("type")
     if not isinstance(raw_type, str) or not raw_type.strip():
         raise Skip(item_id, "missing kind")
+    reject_removed_kind(item_id, raw_type)
     tags = listing(entry.get("tags"))
     raw_params = entry.get("supported_parameters")
     params = raw_params if isinstance(raw_params, list) else None

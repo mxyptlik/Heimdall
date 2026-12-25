@@ -10,6 +10,7 @@ from ._common import (
     DAYS,
     DayName,
     Reading,
+    Skip,
     day,
     dedupe_prices,
     flag,
@@ -210,6 +211,9 @@ def _one(entry: Mapping[str, Any], read_at: datetime) -> Offer:
     architecture = mapping(entry.get("architecture"))
     inputs = listing(architecture.get("input_modalities"))
     outputs = listing(architecture.get("output_modalities"))
+    output_names = {str(o).strip().lower() for o in outputs}
+    if output_names & {"embedding", "embeddings", "rerank", "reranking"}:
+        raise Skip(item_id, "embedding and reranking models are not supported")
     kind = _kind([str(o) for o in outputs]) if outputs else "chat"
     top = mapping(entry.get("top_provider"))
     context = positive(entry.get("context_length")) or positive(top.get("context_length"))
