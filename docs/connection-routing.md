@@ -1,6 +1,6 @@
 # One model, many places to get it
 
-Written 2026-12-24, from the user's request. Updated 2026-12-25 with the build status. It builds on the schema with cards and offers.
+Written 2026-12-24, from the user's request. Updated 2026-12-25 with the merged Task 3 status. It builds on the schema with cards and offers.
 
 ## What the user sees
 
@@ -20,14 +20,14 @@ A user can put connections in their own order or turn one off for a model.
 
 ## How we know what is left
 
-| Connection     | What it tells us                                                                                                                        |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| OpenCode Go    | An endpoint gives the share used (`percent`) and renewal time (`resetsAt`) for the rolling 5-hour, weekly and monthly limits            |
-| OpenAI API key | An error when a limit is reached. Subscription sign-in with a ChatGPT plan is not supported (see "Subscriptions and provider accounts") |
-| Anthropic key  | An error, with how long to wait for a rate limit. None for a spending limit                                                             |
-| OpenRouter key | The credits endpoint gives credits used and left; no renewal time is documented. Errors may carry an explicit reset                     |
+| Connection     | What it tells us                                                                                                                                                                                                                                                      |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| OpenCode Go    | An endpoint gives the share used (`percent`) and renewal time (`resetsAt`) for the rolling 5-hour, weekly and monthly limits. Explicit reset values set `renews_at`                                                                                                   |
+| OpenAI API key | An error when a limit is reached. Subscription sign-in with a ChatGPT plan is not supported (see "Subscriptions and provider accounts"). `Retry-After`/`Retry-After-Ms` is only a retry/wait hint for `next_check_at`; only an explicit reset header sets `renews_at` |
+| Anthropic key  | An error. `retry-after` on a rate limit is only a retry/wait hint for `next_check_at`, not a renewal; Anthropic's explicit rate-limit reset headers can set `renews_at`. A spending limit has no reset                                                                |
+| OpenRouter key | The credits endpoint gives credits used and left; no renewal time is documented. Errors may carry an explicit `metadata.resets_at`; `Retry-After` is only a retry/wait hint                                                                                           |
 
-Where the renewal time is unknown, try again now and then with growing waits, and show "unknown", not a guess.
+Where the renewal time is unknown, try again now and then with growing waits (15 minutes, doubling up to 8 hours by default), and show "unknown", not a guess. `Retry-After` never becomes a renewal time: it schedules `next_check_at` with `renews_at = None`.
 
 ## Not the same thing twice
 
@@ -68,79 +68,116 @@ Decided from the completed local feasibility report (2026-12-25):
   (`ok` or `rate-limited`), `percent` (0 to 100) and `resetsAt`. Serving replies also report
   `usage.opencode.allowance`, `usage.opencode.list_cost` and `usage.opencode.billing_source`
   (`free`, `balance`, `go`, `go-plus` or `byok`). For OpenAI and Anthropic keys only
-  error/usage-based limits are known: OpenAI API key limits are error-based (a renewal comes
-  only from an explicit `Retry-After`/`Retry-After-Ms`, never guessed), and Anthropic keys
-  report `429` with `retry-after` for a rate limit and no reset time for a spend cap. OpenRouter
-  credits come from `GET https://openrouter.ai/api/v1/credits`.
+  error/usage-based limits are known: OpenAI API key limits are error-based, and Anthropic keys
+  report `429` with `retry-after` for a rate limit and no reset time for a spend cap. For both,
+  `Retry-After` (or `Retry-After-Ms`) is only a retry/wait hint that sets `next_check_at` while
+  `renews_at` stays `None`; it never clears the limit or becomes a plan renewal. A renewal is
+  set only by an explicit provider reset field or header (`x-ratelimit-reset`, Anthropic's
+  `anthropic-ratelimit-*-reset` headers, or OpenRouter's `metadata.resets_at`). Without one,
+  the limit keeps its unknown renewal and follows the growing backoff. OpenRouter credits come
+  from `GET https://openrouter.ai/api/v1/credits`.
 
-## Status report — 2026-12-25 (integration verified)
+## Status report — 2026-12-25 (merged Task 3)
 
-Checked on the integration branch after the builder and verifier commits through `3e49120`.
-**The request-serving path is wired through workspace connections and the adapter registry.**
-This section supersedes the earlier foundation report below.
+This is the merged Task 3 state on `task/t3-integration`: workstreams 1a–1d plus model identity
+and key controls. It supersedes the earlier foundation report below.
 
-### Verified in the merged request path
+### Merged behavior
 
-- `Answers` resolves each chosen model through `ConnectionService`, which reads stored
-  encrypted connections, stored offers matched by card identity, and stored plan snapshots,
-  then asks `choosing` for the connection. `Plan` carries the ephemeral route, connection
-  attribution and the chosen offer for pricing. `Calls` dispatches through `adapter_for`, uses
-  the calculated-cost fallback when a provider reports tokens without a dollar cost, and marks
-  plan-to-paid fallbacks.
-- `Answers` now builds the per-request `LiveRouter` view with `LiveRouter.with_offers` from the
-  workspace's stored offers, so automatic model choice uses the best eligible connection's
-  price instead of only the scorecard's price. A workspace with no stored connections still
+- **Request-serving path:** `Answers` resolves each chosen model through `ConnectionService`,
+  which reads stored encrypted connections, stored offers matched by card identity, and stored
+  plan snapshots, then asks `choosing` for the connection. `Plan` carries the ephemeral route,
+  connection attribution and the chosen offer for pricing. `Calls` dispatches through
+  `adapter_for`, applies the calculated-cost fallback when a provider reports tokens without a
+  dollar cost, and marks plan-to-paid fallbacks. A workspace with no stored connections still
   uses the original environment-configured OpenRouter path.
-- Stored offers resolve only by proven card identity; free/variant lookalikes stay unmatched.
-- Sticky conversation connections persist across turns for `auto` routing. Named-model requests
-  do not read or save the conversation connection pin. A named connection header overrides
-  `auto_switch` for that connection; a disabled or ineligible connection is still refused. A
-  conversation on another workspace's connection id never reaches that workspace's connection.
-- Same-model failover is attempted only for a certain pre-byte refusal (`ProviderRefused`).
-  Uncertain 5xx responses and streams that already sent answer bytes do not fail over.
-- A calculated cost after same-model failover now uses the next connection's offer pricing
-  (previously it kept the first connection's offer).
-- A renewed plan window no longer keeps a stale `remaining = 0` in `plan_states`.
-- Paid connections whose stored plan state is exhausted or limited are now ruled out by
-  `choosing` as well as plan connections.
-- Requests on stored connections are planned and held from the chosen offer's own limits,
-  prices and abilities, including same-model connection failover and backup models. Omitted
-  `max_tokens` uses the effective default output limit, selected offer evidence is recorded in
-  the decision, and unknown or unusable offer facts fail closed. Same-model failover skips
-  offers that cannot hold the request or exceed the cap and updates the ledger hold in one
-  transaction.
+- **1a — offer-backed holds:** requests on stored connections are planned and held from the
+  chosen offer's own limits, prices and abilities, including same-model connection failover and
+  backup models. Omitted `max_tokens` uses the effective default output limit, selected offer
+  evidence is recorded in the decision, and unknown or unusable offer facts fail closed.
+  Same-model failover skips offers that cannot hold the request or exceed the cap and updates
+  the ledger hold in one transaction.
+- **1b — plan usage and renewal:** `plan_usage.py`, `plan_routes.py`, migrations
+  `0017_plan_usage.sql` and `0025_plan_usage_probe.sql`, and the background `PlanUsageRefresher`
+  started and cancelled by the app lifespan. Unknown-renewal waits default to 15 minutes doubling
+  to 8 hours (`HEIMDALL_PLAN_BACKOFF_START_S`, `HEIMDALL_PLAN_BACKOFF_FACTOR`,
+  `HEIMDALL_PLAN_BACKOFF_CAP_S`); `POST
+  /v1/workspaces/{workspace}/connections/{connection}/try-now` is the manual bypass for a
+  still-active unknown-renewal limit. Background writes are revision-checked, and a failed
+  background refresh also schedules its next check with the configured backoff through CAS
+  without overwriting newer provider data. `try-now` evaluates the snapshot at the current time,
+  so an expired stored renewal is treated as not limited (`NOT_LIMITED`) rather than
+  `KNOWN_RESET_TIME`. `Retry-After` is only a retry hint (`next_check_at`, `renews_at = None`);
+  only explicit provider reset fields/headers set `renews_at`. Live refusal observations now
+  carry provider headers/body transiently on `ProviderRefused`, and `Calls.observe_refusal`
+  forwards them to the classifier; they are never logged or stored raw.
+- **1c — sticky conversation connections:** migration `0023_session_connections.sql` and
+  `core.session_connections` store a conversation's connection with CAS pending writes and
+  rollback on refusal. Both `auto` and named-model requests read and share this connection
+  memory; named-model requests do not touch the auto model/effort/task pin in `core.sessions`.
+  A conversation on another workspace's connection id never reaches that workspace's
+  connection. A renewed plan is preferred for a new conversation; an ongoing conversation stays
+  on its sticky connection.
+- **1d — routing policy controls and identity/key controls:** migration
+  `0022_routing_policy.sql` adds `pinned_model`, `connection_mode` (`any`, `prefer`, `only`)
+  and ordered `connection_targets` (provider or provider group; `opencode` is the static
+  group). New signed-in routes are `GET /v1/catalog/tree`,
+  `GET /v1/workspaces/{workspace}/routing/options`,
+  `GET /v1/workspaces/{workspace}/keys/options`, and
+  `POST /v1/workspaces/{workspace}/connections/{connection}/try-now`. The connections list also
+  returns `provider_groups`. Keys can narrow models and connection targets. Canonical model
+  identity (`model_identity.py`) is used for saved selections and matching.
+- **Also merged:** stored offers resolve only by proven card identity; same-model failover is
+  attempted only for a certain pre-byte refusal; a calculated cost after failover uses the next
+  connection's offer pricing; a renewed plan window clears a stale `remaining = 0` in
+  `plan_states`; paid connections whose stored plan state is exhausted or limited are ruled out
+  by `choosing` as well as plan connections.
 
-### Verification run
+### Verification
 
-New `apps/api/tests/test_integration_e2e.py` drives a real FastAPI app created by
-`create_app` (real lifespan, routes, middleware, adapters) against a stand-in upstream for all
-three request formats, all seven provider adapters, plan fallback, sticky conversations,
-streaming, failover, plan-usage observation, legacy zero-connection routing and cross-workspace
-isolation. Required targeted run: `134 passed` across `test_integration_e2e.py`,
-`test_connection_serving.py`, `test_cost_fallback.py`, `test_receipt_usage_wiring.py`,
-`test_plan_usage_integration.py`, `test_usage_and_leaving.py`, `test_step1.py` and
-`test_step2.py`. An additional run across `test_offer_catalog.py`, `test_live.py`,
-`test_adapter_registry.py`, `test_choosing_connections.py`, `test_offer_matching.py`,
-`test_leaving_connections.py`, `test_one_trip.py`, `test_plan_usage.py`,
-`test_connections.py`, `test_sources.py` and `test_google_source.py` gave `188 passed`.
+The integration tests in `apps/api/tests/test_integration_e2e.py` drive a real FastAPI app
+created by `create_app` (real lifespan, routes, middleware, adapters) against a stand-in
+upstream for all three request formats, all seven provider adapters, plan fallback, sticky
+conversations, streaming, failover, plan-usage observation, legacy zero-connection routing and
+cross-workspace isolation. The API suites pass with `ruff format --check`, `ruff check`,
+`mypy` and `pytest -m "not container"`. Direct provider adapters and plan usage endpoints have
+mock-transport tests only; no live serving or usage check has been run for them in the merged
+state.
 
-### Remaining gaps
+### Remaining gaps and deferred work
 
+- **Offer-fact enrichment:** some direct-provider readers still omit facts the chooser requires
+  for every request. OpenAI offers have no context/output limits, Anthropic offers have
+  input/output limits but no combined context window, and Anthropic/OpenAI offers have no prices
+  (Google offers also have no prices, but do provide context/output limits). The chooser
+  therefore conservatively excludes OpenAI/Anthropic offers with `context_window_unknown`, while
+  a known-limit offer with an unknown price is ranked after known-price paid connections; these
+  providers need live-verified list data before they can serve normally.
+- **Workspace-keyed refresh:** keyed model-list refresh still uses the server environment keys
+  (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`/`GOOGLE_API_KEY`), not the workspace's
+  stored encrypted connections.
+- **Reorder and per-model disable:** `enabled` is per connection; the routes expose no reorder
+  or per-model-off operation, although the design says a user can put connections in their own
+  order or turn one off for a model.
+- **Plan-renewal move-back:** a renewed plan is used by new conversations; an ongoing
+  conversation moves back only if that is worth losing its cache, and that move-back is not
+  implemented.
 - `ConnectionService._route` leaves `Route.session` unset, so OpenCode Go/Zen generate a fresh
   `x-opencode-session` for each call rather than reusing one per conversation.
 - `/v1/models` still lists the full router catalog, not the offer-backed view.
-- The web pages for connecting accounts, showing plan usage and the auto-switch switch remain
-  frontend work; the API routes exist.
+- The web console has the connections and usage pages, but not all of the newer routing policy
+  controls and key narrowing fields.
 - Live provider verification of direct adapters and plan usage endpoints still needs the
   provider keys listed in the earlier report below.
 
-## Earlier status report — 2026-12-25 (foundation, before integration)
+## Historical foundation report — 2026-12-25 (before the Task 3 merge)
 
 Checked on the merged `feat/connection-routing` branch (base commit `51d676e`) plus the
 cross-cutting verifier fixes in this worktree. **The adapters, connection routing, offer
 matching, plan usage, cost fallback, receipts and leaving cleanup are wired and pass the API's
-automated checks. Live provider verification of the direct adapters is still pending.** The web
-pages for connections are not built.
+automated checks. Live provider verification of the direct adapters is still pending.** At that
+time the web pages for connections were not built; the merged branch now has the connections and
+plan-usage pages.
 
 ### Proven so far
 
@@ -228,19 +265,16 @@ pages for connections are not built.
   145, Vercel 575 offers (1,251 total). A real two-worker server completed a live task through
   Heimdall with `auto`, including two 429 fallbacks, and OpenCode Go answered directly with
   `OPENCODE_API_KEY` using `x-opencode-session`.
-- **System checks (run 2026-12-25):** `.venv/bin/python -m pytest -q -m "not container"` gave
-  `1197 passed, 26 deselected in 385.20s`; `.venv/bin/ruff check` and `ruff format --check` were
-  clean; `.venv/bin/mypy` (strict) was clean on 152 source files. Targeted connection-routing
-  tests (596 passed) include the new regression tests for Vercel doors, failover repricing,
-  plan backoff in the chooser, migration 0021 cleanup, per-connection cost lookups and
-  offer-backed model choice. The direct provider adapters and usage endpoints have
-  mock-transport tests only; no live serving or usage check has been run for them in this
-  verification.
+- **System checks on the foundation state:** `ruff check`, `ruff format --check`, `mypy` and
+  `pytest -m "not container"` were clean, including regression tests for Vercel doors, failover
+  repricing, plan backoff in the chooser, migration 0021 cleanup, per-connection cost lookups
+  and offer-backed model choice. The direct provider adapters and usage endpoints have
+  mock-transport tests only; no live serving or usage check has been run for them.
 
 ### Not yet wired or verified
 
-- Frontend pages in the web app for connecting accounts, showing plan usage and renewal, and
-  showing the auto-switch switch with the documented wording.
+- Some web console controls for the newer routing policy and key narrowing are not built yet;
+  the connections and plan-usage pages exist.
 - Live verification of the direct provider adapters and plan usage endpoints. Keys/access still
   needed: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, a Google AI Studio key
   (`GEMINI_API_KEY`/`GOOGLE_API_KEY`), a Vercel AI Gateway key, OpenCode Zen credit/access, and
@@ -262,7 +296,8 @@ pages for connections are not built.
   `look_up`; OpenAI, Anthropic, Google AI Studio, OpenCode Go and OpenCode Zen have no lookup
   endpoint and return nothing. `Plan.route` uses `Route.session = None`; OpenCode sessions are
   generated per call unless supplied directly.
-- Live refusal observations from `Calls.observe_refusal` pass only the status and a short
-  reason; provider response headers/body (such as `Retry-After` or `resets_at`) are not carried
-  through `ProviderRefused`, so automatic serving-path limit records use the unknown-renewal
-  backoff. Direct `record_limit_observation` calls with headers/body do use the full classifiers.
+- Live refusal observations now carry provider headers/body transiently on `ProviderRefused`
+  (including `Retry-After` and explicit reset fields such as `resets_at`), and
+  `Calls.observe_refusal` forwards them so automatic serving-path limit records use the full
+  classifiers. Those values are never logged or stored raw; only the safe codes, kinds and
+  computed renewal/backoff times are kept.

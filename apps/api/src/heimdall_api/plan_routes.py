@@ -191,10 +191,10 @@ class PlanUsageRefresher:
         return _aware(self._clock())
 
     def _due(self, snapshot: PlanSnapshot, moment: datetime) -> bool:
-        if snapshot.renews_at is not None and snapshot.renews_at <= moment:
-            return True
         if snapshot.next_check_at is not None and snapshot.next_check_at > moment:
             return False
+        if snapshot.renews_at is not None and snapshot.renews_at <= moment:
+            return True
         if snapshot.limit_reached or snapshot.state in {
             PlanState.LIMITED,
             PlanState.EXHAUSTED,
@@ -259,10 +259,33 @@ class PlanUsageRefresher:
             next_check_at=self._backoff.next_check_at(moment, attempt),
         )
 
+    async def _delay_after_failure(
+        self, connection: Connection, previous: PlanSnapshot, moment: datetime
+    ) -> None:
+        """Schedule the next check with backoff without overwriting newer provider data."""
+        try:
+            await self._plans.defer_refresh(
+                connection.id,
+                previous=previous,
+                at=moment,
+                backoff=self._backoff,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning(
+                "plan usage retry scheduling failed for %s (%s): %s",
+                connection.provider,
+                connection.id,
+                type(exc).__name__,
+            )
+
     async def run_due(self, at: datetime | None = None) -> list[PlanSnapshot]:
         """Checks due connections and stores their latest snapshots.
 
         A failure for one connection is logged (without its key) and never stops the others.
+        A failed refresh for an existing snapshot follows the same backoff instead of retrying
+        every loop tick.
         """
         moment = self._now() if at is None else _aware(at)
         if not self._connections.available:
@@ -271,6 +294,7 @@ class PlanUsageRefresher:
         for connection in await self._connections.enabled():
             if not supports_plan_usage(connection.provider):
                 continue
+            previous: PlanSnapshot | None = None
             try:
                 async with self._plans.lease(connection.id) as leased:
                     if not leased:
@@ -298,6 +322,8 @@ class PlanUsageRefresher:
                     connection.id,
                     type(exc).__name__,
                 )
+                if previous is not None:
+                    await self._delay_after_failure(connection, previous, moment)
                 continue
         return stored
 

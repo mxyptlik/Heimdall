@@ -15,8 +15,9 @@ Official provider sources used:
   The reply has ``data.total_credits`` and ``data.total_usage``; remaining is their difference.
   The current docs document no renewal time for credits.
 - OpenAI/ChatGPT: limit errors only. The docs say to check the usage dashboard for reset times
-  and to follow ``Retry-After``/``Retry-After-Ms`` when present, so a renewal is only recorded
-  from an explicit header, never inferred from the error.
+  and to follow ``Retry-After``/``Retry-After-Ms`` when present. Retry-After is only a retry
+  hint for ``next_check_at``; a renewal is recorded only from an explicit reset header, never
+  inferred from the error or from Retry-After.
 - Anthropic: https://platform.claude.com/docs/en/api/errors and
   https://platform.claude.com/docs/en/api/rate-limits
   ``429 rate_limit_error`` may carry ``retry-after``. A spend-cap 429
@@ -159,6 +160,16 @@ _PROBE_SQL = """
 UPDATE core.plan_usage
  SET next_check_at = $2, revision = revision + 1, updated_at = now()
  WHERE connection_id = $1
+ RETURNING connection_id, provider, state, limit_reached, observed_at, renews_at,
+  next_check_at, attempts, plan, source, windows, error, detail, code, kind, revision
+"""
+_DEFER_SQL = """
+UPDATE core.plan_usage
+ SET next_check_at = $2,
+  attempts = $3,
+  revision = revision + 1,
+  updated_at = now()
+ WHERE connection_id = $1 AND revision = $4
  RETURNING connection_id, provider, state, limit_reached, observed_at, renews_at,
   next_check_at, attempts, plan, source, windows, error, detail, code, kind, revision
 """
@@ -1427,30 +1438,6 @@ def classify_opencode(
         kind=kind if limit_reached else None,
         allow_retry=allow_retry,
     )
-    if code == 403 and not entitlement:
-        limit_reached = False
-    retry = _retry_after(found_headers, moment)
-    kind = _limit_kind(tokens, message)
-    if entitlement:
-        kind = "entitlement"
-    elif code == 402:
-        kind = "credits"
-    elif code == 429:
-        kind = "rate_limit"
-    allow_retry = code == 429
-    return _finish(
-        provider="opencode",
-        limit_reached=limit_reached,
-        tokens=tokens,
-        status=code,
-        retry=retry if allow_retry else None,
-        now=moment,
-        attempt=attempt,
-        start=start,
-        cap=cap,
-        kind=kind if limit_reached else None,
-        allow_retry=allow_retry,
-    )
 
 
 classify_opencode_go = classify_opencode
@@ -1837,6 +1824,30 @@ class PlanUsageStore:
             return None
         return self._returned(snapshot, row, connection_id, attempts)
 
+    async def defer_refresh(
+        self,
+        connection_id: uuid.UUID | str,
+        *,
+        previous: PlanSnapshot,
+        at: datetime,
+        backoff: BackoffSchedule | None = None,
+    ) -> PlanSnapshot | None:
+        """Push a due snapshot's next check back with backoff after a failed refresh.
+
+        Only the retry schedule and attempts change, and only while the row still has the
+        revision that was read, so newer provider data is never overwritten.
+        """
+        wanted = self._uuid(connection_id)
+        moment = _aware_utc(at)
+        schedule = self._backoff if backoff is None else backoff
+        attempt = max(0, previous.attempts)
+        next_at = schedule.next_check_at(moment, attempt)
+        async with self._pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(_DEFER_SQL, wanted, next_at, attempt + 1, previous.revision)
+        if row is None:
+            return None
+        return _snapshot_of_row(row)
+
     @asynccontextmanager
     async def lease(self, connection_id: uuid.UUID | str) -> AsyncIterator[bool]:
         """A database advisory lock so two workers do not refresh one connection twice."""
@@ -1857,7 +1868,11 @@ class PlanUsageStore:
         workspace: str | None = None,
         at: datetime | None = None,
     ) -> PlanSnapshot:
-        """Make an unknown-renewal limit due now without clearing the limit or its attempts."""
+        """Make a still-active unknown-renewal limit due now without clearing it or its attempts.
+
+        An expired stored renewal is evaluated at ``at``: the connection no longer counts as
+        limited, so the probe is refused as NOT_LIMITED instead of KNOWN_RESET_TIME.
+        """
         wanted = self._uuid(connection_id)
         moment = self._now() if at is None else _aware_utc(at)
         async with self._pool.acquire() as conn, conn.transaction():
@@ -1887,7 +1902,14 @@ class PlanUsageStore:
                     "NOT_LIMITED",
                     "This connection is not limited, so there is nothing to try now.",
                 )
-            if snapshot.renews_at is not None:
+            effective = effective_at(snapshot, moment, backoff=self._backoff)
+            if not effective.limit_reached or effective.state is PlanState.OK:
+                raise ApiError(
+                    409,
+                    "NOT_LIMITED",
+                    "This connection is not limited, so there is nothing to try now.",
+                )
+            if effective.renews_at is not None:
                 raise ApiError(
                     409,
                     "KNOWN_RESET_TIME",
