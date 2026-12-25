@@ -11,6 +11,7 @@ import pytest
 from heimdall_api import db
 from heimdall_api.access import Access, Key, Limits, digest
 from heimdall_api.errors import ApiError
+from heimdall_api.keys import allowed_workspace_models
 from heimdall_api.ledger import Ending, Hold, KeyRevoked, Ledger, Lookup, OverKeyLimit, Usage
 from heimdall_api.preferences import Preferences, narrowed
 from heimdall_api.secret import START, make_secret, mistyped
@@ -48,6 +49,19 @@ def test_a_key_can_only_narrow_what_the_workspace_allows() -> None:
     # An empty overlap must never read as "any model".
     with pytest.raises(ApiError, match="can use none"):
         narrowed(Preferences(models=frozenset({"c"})), key)
+
+
+def test_key_allowed_models_apply_blocks_variants_and_pins() -> None:
+    known = frozenset({"x/model", "x/model:free", "y/other"})
+    blocked = Preferences(
+        models=frozenset({"x/model", "x/model:free", "y/other"}),
+        blocked=frozenset({"x/model"}),
+    )
+    assert allowed_workspace_models(blocked, known) == frozenset({"y/other"})
+    pinned = Preferences(pinned_model="x/model", blocked=frozenset({"y/other"}))
+    assert allowed_workspace_models(pinned, known) == frozenset({"x/model"})
+    pinned_blocked = Preferences(pinned_model="x/model", blocked=frozenset({"x/model"}))
+    assert allowed_workspace_models(pinned_blocked, known) == frozenset()
 
 
 async def make(owner: Browser, workspace: str, **limits: Any) -> Json:

@@ -129,18 +129,24 @@ def parse_targets(value: Any, *, known: bool = True) -> tuple[ConnectionTarget, 
 
 
 def read_targets(value: Any) -> tuple[ConnectionTarget, ...]:
-    """Read stored JSONB targets; unknown future names stay in place so policy fails closed."""
+    """Read stored JSONB targets; unknown future names stay in place so policy fails closed.
+
+    A valid empty list means unrestricted within the workspace's own policy. Malformed stored
+    values raise instead of reading as "no narrowing", so a corrupt allowlist never widens.
+    """
     if value is None or value == "":
         return ()
     if isinstance(value, str):
         try:
             value = json.loads(value)
-        except ValueError:
-            return ()
+        except ValueError as exc:
+            raise ConnectionTargetError("Stored connection targets are not valid JSON.") from exc
+    if value is None:
+        raise ConnectionTargetError("Stored connection targets must be a list.")
     try:
         return parse_targets(value, known=False)
-    except ConnectionTargetError:
-        return ()
+    except ConnectionTargetError as exc:
+        raise ConnectionTargetError(f"Stored connection targets are malformed: {exc}") from exc
 
 
 def target_providers(target: ConnectionTarget) -> tuple[str, ...]:

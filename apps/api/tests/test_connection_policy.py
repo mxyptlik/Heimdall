@@ -4,6 +4,7 @@ import uuid
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any, cast
 
 import pytest
 
@@ -23,6 +24,7 @@ from heimdall_api.connection_policy import (
     expand_targets,
     parse_targets,
     public_provider_groups,
+    read_targets,
     validate_workspace_policy,
 )
 from heimdall_api.connection_service import CONNECTION_NOT_ALLOWED
@@ -267,6 +269,35 @@ def test_key_targets_narrow_at_runtime_and_never_widen() -> None:
     )
     with pytest.raises(ApiError) as refused:
         connection_policy_for(chosen, disjoint)
+    assert (refused.value.status, refused.value.code) == (403, "KEY_HAS_NO_CONNECTION")
+
+
+def test_malformed_stored_targets_fail_closed_instead_of_widening() -> None:
+    assert read_targets(None) == ()
+    assert read_targets("") == ()
+    assert read_targets([]) == ()
+    assert read_targets("[]") == ()
+    for bad in (
+        "{not valid",
+        '{"kind": "provider"}',
+        '[{"kind": "maker", "id": "anthropic"}]',
+        '"openai"',
+        "null",
+    ):
+        with pytest.raises(ConnectionTargetError):
+            read_targets(bad)
+
+    chosen = Preferences(
+        connection_mode="only",
+        connection_targets=(ConnectionTarget("provider", "opencode-zen"),),
+    )
+    malformed_key = Key(
+        uuid.uuid4(),
+        "w",
+        connection_targets=cast(Any, ("{not valid",)),
+    )
+    with pytest.raises(ApiError) as refused:
+        connection_policy_for(chosen, malformed_key)
     assert (refused.value.status, refused.value.code) == (403, "KEY_HAS_NO_CONNECTION")
 
 

@@ -26,7 +26,7 @@ from .db import Database
 from .errors import ApiError, invalid
 from .model_identity import canonical_model_id
 from .money import MAX_CAP_NANOS, nanos_to_usd, usd_to_nanos
-from .preferences import Preferences, PreferenceStore, policy_options
+from .preferences import Preferences, PreferenceStore, model_allowed, policy_options
 from .secret import make_secret
 
 USUAL_DAYS = 90
@@ -112,8 +112,12 @@ def _columns(asked: _Limits, known: frozenset[str] | None) -> dict[str, Any]:
             )
         if asked.connection_mode not in (None, "any", "only"):
             raise invalid("A key connection_mode can only be 'only' or 'any'.")
-        if asked.connection_mode == "any" and asked.connection_targets:
-            raise invalid("A key cannot use connection_mode 'any' with connection_targets.")
+        if asked.connection_mode == "any":
+            if asked.connection_targets:
+                raise invalid("A key cannot use connection_mode 'any' with connection_targets.")
+            given["connection_targets"] = []
+        elif asked.connection_mode == "only" and not asked.connection_targets:
+            raise invalid("A key needs connection_targets when connection_mode is 'only'.")
     if "limit_usd" in asked.model_fields_set:
         given["limit_nanos"] = None if asked.limit_usd is None else _amount(asked.limit_usd)
     return given
@@ -123,13 +127,13 @@ def allowed_workspace_models(
     chosen: Preferences, known: frozenset[str] | None = None
 ) -> frozenset[str]:
     """The model leaves a key may be narrowed to by this workspace's effective policy."""
-    if chosen.pinned_model is not None:
-        allowed = frozenset({chosen.pinned_model})
-    elif chosen.models:
-        allowed = chosen.models
+    if known is None:
+        candidates = set(chosen.models)
+        if chosen.pinned_model is not None:
+            candidates.add(chosen.pinned_model)
     else:
-        allowed = frozenset() if known is None else known
-    return allowed if known is None else allowed & known
+        candidates = set(known)
+    return frozenset(model for model in candidates if model_allowed(chosen, model))
 
 
 def allowed_workspace_providers(chosen: Preferences) -> frozenset[str]:
@@ -167,7 +171,12 @@ def _iso(when: datetime | None) -> str | None:
 
 def show_key(row: asyncpg.Record) -> dict[str, Any]:
     limit = row["limit_nanos"]
-    targets = read_targets(row["connection_targets"])
+    try:
+        targets = read_targets(row["connection_targets"])
+    except ConnectionTargetError as exc:
+        raise ApiError(
+            500, "KEY_TARGETS_INVALID", "This key's saved connection targets are not valid."
+        ) from exc
     status = (
         "revoked"
         if row["revoked_at"]

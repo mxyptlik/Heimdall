@@ -15,6 +15,7 @@ from .access import Person
 from .model_identity import canonical_model_id
 
 type Card = Mapping[str, Any]
+MOST_SELECTION_LEAVES = 200
 
 
 class ModelTreeError(ValueError):
@@ -110,13 +111,17 @@ def _indexes(
     return leaves, by_maker, by_family, by_family_path
 
 
-def family_matches(cards: Sequence[Card], name: str) -> list[str]:
-    """Leaves under ``maker/family`` or an unambiguous bare family name."""
-    _, _, _, by_family_path = _indexes(cards)
+def _family_matches(by_family_path: Mapping[str, list[str]], name: str) -> list[str]:
     if name in by_family_path:
         return sorted(by_family_path[name])
     matches = [leaves for path, leaves in by_family_path.items() if path.split("/", 1)[1] == name]
     return sorted(matches[0]) if len(matches) == 1 else []
+
+
+def family_matches(cards: Sequence[Card], name: str) -> list[str]:
+    """Leaves under ``maker/family`` or an unambiguous bare family name."""
+    _, _, _, by_family_path = _indexes(cards)
+    return _family_matches(by_family_path, name)
 
 
 def expand_selection(
@@ -125,6 +130,7 @@ def expand_selection(
     *,
     makers: Sequence[str] = (),
     families: Sequence[str] = (),
+    limit: int | None = MOST_SELECTION_LEAVES,
 ) -> SelectionExpansion:
     """Expand maker/family selections to current leaf ids.
 
@@ -134,20 +140,24 @@ def expand_selection(
     """
     leaves, by_maker, by_family, by_family_path = _indexes(cards)
     found: list[str] = []
-    warnings: list[dict[str, str]] = []
+    seen: set[str] = set()
 
     def add(names: Iterable[str]) -> None:
         for name in names:
-            if name not in found:
-                found.append(name)
+            if name in seen:
+                continue
+            seen.add(name)
+            found.append(name)
+            if limit is not None and len(found) > limit:
+                raise ModelTreeError(f"models can have at most {limit} entries.")
 
-    for parent in makers:
+    for parent in dict.fromkeys(makers):
         if parent not in by_maker:
             raise ModelTreeError(f"There is no maker named {parent!r} in the catalog.")
         add(sorted(by_maker[parent]))
 
-    for parent in families:
-        matches = family_matches(cards, parent)
+    for parent in dict.fromkeys(families):
+        matches = _family_matches(by_family_path, parent)
         if not matches:
             raise ModelTreeError(f"There is no family named {parent!r} in the catalog.")
         add(matches)
@@ -171,25 +181,7 @@ def expand_selection(
         else:
             add([resolved])
 
-    for parent in makers:
-        if not by_maker.get(parent):
-            warnings.append(
-                {
-                    "code": "STALE_PARENT",
-                    "parent": parent,
-                    "message": f"The maker {parent} has no models in the catalog now.",
-                }
-            )
-    for parent in families:
-        if not family_matches(cards, parent):
-            warnings.append(
-                {
-                    "code": "STALE_PARENT",
-                    "parent": parent,
-                    "message": f"The family {parent} has no models in the catalog now.",
-                }
-            )
-    return SelectionExpansion(frozenset(found), tuple(warnings))
+    return SelectionExpansion(frozenset(found))
 
 
 def parent_warnings(

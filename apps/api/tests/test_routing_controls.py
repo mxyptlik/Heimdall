@@ -1,5 +1,7 @@
 """Model/provider selection controls, trees, options and key narrowing."""
 
+import time
+import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Annotated, Any
@@ -10,7 +12,7 @@ from fastapi import FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from heimdall_api import db
+from heimdall_api import db, model_tree
 from heimdall_api.access import Access, Limits, Person
 from heimdall_api.connection_policy import (
     ConnectionTarget,
@@ -20,7 +22,12 @@ from heimdall_api.connection_routes import connection_routes
 from heimdall_api.connections import ConnectionStore
 from heimdall_api.errors import ApiError, invalid
 from heimdall_api.keys import key_routes
-from heimdall_api.model_tree import build_tree, catalog_tree_route
+from heimdall_api.model_tree import (
+    ModelTreeError,
+    build_tree,
+    catalog_tree_route,
+    expand_selection,
+)
 from heimdall_api.people import Wishes
 from heimdall_api.preferences import (
     Preferences,
@@ -262,6 +269,39 @@ def test_build_tree_is_deterministic_and_uses_maker_and_family_ids() -> None:
     assert maker["families"][0]["maker"] == "openai"
 
 
+def test_expand_selection_builds_indexes_once_dedupes_and_bounds_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original = model_tree._indexes
+    calls = 0
+
+    def counted(cards: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        return original(cards)
+
+    monkeypatch.setattr(model_tree, "_indexes", counted)
+    started = time.perf_counter()
+    expansion = expand_selection(CARDS, families=["claude"] * 15_000)
+    elapsed = time.perf_counter() - started
+    assert calls == 1
+    assert expansion.leaves == frozenset({OPUS, OPUS_FREE, SONNET})
+    assert expansion.warnings == ()
+    assert elapsed < 2.0
+
+    with pytest.raises(ModelTreeError, match="at most 2 entries"):
+        expand_selection(CARDS, makers=["anthropic"], limit=2)
+    with pytest.raises(ModelTreeError, match="at most 2 entries"):
+        expand_selection(CARDS, models=[OPUS, GPT, GEMINI], limit=2)
+    many = [card(f"maker/model-{n}", "family") for n in range(201)]
+    with pytest.raises(ModelTreeError, match="at most 200 entries"):
+        expand_selection(many, makers=["maker"])
+    with pytest.raises(ModelTreeError, match="no maker named"):
+        expand_selection(CARDS, makers=["nobody"])
+    with pytest.raises(ModelTreeError, match="no family named"):
+        expand_selection(CARDS, families=["nobody"])
+
+
 # --- Preferences PUT compatibility and validation -------------------------------------------
 
 
@@ -332,6 +372,68 @@ async def test_put_preserves_omitted_new_fields_and_maps_legacy_models(
     body = cleared.json()
     assert (body["model_mode"], body["models"]) == ("auto", [])
     assert body["connection_mode"] == "prefer"
+
+
+async def test_policy_only_put_preserves_privacy_blocked_list_and_setting(
+    world: World,
+) -> None:
+    workspace = await world.workspace()
+    initial = await world.put(
+        workspace,
+        {
+            "setting": "save",
+            "models": [OPUS, GPT, GEMINI],
+            "blocked": [GPT],
+            "no_training": True,
+        },
+    )
+    assert initial.status_code == 200, initial.text
+    changed = await world.put(
+        workspace,
+        {
+            "connection_mode": "only",
+            "connection_targets": [{"kind": "provider", "id": "openai"}],
+        },
+    )
+    assert changed.status_code == 200, changed.text
+    body = changed.json()
+    assert body["setting"] == "save"
+    assert body["models"] == sorted([OPUS, GPT, GEMINI])
+    assert body["blocked"] == [GPT]
+    assert body["no_training"] is True
+    assert body["connection_mode"] == "only"
+    assert body["connection_targets"] == [{"kind": "provider", "id": "openai"}]
+
+    explicit = await world.put(workspace, {"setting": "best", "blocked": [], "no_training": False})
+    assert explicit.status_code == 200, explicit.text
+    body = explicit.json()
+    assert body["setting"] == "best"
+    assert body["models"] == sorted([OPUS, GPT, GEMINI])
+    assert body["blocked"] == []
+    assert body["no_training"] is False
+    assert body["connection_mode"] == "only"
+    assert body["connection_targets"] == [{"kind": "provider", "id": "openai"}]
+
+
+@pytest.mark.parametrize("field", ["models", "blocked", "makers", "families"])
+async def test_oversized_choice_lists_are_refused_before_expansion(
+    world: World, field: str
+) -> None:
+    workspace = await world.workspace()
+    reply = await world.put(workspace, {field: [OPUS] * 201})
+    assert reply.status_code == 400, (field, reply.text)
+
+
+async def test_oversized_connection_targets_are_refused(world: World) -> None:
+    workspace = await world.workspace()
+    reply = await world.put(
+        workspace,
+        {
+            "connection_mode": "only",
+            "connection_targets": [{"kind": "provider", "id": "openai"}] * 201,
+        },
+    )
+    assert reply.status_code == 400, reply.text
 
 
 async def test_pinned_stored_with_legacy_models_preserves_or_refuses(world: World) -> None:
@@ -482,6 +584,37 @@ async def test_retired_pin_stays_saved_and_reported(world: World) -> None:
         assert kept.json()["pinned_model"] == OPUS
     finally:
         world.cards[:] = CARDS
+
+
+async def test_malformed_stored_connection_targets_fail_closed(world: World) -> None:
+    workspace = await world.workspace()
+    await world.pool.execute(
+        "INSERT INTO core.preferences (workspace_id, connection_mode, connection_targets)"
+        " VALUES ($1, 'only', '\"not valid\"'::jsonb)",
+        workspace,
+    )
+    try:
+        for reply in (
+            await world.get(workspace),
+            await world.put(workspace, {"models": [OPUS, GPT]}),
+        ):
+            assert reply.status_code == 500, reply.text
+            assert reply.json()["code"] == "POLICY_INVALID"
+    finally:
+        await world.pool.execute("DELETE FROM core.preferences WHERE workspace_id = $1", workspace)
+
+    saved = await world.put(workspace, {"models": [OPUS, GPT]})
+    assert saved.status_code == 200, saved.text
+    made = await world.create_key(workspace, {"models": [OPUS]})
+    assert made.status_code == 201, made.text
+    key_id, secret = made.json()["id"], made.json()["key"]
+    await world.pool.execute(
+        "UPDATE core.api_keys SET connection_targets = '\"not valid\"'::jsonb WHERE id = $1",
+        uuid.UUID(key_id),
+    )
+    with pytest.raises(ApiError) as refused:
+        await world.access.key_for(secret)
+    assert (refused.value.status, refused.value.code) == (403, "KEY_HAS_NO_CONNECTION")
 
 
 # --- Options --------------------------------------------------------------------------------
@@ -691,6 +824,91 @@ async def test_key_patch_is_partial_and_preserves_omitted_fields(world: World) -
     assert again.status_code == 200
     assert again.json()["models"] == [OPUS]
     assert again.json()["connection_targets"] == []
+
+
+async def test_key_models_exclude_workspace_blocked_models_and_variants(
+    world: World,
+) -> None:
+    workspace = await world.workspace()
+    saved = await world.put(
+        workspace,
+        {
+            "models": [OPUS, OPUS_FREE, SONNET, GPT],
+            "blocked": [OPUS],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    options = (await world.key_options(workspace)).json()
+    assert options["leaf_ids"] == sorted([SONNET, GPT])
+
+    for body in ({"models": [OPUS]}, {"models": [OPUS_FREE]}, {"models": [OPUS, SONNET]}):
+        refused = await world.create_key(workspace, body)
+        assert refused.status_code == 400, (body, refused.text)
+        assert "outside the workspace's allowed models" in refused.text
+
+    accepted = await world.create_key(workspace, {"models": [SONNET, GPT]})
+    assert accepted.status_code == 201, accepted.text
+    assert set(accepted.json()["models"]) <= set(options["leaf_ids"])
+
+
+async def test_key_connection_mode_only_needs_targets_and_any_clears_them(
+    world: World,
+) -> None:
+    workspace = await world.workspace()
+    for body in (
+        {"connection_mode": "only"},
+        {"connection_mode": "only", "connection_targets": []},
+        {"connection_mode": "prefer"},
+    ):
+        refused = await world.create_key(workspace, body)
+        assert refused.status_code == 400, (body, refused.text)
+
+    made = await world.create_key(
+        workspace,
+        {
+            "connection_mode": "only",
+            "connection_targets": [{"kind": "provider", "id": "openai"}],
+        },
+    )
+    assert made.status_code == 201, made.text
+    key = made.json()
+    key_id = key["id"]
+    assert key["connection_mode"] == "only"
+    assert key["connection_targets"] == [{"kind": "provider", "id": "openai"}]
+
+    cleared = await world.patch_key(workspace, key_id, {"connection_mode": "any"})
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["connection_targets"] == []
+    assert cleared.json()["connection_mode"] == "inherit"
+
+    refused_patch = await world.patch_key(workspace, key_id, {"connection_mode": "only"})
+    assert refused_patch.status_code == 400, refused_patch.text
+    narrowed = await world.patch_key(
+        workspace,
+        key_id,
+        {"connection_targets": [{"kind": "provider", "id": "openai"}]},
+    )
+    assert narrowed.status_code == 200, narrowed.text
+    assert narrowed.json()["connection_mode"] == "only"
+    assert narrowed.json()["connection_targets"] == [{"kind": "provider", "id": "openai"}]
+    refused_any = await world.patch_key(
+        workspace,
+        key_id,
+        {
+            "connection_mode": "any",
+            "connection_targets": [{"kind": "provider", "id": "openai"}],
+        },
+    )
+    assert refused_any.status_code == 400, refused_any.text
+    kept = (
+        await world.client.get(
+            f"/v1/workspaces/{workspace}/keys",
+            headers=world.headers(workspace, "owner"),
+        )
+    ).json()["keys"]
+    shown = next(item for item in kept if item["id"] == key_id)
+    assert shown["connection_mode"] == "only"
+    assert shown["connection_targets"] == [{"kind": "provider", "id": "openai"}]
 
 
 async def test_connections_list_exposes_opencode_group(world: World) -> None:
