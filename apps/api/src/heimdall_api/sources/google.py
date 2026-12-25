@@ -76,9 +76,10 @@ def _identity(entry: Mapping[str, Any]) -> tuple[str, str]:
 def _one(entry: Mapping[str, Any], read_at: datetime) -> Offer:
     item_id, name = _identity(entry)
     methods = entry.get("supportedGenerationMethods")
-    if isinstance(methods, list) and {
-        item.strip().lower() for item in methods if isinstance(item, str)
-    } & _EMBEDDING:
+    if (
+        isinstance(methods, list)
+        and {item.strip().lower() for item in methods if isinstance(item, str)} & _EMBEDDING
+    ):
         raise Skip(item_id, "embedding and reranking models are not supported")
     return Offer(
         connection=CONNECTION,
