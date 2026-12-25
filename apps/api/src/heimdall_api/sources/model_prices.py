@@ -29,6 +29,8 @@ LONGEST_ID = 160
 """Leaves room for a start date within the length an offer id may have."""
 AT = "@"
 """Between a model and the day an announced price of it begins."""
+MOST_CONTEXT = 10_000_000
+"""Tokens. Longer than any model takes, so a larger number is a mistake."""
 MOST_ENTRIES = 1000
 """Several times what the list holds. Far more would slow the whole server down."""
 MOST_ANNOUNCED = 8
@@ -191,7 +193,7 @@ def _lines(provider: str, rates: Any) -> tuple[Price, ...]:
         raise ValueError("too many long prompt prices")
     for tier in tiers or ():
         above = positive(mapping(tier).get("above"))
-        if above is None:
+        if above is None or above > MOST_CONTEXT:
             raise ValueError("a long prompt price does not say when it applies")
         long = _core(tier)
         if not base.keys() <= long.keys():

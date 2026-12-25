@@ -23,7 +23,6 @@ PROVIDERS: Mapping[str, str] = {
 
 LONGEST = timedelta(days=7)
 """How long the last good copy is used when a list cannot be read."""
-MOST_CONTEXT = 10_000_000
 MOST_APART = 4
 """A price is used only if the other list has one too. Further apart, one is badly wrong."""
 FORMATS = {"openai": frozenset({"responses"})}
@@ -100,10 +99,10 @@ def _limits(offer: Offer, facts: Offer) -> dict[str, int]:
         for name in ("context", "input", "output")
         if getattr(offer.limits, name) is None
         and (value := getattr(facts.limits, name)) is not None
-        and value <= MOST_CONTEXT
+        and value <= model_prices.MOST_CONTEXT
     }
     # One that is smaller than what the provider accepts would make the money held too small.
-    if found.get("context", MOST_CONTEXT) < (offer.limits.input or 0):
+    if found.get("context", model_prices.MOST_CONTEXT) < (offer.limits.input or 0):
         del found["context"]
     context = offer.limits.context or found.get("context")
     if context is not None and found.get("output", 0) > context:

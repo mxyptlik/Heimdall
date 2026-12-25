@@ -213,6 +213,11 @@ def test_long_prompts_and_hour_long_writes_keep_their_own_prices() -> None:
             "cache_read": 0.4,
             "tiers": [{"above": 9, "input": 8.0, "output": 30.0, "cache_read": 0.08}],
         },
+        {
+            "input": 4.0,
+            "output": 20.0,
+            "tiers": [{"above": 10**4000, "input": 8.0, "output": 30.0}],
+        },
         {"input": 4.0, "output": 20.0, "cache_read": 0},
         {"input": 4.0, "output": 20.0, "cache_write": 0.004},
         {"input": 4.0, "output": 20.0, "cache_write_1h_multiple": 0},
@@ -754,6 +759,14 @@ async def test_a_list_that_cannot_be_saved_fails_alone(
     state = await world.store.state("model-prices")
     assert state is not None and state.failures == 1 and len(world.alerts) == 1
     assert [offer.id for offer in await world.store.present("openai")] == ["gpt-6.3-astra"]
+
+
+async def test_only_the_price_list_can_announce_a_price(world: World) -> None:
+    models = world.facts["openai"]["models"]
+    name = "gpt-6.3-astra@2026-01-01T00:00:00+00:00"
+    models[name] = models["gpt-6.3-astra"] | {"id": name, "cost": {"input": 0.02, "output": 0.03}}
+    await world.run()
+    assert (await world.price())[0].usd == 8
 
 
 async def test_a_lost_lease_does_not_stop_the_other_connections(
