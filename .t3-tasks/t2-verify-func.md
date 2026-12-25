@@ -1,0 +1,18 @@
+You are **T2-Functionality**, read-only independent verifier for Task 2 / P1-1 provider-offer fact enrichment on branch `task/provider-fact-enrichment` at commit `afc93bb` in worktree `/workspaces/agent-t2-verify-func`. Do NOT modify repo files, branches or worktrees; temp scripts only inside `.verify-tmp/`; never /tmp, /home, other `/workspaces/agent-*` worktrees or external paths; never .env; no container tests; no live provider API calls unless a safe mocked/fixture test exists (owner: live keys are mostly unavailable; do not require real keys).
+
+Context/owner-approved design (Claude built branch afc93bb, combined cleanly with `task/t3-integration` 7065f99):
+1. **Billing prices:** prices come ONLY from model-prices.com. models.dev never sets a price; it is only a cross-check (no price there, or more than 4x apart, means that price is not used) and fills limits and abilities. No trusted price means the model is not used. Last good prices last at most 7 days, then stop, and the admin is alerted (error log only for now).
+2. **Matching:** fixed provider map + exact model id. No name/family/case fallback. Fill gaps at read time from raw provider rows (provider rows stay raw; existing offer tables, no migration).
+3. **Anthropic mapping:** one strict rule (`claude-opus-5-6` -> `anthropic/claude-opus-5.6`) rather than hand-kept list; exactly one card must match; `offer.id` is sent unchanged; dated ids stay unmatched.
+4. **Storage/caching:** existing offer tables; no migration; provider rows stay raw; gaps filled at read time; last good copy lasts <=7 days max with error-log alerts.
+5. **Tests:** provider list -> store -> chooser, outages, bad/changed prices, etc.
+6. **Scope:** only allowed files + one new test file; direct OpenAI priced models Responses-only until chat format fixed; 1h cache write bug outside scope.
+Claude says Bug search and Integration passed; Security, Functionality and full test still going; one test failed so far (not identified yet), so branch is NOT READY TO MERGE.
+
+Verify **functional completeness/correctness** empirically:
+- Inspect `git log --oneline origin/task/t3-integration..HEAD`, `git diff origin/task/t3-integration..HEAD`, changed files (scope check), tests.
+- Verify each owner rule 1-5 is actually implemented: price source/provenance, model-prices.com parsing/fetch, models.dev cross-check threshold (no price or >4x apart → price not used), limits/abilities fill only missing, unknown/untrusted price fail-closed, 7-day last-good expiry, admin alert (error log), fixed provider map/exact id lookup no fuzzy fallback, Anthropic strict rule exactly one card, offer.id unchanged, dated ids unmatched, read-time fill from raw rows, no migration/new tables, caching/refresh behavior.
+- Run targeted tests and temporary repros for: trusted price used, model-prices outage/stale >7d excluded + alert, models.dev disagreement >4x/none disables price, provider mismatch rejected, exact Anthropic hyphen→dot mapping & ambiguity, OpenAI Responses-only restriction; check chooser/hold/cost integration for priced direct models.
+- Identify any missing requirement, wrong test assertions, or suspected source of the one failing test. Do NOT run full suite (Integration verifier runs it).
+
+Output PASS/FAIL per requirement/finding with severity, file:line, exact repro/evidence, why it matters, suggested fix; list residual risks and a clear verdict whether branch meets owner design (independent merge gate is separate). Do not edit.
