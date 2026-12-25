@@ -1,0 +1,458 @@
+"""Background plan usage refresh, safe API shapes and limit-observation hooks.
+
+Integration assumptions
+------------------------
+- The background refresher is started in ``app.create_app``'s lifespan alongside the offer
+  refresher. It is enabled by ``HEIMDALL_OFFER_INTERVAL_S`` (0 turns both background jobs off),
+  and uses the same interval as the refresh cadence.
+- Provider keys are decrypted only with ``ConnectionStore.secret_for`` (or ``serving`` for the
+  serving path). A key is never logged or returned by this module.
+- OpenCode Go and OpenRouter have documented usage endpoints. Other providers stay unknown
+  until a serving error is observed; no renewal time is guessed for them.
+- Serving errors: ``calls.Calls`` accepts ``observe_refusal`` and calls it on every
+  ``ProviderRefused`` before deciding whether to fall back. ``app.create_app`` wires it to
+  ``record_call_refusal``. Callers that have the full provider headers/body should call
+  ``record_limit_observation`` directly so the classifier can use them.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import uuid
+from collections.abc import Callable, Mapping
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+import httpx
+
+from .books import DB_ERRORS
+from .connections import Connection, ConnectionStore, show_connection
+from .plan_usage import (
+    BACKOFF_CAP,
+    BACKOFF_START,
+    LimitObservation,
+    PlanSnapshot,
+    PlanState,
+    PlanUsageStore,
+    PlanWindow,
+    classify_error,
+    fetch_opencode_go_usage,
+    fetch_openrouter_credits,
+    next_check_at,
+)
+from .provider import ProviderRefused
+from .refresh import DEFAULT_INTERVAL
+
+log = logging.getLogger("heimdall")
+
+USAGE_PROVIDERS = frozenset({"opencode-go", "openrouter"})
+"""Providers with a documented usage endpoint. Other providers are error-based only."""
+PLAN_USAGE_CHECK_SECONDS = 60.0
+"""How often the background loop looks for connections that are due."""
+PLAN_USAGE_MAX_INTERVAL = timedelta(hours=24)
+
+
+def supports_plan_usage(provider: str) -> bool:
+    """Whether a provider has a documented usage source that can be fetched."""
+    return provider in USAGE_PROVIDERS
+
+
+def _aware(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        raise ValueError("a time must have a timezone")
+    return value.astimezone(UTC)
+
+
+def _iso(value: datetime | None) -> str | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC).isoformat()
+    return value.astimezone(UTC).isoformat()
+
+
+def _decimal(value: Decimal | None) -> str | None:
+    return None if value is None else str(value)
+
+
+def show_plan_window(window: PlanWindow) -> dict[str, Any]:
+    """One plan window as safe JSON. Money and percentages stay exact decimal text."""
+    return {
+        "name": window.name,
+        "key": window.key,
+        "used": _decimal(window.used),
+        "remaining": _decimal(window.remaining),
+        "limit": _decimal(window.limit),
+        "unit": window.unit,
+        "renews_at": _iso(window.renews_at),
+        "resets_at": _iso(window.renews_at),
+        "status": window.status,
+        "percent": _decimal(window.percent),
+    }
+
+
+def show_plan_snapshot(
+    snapshot: PlanSnapshot | None,
+    *,
+    provider: str,
+    connection_id: uuid.UUID | str | None = None,
+) -> dict[str, Any]:
+    """The safe plan usage for one connection: no keys, no ciphertext, no guesses."""
+    if snapshot is None:
+        return {
+            "connection_id": None if connection_id is None else str(connection_id),
+            "provider": provider,
+            "state": PlanState.UNKNOWN.value,
+            "limit_reached": False,
+            "observed_at": None,
+            "renews_at": None,
+            "resets_at": None,
+            "next_check_at": None,
+            "attempts": 0,
+            "plan": None,
+            "source": "unknown",
+            "windows": [],
+            "error": None,
+            "detail": None,
+            "code": None,
+            "kind": None,
+            "used": None,
+            "remaining": None,
+            "limit": None,
+        }
+    return {
+        "connection_id": None if snapshot.connection_id is None else str(snapshot.connection_id),
+        "provider": snapshot.provider,
+        "state": snapshot.state.value,
+        "limit_reached": snapshot.limit_reached,
+        "observed_at": _iso(snapshot.observed_at),
+        "renews_at": _iso(snapshot.renews_at),
+        "resets_at": _iso(snapshot.renews_at),
+        "next_check_at": _iso(snapshot.next_check_at),
+        "attempts": snapshot.attempts,
+        "plan": snapshot.plan,
+        "source": snapshot.source,
+        "windows": [show_plan_window(window) for window in snapshot.windows],
+        "error": snapshot.error,
+        "detail": snapshot.detail,
+        "code": snapshot.code,
+        "kind": snapshot.kind,
+        "used": _decimal(snapshot.used),
+        "remaining": _decimal(snapshot.remaining),
+        "limit": _decimal(snapshot.limit),
+    }
+
+
+def show_connection_plan(connection: Connection, snapshot: PlanSnapshot | None) -> dict[str, Any]:
+    """A connection's public metadata plus its safe plan usage.
+
+    The snapshot fields are also placed at the top level (as well as under ``usage``) so a
+    reader can use either shape without changing existing connection metadata.
+    """
+    shown = show_connection(connection)
+    usage = show_plan_snapshot(snapshot, provider=connection.provider, connection_id=connection.id)
+    return {
+        **shown,
+        "supported": supports_plan_usage(connection.provider),
+        **{name: value for name, value in usage.items() if name != "provider"},
+        "usage": usage,
+    }
+
+
+class PlanUsageRefresher:
+    """Fetches plan usage for enabled connections whose provider documents it."""
+
+    def __init__(
+        self,
+        connections: ConnectionStore,
+        plans: PlanUsageStore,
+        client: httpx.AsyncClient,
+        *,
+        interval: timedelta = DEFAULT_INTERVAL,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        urls: Mapping[str, str] | None = None,
+    ) -> None:
+        if interval < timedelta(0):
+            raise ValueError("the plan usage interval must not be negative")
+        self._connections = connections
+        self._plans = plans
+        self._client = client
+        self._interval = min(interval, PLAN_USAGE_MAX_INTERVAL)
+        self._clock = clock
+        self._urls = dict(urls or {})
+
+    def _now(self) -> datetime:
+        return _aware(self._clock())
+
+    def _due(self, snapshot: PlanSnapshot, moment: datetime) -> bool:
+        if snapshot.next_check_at is not None and snapshot.next_check_at > moment:
+            return False
+        if snapshot.state in {
+            PlanState.LIMITED,
+            PlanState.EXHAUSTED,
+            PlanState.UNKNOWN,
+        }:
+            if snapshot.renews_at is not None and snapshot.renews_at > moment:
+                return False
+            return True
+        if snapshot.observed_at is None:
+            return True
+        return moment - snapshot.observed_at >= self._interval
+
+    async def _fetch(self, connection: Connection, key: str, moment: datetime) -> PlanSnapshot:
+        url = self._urls.get(connection.provider)
+        if connection.provider == "opencode-go":
+            if url is not None:
+                return await fetch_opencode_go_usage(
+                    self._client,
+                    key,
+                    connection_id=connection.id,
+                    at=moment,
+                    url=url,
+                )
+            return await fetch_opencode_go_usage(
+                self._client,
+                key,
+                connection_id=connection.id,
+                at=moment,
+            )
+        if connection.provider == "openrouter":
+            if url is not None:
+                return await fetch_openrouter_credits(
+                    self._client,
+                    key,
+                    connection_id=connection.id,
+                    at=moment,
+                    url=url,
+                )
+            return await fetch_openrouter_credits(
+                self._client,
+                key,
+                connection_id=connection.id,
+                at=moment,
+            )
+        raise ValueError(f"no usage source for provider {connection.provider!r}")
+
+    @staticmethod
+    def _schedule_unknown(
+        snapshot: PlanSnapshot,
+        previous: PlanSnapshot | None,
+        moment: datetime,
+    ) -> PlanSnapshot:
+        """Keep growing backoff for a used-up plan whose renewal time is unknown."""
+        if not snapshot.limit_reached or snapshot.renews_at is not None:
+            return snapshot
+        attempt = 0
+        if previous is not None and previous.limit_reached and previous.renews_at is None:
+            attempt = previous.attempts + 1
+        return replace(
+            snapshot,
+            attempts=attempt,
+            next_check_at=next_check_at(moment, attempt),
+        )
+
+    async def run_due(self, at: datetime | None = None) -> list[PlanSnapshot]:
+        """Checks due connections and stores their latest snapshots.
+
+        A failure for one connection is logged (without its key) and never stops the others.
+        """
+        moment = self._now() if at is None else _aware(at)
+        if not self._connections.available:
+            return []
+        stored: list[PlanSnapshot] = []
+        for connection in await self._connections.enabled():
+            if not supports_plan_usage(connection.provider):
+                continue
+            try:
+                previous = await self._plans.get(
+                    connection.id, workspace=connection.workspace, at=moment
+                )
+                if previous is not None and not self._due(previous, moment):
+                    continue
+                key = await self._connections.secret_for(connection.workspace, connection.id)
+                snapshot = await self._fetch(connection, key, moment)
+                snapshot = self._schedule_unknown(snapshot, previous, moment)
+                stored.append(await self._plans.record(snapshot))
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                log.warning(
+                    "plan usage refresh failed for %s (%s): %s",
+                    connection.provider,
+                    connection.id,
+                    type(exc).__name__,
+                )
+                continue
+        return stored
+
+
+async def keep_plan_usage(
+    refresher: PlanUsageRefresher,
+    *,
+    check_seconds: float = PLAN_USAGE_CHECK_SECONDS,
+) -> None:
+    """Refresh plan usage on a background loop; cancelled and awaited on app shutdown."""
+    if check_seconds <= 0:
+        raise ValueError("the plan usage check interval must be positive")
+    while True:
+        try:
+            await refresher.run_due()
+        except DB_ERRORS as exc:
+            log.warning("plan usage refresh failed: %s", type(exc).__name__)
+        except Exception:
+            log.exception("plan usage refresh failed unexpectedly")
+        await asyncio.sleep(check_seconds)
+
+
+def snapshot_from_limit(
+    observation: LimitObservation,
+    *,
+    connection_id: uuid.UUID | str | None,
+    provider: str,
+    at: datetime,
+    previous: PlanSnapshot | None = None,
+) -> PlanSnapshot | None:
+    """Turns a classified limit observation into a storable snapshot, or None if not a limit."""
+    if not observation.limit_reached:
+        return None
+    moment = _aware(at)
+    if observation.renews_at is not None:
+        attempts = 0
+    else:
+        attempts = (previous.attempts + 1) if previous is not None else 1
+    return PlanSnapshot(
+        connection_id=connection_id,
+        provider=provider,
+        windows=(),
+        observed_at=moment,
+        plan=previous.plan if previous is not None and previous.plan else provider,
+        source="error",
+        state=observation.state,
+        limit_reached=True,
+        renews_at=observation.renews_at,
+        next_check_at=observation.next_check_at,
+        attempts=attempts,
+        detail=observation.detail,
+        code=observation.code,
+        kind=observation.kind,
+    )
+
+
+async def record_limit_observation(
+    store: PlanUsageStore,
+    *,
+    connection_id: uuid.UUID | str | None,
+    provider: str,
+    status: int | str | None,
+    headers: Mapping[str, str] | None = None,
+    body: object = None,
+    at: datetime | None = None,
+) -> PlanSnapshot | None:
+    """Records a 402/403/429 limit response for a connection.
+
+    Uses the existing classifier, so explicit provider reset times or Retry-After become
+    renewals and everything else becomes ``unknown`` with growing ``next_check_at`` backoff.
+    Returns None when the response is not a limit response (nothing is written then).
+    """
+    if connection_id is None:
+        return None
+    moment = datetime.now(UTC) if at is None else _aware(at)
+    previous = await store.get(connection_id)
+    attempt = previous.attempts if previous is not None else 0
+    observation = classify_error(
+        provider,
+        status,
+        headers,
+        body,
+        now=moment,
+        attempt=attempt,
+        start=BACKOFF_START,
+        cap=BACKOFF_CAP,
+    )
+    snapshot = snapshot_from_limit(
+        observation,
+        connection_id=connection_id,
+        provider=provider,
+        at=moment,
+        previous=previous,
+    )
+    if snapshot is None:
+        return None
+    return await store.record(snapshot)
+
+
+async def record_connection_limit(
+    store: PlanUsageStore,
+    connection: Connection,
+    *,
+    status: int | str | None,
+    headers: Mapping[str, str] | None = None,
+    body: object = None,
+    at: datetime | None = None,
+) -> PlanSnapshot | None:
+    """Records a limit response for a known connection."""
+    return await record_limit_observation(
+        store,
+        connection_id=connection.id,
+        provider=connection.provider,
+        status=status,
+        headers=headers,
+        body=body,
+        at=at,
+    )
+
+
+async def record_provider_refusal(
+    store: PlanUsageStore,
+    connection: Connection,
+    refused: ProviderRefused,
+    *,
+    headers: Mapping[str, str] | None = None,
+    body: object = None,
+    at: datetime | None = None,
+) -> PlanSnapshot | None:
+    """Records a ProviderRefused response for a known connection.
+
+    Adapters only preserve a short reason on ProviderRefused. If headers/body are available,
+    pass them so Retry-After and reset metadata can be read too.
+    """
+    if body is None and refused.reason:
+        body = {"error": {"message": refused.reason}}
+    return await record_connection_limit(
+        store,
+        connection,
+        status=refused.status,
+        headers=headers,
+        body=body,
+        at=at,
+    )
+
+
+async def record_call_refusal(
+    store: PlanUsageStore,
+    *,
+    connection_id: uuid.UUID | str | None,
+    provider: str | None,
+    status: int | None,
+    reason: str | None = None,
+    headers: Mapping[str, str] | None = None,
+    body: object = None,
+    at: datetime | None = None,
+) -> PlanSnapshot | None:
+    """Call-site adapter for ``Calls``, which knows a plan's connection id and provider."""
+    if connection_id is None or not provider:
+        return None
+    if body is None and reason:
+        body = {"error": {"message": reason}}
+    return await record_limit_observation(
+        store,
+        connection_id=connection_id,
+        provider=provider,
+        status=status,
+        headers=headers,
+        body=body,
+        at=at,
+    )
