@@ -1,12 +1,37 @@
-"""One HTTP adapter for every provider connection, with each provider's auth and wires."""
+"""One HTTP adapter for every provider connection, chosen by a provider-to-factory registry."""
 
+import asyncio
 import uuid
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Protocol
 
 import httpx
 
-from .connections import Provider, auth_headers, provider_of
-from .provider import OpenRouter
+from . import (
+    adapter_anthropic,
+    adapter_google,
+    adapter_openai,
+    adapter_opencode_go,
+    adapter_opencode_zen,
+    adapter_openrouter,
+    adapter_vercel,
+)
+from .connections import provider_of
+from .errors import ApiError
+from .formats.base import Format
+from .ledger import Usage
+from .provider import Upstream
+
+
+class Adapter(Protocol):
+    """The request sender interface shared by every provider adapter."""
+
+    async def open(
+        self, fmt: Format, body: bytes, *, stream: bool, sent: asyncio.Event | None = None
+    ) -> Upstream: ...
+
+    async def look_up(self, generation_id: str) -> Usage | None: ...
 
 
 @dataclass(frozen=True)
@@ -16,8 +41,22 @@ class Route:
     connection_id: uuid.UUID | None
     provider: str
     base_url: str
-    api_key: str
+    api_key: str = field(repr=False)
     session: str | None = None
+
+
+AdapterFactory = Callable[[httpx.AsyncClient, Route, float], Adapter]
+
+
+ADAPTER_FACTORIES: dict[str, AdapterFactory] = {
+    "openrouter": adapter_openrouter.make_adapter,
+    "openai": adapter_openai.make_adapter,
+    "anthropic": adapter_anthropic.make_adapter,
+    "google-ai-studio": adapter_google.make_adapter,
+    "opencode-go": adapter_opencode_go.make_adapter,
+    "opencode-zen": adapter_opencode_zen.make_adapter,
+    "vercel": adapter_vercel.make_adapter,
+}
 
 
 def route_for(
@@ -38,23 +77,14 @@ def route_for(
     )
 
 
-def adapter_for(
-    client: httpx.AsyncClient, route: Route, idle_timeout_s: float
-) -> OpenRouter:
-    """Build the request sender for one routed call."""
-    provider: Provider = provider_of(route.provider)
-    extra: dict[str, str] = {}
-    if provider.id in ("opencode-go", "opencode-zen"):
-        # OpenCode's gateway expects a session id; a fresh one per call is valid.
-        extra["x-opencode-session"] = route.session or f"heimdall-{uuid.uuid4().hex}"
-    headers = auth_headers(provider, route.api_key)
-    return OpenRouter(
-        client,
-        route.base_url,
-        route.api_key,
-        idle_timeout_s,
-        headers=headers,
-        extra_headers=extra or None,
-        look_up_cost=provider.id == "openrouter",
-        clean_body=provider.id != "openrouter",
-    )
+def adapter_for(client: httpx.AsyncClient, route: Route, idle_timeout_s: float) -> Adapter:
+    """Build the request sender for one routed call, never falling back to another provider."""
+    provider = provider_of(route.provider)
+    factory = ADAPTER_FACTORIES.get(provider.id)
+    if factory is None:
+        raise ApiError(
+            500,
+            "ADAPTER_UNAVAILABLE",
+            "No adapter is available for that provider.",
+        )
+    return factory(client, route, idle_timeout_s)
