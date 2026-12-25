@@ -268,6 +268,7 @@ async def test_every_mention_of_a_person_is_removed(database: Database, gateway:
     )
     assert {r["name"] for r in rows} == {
         "core.api_keys",
+        "core.connections",
         "core.invitations",
         "core.key_events",
         "core.logins",
