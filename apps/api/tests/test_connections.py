@@ -1,0 +1,645 @@
+"""Provider connections: encrypted storage, routes and settings, against real PostgreSQL."""
+
+import logging
+import uuid
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from typing import Annotated, Any
+
+import httpx
+import pytest
+from cryptography.fernet import InvalidToken
+from fastapi import FastAPI, Header, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from heimdall_api import db
+from heimdall_api.access import Access, Limits, Person
+from heimdall_api.config import ConfigError, load_settings
+from heimdall_api.connection_routes import connection_routes
+from heimdall_api.connections import (
+    ConnectionStore,
+    _cipher,
+    auth_headers,
+    provider_of,
+    public_providers,
+)
+from heimdall_api.errors import ApiError, invalid
+
+from .conftest import Database, new_database
+
+Json = dict[str, Any]
+SEED = "connection-secret-for-tests-only-0001"
+OTHER_SEED = "another-connection-secret-for-tests-0002"
+API_KEY = "sk-test-owner-secret-key-123456"
+OTHER_KEY = "sk-other-workspace-secret-key-9999"
+PROVIDER_ORDER = [
+    "openrouter",
+    "opencode-go",
+    "opencode-zen",
+    "openai",
+    "anthropic",
+    "google-ai-studio",
+    "vercel",
+]
+
+
+def assert_no_secret(text: str, *secrets: str) -> None:
+    for secret in secrets:
+        assert secret not in text
+
+
+@dataclass
+class World:
+    database: Database
+    pool: db.Database
+    access: Access
+    store: ConnectionStore
+    client: httpx.AsyncClient
+    people: dict[str, Person]
+
+    async def workspace(self) -> str:
+        made = await self.access.create_workspace("Acme", "owner@a.example", Limits(1, 1, 1))
+        for role in ("owner", "admin", "developer", "viewer"):
+            await self.join(made, role)
+        return made
+
+    async def join(self, workspace: str, role: str) -> Person:
+        name = f"{role}-{workspace}"
+        account = await self.pool.fetchval(
+            "INSERT INTO core.accounts (issuer, subject, email) VALUES ('test', $1, 'x')"
+            " RETURNING id",
+            name,
+        )
+        await self.pool.execute(
+            "INSERT INTO core.members (workspace_id, account_id, role) VALUES ($1, $2, $3)",
+            workspace,
+            account,
+            role,
+        )
+        person = Person(account, "x")
+        self.people[name] = person
+        return person
+
+    def subject(self, workspace: str, who: str) -> str:
+        return f"{who}-{workspace}"
+
+    def headers(self, workspace: str, who: str = "owner") -> dict[str, str]:
+        return {"who": self.subject(workspace, who)}
+
+    def path(self, workspace: str) -> str:
+        return f"/v1/workspaces/{workspace}/connections"
+
+    async def get(self, workspace: str, who: str = "owner") -> httpx.Response:
+        return await self.client.get(self.path(workspace), headers=self.headers(workspace, who))
+
+    async def post(self, workspace: str, body: Json, who: str = "owner") -> httpx.Response:
+        return await self.client.post(
+            self.path(workspace), json=body, headers=self.headers(workspace, who)
+        )
+
+    async def patch(
+        self, workspace: str, connection: uuid.UUID | str, body: Json, who: str = "owner"
+    ) -> httpx.Response:
+        return await self.client.patch(
+            f"{self.path(workspace)}/{connection}",
+            json=body,
+            headers=self.headers(workspace, who),
+        )
+
+    async def delete(
+        self, workspace: str, connection: uuid.UUID | str, who: str = "owner"
+    ) -> httpx.Response:
+        return await self.client.delete(
+            f"{self.path(workspace)}/{connection}", headers=self.headers(workspace, who)
+        )
+
+
+def make_app(access: Access, store: ConnectionStore, people: dict[str, Person]) -> FastAPI:
+    app = FastAPI()
+
+    @app.exception_handler(ApiError)
+    async def on_api_error(_: Request, exc: ApiError) -> JSONResponse:
+        return JSONResponse({"code": exc.code, "message": exc.message}, exc.status)
+
+    @app.exception_handler(RequestValidationError)
+    async def on_bad_input(_: Request, __: RequestValidationError) -> JSONResponse:
+        error = invalid("The request is not in the expected form.")
+        return JSONResponse({"code": error.code, "message": error.message}, error.status)
+
+    async def me(who: Annotated[str, Header()] = "") -> Person:
+        if who not in people:
+            raise ApiError(401, "UNAUTHENTICATED", "Please sign in.")
+        return people[who]
+
+    app.include_router(connection_routes(me, lambda: access, lambda: store))
+    return app
+
+
+@pytest.fixture(scope="module")
+async def world() -> AsyncIterator[World]:
+    async with new_database() as database:
+        pool = await db.connect(database.url)
+        await db.migrate(pool)
+        access = Access(pool)
+        store = ConnectionStore(pool, SEED)
+        people: dict[str, Person] = {}
+        app = make_app(access, store, people)
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            yield World(database, pool, access, store, client, people)
+        await pool.close()
+
+
+# --- Provider list and creation ----------------------------------------------------------
+
+
+async def test_every_provider_is_offered_including_google_ai_studio(world: World) -> None:
+    workspace = await world.workspace()
+    reply = await world.get(workspace)
+    assert reply.status_code == 200, reply.text
+    assert reply.headers["cache-control"] == "no-store"
+    body = reply.json()
+    assert body["connections"] == []
+    assert body["available"] is True
+    assert body["providers"] == public_providers()
+    assert [provider["id"] for provider in body["providers"]] == PROVIDER_ORDER
+    google = next(
+        provider for provider in body["providers"] if provider["id"] == "google-ai-studio"
+    )
+    assert google == {
+        "id": "google-ai-studio",
+        "name": "Google AI Studio",
+        "description": "The Gemini models available to your Google AI Studio API key.",
+        "paid_by": "use",
+        "formats": ["chat_completions"],
+    }
+
+
+def test_public_provider_metadata_omits_addresses_and_auth_styles() -> None:
+    for provider in public_providers():
+        assert set(provider) == {"id", "name", "description", "paid_by", "formats"}
+        assert "base_url" not in provider and "auth" not in provider
+
+
+async def test_create_returns_metadata_and_never_the_key(world: World) -> None:
+    workspace = await world.workspace()
+    reply = await world.post(
+        workspace,
+        {"provider": "openai", "label": " Work ", "api_key": API_KEY, "auto_switch": False},
+    )
+    assert reply.status_code == 201, reply.text
+    assert reply.headers["cache-control"] == "no-store"
+    made = reply.json()
+    assert set(made) == {
+        "id",
+        "provider",
+        "provider_name",
+        "description",
+        "paid_by",
+        "label",
+        "ending",
+        "auto_switch",
+        "enabled",
+        "created_at",
+    }
+    assert made["provider"] == "openai"
+    assert made["provider_name"] == "OpenAI"
+    assert made["description"] == "The models available to your OpenAI API key."
+    assert made["paid_by"] == "use"
+    assert made["label"] == "Work"
+    assert made["ending"] == API_KEY[-4:]
+    assert made["auto_switch"] is False
+    assert made["enabled"] is True
+    uuid.UUID(made["id"])
+    assert_no_secret(reply.text, API_KEY)
+    assert "credential" not in reply.text
+
+    listed = await world.get(workspace)
+    assert listed.status_code == 200
+    assert listed.json()["connections"] == [made]
+    assert_no_secret(listed.text, API_KEY)
+    assert "credential" not in listed.text
+
+    row = await world.pool.fetchrow(
+        "SELECT created_by FROM core.connections WHERE workspace_id = $1", workspace
+    )
+    assert row is not None
+    assert row["created_by"] == world.people[world.subject(workspace, "owner")].account_id
+
+
+async def test_the_key_is_encrypted_at_rest_and_needs_the_server_secret(world: World) -> None:
+    workspace = await world.workspace()
+    reply = await world.post(workspace, {"provider": "openai", "api_key": API_KEY})
+    assert reply.status_code == 201, reply.text
+    connection_id = uuid.UUID(reply.json()["id"])
+    row = await world.pool.fetchrow(
+        "SELECT credential, ending FROM core.connections WHERE workspace_id = $1 AND id = $2",
+        workspace,
+        connection_id,
+    )
+    assert row is not None
+    raw = str(row["credential"])
+    assert raw != API_KEY
+    assert API_KEY not in raw
+    assert row["ending"] == API_KEY[-4:]
+    assert _cipher(SEED).decrypt(raw.encode("ascii")).decode("utf-8") == API_KEY
+    assert await world.store.secret_for(workspace, connection_id) == API_KEY
+
+    wrong = ConnectionStore(world.pool, OTHER_SEED)
+    with pytest.raises(ApiError) as refused:
+        await wrong.secret_for(workspace, connection_id)
+    assert (refused.value.status, refused.value.code) == (503, "CONNECTIONS_UNAVAILABLE")
+    assert_no_secret(str(refused.value), API_KEY, OTHER_SEED)
+    with pytest.raises(ApiError) as served:
+        await wrong.serving(workspace)
+    assert (served.value.status, served.value.code) == (503, "CONNECTIONS_UNAVAILABLE")
+    assert_no_secret(str(served.value), API_KEY, OTHER_SEED)
+    with pytest.raises(InvalidToken):
+        _cipher(OTHER_SEED).decrypt(raw.encode("ascii"))
+
+
+# --- Roles and workspace isolation -------------------------------------------------------
+
+
+async def test_every_member_lists_but_only_owners_and_admins_change(world: World) -> None:
+    workspace = await world.workspace()
+    for who in ("owner", "admin", "developer", "viewer"):
+        reply = await world.get(workspace, who)
+        assert reply.status_code == 200, (who, reply.text)
+    assert (await world.get(workspace, "nobody")).status_code == 401
+
+    created = await world.post(workspace, {"provider": "openai", "api_key": API_KEY}, "owner")
+    assert created.status_code == 201, created.text
+    admin = await world.post(workspace, {"provider": "anthropic", "api_key": API_KEY}, "admin")
+    assert admin.status_code == 201, admin.text
+    connection = created.json()["id"]
+    for who in ("developer", "viewer"):
+        refused = await world.post(
+            workspace, {"provider": "google-ai-studio", "api_key": API_KEY}, who
+        )
+        assert refused.status_code == 403, (who, refused.text)
+        assert (await world.patch(workspace, connection, {"label": "no"}, who)).status_code == 403
+        assert (await world.delete(workspace, connection, who)).status_code == 403
+    changed = await world.patch(workspace, connection, {"label": "kept"}, "admin")
+    assert changed.status_code == 200, changed.text
+    assert len((await world.get(workspace)).json()["connections"]) == 2
+
+
+async def test_other_workspaces_and_non_members_cannot_see_change_or_delete(
+    world: World,
+) -> None:
+    ours, theirs = await world.workspace(), await world.workspace()
+    made = await world.post(ours, {"provider": "openai", "label": "Ours", "api_key": API_KEY})
+    assert made.status_code == 201, made.text
+    connection = made.json()["id"]
+    other = await world.post(
+        theirs, {"provider": "openai", "label": "Theirs", "api_key": OTHER_KEY}
+    )
+    assert other.status_code == 201, other.text
+    other_id = other.json()["id"]
+
+    stranger = world.headers(theirs, "owner")
+    unknown = await world.client.get(world.path("ws_none"), headers=stranger)
+    assert (unknown.status_code, unknown.json()["code"]) == (404, "NOT_FOUND")
+    for reply in (
+        await world.client.get(world.path(ours), headers=stranger),
+        await world.client.post(
+            world.path(ours),
+            json={"provider": "anthropic", "api_key": API_KEY},
+            headers=stranger,
+        ),
+        await world.client.patch(
+            f"{world.path(ours)}/{connection}", json={"label": "stolen"}, headers=stranger
+        ),
+        await world.client.delete(f"{world.path(ours)}/{connection}", headers=stranger),
+    ):
+        assert (reply.status_code, reply.json()) == (404, unknown.json())
+    listed = (await world.get(ours)).json()["connections"]
+    assert [(item["id"], item["label"]) for item in listed] == [(connection, "Ours")]
+    assert_no_secret(str(listed), API_KEY, OTHER_KEY)
+
+    ours_owner = world.headers(ours, "owner")
+    for reply in (
+        await world.client.get(world.path(theirs), headers=ours_owner),
+        await world.client.patch(
+            f"{world.path(theirs)}/{other_id}", json={"label": "x"}, headers=ours_owner
+        ),
+        await world.client.delete(f"{world.path(theirs)}/{other_id}", headers=ours_owner),
+    ):
+        assert reply.status_code == 404
+    assert len((await world.get(theirs)).json()["connections"]) == 1
+
+
+# --- Duplicates and input checks ---------------------------------------------------------
+
+
+async def test_a_provider_can_only_be_connected_once(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    workspace = await world.workspace()
+    first = await world.post(
+        workspace, {"provider": "openai", "label": "First", "api_key": API_KEY}
+    )
+    assert first.status_code == 201, first.text
+    second_key = "sk-second-key-should-not-be-stored"
+    second = await world.post(
+        workspace, {"provider": "openai", "label": "Second", "api_key": second_key}
+    )
+    assert second.status_code == 409, second.text
+    assert second.json()["code"] == "CONNECTION_EXISTS"
+    assert "already connected" in second.json()["message"]
+    assert_no_secret(second.text, API_KEY, second_key)
+    listed = (await world.get(workspace)).json()["connections"]
+    assert [(item["label"], item["ending"]) for item in listed] == [("First", API_KEY[-4:])]
+    assert await world.store.secret_for(workspace, uuid.UUID(first.json()["id"])) == API_KEY
+    assert (await world.patch(workspace, first.json()["id"], {"enabled": False})).status_code == 200
+    still = await world.post(workspace, {"provider": "openai", "api_key": second_key})
+    assert still.status_code == 409
+    assert_no_secret(caplog.text, API_KEY, second_key)
+
+
+async def test_bad_provider_key_label_and_auto_switch_are_refused(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    workspace = await world.workspace()
+    spacey_key = "sk bad key with spaces"
+    too_long_key = "sk-" + "x" * 1000
+    cases: list[tuple[Json, str]] = [
+        ({"provider": "no-such-provider", "api_key": API_KEY}, "That provider is not supported."),
+        (
+            {"provider": "openai", "api_key": "short"},
+            "The request is not in the expected form.",
+        ),
+        (
+            {"provider": "openai", "api_key": "        "},
+            "Enter the provider's API key.",
+        ),
+        (
+            {"provider": "openai", "api_key": spacey_key},
+            "Enter the provider's API key.",
+        ),
+        (
+            {"provider": "openai", "api_key": too_long_key},
+            "The request is not in the expected form.",
+        ),
+        (
+            {"provider": "openai", "label": "x" * 101, "api_key": API_KEY},
+            "The request is not in the expected form.",
+        ),
+        (
+            {"provider": "openai", "api_key": API_KEY, "auto_switch": "maybe"},
+            "The request is not in the expected form.",
+        ),
+        (
+            {"provider": "openai", "api_key": API_KEY, "extra": 1},
+            "The request is not in the expected form.",
+        ),
+        (
+            {"api_key": API_KEY},
+            "The request is not in the expected form.",
+        ),
+    ]
+    for body, message in cases:
+        reply = await world.post(workspace, body)
+        assert reply.status_code == 400, (body, reply.text)
+        assert reply.json()["message"] == message
+        assert_no_secret(reply.text, API_KEY, spacey_key, too_long_key)
+        assert_no_secret(caplog.text, API_KEY, spacey_key, too_long_key)
+    assert await world.store.every(workspace) == []
+
+    made = await world.post(workspace, {"provider": "openai", "label": "Fine", "api_key": API_KEY})
+    assert made.status_code == 201, made.text
+    connection = made.json()["id"]
+    changes: list[tuple[Json, str]] = [
+        ({"label": ""}, "A connection name must be 1 to 100 characters."),
+        ({"label": "   "}, "A connection name must be 1 to 100 characters."),
+        ({"label": "x" * 101}, "The request is not in the expected form."),
+        ({"enabled": "maybe"}, "The request is not in the expected form."),
+        ({"auto_switch": "maybe"}, "The request is not in the expected form."),
+        ({"extra": True}, "The request is not in the expected form."),
+    ]
+    for change, message in changes:
+        reply = await world.patch(workspace, connection, change)
+        assert reply.status_code == 400, (change, reply.text)
+        assert reply.json()["message"] == message
+        assert_no_secret(reply.text, API_KEY)
+    assert [
+        (item.label, item.enabled, item.auto_switch) for item in await world.store.every(workspace)
+    ] == [("Fine", True, True)]
+    assert_no_secret(caplog.text, API_KEY)
+
+
+# --- Changing and removing ----------------------------------------------------------------
+
+
+async def test_rename_enable_disable_and_delete(world: World) -> None:
+    workspace = await world.workspace()
+    made = await world.post(
+        workspace, {"provider": "openai", "label": "Original", "api_key": API_KEY}
+    )
+    assert made.status_code == 201, made.text
+    connection = made.json()["id"]
+    renamed = await world.patch(workspace, connection, {"label": " Renamed "})
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["label"] == "Renamed"
+    assert_no_secret(renamed.text, API_KEY)
+
+    changed = await world.patch(workspace, connection, {"enabled": False, "auto_switch": False})
+    assert changed.status_code == 200, changed.text
+    assert (
+        changed.json()["label"],
+        changed.json()["enabled"],
+        changed.json()["auto_switch"],
+    ) == ("Renamed", False, False)
+    unchanged = await world.patch(workspace, connection, {})
+    assert unchanged.status_code == 200
+    assert unchanged.json() == changed.json()
+    enabled = await world.patch(workspace, connection, {"enabled": True})
+    assert enabled.status_code == 200, enabled.text
+    assert (enabled.json()["enabled"], enabled.json()["auto_switch"]) == (True, False)
+
+    gone = await world.delete(workspace, connection)
+    assert gone.status_code == 204
+    assert gone.content == b""
+    assert (await world.get(workspace)).json()["connections"] == []
+    for reply in (
+        await world.patch(workspace, connection, {"label": "x"}),
+        await world.delete(workspace, connection),
+    ):
+        assert (reply.status_code, reply.json()["code"]) == (404, "NOT_FOUND")
+    assert (await world.patch(workspace, uuid.uuid4(), {"label": "x"})).status_code == 404
+
+
+# --- Serving and ordering -----------------------------------------------------------------
+
+
+async def test_serving_keeps_enabled_connections_in_position_order(world: World) -> None:
+    workspace = await world.workspace()
+    keys = {
+        "openai": "sk-openai-first-key",
+        "anthropic": "sk-ant-second-key",
+        "google-ai-studio": "sk-google-third-key",
+        "vercel": "sk-vercel-fourth-key",
+    }
+    ids: dict[str, str] = {}
+    for provider, key in keys.items():
+        reply = await world.post(workspace, {"provider": provider, "api_key": key})
+        assert reply.status_code == 201, reply.text
+        ids[provider] = reply.json()["id"]
+
+    every = await world.store.every(workspace)
+    assert [item.provider for item in every] == list(keys)
+    assert [item.position for item in every] == [0, 1, 2, 3]
+    serving = await world.store.serving(workspace)
+    assert [(item.provider, key) for item, key in serving] == list(keys.items())
+
+    assert (await world.patch(workspace, ids["anthropic"], {"enabled": False})).status_code == 200
+    serving = await world.store.serving(workspace)
+    assert [(item.provider, key) for item, key in serving] == [
+        ("openai", keys["openai"]),
+        ("google-ai-studio", keys["google-ai-studio"]),
+        ("vercel", keys["vercel"]),
+    ]
+    assert [item.provider for item in await world.store.every(workspace)] == list(keys)
+
+    await world.pool.execute(
+        "UPDATE core.connections SET position = CASE provider"
+        " WHEN 'vercel' THEN 0 WHEN 'openai' THEN 1"
+        " WHEN 'anthropic' THEN 2 WHEN 'google-ai-studio' THEN 3 END"
+        " WHERE workspace_id = $1",
+        workspace,
+    )
+    assert [item.provider for item in await world.store.every(workspace)] == [
+        "vercel",
+        "openai",
+        "anthropic",
+        "google-ai-studio",
+    ]
+    listed = (await world.get(workspace)).json()["connections"]
+    assert [item["provider"] for item in listed] == [
+        "vercel",
+        "openai",
+        "anthropic",
+        "google-ai-studio",
+    ]
+    serving = await world.store.serving(workspace)
+    assert [(item.provider, key) for item, key in serving] == [
+        ("vercel", keys["vercel"]),
+        ("openai", keys["openai"]),
+        ("google-ai-studio", keys["google-ai-studio"]),
+    ]
+    assert (await world.delete(workspace, ids["openai"])).status_code == 204
+    assert [item.provider for item, _ in await world.store.serving(workspace)] == [
+        "vercel",
+        "google-ai-studio",
+    ]
+
+
+# --- Secret setup and configuration ------------------------------------------------------
+
+
+async def test_connections_are_unavailable_without_a_connection_secret(world: World) -> None:
+    workspace = await world.workspace()
+    store = ConnectionStore(world.pool, None)
+    assert store.available is False
+    assert world.store.available is True
+    app = make_app(world.access, store, world.people)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        listed = await client.get(world.path(workspace), headers=world.headers(workspace))
+        assert listed.status_code == 200, listed.text
+        assert listed.json()["available"] is False
+        assert listed.json()["connections"] == []
+        assert [provider["id"] for provider in listed.json()["providers"]] == PROVIDER_ORDER
+        created = await client.post(
+            world.path(workspace),
+            json={"provider": "openai", "api_key": API_KEY},
+            headers=world.headers(workspace),
+        )
+        assert created.status_code == 503, created.text
+        assert created.json() == {
+            "code": "CONNECTIONS_UNAVAILABLE",
+            "message": "Connecting provider accounts is not set up on this server.",
+        }
+        assert_no_secret(created.text, API_KEY, SEED)
+    assert await world.store.every(workspace) == []
+
+    with pytest.raises(ApiError) as refused:
+        await store.secret_for(workspace, uuid.uuid4())
+    assert (refused.value.status, refused.value.code) == (503, "CONNECTIONS_UNAVAILABLE")
+    with pytest.raises(ApiError) as served:
+        await store.serving(workspace)
+    assert (served.value.status, served.value.code) == (503, "CONNECTIONS_UNAVAILABLE")
+
+
+def settings_env() -> dict[str, str]:
+    return {
+        "HEIMDALL_DATABASE_URL": "postgresql://u:pass@db.example/x",
+        "HEIMDALL_API_KEY": "k" * 32,
+        "OPENROUTER_API_KEY": "provider-secret",
+        "HEIMDALL_WORKSPACE_ID": "ws",
+        "HEIMDALL_CAP_USD": "1",
+    }
+
+
+def test_connection_secret_settings_need_32_characters_and_stay_hidden() -> None:
+    base = settings_env()
+    assert load_settings(base).connection_secret is None
+    assert load_settings(base | {"HEIMDALL_CONNECTION_SECRET": "   "}).connection_secret is None
+    short = "s" * 31
+    with pytest.raises(
+        ConfigError, match="HEIMDALL_CONNECTION_SECRET must be at least 32 characters"
+    ) as caught:
+        load_settings(base | {"HEIMDALL_CONNECTION_SECRET": short})
+    assert short not in str(caught.value)
+    good = "c" * 32
+    settings = load_settings(base | {"HEIMDALL_CONNECTION_SECRET": good})
+    assert settings.connection_secret == good
+    assert good not in repr(settings)
+
+
+def test_provider_key_settings_are_optional_hidden_and_google_aliases_work() -> None:
+    base = settings_env()
+    plain = load_settings(base)
+    assert (plain.openai_api_key, plain.anthropic_api_key, plain.google_api_key) == (
+        None,
+        None,
+        None,
+    )
+    filled = load_settings(
+        base
+        | {
+            "OPENAI_API_KEY": "openai-secret",
+            "ANTHROPIC_API_KEY": "anthropic-secret",
+            "GEMINI_API_KEY": "gemini-secret",
+            "GOOGLE_API_KEY": "google-secret",
+        }
+    )
+    assert filled.openai_api_key == "openai-secret"
+    assert filled.anthropic_api_key == "anthropic-secret"
+    assert filled.google_api_key == "gemini-secret"
+    for secret in ("openai-secret", "anthropic-secret", "gemini-secret", "google-secret"):
+        assert secret not in repr(filled)
+    fallback = load_settings(base | {"GEMINI_API_KEY": "  ", "GOOGLE_API_KEY": "google-secret"})
+    assert fallback.google_api_key == "google-secret"
+    assert fallback.google_api_key not in repr(fallback)
+
+
+def test_auth_headers_for_each_provider_style() -> None:
+    key = API_KEY
+    for name in ("openrouter", "opencode-go", "opencode-zen", "openai", "vercel"):
+        assert auth_headers(provider_of(name), key) == {"Authorization": f"Bearer {key}"}
+    assert auth_headers(provider_of("anthropic"), key) == {
+        "x-api-key": key,
+        "anthropic-version": "2023-06-01",
+    }
+    assert auth_headers(provider_of("google-ai-studio"), key) == {
+        "x-goog-api-key": key,
+        "Authorization": f"Bearer {key}",
+    }
+    with pytest.raises(ApiError) as refused:
+        provider_of("no-such-provider")
+    assert (refused.value.status, refused.value.code) == (400, "INVALID_REQUEST")

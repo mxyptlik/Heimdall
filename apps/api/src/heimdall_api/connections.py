@@ -172,9 +172,7 @@ def _row(row: asyncpg.Record) -> Connection:
     )
 
 
-_COLUMNS = (
-    "id, workspace_id, provider, label, ending, auto_switch, enabled, position, created_at"
-)
+_COLUMNS = "id, workspace_id, provider, label, ending, auto_switch, enabled, position, created_at"
 
 
 class ConnectionStore:
