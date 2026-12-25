@@ -1,0 +1,19 @@
+You are fixing confirmed Round-2 verification failures for Heimdall Task 3 on branch `task/t3-fix3-plan-docs` in worktree `/workspaces/agent-t3-fix3-p`. Branch from `origin/task/t3-integration` (`1a42f78`).
+
+First read `AGENTS.md`, `brain.md`, `docs/architecture-v2.md`, `docs/connection-routing.md`, `apps/api/README.md`, and `apps/api/src/heimdall_api/plan_routes.py` plus tests `tests/test_plan_usage_integration.py`.
+
+Rules: stay inside your worktree for every file read, command and temp file (use `.fix-tmp/`; never /tmp, /home, other `/workspaces/agent-*` worktrees or external paths — permission rejections abort runs). Never read `.env` or print secrets. Do not touch other worktrees and do not merge into `feat/connection-routing`. Commit on `task/t3-fix3-plan-docs` and push to origin.
+
+Fix these remaining Round-2 verifier findings with tests where applicable:
+
+1. **Low — docs claim migration `0027` does not exist and omit it; add `0028` too** (Func2 Low, Sec2 Low, Bug2 Low #6, Int2 Low, Verify-B residual; `docs/connection-routing.md:83-84` says migrations end at `0026_session_connection_ticket.sql; no 0027_*.sql is present`; `:118-120` sticky section lists only 0023/0026).
+   - A second fix agent (Fix S) is adding `0028_session_task_ticket.sql` for committed task_id/pin ownership; another fix is already in `0027_session_pin_ticket.sql`.
+   - Update `docs/connection-routing.md` to remove the false "no 0027" claim; list migrations `0022`, `0023`, `0025`, `0026`, `0027_session_pin_ticket.sql`, and `0028_session_task_ticket.sql`; update sticky/1c status description to mention committed pin fields, ticket/writer ownership, committed task_id, and pending-row semantics. Ensure no current-status text contradicts code.
+   - Check README for any contradictory migration/PUT/targets wording; keep the existing corrected statements (unknown-price fail-closed, partial PUT preservation, `connection_targets` any semantics, EXPORT routes). Add a small note if needed that first-failure refresh backoff and connection cooldown are per-process (see item 2).
+
+2. **Low — first-refresh plan backoff store is a `ClassVar` shared across instances/workers** (Func2 Low, Verify-B residual; `plan_routes.py:169` `_no_snapshot_retries` is `ClassVar` dict). It satisfies single-process tests, but multiple worker processes each first-retry once per 60s before their own backoff entry exists, and the class dict is shared across separate app/test instances in one process.
+   - Fix: make `_no_snapshot_retries` an instance attribute on `PlanUsageRefresher` (per-refresher instance; not shared across tests/apps), keep configurable backoff behavior identical, ensure success/removal clears entry; add a test that two refresher instances do not share the no-snapshot map (or other coverage) and existing tests pass. Document the per-process limitation in code/README/docs (multi-worker each has its own first-failure map; persisted plan_usage snapshots still use DB CAS). If trivial to persist in DB without schema change, do not invent risks; a clear per-process note is acceptable per reviewer guidance.
+
+Files you own: `docs/connection-routing.md`, `apps/api/README.md`, `plan_routes.py`, `tests/test_plan_usage_integration.py`, new tests if useful. Do NOT edit `ledger.py`, `preferences.py`, `live.py`, `plan.py`, `connection_service.py`, `offer_catalog.py`, `generate.py`, `calls.py`, `plan_usage.py` (unless strictly needed for instance map, avoid if possible), migrations, `tests/test_migrations.py`, keys.
+
+Verification: `cd apps/api && .venv/bin/ruff format src tests && .venv/bin/ruff format --check src tests && .venv/bin/ruff check src tests && .venv/bin/mypy`; run `tests/test_plan_usage_integration.py` and any new tests; full non-container suite if time allows. Finish with concise summary, test results, remaining risks.
