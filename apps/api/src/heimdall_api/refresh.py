@@ -5,7 +5,8 @@ import json
 import logging
 import random
 import uuid
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+import zlib
+from collections.abc import AsyncIterable, Awaitable, Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
@@ -403,8 +404,11 @@ async def _body(
     if origin.username is not None or origin.password is not None:
         raise FetchError("The address must not contain a username or password.")
     current = url
+    # Only what `_limited` can decode with a cap on its output.
+    asked = httpx.Headers(headers)
+    asked["Accept-Encoding"] = "gzip, deflate"
     for _ in range(MAX_REDIRECTS + 1):
-        async with client.stream("GET", current, headers=headers, follow_redirects=False) as reply:
+        async with client.stream("GET", current, headers=asked, follow_redirects=False) as reply:
             if reply.status_code in REDIRECT_CODES:
                 where = reply.headers.get("location")
                 if not where:
@@ -433,15 +437,56 @@ def _port(parts: SplitResult) -> int:
 
 
 async def _limited(reply: httpx.Response, max_bytes: int) -> bytes:
+    """The decoded body, never holding much more than max_bytes of it.
+
+    httpx's own decoding has no output limit, so the raw bytes are decoded here.
+    """
     length = reply.headers.get("content-length", "")
     if length.isdigit() and int(length) > max_bytes:
         raise _TooLarge(_too_large(max_bytes))
+    named = reply.headers.get("content-encoding", "").lower().split(",")
+    codings = [word.strip() for word in named if word.strip() not in ("", "identity")]
+    if len(codings) > 1 or (codings and codings[0] not in ("gzip", "x-gzip", "deflate")):
+        raise FetchError("The reply is compressed in a way that is not supported.")
+    coding = codings[0] if codings else None
+    # A reply made in memory (a stand-in) counts as read already; its stream still holds it.
+    source = reply.stream if reply.is_stream_consumed else reply.aiter_raw()
+    if not isinstance(source, AsyncIterable):
+        raise FetchError("The reply could not be read.")
     raw = bytearray()
-    async for chunk in reply.aiter_bytes():
+    decoder = None
+    received = 0
+    async for chunk in source:
+        if not chunk:
+            continue
+        # Compressed data that yields nothing must end too. Headers and framing add a little.
+        received += len(chunk)
+        if received > max_bytes + 64 * 1024:
+            raise _TooLarge(_too_large(max_bytes))
+        if coding is not None:
+            if decoder is None:
+                decoder = zlib.decompressobj(_window(coding, chunk))
+            try:
+                # One byte over the room left is enough to know the reply is too large.
+                chunk = decoder.decompress(chunk, max_bytes - len(raw) + 1)
+            except zlib.error as exc:
+                raise FetchError("The compressed reply is damaged.") from exc
         raw.extend(chunk)
         if len(raw) > max_bytes:
             raise _TooLarge(_too_large(max_bytes))
+        if decoder is not None and decoder.eof:
+            break
+    if decoder is not None and not decoder.eof:
+        raise FetchError("The compressed reply ended early.")
     return bytes(raw)
+
+
+def _window(coding: str, first: bytes) -> int:
+    """zlib's window setting. "deflate" is sent both with and without the zlib header."""
+    if coding != "deflate":
+        return 16 + zlib.MAX_WBITS
+    wrapped = first[0] & 0x0F == 8 and (len(first) < 2 or (first[0] * 256 + first[1]) % 31 == 0)
+    return zlib.MAX_WBITS if wrapped else -zlib.MAX_WBITS
 
 
 def _too_large(max_bytes: int) -> str:
