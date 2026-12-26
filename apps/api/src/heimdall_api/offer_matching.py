@@ -55,7 +55,15 @@ from .offer import Offer
 
 type Card = Mapping[str, Any]
 
-__all__ = ["CardIndex", "OfferGroup", "group_offers", "join_offers", "match_card", "match_offer"]
+__all__ = [
+    "CardIndex",
+    "OfferGroup",
+    "group_offers",
+    "join_offers",
+    "match_card",
+    "match_offer",
+    "offers_for_card",
+]
 
 
 @dataclass(frozen=True)
@@ -204,6 +212,30 @@ def _ordered(items: list[tuple[int, Offer]]) -> tuple[Offer, ...]:
             ),
         )
     )
+
+
+def _names(offer: Offer, model_id: str) -> bool:
+    """Whether `match_card` could tie this offer to `model_id`; see `CardIndex.near`."""
+    override = offer_card_model(offer.connection, offer.id)
+    if override is not None:
+        return override == model_id
+    if model_id in (offer.id, offer.canonical_id):
+        return True
+    return offer.maker is not None and f"{offer.maker}/{offer.id}" == model_id
+
+
+def offers_for_card(
+    offers: Iterable[Offer], cards: Iterable[Card], model_id: str
+) -> tuple[Offer, ...]:
+    """The offers `group_offers` puts under `model_id`, without matching all the others."""
+    index_of = CardIndex(cards)
+    found = []
+    for index, offer in enumerate(offers):
+        if _names(offer, model_id):
+            card = index_of.match(offer)
+            if card is not None and _card_model_id(card) == model_id:
+                found.append((index, offer))
+    return _ordered(found)
 
 
 def group_offers(offers: Iterable[Offer], cards: Iterable[Card]) -> tuple[OfferGroup, ...]:
