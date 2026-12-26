@@ -8,7 +8,7 @@ import httpx
 
 from .formats.base import Format
 from .ledger import Usage
-from .provider import ProviderRefused, ProviderUncertain, Upstream, read_all
+from .provider import ProviderRefused, ProviderUncertain, Upstream, payment_status, read_all
 
 DEFAULT_BASE_URL = "https://opencode.ai/inference/openai/v1"
 _REFUSED = frozenset({400, 401, 402, 403, 404, 405, 410, 413, 415, 422, 429})
@@ -84,9 +84,9 @@ class OpenCodeZenAdapter:
         finally:
             await reply.aclose()
         if status in _REFUSED:
-            raise ProviderRefused(
-                status, _reason(content), headers=reply_headers, body=content or None
-            )
+            status = payment_status(status, content)
+            reason = None if status == 402 else _reason(content)
+            raise ProviderRefused(status, reason, headers=reply_headers, body=content or None)
         raise ProviderUncertain(generation)
 
     async def look_up(self, generation_id: str) -> Usage | None:

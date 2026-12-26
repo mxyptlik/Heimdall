@@ -11,7 +11,14 @@ import httpx
 from .bounded import fetch
 from .formats.base import Format, clean_text, cost_nanos
 from .ledger import Usage
-from .provider import MAX_REPLY_BYTES, ProviderRefused, ProviderUncertain, Upstream, read_all
+from .provider import (
+    MAX_REPLY_BYTES,
+    ProviderRefused,
+    ProviderUncertain,
+    Upstream,
+    payment_status,
+    read_all,
+)
 
 DEFAULT_BASE_URL = "https://ai-gateway.vercel.sh/v1"
 
@@ -138,9 +145,10 @@ class VercelAdapter:
         finally:
             await reply.aclose()
         if status in REFUSED:
+            status = payment_status(status, content)
             raise ProviderRefused(
                 status,
-                reason_given(content),
+                None if status == 402 else reason_given(content),
                 headers=reply_headers,
                 body=content or None,
             )

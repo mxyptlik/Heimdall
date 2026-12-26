@@ -623,7 +623,10 @@ class Calls:
             return moved
         if _only_this_model(call.plan, exc):
             pass  # Only this connection refused the model, so nothing wider rests.
-        elif exc.status in _UNAVAILABLE:
+        # No money on the workspace's own account: its other connections may still pay.
+        elif exc.status in _UNAVAILABLE or (
+            exc.status == 402 and call.plan.connection_id is not None
+        ):
             theirs = exc.privacy and call.plan.no_training
             # A refusal of the workspace's own account says nothing about anyone else's,
             # nor does one that its request may have brought about.

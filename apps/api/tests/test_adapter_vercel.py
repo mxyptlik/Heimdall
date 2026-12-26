@@ -261,7 +261,7 @@ async def test_certainly_unbilled_statuses_are_refused_with_reason(status: int) 
         with pytest.raises(ProviderRefused) as refused:
             await made.open(Chat(), b"{}", stream=False)
     assert refused.value.status == status
-    assert refused.value.reason == "request was rejected"
+    assert refused.value.reason == (None if status == 402 else "request was rejected")
     assert refused.value.privacy is False
     assert streams[0].closed
 
