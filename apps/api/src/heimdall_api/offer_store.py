@@ -366,6 +366,16 @@ class OfferStore:
         fraction = min(max(self._random_fraction(), 0.0), 1.0)
         return self._interval * (LEAST_FACTOR + 0.2 * fraction)
 
+    async def first_sightings(self) -> dict[tuple[str, str], tuple[datetime, bool]]:
+        """By connection and offer id: when it was first seen, and whether that was the
+        connection's first reading."""
+        rows = await self._pool.fetch(
+            "SELECT connection, id, first_seen,"
+            " first_seen = min(first_seen) OVER (PARTITION BY connection) AS first_reading"
+            " FROM core.offers"
+        )
+        return {(r["connection"], r["id"]): (r["first_seen"], r["first_reading"]) for r in rows}
+
     async def present(self, connection: str) -> list[Offer]:
         """What the connection sells now, with its gaps filled from the reference lists."""
         return await self.fill_gaps(connection, await self.present_raw(connection))
