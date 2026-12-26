@@ -670,7 +670,7 @@ def preference_routes(
     """`me` is the dependency function that finds the signed-in person."""
     from .people import _private, database  # here, so that people.py may import this file
 
-    store, cards, others = wishes.store, wishes.cards, wishes.others
+    store = wishes.store
 
     routes = APIRouter(
         prefix="/v1/workspaces/{workspace}/routing", dependencies=[Depends(_private)]
@@ -679,6 +679,7 @@ def preference_routes(
 
     @routes.get("")
     async def show(workspace: str, me: Me) -> dict[str, Any]:
+        cards, others = wishes.cards, wishes.others  # as they are now
         async with database():
             await access().workspace(me, workspace)
             chosen = await store().get(workspace)
@@ -686,6 +687,7 @@ def preference_routes(
 
     @routes.get("/options")
     async def options(workspace: str, me: Me) -> dict[str, Any]:
+        cards, others = wishes.cards, wishes.others  # as they are now
         async with database():
             await access().workspace(me, workspace)
             chosen = await store().get(workspace)
@@ -693,6 +695,7 @@ def preference_routes(
 
     @routes.put("")
     async def save(workspace: str, body: Choice, me: Me) -> dict[str, Any]:
+        cards, others = wishes.cards, wishes.others  # as they are now
         async with database(), access().as_member(me, workspace, MANAGES_PEOPLE) as (conn, _):
             saved = await store().get(workspace, conn)
             body.refuse_if_stale(saved)
@@ -712,7 +715,7 @@ def operator_preference_routes(
     """The same for the operator. `operator` is the dependency that refuses anyone else."""
     from .people import _private, database
 
-    store, cards, others = wishes.store, wishes.cards, wishes.others
+    store = wishes.store
     routes = APIRouter(
         prefix="/v1/operator/workspaces/{workspace}/routing",
         dependencies=[Depends(operator), Depends(_private)],
@@ -724,6 +727,7 @@ def operator_preference_routes(
 
     @routes.get("")
     async def show(workspace: str) -> dict[str, Any]:
+        cards, others = wishes.cards, wishes.others  # as they are now
         async with database():
             await must_exist(workspace)
             chosen = await store().get(workspace)
@@ -731,6 +735,7 @@ def operator_preference_routes(
 
     @routes.put("")
     async def save(workspace: str, body: Choice) -> dict[str, Any]:
+        cards, others = wishes.cards, wishes.others  # as they are now
         async with database(), store().changing(workspace) as conn:
             saved = await store().get(workspace, conn)
             body.refuse_if_stale(saved)
