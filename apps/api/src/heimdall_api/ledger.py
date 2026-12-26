@@ -1376,20 +1376,20 @@ class Ledger:
             if within_limit is None:
                 raise KeyRevoked
         payer = self._own(attribution)
-        if not payer:
-            if not limits["within_cap"]:
-                raise OverCap
-        elif not await conn.fetchval(
-            "SELECT core.own_within_limit($1, $2, $3)",
+        # An open plan, or the one call that tries it again, passes every money limit.
+        unchecked = payer.startswith("plan:") and await conn.fetchval(
+            "SELECT core.plan_unchecked($1, $2)",
             workspace,
-            nanos,
-            attribution.connection_id
-            if attribution is not None and attribution.paid_by == "plan"
-            else None,
-        ):
-            raise OverOwnLimit
-        if not within_limit:
-            raise OverKeyLimit
+            attribution.connection_id if attribution is not None else None,
+        )
+        if not unchecked:
+            if not payer:
+                if not limits["within_cap"]:
+                    raise OverCap
+            elif not await conn.fetchval("SELECT core.own_within_limit($1, $2)", workspace, nanos):
+                raise OverOwnLimit
+            if not within_limit:
+                raise OverKeyLimit
         running = await conn.fetchval(
             "SELECT count(*) FROM core.attempts WHERE workspace_id = $1 AND state = 'held'",
             workspace,

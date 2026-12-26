@@ -462,7 +462,9 @@ async def _count_again(conn: _Conn, key: uuid.UUID) -> None:
     """What was spent since the new period began. The workspace is locked, so nothing moves."""
     await conn.execute(
         "UPDATE core.api_keys k SET period_start = core.period_start(k.limit_period),"
-        " spent_nanos = (SELECT coalesce(sum(coalesce(a.cost_nanos, a.held_nanos)), 0)"
+        # Calls a flat-fee plan covered cost no money.
+        " spent_nanos = (SELECT coalesce(sum(coalesce(a.cost_nanos, a.held_nanos)"
+        "   - CASE WHEN a.own_key THEN (core.own_part(a)).covered ELSE 0 END), 0)"
         "  FROM core.attempts a WHERE a.api_key_id = k.id AND a.state IN ('settled', 'unknown')"
         "  AND a.finished_at >= core.period_start(k.limit_period)) WHERE k.id = $1",
         key,

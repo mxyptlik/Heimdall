@@ -20,6 +20,7 @@ import pytest
 from heimdall_api import db
 from heimdall_api.access import Access, Limits, Person
 from heimdall_api.errors import ApiError
+from heimdall_api.keys import _count_again
 from heimdall_api.ledger import (
     Attribution,
     Ending,
@@ -154,8 +155,7 @@ async def test_no_own_limit_unless_set_and_the_key_limit_still_applies(
     await pool.execute("UPDATE core.api_keys SET limit_nanos = 5 WHERE id = $1", key)
     with pytest.raises(OverKeyLimit):
         await reserve(ledger, workspace, key, 1, paid())
-    with pytest.raises(OverKeyLimit):
-        await reserve(ledger, workspace, key, 1, paid("plan"))
+    await reserve(ledger, workspace, key, 1, paid("plan"))  # An open plan takes no money.
 
 
 @pytest.mark.parametrize(
@@ -241,47 +241,89 @@ async def at_once(
     return [r for r in results if isinstance(r, Hold)]
 
 
+async def test_an_open_plan_takes_any_number_of_calls_past_every_money_limit(
+    pool: db.Database,
+) -> None:
+    workspace, key = await ready(pool, cap=0, own=0, limit=0)
+    ledger = Ledger(pool, 60, True)
+    connection = await plan_connection(pool, workspace)
+    first = await at_once(ledger, workspace, key, connection)
+    assert len(first) == 20  # No result yet.
+    for hold in first:
+        await finish(ledger, hold, "go")
+    again = await at_once(ledger, workspace, key, connection)
+    assert len(again) == 20  # Covered calls counted nowhere, so nothing is used up.
+    assert await totals(pool, workspace) == (0, 0, 800, 0)
+    assert await pool.fetchval("SELECT spent_nanos FROM core.api_keys WHERE id = $1", key) == 0
+
+
+async def test_a_switch_from_paid_to_an_open_plan_passes_the_limits(pool: db.Database) -> None:
+    workspace, key = await ready(pool, cap=0, own=10, limit=10)
+    ledger = Ledger(pool, 60, True)
+    hold = await reserve(ledger, workspace, key, 5, paid())
+    fresh = Hold(hold.request_id, uuid.uuid4(), key)
+    await ledger.replace(hold, "m2", 500, {}, None, fresh=fresh, attribution=paid("plan"))
+    assert await totals(pool, workspace) == (0, 0, 500, 0)
+
+
 @pytest.mark.parametrize("source", ["balance", "byok", None])
-async def test_a_call_not_shown_covered_closes_the_plan_however_long_ago(
+async def test_once_money_is_taken_the_plan_is_tried_one_call_at_a_time_and_ever_less_often(
     pool: db.Database, source: str | None
 ) -> None:
-    workspace, key = await ready(pool, cap=0, own=0)
+    workspace, key = await ready(pool, cap=0, own=0, limit=0)
     ledger = Ledger(pool, 60, True)
     connection = await plan_connection(pool, workspace)  # Nothing is known of its renewal.
-    (probe,) = await at_once(ledger, workspace, key, connection)  # No earlier result.
-    await finish(ledger, probe, source)
-    await pool.execute(
-        "UPDATE core.attempts SET created_at = created_at - interval '400 days',"
-        " finished_at = finished_at - interval '400 days'"
-    )
-    assert await at_once(ledger, workspace, key, connection) == []
-    assert await totals(pool, workspace) == (0, 0, 0, 9)
+
+    async def pass_time(by: timedelta) -> None:
+        await pool.execute(
+            "UPDATE core.attempts SET created_at = created_at - $1::interval,"
+            " finished_at = finished_at - $1::interval",
+            by,
+        )
+
+    async def probe() -> int:
+        holds = await at_once(ledger, workspace, key, connection)
+        for hold in holds:
+            await finish(ledger, hold, source)
+        return len(holds)
+
+    (first,) = await at_once(ledger, workspace, key, connection, 1)
+    await finish(ledger, first, source)
+    assert await probe() == 1  # One try at once.
+    assert await probe() == 0
+    await pass_time(timedelta(minutes=20))
+    assert await probe() == 1
+    await pass_time(timedelta(minutes=16))  # Money has now been seen for over 20 minutes.
+    assert await probe() == 0
+    await pass_time(timedelta(minutes=5))
+    assert await probe() == 1
+    assert await totals(pool, workspace) == (0, 0, 0, 36)
 
 
-async def test_over_the_limit_a_covered_plan_is_used_one_call_at_a_time(
+async def test_a_probe_that_is_covered_opens_the_plan_again(pool: db.Database) -> None:
+    workspace, key = await ready(pool, cap=0, own=0)
+    ledger = Ledger(pool, 60, True)
+    connection = await plan_connection(pool, workspace)
+    (first,) = await at_once(ledger, workspace, key, connection, 1)
+    await finish(ledger, first, None)
+    (probe,) = await at_once(ledger, workspace, key, connection)
+    await finish(ledger, probe, "go")
+    assert len(await at_once(ledger, workspace, key, connection)) == 20
+
+
+async def test_calls_that_were_all_running_count_as_one_time_money_was_seen(
     pool: db.Database,
 ) -> None:
     workspace, key = await ready(pool, cap=0, own=0)
     ledger = Ledger(pool, 60, True)
     connection = await plan_connection(pool, workspace)
-    for _ in range(3):
-        (hold,) = await at_once(ledger, workspace, key, connection)
-        await finish(ledger, hold, "go")
-    assert await totals(pool, workspace) == (0, 0, 0, 0)
-
-
-async def test_a_call_in_flight_under_the_limit_counts_against_a_probe(
-    pool: db.Database,
-) -> None:
-    workspace, key = await ready(pool, cap=0, own=50)
-    ledger = Ledger(pool, 60, True)
-    connection = await plan_connection(pool, workspace)
-    await reserve(ledger, workspace, key, 40, paid("plan", connection))
-    assert await at_once(ledger, workspace, key, connection) == []
+    for hold in await at_once(ledger, workspace, key, connection):
+        await finish(ledger, hold, "balance")
+    assert len(await at_once(ledger, workspace, key, connection)) == 1
 
 
 @pytest.mark.parametrize(("used_up", "due"), [(True, 2), (False, 30)])
-async def test_after_the_renewal_one_probe_is_let_through(
+async def test_after_the_renewal_the_plan_is_open_again(
     pool: db.Database, used_up: bool, due: int
 ) -> None:
     now = datetime.now(UTC)
@@ -294,19 +336,27 @@ async def test_after_the_renewal_one_probe_is_let_through(
     workspace, key = await ready(pool, cap=0, own=0)
     ledger = Ledger(pool, 60, True)
     connection = await plan_connection(pool, workspace, windows)
-    (probe,) = await at_once(ledger, workspace, key, connection)
+    (probe,) = await at_once(ledger, workspace, key, connection, 1)
     await finish(ledger, probe, "balance")
     kept = await pool.fetchval(
         "SELECT plan_resets_at FROM core.attempts WHERE id = $1", probe.attempt_id
     )
     assert abs(kept - (now + timedelta(days=due))) < timedelta(seconds=1)
-    assert await at_once(ledger, workspace, key, connection) == []
+    (tried,) = await at_once(ledger, workspace, key, connection)  # The one try at once.
+    await ledger.release(tried, "X")
     # As if the renewal had now passed.
     await pool.execute("UPDATE core.attempts SET plan_resets_at = now()")
-    (again,) = await at_once(ledger, workspace, key, connection)
-    await finish(ledger, again, "balance")
-    assert await at_once(ledger, workspace, key, connection) == []
-    assert await totals(pool, workspace) == (0, 0, 0, 18)
+    opened = await at_once(ledger, workspace, key, connection)
+    assert len(opened) == 20
+    # Money again after the renewal starts the waits afresh, whatever came before it.
+    await pool.execute(
+        "UPDATE core.attempts SET created_at = created_at - interval '9 days',"
+        " finished_at = finished_at - interval '9 days', plan_resets_at = now() - interval '1 day'"
+        " WHERE finished_at IS NOT NULL AND state = 'settled'"
+    )
+    for hold in opened:
+        await finish(ledger, hold, "balance")
+    assert len(await at_once(ledger, workspace, key, connection)) == 1
 
 
 async def test_a_late_covered_reply_does_not_reopen_the_plan(pool: db.Database) -> None:
@@ -318,28 +368,21 @@ async def test_a_late_covered_reply_does_not_reopen_the_plan(pool: db.Database) 
     await pool.execute("UPDATE core.workspaces SET own_cap_nanos = 0 WHERE id = $1", workspace)
     await finish(ledger, quick, "balance")
     await finish(ledger, slow, "go")  # It started before the other had finished.
-    assert await at_once(ledger, workspace, key, connection) == []
-    # A covered call that started after it, made while there was room, does reopen it.
-    await pool.execute("UPDATE core.workspaces SET own_cap_nanos = NULL WHERE id = $1", workspace)
-    later = await reserve(ledger, workspace, key, 40, paid("plan", connection))
-    await finish(ledger, later, "go")
-    await pool.execute("UPDATE core.workspaces SET own_cap_nanos = 0 WHERE id = $1", workspace)
     assert len(await at_once(ledger, workspace, key, connection)) == 1
 
 
 @pytest.mark.parametrize("commit", OLD_SERVERS)
-async def test_a_probe_an_old_server_settles_closes_the_plan(
-    pool: db.Database, commit: str
-) -> None:
+async def test_a_call_an_old_server_settles_counts_as_money(pool: db.Database, commit: str) -> None:
     before = old_ledger(commit)
     workspace, key = await ready(pool, cap=0, own=0)
     ledger = Ledger(pool, 60, True)
     connection = await plan_connection(pool, workspace)
-    (probe,) = await at_once(ledger, workspace, key, connection)
+    (probe,) = await at_once(ledger, workspace, key, connection, 1)
     await before.Ledger(pool, 60).settle(
         probe, before.Usage(cost_nanos=9), before.Ending("succeeded")
     )
-    assert await at_once(ledger, workspace, key, connection) == []
+    assert len(await at_once(ledger, workspace, key, connection)) == 1
+    assert await totals(pool, workspace) == (0, 0, 40, 9)
 
 
 @pytest.mark.parametrize("then", ["settles", "reserves"])
@@ -532,7 +575,8 @@ async def check_totals(pool: db.Database, workspace: str, key: uuid.UUID) -> Non
         "SELECT held_nanos, spent_nanos FROM core.api_keys WHERE id = $1", key
     )
     assert key_row is not None
-    assert list(key_row) == [int(want[0]), int(want[1])]
+    # A covered call leaves the key's limit too.
+    assert list(key_row) == [int(want[0]), int(want[1]) - int(want[4])]
 
 
 @pytest.mark.parametrize("commit", OLD_SERVERS)
@@ -683,6 +727,20 @@ async def test_through_the_app_a_covered_plan_call_is_free_and_the_paid_one_coun
             assert covered.status_code == 200, covered.text
             await settled(world)
             assert await totals(world.pool, world.workspace) == (0, 0, 0, 0)
+            await world.pool.execute(
+                "UPDATE core.api_keys SET limit_nanos = 0 WHERE workspace_id = $1",
+                world.workspace,
+            )
+            together = await asyncio.gather(
+                *(world.client.post("/v1/chat/completions", json=body) for _ in range(8))
+            )
+            assert [r.status_code for r in together] == [200] * 8
+            await settled(world)
+            assert await totals(world.pool, world.workspace) == (0, 0, 0, 0)
+            await world.pool.execute(
+                "UPDATE core.api_keys SET limit_nanos = NULL WHERE workspace_id = $1",
+                world.workspace,
+            )
 
             await world.plan(
                 plan,
@@ -734,3 +792,14 @@ async def test_through_the_app_switched_off_nothing_shows_and_the_cap_still_hold
             assert refused.status_code == 402, refused.text
             assert "own" not in refused.text
             assert "own_key" not in (await world.client.get("/v1/usage")).json()
+
+
+async def test_a_new_period_of_a_key_limit_leaves_covered_calls_out(pool: db.Database) -> None:
+    workspace, key = await ready(pool, cap=0)
+    ledger = Ledger(pool, 60, True)
+    for source, cost in (("go", 30), ("balance", 7)):
+        hold = await reserve(ledger, workspace, key, 40, paid("plan"))
+        await finish(ledger, hold, source, cost)
+    async with pool.acquire() as conn:
+        await _count_again(conn, key)
+    assert await pool.fetchval("SELECT spent_nanos FROM core.api_keys WHERE id = $1", key) == 7

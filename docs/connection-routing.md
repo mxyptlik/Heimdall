@@ -49,12 +49,18 @@ Decided by the user on 2026-12-24: **switching to a paid connection is on by def
 
 Off unless `HEIMDALL_OWN_KEY_SPEND=on`. When on:
 
-- A call on a stored connection does not count against the operator's cap. It counts against the workspace's own limit, which is one running total that never starts again. There is no limit until an owner or admin sets one (`PUT /v1/workspaces/{id}/own-key-limit`). API key limits still apply.
+- A call on a stored connection does not count against the operator's cap. It counts against the workspace's own limit, which is one running total that never starts again. There is no limit until an owner or admin sets one (`PUT /v1/workspaces/{id}/own-key-limit`). API key limits still apply to everything but an open or tried plan.
 - A call through a flat-fee plan is left out of that total only when the provider's reply says the plan covered it (OpenCode's `usage.opencode.billing_source` of `go`, `go-plus` or `free`). `balance`, `byok`, anything else, no word at all, or a cost that stays unknown all count.
-- A call that fits under the limit starts. Past the limit, only a plan connection may be tried, **one call at a time** (any call of that connection already running counts), and only if it has no finished call, or every call not shown covered was followed by a covered one that started after it finished, or the plan has renewed since. Time alone never reopens it, and a covered reply that arrives late does not either.
-- The renewal date is noted from the plan's latest usage figures when a call is not shown covered: the last of the used-up limits to reset, or with none shown used up, the last reset of all. With no such figures it never reopens by itself; raising the limit, or a covered call made while there is room, does.
+- A plan connection is **open** while nothing says it takes money: it has no call not shown covered, or a covered call started after the last such one finished, or it has renewed since. An open plan takes any number of calls, past the workspace's own limit and the API key's limit (the operator's cap never applies to own keys). A covered call counts toward neither.
+- Once a call is not shown covered, the plan is **closed**: its calls are held to both limits like pay-as-you-go. Past a limit, one call at a time still tries it, to notice that it covers again: the first at once, then no sooner than 15 minutes after the last money seen, or than money has already been seen for, whichever is longer. A covered try opens it. A covered reply that arrives late, from a call started before the money was seen, does not.
+- The renewal date is noted from the plan's latest usage figures when a call is not shown covered: the last of the used-up limits to reset, or with none shown used up, the last reset of all.
 
-**How far the total can pass the limit:** by one call for each plan connection, each time it goes from covered to taking money: its first call ever past the limit, the first one after a run of covered calls, or the one probe after each renewal. That one call costs what the provider takes for it, normally at most its hold (the worst case worked out before it starts). Removing a plan connection and adding it again makes it a new one with no finished call. Only calls made with the switch on, by servers that have it, are looked at.
+**How far the total can pass the limit** (each plan connection on its own):
+
+- Open: by every call already running or started before the first reply that shows money, so at most as many as the workspace may run at once, each normally no more than its hold. This happens on a new connection (or one removed and added again), after a run of covered calls, and after each renewal.
+- Closed: by one call for each try. If it keeps taking money the tries are about 15 minutes apart at first and each gap then doubles: about 10 in the first day and 18 in a year, however busy the workspace is.
+
+**When a covered call can still be refused:** only while the plan is closed and a limit is used up, though the plan is in fact covering again (for instance after one reply with no billing word, or a timeout). Then calls made while the one try runs, or before the next try is due, are refused. A request that the router gives to a pay-as-you-go connection is held to the limits even if a plan could have served another model. An older server, during an update, applies the limits as it always did.
 
 - While a call runs, its whole hold counts.
 - Receipts and usage records keep every cost.

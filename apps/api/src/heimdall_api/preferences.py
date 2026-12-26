@@ -233,8 +233,7 @@ class PreferenceStore:
         chosen = Preferences() if row["setting"] is None else _read(row)
         balance = Balance(row["cap_nanos"], row["held_nanos"], row["spent_nanos"])
         if self._own_key_spend and row["plan_connected"] is not None:
-            # A workspace with connections is served only by them. With a plan among them the
-            # payer is not known yet, so the database alone checks the limit, at the hold.
+            # A workspace with connections is served only by them.
             limit = row["own_cap_nanos"]
             balance = Balance(
                 limit or 0,
@@ -243,7 +242,10 @@ class PreferenceStore:
                 own_key=True,
                 unlimited=limit is None or row["plan_connected"],
             )
-        if row["limit_nanos"] is not None:
+        # Which connection serves may be a plan, which passes every money limit while it takes
+        # no money. Nothing is ruled out here then: the database decides at the hold.
+        through_plan = self._own_key_spend and bool(row["plan_connected"])
+        if row["limit_nanos"] is not None and not through_plan:
             own = Balance(row["limit_nanos"], row["key_held"], row["key_spent"], True)
             balance = min(balance, own, key=lambda b: float("inf") if b.unlimited else b.left_nanos)
         saved: tuple[Pin, bytes] | None = None
