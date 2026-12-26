@@ -178,7 +178,7 @@ class Refresher:
             return await self._read_list(source, token)
         before = await self.store.state(source.connection)
         result = await self._read_list(source, token)
-        if not result.ok and (message := _overdue(source.connection, before, result.at)):
+        if not result.ok and (message := _overdue(source, before, result)):
             try:
                 await self._alert(message)
             except Exception as exc:
@@ -258,23 +258,41 @@ class Refresher:
         return now.astimezone(UTC)
 
 
-def _overdue(connection: str, before: ReadingState | None, at: datetime) -> str | None:
+def _overdue(source: Source, before: ReadingState | None, result: RefreshResult) -> str | None:
     """What to say when this failure is the first one past a limit, so each is said once."""
+    days, at = fill.LONGEST.days, result.at
+    affected = "OpenAI, Anthropic and Google models that need it"
     if before is None or before.last_try is None:
-        return f"The {connection} list could not be read. Models that need it cannot be used yet."
-    if before.last_success is None:
-        return None
-    was, now = before.last_try - before.last_success, at - before.last_success
-    if not any(was < limit <= now for limit in ALERT_AFTER):
-        return None
-    if now >= fill.LONGEST:
-        return (
-            f"The {connection} list has been unreadable for {now.days} days. Models that need it"
-            " are no longer used until it is back."
+        what = (
+            "has never been read. There is no stored copy to use meanwhile, so"
+            f" {affected} are not offered until it is read."
         )
+    elif before.last_success is None:
+        return None
+    else:
+        was, now = before.last_try - before.last_success, at - before.last_success
+        if not any(was < limit <= now for limit in ALERT_AFTER):
+            return None
+        last = f"{before.last_success:%Y-%m-%d %H:%M} UTC"
+        stops = f"{before.last_success + fill.LONGEST:%Y-%m-%d %H:%M} UTC"
+        length = "1 day" if now.days == 1 else f"{now.days} days"
+        what = f"has not been read for {length} (last good reading {last}). "
+        if now >= fill.LONGEST:
+            what += (
+                f"The last good copy is used for {days} days, so since {stops} it is no longer"
+                f" used and {affected} are not offered until it is read again."
+            )
+        else:
+            what += (
+                "Prices and model facts from the last good copy are used meanwhile, until"
+                f" {stops} ({days} days after that reading). Then {affected} stop being offered."
+            )
+    error = (result.error or "unknown").rstrip(".")
     return (
-        f"The {connection} list has been unreadable since {before.last_success:%Y-%m-%d %H:%M} UTC."
-        f" The last good copy is used for {fill.LONGEST.days} days, then models that need it stop."
+        f"The {source.connection} list {what} Last error: {error}."
+        f" What to do: check that this server can reach {urlsplit(source.url).hostname} over"
+        " HTTPS. It is tried again automatically. If the site is reachable and the error stays,"
+        " the list itself has changed or stopped: check for a Heimdall update or report it."
     )
 
 
