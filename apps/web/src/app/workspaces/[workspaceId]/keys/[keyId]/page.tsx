@@ -74,6 +74,12 @@ export default async function KeyPage({
           </ActionButton>
         </div>
       )}
+      {options.ok ? null : (
+        <p role="alert" className="hd-error">
+          The connection choices could not be loaded, so keys keep their saved connections. Reload
+          the page to change them.
+        </p>
+      )}
       <dl className="hd-facts hd-panel">
         <div>
           <dt>Spent</dt>

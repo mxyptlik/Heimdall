@@ -27,6 +27,12 @@ export function RoutingForm({
     saved.pinned_model ? 'one' : saved.models.length ? 'some' : 'any',
   );
   const [mode, setMode] = useState<string>(saved.connection_mode ?? 'any');
+  const before = (saved.connection_targets ?? []).map(targetKey);
+  const unknown = targets
+    ? (saved.connection_targets ?? []).filter(
+        (each) => !targets.some((choice) => targetKey(choice) === targetKey(each)),
+      )
+    : [];
   const toast = useToast();
   const fields = {
     workspace,
@@ -75,6 +81,14 @@ export function RoutingForm({
         </div>
         {targets ? (
           <div className="grid gap-4">
+            <input type="hidden" name="mode_before" value={saved.connection_mode ?? 'any'} />
+            <input type="hidden" name="targets_before" value={before.join('\n')} />
+            {unknown.length > 0 ? (
+              <p className="hd-notice">
+                Heimdall no longer knows {unknown.map((each) => each.id).join(', ')}. Untick it
+                before changing the connections.
+              </p>
+            ) : null}
             <RadioCards
               name="connection_mode"
               legend="Which connections may Heimdall use?"
@@ -95,15 +109,15 @@ export function RoutingForm({
               ]}
             />
             {mode !== 'any' ? (
-              <TargetPicker
-                ordered
-                legend="Connections"
-                choices={targets}
-                initial={(saved.connection_targets ?? []).map(targetKey)}
-              />
+              <TargetPicker ordered legend="Connections" choices={targets} initial={before} />
             ) : null}
           </div>
-        ) : null}
+        ) : (
+          <p role="alert" className="hd-error">
+            The connection choices could not be loaded, so they stay as saved. Reload the page to
+            change them.
+          </p>
+        )}
         <details className="hd-more">
           <summary>
             Models to never use{saved.blocked.length ? ` (${saved.blocked.length})` : ''}

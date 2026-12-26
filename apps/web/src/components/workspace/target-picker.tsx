@@ -56,7 +56,7 @@ export function TargetPicker({
           <label key={key} className="hd-chip">
             <input
               type="checkbox"
-              aria-label={name(key)}
+              aria-label={known.includes(key) ? name(key) : `${name(key)} (Not available now)`}
               checked={picked.includes(key)}
               onChange={(event) =>
                 set(event.target.checked ? [...picked, key] : picked.filter((one) => one !== key))
