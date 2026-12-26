@@ -110,7 +110,35 @@ def test_more_secrets_never_get_through(secret: str, part: str) -> None:
     assert part not in (judge.cleaned(f"before {secret} after") or "")
 
 
+_NAMED = (
+    'authToken = "zq81vv"',
+    '{"refreshToken": "zq81vv"}',
+    "apiToken:zq81vv",
+    "token          = zq81vv",
+    "deploy --token zq81vv",
+    "deploy --key=zq81vv",
+    "mariadb -u root -pzq81vv app",
+    "DB_PW=zq81vv",
+    "pw: zq81vv",
+    "https://x.example/f?sv=1&sig=zq81vv",
+    "the pin code 481516 opens it",
+    "login admin / zq81vv",
+    "zq81vv is the key",
+)
+
+
+@pytest.mark.parametrize("text", _NAMED)
+def test_a_named_secret_is_never_sent(text: str) -> None:
+    assert judge.cleaned(f"before {text} after") is None
+
+
 _HOSTILE = (
+    "-key ",
+    "--",
+    "login ",
+    "is the ",
+    "token" + " " * 300,
+    "pin code ",
     "eyJ-",
     "sk-",
     "a",

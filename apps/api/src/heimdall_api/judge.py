@@ -103,10 +103,30 @@ _WORDS = (
     "webhook",
     "hooks.slack.com",
 )
-_ASSIGNED = re.compile(
-    r"(?:\b|_)(?:pwd|pass|pin|token|key|auth|sid|session(?:[_-]?id)?)[\"']?[ \t]{0,3}(?:[:=]|is\b)",
+# Any name holding one of these, in any spelling, that is then given a value.
+_STEMS = (
+    "token",
+    "key",
+    "secret",
+    "pass",
+    "pw",
+    "sig",
+    "auth",
+    "cred",
+    "pin",
+    "login",
+    "session",
+)
+_NAMED = re.compile(r"[A-Za-z0-9_-]+")
+_GIVEN = re.compile(
+    r"[\"'`\])]{0,3}[ \t\r\n]{0,200}(?:[:=]|is\b|was\b|(?:code[ \t]{1,20})?[0-9])", re.IGNORECASE
+)
+_CALLED = re.compile(
+    r"\b(?:is|as)[ \t]{1,20}(?:(?:the|my|our|your|a|an)[ \t]{1,20})?(?:[A-Za-z]{1,20}[ _-])?"
+    r"(?:key|token|pin|pw|passcode|login)\b",
     re.IGNORECASE,
 )
+_SIGN_IN = re.compile(r"\blog[ -]?in\b[^\n/]{0,80}/", re.IGNORECASE)
 _URL_LOGIN = re.compile(r"://[^\s/@]*@")
 _BASIC = re.compile(r"\bbasic[ \t]{1,5}([A-Za-z0-9+/]{8,200}={0,2})", re.IGNORECASE)
 _P_FLAG = re.compile(r"(?<!\S)-p(?=\S)")
@@ -116,7 +136,18 @@ _KEY_START = re.compile(
     r"(?<![A-Za-z0-9])(?:[srp]k[-_]|gh[pousr]_|github_pat_|xox[baprs]-|glpat-|hf_|npm_"
     r"|AKIA|ASIA|AIza|SG\.|ya29\.|eyJ)"
 )
-PATTERNS = (_ASSIGNED, _URL_LOGIN, _BASIC, _P_FLAG, _USER_FLAG, _TOKEN, _KEY_START)
+PATTERNS = (
+    _NAMED,
+    _GIVEN,
+    _CALLED,
+    _SIGN_IN,
+    _URL_LOGIN,
+    _BASIC,
+    _P_FLAG,
+    _USER_FLAG,
+    _TOKEN,
+    _KEY_START,
+)
 
 
 def _is_login(encoded: str) -> bool:
@@ -141,15 +172,27 @@ def _without_key(found: re.Match[str]) -> str:
     return token
 
 
+def _gives_a_secret(text: str) -> bool:
+    for found in _NAMED.finditer(text):
+        name = found[0].lower()
+        if name == "sid" or name.endswith("_sid") or any(stem in name for stem in _STEMS):
+            # A flag takes what follows it as its value.
+            if name.startswith("-") or _GIVEN.match(text, found.end()):
+                return True
+    return False
+
+
 def cleaned(text: str) -> str | None:
     """The text without obvious secrets, or None when it cannot safely be sent at all."""
     lower = text.lower()
     if (
         any(word in lower for word in _WORDS)
-        or _ASSIGNED.search(text)
+        or _gives_a_secret(text)
+        or _CALLED.search(text)
+        or _SIGN_IN.search(text)
         or _URL_LOGIN.search(text)
         or any(_is_login(found[1]) for found in _BASIC.finditer(text))
-        or (("mysql" in lower or "sshpass" in lower) and _P_FLAG.search(text))
+        or (any(n in lower for n in ("mysql", "mariadb", "sshpass")) and _P_FLAG.search(text))
         or ("curl" in lower and _USER_FLAG.search(text))
     ):
         return None
