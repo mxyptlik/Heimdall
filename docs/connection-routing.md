@@ -44,6 +44,10 @@ Decided by the user on 2026-12-24: **switching to a paid connection is on by def
 - The spending cap always holds, switched on or not.
 - The usage page and the receipt show when a request went to a paid connection, and which connection it was. They say "A plan ran out" only with proof: the plan's usage figures show a limit used up, or its refusal said that money, credit or a spending limit was gone. A rate limit, an outage or a bare status is not proof, and every plan passed over as used up or resting must be proven. Otherwise they say only that the first connection could not serve the request. A move from one paid connection to another is never called a plan running out.
 - When the plan renews, new conversations use it again, and one already on a paid connection moves back to it at its next safe point, even though the first request there reads the history uncached. It never moves back while a tool call is open, when a connection was named, or by changing the model. Where the renewal time is unknown, that request is also the probe: a refusal before any answer sends it on the paid connection again. A forced move (the connection is refused or used up) can still happen inside a tool loop. Parallel tool loops sharing one conversation may see a later step move.
+- A provider's "no money" refusal (402, or a structured credit code) is never reported as a bad
+  request; on the workspace's own account, backup models are still tried.
+- Saving or reading routing choices warns (`NO_BACKUP_NOW`) when the pinned model, or a second
+  model the choices allow, cannot be served now. Nothing is refused because of it.
 
 ## Subscriptions and provider accounts
 
@@ -136,6 +140,8 @@ migrations for this state are `0022_routing_policy.sql`, `0023_session_connectio
   and stale or older requests cannot overwrite or erase a newer committed connection, pin or
   `task_id`. Both `auto` and named-model requests read and share this connection memory;
   named-model requests do not touch the auto model/effort/task pin in `core.sessions`.
+  Conversations that open alike share that memory, so once the first answer is known a successful
+  request also notes its connection for that answer, and that note is preferred.
   A conversation on another workspace's connection id never reaches that workspace's
   connection. A renewed plan is preferred for a new conversation; an ongoing conversation stays
   on its sticky connection, except that a paid one moves back to a plan at a safe point. Migration `0028_session_task_ticket.sql` backfills `committed_task_id`
@@ -184,10 +190,12 @@ state.
   is filled from model-prices.com and models.dev (`sources/fill.py`). A price is used only when
   both lists have it and roughly agree. An offer still without known limits and prices is not
   served. An OpenAI offer priced this way is served for Responses requests only.
-- **Workspace-keyed refresh:** keyed model-list refresh uses the server environment keys
-  (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`/`GOOGLE_API_KEY`), not the workspace's
-  stored encrypted connections. Code to read a connection's own list exists
-  (`workspace_lists.py`), but nothing starts it and serving does not use it.
+- **Workspace model lists:** each connection's own list is read hourly with its own key
+  (`HEIMDALL_WORKSPACE_LISTS`, on unless 0; off with offer refresh). A list read in the last seven
+  days decides what that connection offers. A model only such a list shows is served and listed for
+  that workspace alone, when named, pinned or chosen from its list; `auto` does not otherwise pick
+  it. The shared keyed refresh still uses the server environment keys (`OPENAI_API_KEY`,
+  `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`/`GOOGLE_API_KEY`). Migration `0036_connection_models.sql`.
 - `/v1/models` lists, for a workspace with connections (or a connection policy), only the models
   its connections could serve: connections and models turned on, models their provider has not
   refused as unavailable, the connection policy, the workspace's and key's model rules, and offers
@@ -243,8 +251,7 @@ plan-usage pages.
 - **Keyed model-list refresh:** `refresh.py` sends each provider's auth headers for keyed list
   reads, refuses cross-host redirects so keys are never sent elsewhere, never logs keys, and
   includes keyed sources only when their server keys are configured (`OPENAI_API_KEY`,
-  `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` or `GOOGLE_API_KEY`). Reading keys from the encrypted
-  workspace connections for this refresh is not wired yet.
+  `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` or `GOOGLE_API_KEY`). Workspace keys are read separately (see "Workspace model lists" above).
 - **Model/offer/connection choice:** `choosing.py` rules out disabled, refused, resting,
   used-up, unsupported, too-small, unprivate or auto-switch-off connections; prices paid
   connections with exact `Decimal` lines; and orders named connection, same conversation, plan
@@ -321,8 +328,6 @@ plan-usage pages.
   (`GEMINI_API_KEY`/`GOOGLE_API_KEY`), a Vercel AI Gateway key, OpenCode Zen credit/access, and
   OpenRouter credits for paid model tests. An OpenCode Go live key is available. A deployment
   needs `HEIMDALL_CONNECTION_SECRET` (at least 32 characters) to use encrypted connections.
-- Keyed refresh from stored encrypted connections (it currently uses the server environment keys
-  above).
 - Direct-provider gaps are filled from reference lists (see "Remaining gaps and deferred work"
   above); this has not been checked against a live provider.
 
@@ -379,9 +384,10 @@ A 403 or 404 that does not clearly say this rests only that model on that connec
 short cooldown (30 seconds). It is not listed in `not_offered`. When only such a rest stands in
 the way, the request can get `429 PROVIDER_BUSY` with the wait in `Retry-After`.
 
-This is held in memory in each server process. The list shows only what the process that
-answered has seen: with several workers another may show something different, and a restart
-forgets. An empty list does not prove that no model was refused.
+A clear refusal is saved (migration `0037_connection_refusals.sql`), so it holds after a restart
+and on every server, for shared models and for those only a workspace's own list shows. If saving
+fails, only the server that saw it knows. The short rest is held in memory in each process, and a
+resting model stays in `/v1/models`.
 
 ## Turning a model off on a connection (Task 5b)
 
