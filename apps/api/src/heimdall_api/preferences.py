@@ -1,6 +1,7 @@
 """What a workspace chose: a setting, the models it allows, and those it never wants."""
 
 import json
+import logging
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
@@ -9,7 +10,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import asyncpg
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from .access import MANAGES_PEOPLE, Access, Key, Person, missing
@@ -34,8 +35,14 @@ from .model_tree import ModelTreeError, build_tree, expand_selection, parent_war
 from .routing import Pin
 from .value import DEFAULT, Setting
 
+log = logging.getLogger("heimdall")
+
+OFF = "off"
+"""What a workspace saves to have no decision model read its requests."""
+
 if TYPE_CHECKING:
     from .people import Wishes  # people.py imports this file.
+    from .reader import Readers  # reader.py imports modules that import this file.
 
 type Card = Mapping[str, Any]
 type Warnings = list[dict[str, str]]
@@ -49,7 +56,7 @@ SAME_PRICE = 1.5
 _WITH_BALANCE = (
     "SELECT w.cap_nanos, w.held_nanos, w.spent_nanos,"
     " p.setting, p.models, p.blocked, p.no_training, p.pinned_model,"
-    " p.connection_mode, p.connection_targets, p.updated_at,"
+    " p.connection_mode, p.connection_targets, p.task_reader, p.updated_at,"
     " k.limit_nanos, k.held_nanos AS key_held,"
     " CASE WHEN k.period_start < core.period_start(k.limit_period)"
     "  THEN 0 ELSE k.spent_nanos END AS key_spent,"
@@ -95,6 +102,8 @@ class Preferences:
     """any, prefer (ordered targets first) or only (hard allowlist)."""
     connection_targets: tuple[ConnectionTarget, ...] = ()
     """Ordered provider/provider_group targets, never connection ids or model makers."""
+    task_reader: str | None = field(default=None, compare=False)
+    """The decision model: None for the server's own, "off", or one it allows. Saved apart."""
 
     def __post_init__(self) -> None:
         if any(not isinstance(item, ConnectionTarget) for item in self.connection_targets):
@@ -185,6 +194,7 @@ def _read(row: asyncpg.Record) -> Preferences:
         pinned_model=row["pinned_model"],
         connection_mode=row["connection_mode"],
         connection_targets=targets,
+        task_reader=row["task_reader"],
     )
 
 
@@ -201,7 +211,8 @@ class PreferenceStore:
         """
         row = await (conn or self._pool).fetchrow(
             "SELECT setting, models, blocked, no_training, pinned_model, connection_mode,"
-            " connection_targets, updated_at FROM core.preferences WHERE workspace_id = $1",
+            " connection_targets, task_reader, updated_at"
+            " FROM core.preferences WHERE workspace_id = $1",
             workspace,
         )
         return Preferences() if row is None else _read(row)
@@ -322,6 +333,23 @@ class PreferenceStore:
         except asyncpg.ForeignKeyViolationError as exc:
             raise missing("workspace") from exc
         return str(saved.isoformat())
+
+    async def save_reader(
+        self,
+        workspace: str,
+        choice: str | None,
+        by: uuid.UUID,
+        conn: asyncpg.pool.PoolConnectionProxy,
+    ) -> None:
+        """Change only the decision model, so the version of the other choices stays."""
+        await conn.execute(
+            "INSERT INTO core.preferences (workspace_id, task_reader, updated_by)"
+            " VALUES ($1, $2, $3)"
+            " ON CONFLICT (workspace_id) DO UPDATE SET task_reader = excluded.task_reader",
+            workspace,
+            choice,
+            by,
+        )
 
     async def anyone_limits(self) -> bool:
         """Whether any workspace has a list, a block or a pin that has to be kept."""
@@ -587,6 +615,34 @@ class Choice(BaseModel):
         )
 
 
+class ReaderChoice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    choice: Annotated[str, Field(min_length=1, max_length=300)]
+    """"default", "off" or a model from the list shown."""
+
+
+def _show_reader(saved: str | None, readers: "Readers") -> dict[str, Any]:
+    default = readers.default
+    return {
+        "choice": "default" if saved is None else saved,
+        "default_model": None if default is None else default.model,
+        "models": [
+            {"model": name, "input_usd_per_million": str(reader.input_usd_per_million)}
+            for name, reader in readers.offered.items()
+        ],
+        # False when the saved model has been taken off the server's list, so nothing is read.
+        "available": saved is None or saved == OFF or saved in readers.offered,
+    }
+
+
+def _readers(request: Request) -> "Readers":
+    from .reader import Readers
+
+    answers = getattr(request.app.state, "answers", None)
+    return Readers() if answers is None else answers.readers
+
+
 def _show(chosen: Preferences, cards: Sequence[Card], others: frozenset[str]) -> dict[str, Any]:
     left = usable(chosen, cards)
     return {
@@ -692,6 +748,28 @@ def preference_routes(
             await access().workspace(me, workspace)
             chosen = await store().get(workspace)
         return {"workspace": workspace, **policy_options(chosen, cards, others)}
+
+    @routes.get("/reader")
+    async def show_reader(workspace: str, me: Me, request: Request) -> dict[str, Any]:
+        async with database():
+            await access().workspace(me, workspace)
+            chosen = await store().get(workspace)
+        return _show_reader(chosen.task_reader, _readers(request))
+
+    @routes.put("/reader")
+    async def save_reader(
+        workspace: str, body: ReaderChoice, me: Me, request: Request
+    ) -> dict[str, Any]:
+        readers = _readers(request)
+        choice = None if body.choice == "default" else body.choice
+        async with database(), access().as_member(me, workspace, MANAGES_PEOPLE) as (conn, _):
+            if choice is not None and choice != OFF and choice not in readers.offered:
+                raise invalid("This server does not allow that decision model.")
+            await store().save_reader(workspace, choice, me.account_id, conn)
+        log.info(
+            "workspace %s: decision model set to %r by %s", workspace, body.choice, me.account_id
+        )
+        return _show_reader(choice, readers)
 
     @routes.put("")
     async def save(workspace: str, body: Choice, me: Me) -> dict[str, Any]:

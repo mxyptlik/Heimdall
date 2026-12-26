@@ -67,6 +67,8 @@ class Settings:
     openai_api_key: str | None = field(default=None, repr=False)
     anthropic_api_key: str | None = field(default=None, repr=False)
     google_api_key: str | None = field(default=None, repr=False)
+    reader_choices: tuple[ReaderSettings, ...] = ()
+    """Decision models a workspace may choose instead of `reader`. Empty: only that, or none."""
 
     @property
     def models(self) -> Mapping[str, Model]:
@@ -94,6 +96,26 @@ def _reader(env: Mapping[str, str]) -> ReaderSettings | None:
     if not model or not usd.is_finite() or not 0 <= usd <= 100:
         raise ConfigError("the task reader needs a model and a price from 0 to 100")
     return ReaderSettings(model, usd)
+
+
+def _reader_choices(env: Mapping[str, str]) -> tuple[ReaderSettings, ...]:
+    """`model=price` pairs split by commas. The price is in USD per million input tokens."""
+    name = "HEIMDALL_TASK_READER_CHOICES"
+    wrong = f"{name} needs model=price pairs, each model once, with prices from 0 to 100"
+    found: dict[str, ReaderSettings] = {}
+    for pair in filter(None, (part.strip() for part in env.get(name, "").split(","))):
+        model, _, price = (part.strip() for part in pair.partition("="))
+        try:
+            usd = Decimal(price)
+        except InvalidOperation as exc:
+            raise ConfigError(wrong) from exc
+        # "default" and "off" are what a workspace says to choose no model of its own.
+        if model in ("", "default", "off") or model in found:
+            raise ConfigError(wrong)
+        if not usd.is_finite() or not 0 <= usd <= 100:
+            raise ConfigError(wrong)
+        found[model] = ReaderSettings(model, usd)
+    return tuple(found.values())
 
 
 def _sign_in(env: Mapping[str, str]) -> SignInSettings | None:
@@ -274,6 +296,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         pool=pool,
         catalog=catalog,
         reader=None if pool else _reader(env),
+        reader_choices=() if pool else _reader_choices(env),
         provider_url=_provider_url(env),
         provider_timeout_s=timeout,
         provider_idle_s=idle,
