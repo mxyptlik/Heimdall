@@ -35,6 +35,7 @@ from .plan_usage import (
     BACKOFF_FACTOR,
     BACKOFF_START,
     DEFAULT_BACKOFF,
+    EARLY_MARKS,
     BackoffSchedule,
     LimitObservation,
     PlanSnapshot,
@@ -84,6 +85,50 @@ def _iso(value: datetime | None) -> str | None:
 
 def _decimal(value: Decimal | None) -> str | None:
     return None if value is None else str(value)
+
+
+def _marked_early(snapshot: PlanSnapshot) -> bool:
+    """Only ``mark_due`` puts a time on a healthy row with no failed check."""
+    return (
+        snapshot.next_check_at is not None
+        and snapshot.state is PlanState.OK
+        and not snapshot.limit_reached
+        and snapshot.attempts == 0
+    )
+
+
+def _renewed(previous: PlanSnapshot, snapshot: PlanSnapshot, moment: datetime) -> bool:
+    """Whether a window passed its reset time and its usage went down.
+
+    An idle window can report a new reset time again and again, so a passed time alone is
+    not taken as a renewal.
+    """
+    percents = {window.name: window.percent for window in snapshot.windows}
+    for window in previous.windows:
+        if window.renews_at is None or window.renews_at > moment:
+            continue
+        old, new = window.percent, percents.get(window.name)
+        if old is None or new is None or new < old:
+            return True
+    return False
+
+
+def _early_mark(
+    previous: PlanSnapshot | None, snapshot: PlanSnapshot, moment: datetime
+) -> str | None:
+    """The count of healthy early checks to store with this reading."""
+    if (
+        previous is None
+        or previous.limit_reached
+        or snapshot.limit_reached
+        or previous.state is not snapshot.state
+        or _renewed(previous, snapshot, moment)
+    ):
+        return None
+    if not _marked_early(previous):
+        return previous.detail
+    count = EARLY_MARKS.index(previous.detail) + 1 if previous.detail in EARLY_MARKS else 0
+    return EARLY_MARKS[min(count, len(EARLY_MARKS) - 1)]
 
 
 def show_plan_window(window: PlanWindow) -> dict[str, Any]:
@@ -206,13 +251,7 @@ class PlanUsageRefresher:
     def _due(self, snapshot: PlanSnapshot, moment: datetime) -> bool:
         if snapshot.next_check_at is not None and snapshot.next_check_at > moment:
             return False
-        if (
-            # Only ``mark_due`` puts a time on a healthy row with no failed check.
-            snapshot.next_check_at is not None
-            and snapshot.state is PlanState.OK
-            and not snapshot.limit_reached
-            and snapshot.attempts == 0
-        ):
+        if _marked_early(snapshot):
             return True
         if snapshot.renews_at is not None and snapshot.renews_at <= moment:
             return True
@@ -356,6 +395,7 @@ class PlanUsageRefresher:
                     key = await self._connections.secret_for(connection.workspace, connection.id)
                     snapshot = await self._fetch(connection, key, moment)
                     snapshot = self._schedule_unknown(snapshot, previous, moment)
+                    snapshot = replace(snapshot, detail=_early_mark(previous, snapshot, moment))
                     written = await self._plans.record_refresh(snapshot, previous=previous)
                     self._clear_no_snapshot_retry(connection.id)
                     if written is not None:
