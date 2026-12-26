@@ -263,23 +263,23 @@ A provider billing more than the hold is the one way past the cap. Each OpenRout
 
 Optional, for people and limits:
 
-| Variable                                                                      | Meaning                                                                                                                |
-| ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `HEIMDALL_GOOGLE_CLIENT_ID`, `HEIMDALL_GOOGLE_CLIENT_SECRET`                  | From a Google Cloud OAuth web client. Its redirect address is the public URL plus `/auth/callback`                     |
-| `HEIMDALL_PUBLIC_URL`                                                         | The web app's address, such as `https://app.example.com`. It passes `/auth` on to this server                          |
-| `HEIMDALL_SIGN_UP_CAP_USD`                                                    | Lets anyone with a Google address sign up, with this spending cap. Unset, people need an invitation                    |
-| `HEIMDALL_OPERATOR_KEY`                                                       | At least 24 characters, and not the API key                                                                            |
-| `HEIMDALL_REQUESTS_PER_MINUTE`                                                | 600 unless set                                                                                                         |
-| `HEIMDALL_CONCURRENT_REQUESTS`                                                | 50 unless set                                                                                                          |
-| `HEIMDALL_WORKERS`                                                            | Whole number from 1 to 64. 1 unless set; more starts that many processes on the same port                              |
-| `HEIMDALL_OFFER_INTERVAL_S`                                                   | Background offer and plan usage refresh interval in seconds. 3600 unless set; 0 turns both off (otherwise 60 to 86400) |
-| `HEIMDALL_SCORES_URL` | `https://` address of a shared score file, read once a day and applied without a restart. No default: unset, it is off. A broken or suspicious file changes nothing |
-| `HEIMDALL_SCORES_FILE` | Full path where the last good score file is kept, used only with the address. `~/.cache/heimdall/scores.json` unless set |
-| `HEIMDALL_PLAN_BACKOFF_START_S`                                               | First wait before re-checking a plan whose renewal time is unknown. 900 (15 minutes) unless set                        |
-| `HEIMDALL_PLAN_BACKOFF_FACTOR`                                                | Growth multiplier for each further unknown-renewal check. 2 unless set (whole number from 1 to 100)                    |
-| `HEIMDALL_PLAN_BACKOFF_CAP_S`                                                 | Largest wait between unknown-renewal checks. 28800 (8 hours) unless set                                                |
-| `HEIMDALL_CONNECTION_SECRET`                                                  | Encrypts workspace provider keys. At least 32 characters; unset disables saving connections                            |
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) | Optional server keys for keyed model-list refresh only                                                                 |
+| Variable                                                                      | Meaning                                                                                                                                                             |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HEIMDALL_GOOGLE_CLIENT_ID`, `HEIMDALL_GOOGLE_CLIENT_SECRET`                  | From a Google Cloud OAuth web client. Its redirect address is the public URL plus `/auth/callback`                                                                  |
+| `HEIMDALL_PUBLIC_URL`                                                         | The web app's address, such as `https://app.example.com`. It passes `/auth` on to this server                                                                       |
+| `HEIMDALL_SIGN_UP_CAP_USD`                                                    | Lets anyone with a Google address sign up, with this spending cap. Unset, people need an invitation                                                                 |
+| `HEIMDALL_OPERATOR_KEY`                                                       | At least 24 characters, and not the API key                                                                                                                         |
+| `HEIMDALL_REQUESTS_PER_MINUTE`                                                | 600 unless set                                                                                                                                                      |
+| `HEIMDALL_CONCURRENT_REQUESTS`                                                | 50 unless set                                                                                                                                                       |
+| `HEIMDALL_WORKERS`                                                            | Whole number from 1 to 64. 1 unless set; more starts that many processes on the same port                                                                           |
+| `HEIMDALL_OFFER_INTERVAL_S`                                                   | Background offer and plan usage refresh interval in seconds. 3600 unless set; 0 turns both off (otherwise 60 to 86400)                                              |
+| `HEIMDALL_SCORES_URL`                                                         | `https://` address of a shared score file, read once a day and applied without a restart. No default: unset, it is off. A broken or suspicious file changes nothing |
+| `HEIMDALL_SCORES_FILE`                                                        | Full path where the last good score file is kept, used only with the address. `~/.cache/heimdall/scores.json` unless set                                            |
+| `HEIMDALL_PLAN_BACKOFF_START_S`                                               | First wait before re-checking a plan whose renewal time is unknown. 900 (15 minutes) unless set                                                                     |
+| `HEIMDALL_PLAN_BACKOFF_FACTOR`                                                | Growth multiplier for each further unknown-renewal check. 2 unless set (whole number from 1 to 100)                                                                 |
+| `HEIMDALL_PLAN_BACKOFF_CAP_S`                                                 | Largest wait between unknown-renewal checks. 28800 (8 hours) unless set                                                                                             |
+| `HEIMDALL_CONNECTION_SECRET`                                                  | Encrypts workspace provider keys. At least 32 characters; unset disables saving connections                                                                         |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) | Optional server keys for keyed model-list refresh only                                                                                                              |
 
 To email invitations, use any SMTP service:
 
