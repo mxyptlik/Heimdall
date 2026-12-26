@@ -209,6 +209,19 @@ class ConnectionMemory:
             self.attempted.add(connection_id)
 
 
+def _noting(ticket: str) -> str:
+    """SET items for a write leaving `ticket` as committed_ticket on an existing row.
+
+    The values read are the row's from before the write: a ticket this version had not noted
+    there was left by a previous one.
+    """
+    return (
+        " old_ticket = greatest(old_ticket,"
+        " CASE WHEN committed_ticket IS DISTINCT FROM noted_ticket THEN committed_ticket END),"
+        f" noted_ticket = {ticket},"
+    )
+
+
 def own_key(answered: bytes) -> bytes:
     """A key no older server looks under: it would take its row for the conversation's own."""
     return hashlib.sha256(b"own-connection" + answered).digest()
@@ -263,15 +276,44 @@ class Ledger:
             return LookupError("unknown attempt")
         return kind()
 
-    async def own_connection(self, workspace: str, own: bytes) -> uuid.UUID | None:
-        """The connection that last served exactly this conversation, if noted."""
+    async def own_connection(self, workspace: str, own: bytes, opening: bytes) -> uuid.UUID | None:
+        """The connection that last served exactly this conversation, if noted.
+
+        A note older than a previous version's last move of the opening's row is out of date.
+        """
         found: uuid.UUID | None = await self._pool.fetchval(
-            "SELECT committed_connection_id FROM core.session_connections"
-            " WHERE workspace_id = $1 AND key = $2",
+            "SELECT n.committed_connection_id FROM core.session_connections n"
+            " LEFT JOIN core.session_connections o"
+            "  ON o.workspace_id = n.workspace_id AND o.key = $3"
+            " WHERE n.workspace_id = $1 AND n.key = $2 AND n.committed_ticket > coalesce("
+            "  greatest(o.old_ticket, CASE WHEN o.committed_ticket IS DISTINCT FROM"
+            "   o.noted_ticket THEN o.committed_ticket END), -1)",
             workspace,
             own,
+            opening,
         )
         return found
+
+    async def _lock_note(
+        self, conn: asyncpg.pool.PoolConnectionProxy, memory: ConnectionMemory
+    ) -> None:
+        """Lock what the note names now, before any conversation row is locked.
+
+        Deleting a connection rewrites the rows naming it, the note possibly ahead of the
+        opening's, which this transaction holds by the time it writes the note.
+        """
+        if memory.own is None:
+            return
+        await self._claim_key(conn, memory.workspace, memory.key)
+        await self._claim_key(conn, memory.workspace, memory.own)
+        row = await conn.fetchrow(
+            "SELECT connection_id, committed_connection_id"
+            " FROM core.session_connections WHERE workspace_id = $1 AND key = $2",
+            memory.workspace,
+            memory.own,
+        )
+        if row is not None:
+            await self._lock_connections(conn, memory.workspace, list(row.values()))
 
     async def _note_own(
         self, conn: asyncpg.pool.PoolConnectionProxy, memory: ConnectionMemory
@@ -1014,11 +1056,12 @@ class Ledger:
             return False
         if memory.revision is not None:
             found = await conn.fetchval(
-                "UPDATE core.session_connections sc"
+                "UPDATE core.session_connections sc"  # noqa: S608 - constant SQL, values are bound
                 " SET connection_id = $3,"
                 " committed_connection_id = CASE WHEN $6::bigint >= sc.committed_ticket"
                 "  THEN $3::uuid ELSE sc.committed_connection_id END,"
                 " committed_ticket = greatest(sc.committed_ticket, $6::bigint),"
+                f"{_noting('greatest(sc.committed_ticket, $6::bigint)')}"
                 " written_by_request = NULL, revision = sc.revision + 1,"
                 " updated_at = now(), written_ticket = $6::bigint"
                 " WHERE sc.workspace_id = $1 AND sc.key = $2"
@@ -1066,8 +1109,9 @@ class Ledger:
             await conn.execute(
                 "INSERT INTO core.session_connections"
                 " (workspace_id, key, connection_id, committed_connection_id,"
-                "  written_by_request, revision, updated_at, written_ticket, committed_ticket)"
-                " VALUES ($1, $2, $3, $3, NULL, 1, now(), $4, $4)",
+                "  written_by_request, revision, updated_at, written_ticket, committed_ticket,"
+                "  noted_ticket)"
+                " VALUES ($1, $2, $3, $3, NULL, 1, now(), $4, $4, $4)",
                 workspace,
                 memory.key,
                 target,
@@ -1085,10 +1129,11 @@ class Ledger:
                 if ticket < committed_ticket:
                     return False
                 updated = await conn.fetchval(
-                    "UPDATE core.session_connections"
+                    "UPDATE core.session_connections"  # noqa: S608 - constant SQL, values are bound
                     " SET connection_id = $3, committed_connection_id = $3,"
                     " written_by_request = NULL, written_ticket = $4,"
                     " committed_ticket = greatest(committed_ticket, $4),"
+                    f"{_noting('greatest(committed_ticket, $4)')}"
                     " revision = revision + 1, updated_at = now()"
                     " WHERE workspace_id = $1 AND key = $2"
                     " AND written_by_request = $5 AND revision = $6"
@@ -1110,8 +1155,10 @@ class Ledger:
             # Older success while a newer request is pending: remember it committed without
             # disturbing the newer pending value, so a later newer failure can restore it.
             updated = await conn.fetchval(
-                "UPDATE core.session_connections"
-                " SET committed_connection_id = $3, committed_ticket = $4"
+                "UPDATE core.session_connections"  # noqa: S608 - constant SQL, values are bound
+                " SET committed_connection_id = $3,"
+                f"{_noting('$4')}"
+                " committed_ticket = $4"
                 " WHERE workspace_id = $1 AND key = $2"
                 " AND written_by_request = $5 AND revision = $6"
                 " RETURNING revision",
@@ -1129,10 +1176,11 @@ class Ledger:
         if active_ticket > ticket or committed_ticket > ticket:
             return False
         updated = await conn.fetchval(
-            "UPDATE core.session_connections"
+            "UPDATE core.session_connections"  # noqa: S608 - constant SQL, values are bound
             " SET connection_id = $3, committed_connection_id = $3,"
             " written_by_request = NULL, written_ticket = $4,"
             " committed_ticket = greatest(committed_ticket, $4),"
+            f"{_noting('greatest(committed_ticket, $4)')}"
             " revision = revision + 1, updated_at = now()"
             " WHERE workspace_id = $1 AND key = $2"
             " AND written_by_request IS NULL AND revision = $5"
@@ -1310,9 +1358,10 @@ class Ledger:
         if target is not None:
             committed_ticket = int(row["committed_ticket"]) if committed == target else 0
             found = await conn.fetchval(
-                "UPDATE core.session_connections"
+                "UPDATE core.session_connections"  # noqa: S608 - constant SQL, values are bound
                 " SET connection_id = $3, committed_connection_id = $3,"
                 " committed_ticket = $4, written_by_request = NULL,"
+                f"{_noting('$4')}"
                 " revision = revision + 1, updated_at = now(), written_ticket = 0"
                 " WHERE workspace_id = $1 AND key = $2"
                 " AND written_by_request = $5 AND revision = $6"
@@ -1679,6 +1728,8 @@ class Ledger:
         try:
             async with self._pool.acquire(timeout=10) as conn, conn.transaction():
                 await conn.fetchrow(sql, *args)
+                if confirmed_success:
+                    await self._lock_note(conn, stored)
                 await self._finalize_pending_safe(
                     conn,
                     stored.workspace,
@@ -1727,6 +1778,8 @@ class Ledger:
         try:
             async with self._pool.acquire(timeout=10) as conn, conn.transaction():
                 await conn.fetchrow(sql, *args)
+                if confirmed_success:
+                    await self._lock_note(conn, stored)
                 await self._finalize_pending_safe(
                     conn,
                     stored.workspace,

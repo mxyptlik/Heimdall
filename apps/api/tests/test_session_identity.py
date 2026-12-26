@@ -1,6 +1,7 @@
 """Conversations that open alike part as soon as their first answers differ."""
 
 import asyncio
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -9,9 +10,12 @@ from typing import Any
 import httpx
 import pytest
 
+from heimdall_api import db
 from heimdall_api.formats.chat import Chat
+from heimdall_api.ledger import Attribution, ConnectionMemory, Ending, Ledger, Usage
 from heimdall_api.routing import session_keys
 
+from .conftest import new_database
 from .test_integration_e2e import (
     KEYS,
     chat_body,
@@ -134,3 +138,123 @@ async def test_a_conversation_keeps_its_provider_session_after_parting(
         assert not await world.pool.fetchval(
             "SELECT count(*) FROM core.session_connections WHERE key = $1", answered
         )
+
+
+async def opening_row(world: Any) -> bytes:
+    """The one row there is after a first request."""
+    key: bytes = await world.pool.fetchval("SELECT key FROM core.session_connections")
+    return key
+
+
+async def old_server_moves(world: Any, key: bytes, to: str) -> None:
+    """What the previous version writes when a request succeeds: the opening's row only."""
+    await world.pool.execute(
+        "UPDATE core.session_connections SET connection_id = $2, committed_connection_id = $2,"
+        " written_ticket = t, committed_ticket = t, revision = revision + 1"
+        " FROM (SELECT nextval('core.session_connection_ticket') AS t) n WHERE key = $1",
+        key,
+        uuid.UUID(to),
+    )
+
+
+async def test_a_later_move_by_an_older_server_outlasts_the_note(
+    database_url: str,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    async with two_connections(database_url, tmp_path) as (world, served, dear, cheap):
+        await served(OPENING)
+        key = await opening_row(world)
+        assert await served(turns("hello"), cheap) == cheap
+        await old_server_moves(world, key, dear)
+        assert await served(turns("hello", tool=True)) == dear
+        # This server's own later success is the newest again.
+        assert await served(turns("hello"), cheap) == cheap
+        assert await served(turns("other"), dear) == dear
+        assert await served(turns("hello", tool=True)) == cheap
+
+
+async def test_an_older_servers_move_is_remembered_after_this_server_writes_over_it(
+    database_url: str,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    async with two_connections(database_url, tmp_path) as (world, served, dear, cheap):
+        await served(OPENING)
+        key = await opening_row(world)
+        assert await served(turns("hello"), cheap) == cheap
+        await old_server_moves(world, key, cheap)
+        assert await served(turns("other"), dear) == dear
+        # As the previous version would: what the opening's row says.
+        assert await served(turns("hello", tool=True)) == dear
+
+
+@pytest.mark.parametrize("settle", ["settle", "settle_unknown"])
+@pytest.mark.parametrize("held", ["a newer pending request's", "the old note's"])
+async def test_deleting_a_connection_during_a_success_does_not_deadlock(
+    held: str, settle: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with new_database() as database:
+        pool = await db.connect(database.url)
+        try:
+            await db.migrate(pool)
+            ledger = Ledger(pool, 60)
+            await pool.execute("INSERT INTO core.workspaces (id, cap_nanos) VALUES ('w', 1000000)")
+            x, y = [
+                await pool.fetchval(
+                    "INSERT INTO core.connections (workspace_id, provider, credential)"
+                    " VALUES ('w', $1, 'x') RETURNING id",
+                    provider,
+                )
+                for provider in ("openai", "vercel")
+            ]
+            key, own = uuid.uuid4().bytes, uuid.uuid4().bytes
+
+            async def reserve(
+                connection: uuid.UUID, note: bytes | None = own
+            ) -> tuple[Any, ConnectionMemory]:
+                memory = ConnectionMemory(key=key, workspace="w", own=note)
+                hold = await ledger.reserve(
+                    "w",
+                    "m",
+                    10,
+                    b"h",
+                    None,
+                    "chat",
+                    "m",
+                    {},
+                    None,
+                    memory=memory,
+                    attribution=Attribution(connection_id=connection),
+                )
+                return hold, memory
+
+            async def succeed(hold: Any, memory: ConnectionMemory) -> None:
+                if settle == "settle":
+                    await ledger.settle(hold, Usage(1), Ending("succeeded"), memory=memory)
+                else:
+                    await ledger.settle_unknown(hold, Ending("succeeded"), memory=memory)
+
+            if held == "the old note's":
+                # The note names y. A conversation that opens alike moves the opening to x.
+                await succeed(*await reserve(y))
+                await succeed(*await reserve(x, None))
+                first = await reserve(x)
+                await reserve(y)  # still running
+            else:
+                first = await reserve(x)
+                await reserve(y)  # still running
+            deleting: list[asyncio.Task[Any]] = []
+            finalize = ledger._finalize_pending_safe
+
+            async def delete_meanwhile(*args: Any, **more: Any) -> bool:
+                """Between writing the opening's row and whatever follows."""
+                done = await finalize(*args, **more)
+                delete = pool.execute("DELETE FROM core.connections WHERE id = $1", y)
+                deleting.append(asyncio.ensure_future(delete))
+                await asyncio.sleep(0.4)
+                return done
+
+            monkeypatch.setattr(ledger, "_finalize_pending_safe", delete_meanwhile)
+            await succeed(*first)
+            await deleting[0]
+        finally:
+            await pool.close()
