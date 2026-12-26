@@ -342,7 +342,8 @@ class ConnectionService:
         The refusal that rested a connection also marks its allowance as limited, so that mark is
         set aside too. A connection that is used up, or resting for another reason, gives None.
         """
-        limited = facts.resting & self._rate_limited
+        # The rests are process-wide; another workspace's must not set this one's wait.
+        limited = facts.resting & self._rate_limited & {item.id for item in stored}
         if not limited:
             return None
         marked: dict[uuid.UUID, datetime] = {}
