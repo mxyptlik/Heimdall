@@ -565,6 +565,10 @@ async def _run(suite: Suite, only: set[str]) -> int:
                 line(number, "FAIL", f"{type(exc).__name__}: {exc}{at}")
             finally:
                 await test._tidy()
+                # A refusal makes the server rest that model, which the next case would see.
+                if test._shared and (test.standin.refuse or test.standin.reply):
+                    await test._shared.stop()
+                    test._shared = None
     finally:
         await test._tidy()
         if test._shared is not None:
