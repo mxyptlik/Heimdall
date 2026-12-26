@@ -15,6 +15,7 @@ from urllib.parse import SplitResult, urlencode, urljoin, urlsplit
 import asyncpg
 import httpx
 
+from .bounded import ACCEPTED, TooLarge, Unreadable, decoded
 from .db import Database
 from .offer_store import LostLease, OfferStore, ReadingState, RefreshResult
 from .sources import REFERENCES, fill
@@ -405,8 +406,10 @@ async def _body(
     if origin.username is not None or origin.password is not None:
         raise FetchError("The address must not contain a username or password.")
     current = url
+    asked = httpx.Headers(headers)
+    asked["Accept-Encoding"] = ACCEPTED
     for _ in range(MAX_REDIRECTS + 1):
-        async with client.stream("GET", current, headers=headers, follow_redirects=False) as reply:
+        async with client.stream("GET", current, headers=asked, follow_redirects=False) as reply:
             if reply.status_code in REDIRECT_CODES:
                 where = reply.headers.get("location")
                 if not where:
@@ -435,14 +438,18 @@ def _port(parts: SplitResult) -> int:
 
 
 async def _limited(reply: httpx.Response, max_bytes: int) -> bytes:
+    """The decoded body, never holding much more than max_bytes of it."""
     length = reply.headers.get("content-length", "")
     if length.isdigit() and int(length) > max_bytes:
         raise _TooLarge(_too_large(max_bytes))
     raw = bytearray()
-    async for chunk in reply.aiter_bytes():
-        raw.extend(chunk)
-        if len(raw) > max_bytes:
-            raise _TooLarge(_too_large(max_bytes))
+    try:
+        async for piece in decoded(reply, max_bytes, strict=True):
+            raw.extend(piece)
+    except TooLarge as exc:
+        raise _TooLarge(_too_large(max_bytes)) from exc
+    except Unreadable as exc:
+        raise FetchError(str(exc)) from exc
     return bytes(raw)
 
 

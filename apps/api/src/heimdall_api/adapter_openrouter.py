@@ -8,9 +8,10 @@ from typing import Any
 
 import httpx
 
+from .bounded import fetch
 from .formats.base import Format, clean_text, cost_nanos, count
 from .ledger import Usage
-from .provider import ProviderRefused, ProviderUncertain, Upstream, read_all
+from .provider import MAX_REPLY_BYTES, ProviderRefused, ProviderUncertain, Upstream, read_all
 
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 # Refused before any model ran, so nothing was generated or billed.
@@ -119,13 +120,16 @@ class OpenRouterAdapter:
     async def look_up(self, generation_id: str) -> Usage | None:
         """Ask what a finished call really cost. None means not known yet."""
         try:
-            reply = await self._client.get(
+            reply, content = await fetch(
+                self._client,
+                "GET",
                 f"{self._base}/generation",
+                MAX_REPLY_BYTES,
                 params={"id": generation_id},
                 headers=self._headers,
                 timeout=20,
             )
-            data = json.loads(reply.content, parse_float=Decimal)["data"]
+            data = json.loads(content or b"", parse_float=Decimal)["data"]
             cost = cost_nanos(data["total_cost"])
         except (httpx.HTTPError, ValueError, ArithmeticError, KeyError, TypeError, RecursionError):
             return None

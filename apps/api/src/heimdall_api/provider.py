@@ -10,6 +10,7 @@ from typing import Any
 
 import httpx
 
+from .bounded import Unreadable, decoded, fetch
 from .formats import Format, clean_text, cost_nanos
 from .ledger import Usage
 from .money import NANOS
@@ -195,13 +196,16 @@ class OpenRouter:
         if not self._look_up_cost:
             return None
         try:
-            reply = await self._client.get(
+            reply, content = await fetch(
+                self._client,
+                "GET",
                 f"{self._base}/generation",
+                MAX_REPLY_BYTES,
                 params={"id": generation_id},
                 headers=self._headers,
                 timeout=20,
             )
-            data = json.loads(reply.content, parse_float=Decimal)["data"]
+            data = json.loads(content or b"", parse_float=Decimal)["data"]
             cost = cost_nanos(data["total_cost"])
         except (httpx.HTTPError, ValueError, KeyError, TypeError, RecursionError):
             return None
@@ -240,10 +244,8 @@ def _without_openrouter_rules(body: bytes) -> bytes:
 async def read_all(reply: httpx.Response) -> bytes:
     content = bytearray()
     try:
-        async for chunk in reply.aiter_bytes():
+        async for chunk in decoded(reply, MAX_REPLY_BYTES):
             content += chunk
-            if len(content) > MAX_REPLY_BYTES:
-                raise ProviderUncertain
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, Unreadable) as exc:
         raise ProviderUncertain from exc
     return bytes(content)

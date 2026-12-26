@@ -14,9 +14,11 @@ import httpx
 import jwt
 
 from .access import Identity
+from .bounded import fetch
 from .errors import ApiError, invalid
 
 GOOGLE = "https://accounts.google.com"
+_MAX_REPLY_BYTES = 1024 * 1024  # A discovery document, key set or token is a few KB.
 # One path on this site. A second slash or any backslash could name another site.
 _LOCAL_PATH = re.compile(r"/(?![/\\])[^\\\x00-\x20\x7f]{0,500}")
 
@@ -149,8 +151,10 @@ class SignIn:
         self, method: str, url: str, data: dict[str, str] | None = None
     ) -> dict[str, Any]:
         try:
-            reply = await self._client.request(method, url, data=data, timeout=10)
-            body = reply.json()
+            reply, content = await fetch(
+                self._client, method, url, _MAX_REPLY_BYTES, data=data, timeout=10
+            )
+            body = json.loads(content or b"")
         except (httpx.HTTPError, ValueError) as exc:
             raise _unavailable() from exc
         if reply.status_code >= 500 or not isinstance(body, dict):
