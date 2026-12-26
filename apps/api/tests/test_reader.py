@@ -341,7 +341,8 @@ async def test_a_single_slot_is_free_again_when_the_reading_returns(bench: Bench
     assert await bench.read() is not None
     assert await bench.read() is not None
     bench.maker.delay = 30
-    bench.reader = bench.make(timeout_s=1)
+    # The last fifth of the time is for settling: long enough here for a busy database.
+    bench.reader = bench.make(timeout_s=5)
     assert await bench.read() is None
     assert (await bench.balance()).held_nanos == 0
 

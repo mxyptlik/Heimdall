@@ -11,6 +11,7 @@ import httpx
 
 ACCEPTED = "gzip, deflate"  # Only what can be decoded with a cap on its output.
 _STEP = 64 * 1024
+_COMPRESSIONS = {"gzip", "x-gzip", "deflate", "br", "zstd", "compress", "x-compress"}
 
 
 class Unreadable(ValueError):
@@ -34,7 +35,8 @@ async def decoded(
     which otherwise have no total limit. `strict` refuses a compressed body that ends early.
     """
     named = reply.headers.get("content-encoding", "").lower().split(",")
-    codings = [word.strip() for word in named if word.strip() not in ("", "identity")]
+    # Providers also send names such as "none" or "utf-8" on a plain body: those change nothing.
+    codings = [word.strip() for word in named if word.strip() in _COMPRESSIONS]
     if len(codings) > 1 or (codings and codings[0] not in ("gzip", "x-gzip", "deflate")):
         raise Unreadable("The reply is compressed in a way that is not supported.")
     coding = codings[0] if codings else None
