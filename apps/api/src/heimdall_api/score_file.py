@@ -264,4 +264,5 @@ def apply(base: Catalog, scores: ScoreFile, cards: Sequence[Mapping[str, Any]]) 
         version=f"{base.version}+scores-{scores.date.isoformat()}-{digest}",
         cards=tuple(merged.get(c["model_id"], c) for c in base.cards),
         ranker=Ranker(ranked, family),
+        shared=(scores, cards),
     )

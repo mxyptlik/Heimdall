@@ -14,6 +14,7 @@ from .mail import LOCAL, MailSettings
 from .money import MAX_CAP_NANOS, usd_to_nanos
 from .plan_usage import BackoffSchedule
 from .pool import Model, Pool, PoolError, load_pool
+from .score_fetch import check_url
 from .signin import GOOGLE, SignInSettings, is_loopback
 
 
@@ -69,6 +70,10 @@ class Settings:
     google_api_key: str | None = field(default=None, repr=False)
     reader_choices: tuple[ReaderSettings, ...] = ()
     """Decision models a workspace may choose instead of `reader`. Empty: only that, or none."""
+    scores_url: str | None = field(default=None, repr=False)
+    """Where the shared score file is downloaded from. None turns it off; there is no default."""
+    scores_file: Path | None = None
+    """Where the last good score file is kept. Set whenever `scores_url` is."""
 
     @property
     def models(self) -> Mapping[str, Model]:
@@ -193,6 +198,26 @@ def _provider_url(env: Mapping[str, str]) -> str:
     return url
 
 
+def _scores(env: Mapping[str, str]) -> tuple[str | None, Path | None]:
+    """The score file's address and where to keep it. Nothing else is read without an address."""
+    url = env.get("HEIMDALL_SCORES_URL", "").strip()
+    if not url:
+        return None, None
+    try:
+        check_url(url)
+    except ValueError as exc:
+        raise ConfigError(f"HEIMDALL_SCORES_URL: {exc}") from None
+    given = env.get("HEIMDALL_SCORES_FILE", "").strip()
+    try:
+        path = Path(given) if given else Path.home() / ".cache" / "heimdall" / "scores.json"
+        wrong = not path.is_absolute() or path.is_dir()
+    except (OSError, RuntimeError, ValueError):
+        wrong = True
+    if wrong:
+        raise ConfigError("HEIMDALL_SCORES_FILE must be the full path of a file")
+    return url, path
+
+
 def _plan_backoff(env: Mapping[str, str]) -> tuple[float, int, float]:
     """Unknown-renewal waits: start seconds, growth factor and cap seconds.
 
@@ -275,6 +300,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         env.get("GEMINI_API_KEY", "").strip() or env.get("GOOGLE_API_KEY", "").strip() or None
     )
     sign_in = _sign_in(env)
+    scores_url, scores_file = _scores(env)
     try:
         table = env.get("HEIMDALL_POOL_FILE", "").strip()
         pool = load_pool(Path(table)) if table else None
@@ -311,4 +337,6 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         openai_api_key=openai_api_key,
         anthropic_api_key=anthropic_api_key,
         google_api_key=google_api_key,
+        scores_url=scores_url,
+        scores_file=scores_file,
     )
