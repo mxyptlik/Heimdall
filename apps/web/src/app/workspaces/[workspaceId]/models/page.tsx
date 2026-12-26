@@ -1,6 +1,7 @@
 import { RoutingForm } from '@/components/workspace/routing-form';
 import { PageHead, Shell } from '@/components/workspace/shell';
-import { api, type Routing } from '@/lib/workspace-api';
+import { connectionText } from '@/lib/connection-targets';
+import { api, type Routing, type RoutingOptions } from '@/lib/workspace-api';
 import { load, Problem } from '@/lib/workspace-page';
 import { SETTING_TEXT } from '@/lib/workspace-words';
 
@@ -17,9 +18,14 @@ export default async function ModelsPage({ params }: { params: Promise<{ workspa
   const loaded = await load(workspaceId, '/models');
   if (loaded.problem !== undefined) return loaded.problem;
   const { me, workspace } = loaded;
-  const found = await api<Routing>(`/v1/workspaces/${encodeURIComponent(workspace.id)}/routing`);
+  const path = `/v1/workspaces/${encodeURIComponent(workspace.id)}/routing`;
+  const [found, options] = await Promise.all([
+    api<Routing>(path),
+    api<RoutingOptions>(`${path}/options`),
+  ]);
   if (!found.ok) return <Problem what="Models" why={found} email={me.email} />;
   const routing = found.value;
+  const targets = options.ok ? options.value.available_connection_targets : undefined;
   const manages = workspace.role === 'owner' || workspace.role === 'admin';
   const setting = SETTING_TEXT[routing.setting];
   const gone = routing.no_longer_available ?? [];
@@ -38,7 +44,7 @@ export default async function ModelsPage({ params }: { params: Promise<{ workspa
         </div>
       ) : null}
       {manages ? (
-        <RoutingForm workspace={workspace.id} saved={routing} />
+        <RoutingForm workspace={workspace.id} saved={routing} targets={targets} />
       ) : (
         <>
           <dl className="hd-facts hd-panel">
@@ -47,8 +53,21 @@ export default async function ModelsPage({ params }: { params: Promise<{ workspa
               <dd>{setting?.name ?? routing.setting}</dd>
             </div>
             <div>
-              <dt>Allowed models</dt>
-              <dd className="[overflow-wrap:anywhere]">{routing.models.join(', ') || 'Any'}</dd>
+              <dt>{routing.pinned_model ? 'One model only' : 'Allowed models'}</dt>
+              <dd className="[overflow-wrap:anywhere]">
+                {routing.pinned_model ?? (routing.models.join(', ') || 'Any')}
+              </dd>
+            </div>
+            <div>
+              <dt>Connections</dt>
+              <dd className="[overflow-wrap:anywhere]">
+                {connectionText(
+                  routing.connection_mode,
+                  routing.connection_targets,
+                  targets ?? [],
+                  'Any',
+                )}
+              </dd>
             </div>
             <div>
               <dt>Never used</dt>

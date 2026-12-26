@@ -1,20 +1,38 @@
 'use client';
 
 import { useState } from 'react';
-import type { Routing } from '@/lib/workspace-api';
+import { targetKey } from '@/lib/connection-targets';
+import type { ConnectionTargetChoice, Routing } from '@/lib/workspace-api';
 import { setRouting } from '@/lib/workspace-actions';
 import { SETTING_TEXT } from '@/lib/workspace-words';
 import { RadioCards } from './choices';
 import { useSend } from './form-dialog';
 import { ModelPicker } from './model-list';
 import { FormState, useFormState } from './save-hold';
+import { TargetPicker } from './target-picker';
 import { useToast } from './toast';
 
 /** Everything a workspace chooses about models, saved together. */
-export function RoutingForm({ workspace, saved }: { workspace: string; saved: Routing }) {
-  const [scope, setScope] = useState(saved.models.length ? 'some' : 'any');
+export function RoutingForm({
+  workspace,
+  saved,
+  targets,
+}: {
+  workspace: string;
+  saved: Routing;
+  /** What connections can be chosen. Without it they are not shown, and are kept as saved. */
+  targets?: readonly ConnectionTargetChoice[] | undefined;
+}) {
+  const [scope, setScope] = useState(
+    saved.pinned_model ? 'one' : saved.models.length ? 'some' : 'any',
+  );
+  const [mode, setMode] = useState<string>(saved.connection_mode ?? 'any');
   const toast = useToast();
-  const fields = { workspace, version: saved.version };
+  const fields = {
+    workspace,
+    version: saved.version,
+    had_pin: saved.pinned_model ? 'true' : null,
+  };
   const { held, state } = useFormState();
   const { send, pending, error } = useSend(setRouting, fields, (done) => toast(done.message));
   return (
@@ -35,6 +53,11 @@ export function RoutingForm({ workspace, saved }: { workspace: string; saved: Ro
             options={[
               { value: 'any', name: 'Any model', can: 'Heimdall picks from all of them.' },
               { value: 'some', name: 'Only models I choose', can: 'Choose at least two.' },
+              {
+                value: 'one',
+                name: 'One model only',
+                can: 'Every request uses it. Heimdall never switches to another.',
+              },
             ]}
           />
           {scope === 'some' ? (
@@ -46,7 +69,48 @@ export function RoutingForm({ workspace, saved }: { workspace: string; saved: Ro
               gone={saved.no_longer_available ?? []}
             />
           ) : null}
+          {scope === 'one' ? (
+            <ModelPicker
+              single
+              name="pinned"
+              label="Pinned model"
+              initial={saved.pinned_model ? [saved.pinned_model] : []}
+              workspace={workspace}
+              gone={saved.no_longer_available ?? []}
+            />
+          ) : null}
         </div>
+        {targets ? (
+          <div className="grid gap-4">
+            <RadioCards
+              name="connection_mode"
+              legend="Which connections may Heimdall use?"
+              initial={mode}
+              onPick={setMode}
+              options={[
+                { value: 'any', name: 'Any connection', can: 'Heimdall picks for each request.' },
+                {
+                  value: 'prefer',
+                  name: 'Prefer these connections',
+                  can: 'Tried in your order. Others are used only if these cannot serve.',
+                },
+                {
+                  value: 'only',
+                  name: 'Only these connections',
+                  can: 'Every other provider stays out.',
+                },
+              ]}
+            />
+            {mode !== 'any' ? (
+              <TargetPicker
+                ordered
+                legend="Connections"
+                choices={targets}
+                initial={(saved.connection_targets ?? []).map(targetKey)}
+              />
+            ) : null}
+          </div>
+        ) : null}
         <details className="hd-more">
           <summary>
             Models to never use{saved.blocked.length ? ` (${saved.blocked.length})` : ''}
