@@ -330,7 +330,15 @@ export function Connections({
                   <span className="block">{connection.label}</span>
                   <span className="hd-hint block">••••{connection.ending}</span>
                   <span className="hd-hint block">{connection.description}</span>
-                  <span className="block text-sm">Plan usage: {planUsageText(connection)}</span>
+                  <span className="block text-sm">
+                    <span>Plan usage: {planUsageText(connection)}</span>
+                    {planUsageText(connection) !== 'unknown' && connection.usage?.observed_at ? (
+                      <span className="hd-hint">
+                        {' '}
+                        as of <LocalTime at={connection.usage.observed_at} />
+                      </span>
+                    ) : null}
+                  </span>
                   {connection.usage?.ran_out_at ? (
                     <span className="block text-sm">
                       Ran out: seen used up since <LocalTime at={connection.usage.ran_out_at} />
