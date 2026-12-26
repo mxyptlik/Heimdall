@@ -10,7 +10,7 @@ import pytest
 
 from heimdall_api import db
 from heimdall_api.errors import ApiError
-from heimdall_api.plan_routes import record_call_refusal
+from heimdall_api.plan_routes import record_call_refusal, show_plan_snapshot
 from heimdall_api.plan_usage import (
     BACKOFF_CAP,
     BACKOFF_START,
@@ -1090,3 +1090,65 @@ def test_a_usage_window_proves_it_only_when_it_is_spent(
         limit_reached=True,
     )
     assert proves_used_up(snapshot) is proven
+
+
+@pytest.mark.parametrize(
+    "wording",
+    [
+        "Usage limit reached: 10 per min",
+        "usage limit exceeded, 5 per sec",
+        "spend limit reached (100/min)",
+        "usage limit reached: 3 requests per day",
+        "usage limit reached for this minute",
+        "usage limit reached, retry in 20s",
+        "usage limit reached. Please try again in 6m0s",
+    ],
+)
+def test_short_limit_wording_is_not_a_used_up_plan(wording: str) -> None:
+    assert not refusal_proves_used_up("openai", 429, wording)
+
+
+async def test_store_keeps_the_first_time_a_plan_was_seen_used_up(pool: db.Database) -> None:
+    workspace = f"ws_{uuid.uuid4().hex[:8]}"
+    connection_id = await make_connection(pool, workspace, "opencode-go")
+    clock = [NOW]
+    store = PlanUsageStore(pool, clock=lambda: clock[0])
+
+    def reading(percent: int, minutes: int, resets: timedelta) -> PlanSnapshot:
+        return parse_opencode_go_usage(
+            {
+                "usage": {
+                    "rolling": {
+                        "status": "rate-limited" if percent == 100 else "ok",
+                        "percent": percent,
+                        "resetsAt": (NOW + resets).isoformat(),
+                    }
+                }
+            },
+            connection_id=connection_id,
+            observed_at=NOW + timedelta(minutes=minutes),
+        )
+
+    async def stored(snapshot: PlanSnapshot) -> object:
+        assert snapshot.observed_at is not None
+        clock[0] = snapshot.observed_at
+        returned = await store.record(snapshot)
+        got = await store.get(connection_id)
+        assert got is not None and got.ran_out_at == returned.ran_out_at
+        shown = show_plan_snapshot(got, provider="opencode-go")
+        return shown["ran_out_at"]
+
+    hour = timedelta(hours=1)
+    assert await stored(reading(40, 0, hour)) is None
+    first = await stored(reading(100, 1, hour))
+    assert first is not None
+    assert await stored(reading(100, 2, hour)) == first
+    assert await stored(reading(10, 3, hour)) is None
+    again = await stored(reading(100, 4, hour))
+    assert again is not None and again != first
+    # The window renewed between two readings, so this is a new spell.
+    later = await stored(reading(100, 90, 3 * hour))
+    assert later is not None and later != again
+    clock[0] = NOW + 4 * hour
+    renewed = await store.get(connection_id)
+    assert show_plan_snapshot(renewed, provider="opencode-go")["ran_out_at"] is None

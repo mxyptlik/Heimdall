@@ -68,14 +68,16 @@ _KINDS = frozenset(
 )
 _PLAN_COLUMNS = (
     "connection_id, provider, state, limit_reached, observed_at, renews_at, next_check_at,"
-    " attempts, plan, source, windows, error, detail, code, kind, revision, ran_out"
+    " attempts, plan, source, windows, error, detail, code, kind, revision, ran_out,"
+    " ran_out_at"
 )
 _PLAN_COLUMNS_P = ", ".join(f"p.{name.strip()}" for name in _PLAN_COLUMNS.split(","))
 _RECORD_SQL = """
 INSERT INTO core.plan_usage
  (connection_id, provider, state, limit_reached, observed_at, renews_at, next_check_at,
-  attempts, plan, source, windows, error, detail, code, kind, ran_out)
- VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $16)
+  attempts, plan, source, windows, error, detail, code, kind, ran_out,
+  ran_out_at)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $16, $17)
  ON CONFLICT (connection_id) DO UPDATE SET
   provider = EXCLUDED.provider,
   state = EXCLUDED.state,
@@ -92,6 +94,14 @@ INSERT INTO core.plan_usage
   code = EXCLUDED.code,
   kind = EXCLUDED.kind,
   ran_out = EXCLUDED.ran_out,
+  -- The first sight of this used-up spell is kept until a reading shows it is over.
+  ran_out_at = CASE
+    WHEN EXCLUDED.ran_out_at IS NOT NULL
+     AND (core.plan_usage.renews_at IS NULL
+          OR core.plan_usage.renews_at > EXCLUDED.ran_out_at)
+    THEN COALESCE(core.plan_usage.ran_out_at, EXCLUDED.ran_out_at)
+    ELSE EXCLUDED.ran_out_at
+  END,
   revision = core.plan_usage.revision + 1,
   updated_at = now()
  WHERE EXCLUDED.observed_at IS NULL
@@ -99,13 +109,14 @@ INSERT INTO core.plan_usage
   OR EXCLUDED.observed_at >= core.plan_usage.observed_at
  RETURNING connection_id, provider, state, limit_reached, observed_at, renews_at,
   next_check_at, attempts, plan, source, windows, error, detail, code, kind, revision,
-  ran_out
+  ran_out, ran_out_at
 """
 _REFRESH_NEW_SQL = """
 INSERT INTO core.plan_usage
  (connection_id, provider, state, limit_reached, observed_at, renews_at, next_check_at,
-  attempts, plan, source, windows, error, detail, code, kind, ran_out)
- VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $16)
+  attempts, plan, source, windows, error, detail, code, kind, ran_out,
+  ran_out_at)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $16, $17)
  ON CONFLICT (connection_id) DO UPDATE SET
   provider = EXCLUDED.provider,
   state = EXCLUDED.state,
@@ -122,6 +133,14 @@ INSERT INTO core.plan_usage
   code = EXCLUDED.code,
   kind = EXCLUDED.kind,
   ran_out = EXCLUDED.ran_out,
+  -- The first sight of this used-up spell is kept until a reading shows it is over.
+  ran_out_at = CASE
+    WHEN EXCLUDED.ran_out_at IS NOT NULL
+     AND (core.plan_usage.renews_at IS NULL
+          OR core.plan_usage.renews_at > EXCLUDED.ran_out_at)
+    THEN COALESCE(core.plan_usage.ran_out_at, EXCLUDED.ran_out_at)
+    ELSE EXCLUDED.ran_out_at
+  END,
   revision = core.plan_usage.revision + 1,
   updated_at = now()
  WHERE core.plan_usage.observed_at IS NULL
@@ -129,13 +148,14 @@ INSERT INTO core.plan_usage
       AND EXCLUDED.observed_at > core.plan_usage.observed_at)
  RETURNING connection_id, provider, state, limit_reached, observed_at, renews_at,
   next_check_at, attempts, plan, source, windows, error, detail, code, kind, revision,
-  ran_out
+  ran_out, ran_out_at
 """
 _REFRESH_PREVIOUS_SQL = """
 INSERT INTO core.plan_usage
  (connection_id, provider, state, limit_reached, observed_at, renews_at, next_check_at,
-  attempts, plan, source, windows, error, detail, code, kind, ran_out)
- VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $16)
+  attempts, plan, source, windows, error, detail, code, kind, ran_out,
+  ran_out_at)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $16, $17)
  ON CONFLICT (connection_id) DO UPDATE SET
   provider = EXCLUDED.provider,
   state = EXCLUDED.state,
@@ -152,15 +172,23 @@ INSERT INTO core.plan_usage
   code = EXCLUDED.code,
   kind = EXCLUDED.kind,
   ran_out = EXCLUDED.ran_out,
+  -- The first sight of this used-up spell is kept until a reading shows it is over.
+  ran_out_at = CASE
+    WHEN EXCLUDED.ran_out_at IS NOT NULL
+     AND (core.plan_usage.renews_at IS NULL
+          OR core.plan_usage.renews_at > EXCLUDED.ran_out_at)
+    THEN COALESCE(core.plan_usage.ran_out_at, EXCLUDED.ran_out_at)
+    ELSE EXCLUDED.ran_out_at
+  END,
   revision = core.plan_usage.revision + 1,
   updated_at = now()
- WHERE core.plan_usage.revision = $17
+ WHERE core.plan_usage.revision = $18
   AND (EXCLUDED.observed_at IS NULL
        OR core.plan_usage.observed_at IS NULL
        OR EXCLUDED.observed_at >= core.plan_usage.observed_at)
  RETURNING connection_id, provider, state, limit_reached, observed_at, renews_at,
   next_check_at, attempts, plan, source, windows, error, detail, code, kind, revision,
-  ran_out
+  ran_out, ran_out_at
 """
 _PROBE_SQL = """
 UPDATE core.plan_usage
@@ -168,7 +196,7 @@ UPDATE core.plan_usage
  WHERE connection_id = $1
  RETURNING connection_id, provider, state, limit_reached, observed_at, renews_at,
   next_check_at, attempts, plan, source, windows, error, detail, code, kind, revision,
-  ran_out
+  ran_out, ran_out_at
 """
 _DEFER_SQL = """
 UPDATE core.plan_usage
@@ -179,7 +207,7 @@ UPDATE core.plan_usage
  WHERE connection_id = $1 AND revision = $4
  RETURNING connection_id, provider, state, limit_reached, observed_at, renews_at,
   next_check_at, attempts, plan, source, windows, error, detail, code, kind, revision,
-  ran_out
+  ran_out, ran_out_at
 """
 
 USED_UP_STATUSES = frozenset(
@@ -337,6 +365,8 @@ class PlanSnapshot:
     revision: int = 0
     ran_out: bool = False
     """Whether the refusal behind this reading proved that the plan ran out."""
+    ran_out_at: datetime | None = None
+    """When the plan was first seen used up. Set by the store, only on proof."""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "windows", tuple(self.windows))
@@ -711,6 +741,9 @@ _RAN_OUT_WORDS = re.compile(
 # A limit that passes by itself. Any of these outweighs the wording above.
 _PASSING_WORDS = re.compile(
     r"rate[ _-]?limit|too[ _-]many[ _-]requests|per[ _-]?(second|minute|hour)"
+    r"|per[ _-](s|sec|min|hr)(?![a-z])|/ ?(s|sec|second|min|minute|hr|hour)s?(?![a-z])"
+    r"|requests?[ _-]per|this[ _-](second|minute|hour)"
+    r"|(retry|try again)[ _-](in|after)[ _-]?(\d+m)?\d+(\.\d+)? ?(ms|s|secs?|seconds?)(?![a-z])"
     r"|\b(tpm|rpm|tph|rph|tps|rps)\b|concurren|in[ _-]flight|throughput"
 )
 # Window statuses that say the allowance is spent; "rate-limited" and "blocked" do not.
@@ -1770,6 +1803,7 @@ def _snapshot_of_row(row: asyncpg.Record) -> PlanSnapshot:
         error=row["error"],
         detail=row["detail"],
         ran_out=bool(row["ran_out"]),
+        ran_out_at=row["ran_out_at"],
         code=row["code"],
         kind=row["kind"],
         revision=int(revision) if revision is not None else 0,
@@ -1834,6 +1868,7 @@ class PlanUsageStore:
             safe_code(snapshot.code),
             safe_kind(snapshot.kind),
             snapshot.ran_out,
+            snapshot.observed_at if proves_used_up(snapshot) else None,
         )
 
     @staticmethod
@@ -1850,6 +1885,7 @@ class PlanUsageStore:
             code=safe_code(snapshot.code),
             kind=safe_kind(snapshot.kind),
             revision=int(revision) if revision is not None else 0,
+            ran_out_at=row["ran_out_at"],
         )
 
     async def record(self, snapshot: PlanSnapshot) -> PlanSnapshot:

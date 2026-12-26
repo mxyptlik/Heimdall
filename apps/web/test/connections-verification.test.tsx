@@ -238,7 +238,7 @@ describe('plan usage and renewal formatting: independent verification', () => {
         ...paid,
         usage: snapshot({ windows: [windowOf()] }),
       }),
-    ).toBe('Available · 5 hours 50% used');
+    ).toBe('Available · 5 hours 50% used, 50% left');
     expect(
       planUsageText({
         ...paid,
@@ -1074,5 +1074,25 @@ describe('the Connections page: independent verification', () => {
     expect(screen.getByRole('alert').textContent).toBe(
       'Heimdall is not answering. Try again soon.',
     );
+  });
+});
+
+describe('when a plan ran out', () => {
+  const plan: ConnectionWithUsage = {
+    ...paid,
+    supported: true,
+    usage: snapshot({ state: 'exhausted', limit_reached: true }),
+  };
+
+  it('says so only when the server gives a time', () => {
+    renderConnections({ connections: [plan] });
+    expect(screen.queryByText(/Ran out/)).toBeNull();
+    cleanup();
+    renderConnections({
+      connections: [
+        { ...plan, usage: { ...plan.usage!, ran_out_at: '2026-12-25T10:00:00+00:00' } },
+      ],
+    });
+    expect(screen.getByText(/Ran out: seen used up since/)).toBeTruthy();
   });
 });

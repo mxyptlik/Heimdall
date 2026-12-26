@@ -29,6 +29,7 @@ CONNECTION_MIGRATIONS = (
     "0028_session_task_ticket.sql",
     "0029_connection_models_off.sql",
     "0030_plan_usage_ran_out.sql",
+    "0032_plan_usage_ran_out_at.sql",
 )
 
 
@@ -653,6 +654,7 @@ async def test_0029_only_adds_a_column_and_leaves_existing_data_unchanged() -> N
             assert shape_after - shape_before == {
                 ("connections", "models_off", "ARRAY", "NO", "'{}'::text[]"),
                 ("plan_usage", "ran_out", "boolean", "NO", "false"),  # 0030
+                ("plan_usage", "ran_out_at", "timestamp with time zone", "YES", None),  # 0032
             }
             assert rows_after["connections"][0].pop("models_off") == []
             assert rows_after == rows_before
@@ -683,6 +685,6 @@ async def test_0030_only_adds_a_column_and_old_readings_prove_nothing() -> None:
             await db.migrate(pool)
 
             [after] = [dict(row) for row in await pool.fetch("SELECT * FROM core.plan_usage")]
-            assert after == {**before, "ran_out": False}
+            assert after == {**before, "ran_out": False, "ran_out_at": None}
         finally:
             await pool.close()

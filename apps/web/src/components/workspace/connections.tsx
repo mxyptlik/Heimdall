@@ -34,7 +34,11 @@ function numberText(value: string | number): string {
 
 function windowText(window: PlanUsageWindow): string {
   const name = window.name.replaceAll('_', ' ');
-  if (window.percent != null) return `${name} ${numberText(window.percent)}% used`;
+  if (window.percent != null) {
+    const left = window.unit === 'percent' && window.remaining != null;
+    const rest = left ? `, ${numberText(window.remaining as string)}% left` : '';
+    return `${name} ${numberText(window.percent)}% used${rest}`;
+  }
   if (window.unit === 'usd' && window.used != null && window.limit != null) {
     return `${name} ${dollars(window.used)} of ${dollars(window.limit)} used`;
   }
@@ -327,6 +331,11 @@ export function Connections({
                   <span className="hd-hint block">••••{connection.ending}</span>
                   <span className="hd-hint block">{connection.description}</span>
                   <span className="block text-sm">Plan usage: {planUsageText(connection)}</span>
+                  {connection.usage?.ran_out_at ? (
+                    <span className="block text-sm">
+                      Ran out: seen used up since <LocalTime at={connection.usage.ran_out_at} />
+                    </span>
+                  ) : null}
                   <span className="hd-hint block">
                     Renews: {renewal ? <LocalTime at={renewal} /> : 'unknown'}
                   </span>
