@@ -194,6 +194,19 @@ describe('the connections list', () => {
     );
     expect(within(planRow).queryByRole('button', { name: 'Auto-switch' })).toBeNull();
   });
+  it('says which models are not offered and when each is tried again', () => {
+    const retry_at = '2026-12-26T18:00:00+00:00';
+    renderConnections({
+      connections: [{ ...paid, not_offered: [{ model: 'maker/gone', retry_at }] }, plan],
+    });
+    const row = screen.getByText('Work key').closest('li')!;
+    const line = within(row).getByText(/Not offered: maker\/gone/);
+    expect(line.textContent).toContain('The provider refused it for this key.');
+    expect(line.querySelector('time')?.getAttribute('datetime')).toBe(retry_at);
+    const other = screen.getByText('Go plan').closest('li')!;
+    expect(within(other).queryByText(/Not offered/)).toBeNull();
+  });
+
   it('says unknown when plan usage is unsupported or missing', () => {
     const unsupported: ConnectionWithUsage = {
       ...paid,

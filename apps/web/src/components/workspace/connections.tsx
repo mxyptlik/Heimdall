@@ -336,6 +336,12 @@ export function Connections({
                       Ran out: seen used up since <LocalTime at={connection.usage.ran_out_at} />
                     </span>
                   ) : null}
+                  {connection.not_offered?.map((each) => (
+                    <span key={each.model} className="block text-sm">
+                      Not offered: {each.model}. The provider refused it for this key. Heimdall will
+                      try it again after <LocalTime at={each.retry_at} />.
+                    </span>
+                  ))}
                   <span className="hd-hint block">
                     Renews: {renewal ? <LocalTime at={renewal} /> : 'unknown'}
                   </span>

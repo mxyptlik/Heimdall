@@ -237,6 +237,8 @@ export interface People {
 export type PaidBy = 'plan' | 'use';
 /** A provider account connected to a workspace. The key itself is never returned. */
 export interface Connection {
+  /** Models the provider refused for this key, not offered until `retry_at`. */
+  readonly not_offered?: readonly { readonly model: string; readonly retry_at: string }[];
   readonly id: string;
   readonly provider: string;
   readonly provider_name: string;
