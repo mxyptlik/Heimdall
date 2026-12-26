@@ -66,7 +66,7 @@ from .plan_usage import (
 from .plan_usage import PlanState as UsagePlanState
 from .routing import AUTO, Ask
 from .workspace_lists import WorkspaceLists, listed_rows
-from .workspace_offers import Listed, Own, add_cards, evaluate, merge
+from .workspace_offers import Listed, Merged, Own, WorkspaceOffers, add_cards, evaluate, merge
 
 log = logging.getLogger(__name__)
 
@@ -240,6 +240,9 @@ def _cards_from_offers(offers: Sequence[Offer], model: str) -> list[dict[str, An
     return cards
 
 
+KEPT_OWN = 256
+
+
 def offers_for_model(
     offers: Sequence[Offer],
     model: str,
@@ -358,6 +361,11 @@ class ConnectionService:
         """Which of the cooling connections are waiting out a rate limit."""
         self._withdrawn: dict[tuple[uuid.UUID, str], datetime] = {}
         self._model_resting: dict[tuple[uuid.UUID, str], datetime] = {}
+        self._worked_out: dict[
+            tuple[str, tuple[tuple[str, str], ...]],
+            tuple[Any, Any, tuple[Offer, ...], tuple[Mapping[str, Any], ...]],
+        ] = {}
+        """What a workspace's own offers add, at most `KEPT_OWN` of them."""
 
     def set_cards(self, cards: Sequence[Mapping[str, Any]]) -> None:
         """Match offers with these cards from the next request on."""
@@ -610,9 +618,33 @@ class ConnectionService:
         if not own:
             return _View(shared, known=known)
         merged = await merge(shared, own, _as_read)
-        found = add_cards(self._base, self._cards, merged, now.date())
+        found = self._with_own(workspace, merged, now.date())
         added = frozenset((o.connection, o.id) for o in found.added)
         return _View(found.offers, found.cards, added, known)
+
+    def _with_own(self, workspace: str, merged: Merged, today: date) -> WorkspaceOffers:
+        """`add_cards`, worked out again only when something it reads has changed."""
+        if not merged.added:
+            return WorkspaceOffers(merged.shared, (), ())
+        key = (workspace, tuple((o.connection, o.id) for o in merged.added))
+        # All that `add_cards` reads of a shared offer is what names it.
+        read = (
+            today,
+            tuple(o.model_dump_json() for o in merged.added),
+            tuple((o.connection, o.id, o.maker, o.canonical_id, o.alias_of) for o in merged.shared),
+        )
+        cards = self._cards
+        kept = self._worked_out.pop(key, None)
+        if kept is not None and kept[0] is cards and kept[1] == read:
+            _, _, usable, new = kept
+        else:
+            assert self._base is not None  # noqa: S101 - the caller asked
+            found = add_cards(self._base, cards, merged, today)
+            usable, new = found.added, found.cards
+        self._worked_out[key] = (cards, read, usable, new)  # Newest last.
+        while len(self._worked_out) > KEPT_OWN:
+            del self._worked_out[next(iter(self._worked_out))]
+        return WorkspaceOffers((*merged.shared, *usable), usable, new)
 
     async def reachable(
         self, workspace: str, rules: Rules, policy: ConnectionPolicy
