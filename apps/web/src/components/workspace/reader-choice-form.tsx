@@ -28,6 +28,17 @@ export function ReaderChoiceForm({
       name: model,
       can: `$${price} per million input tokens, paid by this workspace.`,
     })),
+    // Disabled, so a save without another pick does not send or replace it.
+    ...(saved.available
+      ? []
+      : [
+          {
+            value: saved.choice,
+            name: saved.choice,
+            can: 'No longer allowed on this server.',
+            disabled: true,
+          },
+        ]),
   ];
   const gone = saved.available ? null : (
     <p role="alert" className="hd-error">
@@ -49,7 +60,7 @@ export function ReaderChoiceForm({
       <RadioCards
         name="choice"
         legend="Which model reads what each request is for?"
-        initial={saved.available ? saved.choice : 'off'}
+        initial={saved.choice}
         options={options}
       />
       <div className="hd-save">

@@ -13,7 +13,7 @@ export function RadioCards({
 }: {
   name: string;
   legend: string;
-  options: readonly { value: string; name: string; can?: string }[];
+  options: readonly { value: string; name: string; can?: string; disabled?: boolean }[];
   initial: string;
   onPick?: (value: string) => void;
 }) {
@@ -28,6 +28,7 @@ export function RadioCards({
               name={name}
               aria-label={option.name}
               value={option.value}
+              disabled={option.disabled}
               defaultChecked={option.value === initial}
               onChange={() => onPick?.(option.value)}
             />

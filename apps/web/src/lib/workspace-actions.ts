@@ -1,5 +1,6 @@
 'use server';
 
+import { modelCount } from './model-count';
 import { revalidatePath } from 'next/cache';
 import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
@@ -248,7 +249,9 @@ export async function setRouting(_: ActionState | null, form: FormData): Promise
     ({ models_left: left, warnings }) => {
       // An older server does not send this warning, or any warnings in some replies.
       const alone = warnings?.find((each) => each.code === 'NO_BACKUP_NOW');
-      return { message: `Saved. ${alone?.message ?? `Heimdall can choose from ${left} models.`}` };
+      return {
+        message: `Saved. ${alone?.message ?? `Heimdall can choose from ${modelCount(left)}.`}`,
+      };
     },
   );
 }

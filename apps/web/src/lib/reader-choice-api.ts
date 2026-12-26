@@ -25,7 +25,9 @@ export async function readerChoice(workspace: string): Promise<Result<ReaderChoi
 
 export async function setReaderChoice(_: ActionState | null, form: FormData): Promise<ActionState> {
   const workspace = String(form.get('workspace') ?? '');
-  const result = await api(path(workspace), 'PUT', { choice: String(form.get('choice') ?? '') });
+  const choice = String(form.get('choice') ?? '');
+  if (!choice) return { ok: false, message: 'Choose a decision model, or Off, first.' };
+  const result = await api(path(workspace), 'PUT', { choice });
   if (!result.ok) return { ok: false, message: result.message };
   revalidatePath('/workspaces', 'layout');
   return { ok: true, message: 'Saved.' };

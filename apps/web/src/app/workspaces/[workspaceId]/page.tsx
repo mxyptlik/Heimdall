@@ -1,3 +1,4 @@
+import { modelCount } from '@/lib/model-count';
 import Link from 'next/link';
 import { RequestRows } from '@/components/workspace/request-rows';
 import { PageHead, Shell } from '@/components/workspace/shell';
@@ -107,7 +108,7 @@ export default async function OverviewPage({ params }: Params) {
           <strong>
             {(SETTING_TEXT[routing.value.setting]?.name ?? routing.value.setting).toLowerCase()}
           </strong>
-          , with {routing.value.models_left} models to choose from.{' '}
+          , with {modelCount(routing.value.models_left)} to choose from.{' '}
           <Link href={`${home}/models`}>{manages ? 'Change this' : 'See more'}</Link>
         </p>
       ) : null}
