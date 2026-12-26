@@ -1,7 +1,9 @@
 import Link from 'next/link';
 import { DeleteWorkspace } from '@/components/workspace/delete-dialogs';
 import { Rename } from '@/components/workspace/people-dialogs';
+import { ReaderChoiceForm } from '@/components/workspace/reader-choice-form';
 import { PageHead, Shell } from '@/components/workspace/shell';
+import { readerChoice } from '@/lib/reader-choice-api';
 import { load } from '@/lib/workspace-page';
 import { count, dollars } from '@/lib/workspace-words';
 
@@ -15,6 +17,7 @@ export default async function SettingsPage({ params }: Params) {
   if (loaded.problem !== undefined) return loaded.problem;
   const { me, workspace } = loaded;
   const manages = workspace.role === 'owner' || workspace.role === 'admin';
+  const reader = await readerChoice(workspace.id);
   return (
     <Shell email={me.email} workspace={workspace} page="/settings">
       <PageHead
@@ -41,6 +44,14 @@ export default async function SettingsPage({ params }: Params) {
           The person who runs this server sets these. You can set lower limits on{' '}
           <Link href={`/workspaces/${encodeURIComponent(workspace.id)}/keys`}>each key</Link>.
         </p>
+      </section>
+      <section aria-labelledby="reader" className="grid gap-3">
+        <h2 id="reader">Decision model</h2>
+        {reader.ok ? (
+          <ReaderChoiceForm workspace={workspace.id} saved={reader.value} manages={manages} />
+        ) : (
+          <p role="alert">{reader.message}</p>
+        )}
       </section>
       <section aria-labelledby="delete" className="grid justify-items-start gap-3">
         <h2 id="delete">Delete this workspace</h2>

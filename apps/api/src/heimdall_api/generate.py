@@ -36,8 +36,8 @@ from .money import nanos_to_usd
 from .plan import PlanRules, make_plan, parse, serialise, serving_fields, work_of
 from .policy import policy_snapshot, policy_why
 from .pool import Choice, Model
-from .preferences import Preferences, PreferenceStore, connection_policy_for, narrowed
-from .reader import TaskReader
+from .preferences import OFF, Preferences, PreferenceStore, connection_policy_for, narrowed
+from .reader import Readers, TaskReader
 from .routing import AUTO, Ask, Pin, Router, session_keys
 
 _KEY = re.compile(r"[\x21-\x7e]{1,200}")
@@ -76,7 +76,7 @@ class Answers:
         access: Access,
         preferences: PreferenceStore,
         calls: Calls,
-        reader: TaskReader | None,
+        reader: Readers | TaskReader | None,
         live: LiveRouter | None,
         table: Router | None,
         models: Mapping[str, Model],
@@ -87,7 +87,7 @@ class Answers:
         self._access = access
         self._preferences = preferences
         self._calls = calls
-        self._reader = reader
+        self.readers = reader if isinstance(reader, Readers) else Readers(reader)
         self._live = live
         self._table = table
         self._models = models
@@ -112,7 +112,7 @@ class Answers:
     async def _read_task(
         self, live: LiveRouter, key: Key, ask: Ask, wishes: Preferences, before: str | None
     ) -> tuple[Ask, Json]:
-        """The task as the caller named it, or else as the reader sees it, if there is one.
+        """The task as the caller named it, or else as the workspace's reader sees it, if any.
 
         `before` is the task until now. It stays unless the reader says that new work starts:
         that is asked separately, because small follow-ups can look like another kind of work.
@@ -122,10 +122,16 @@ class Answers:
             # Unknown when the conversation went on but its earlier work was never read.
             new = None if before is None and not first else ask.task != before
             return ask, {"task_from": "caller", "new_task": new, "task_before": before}
-        reader: TaskReader | None = self._reader
         # A tool result continues the same work, so there is nothing new to read.
-        if reader is None or ask.model != AUTO or ask.turns.tool_result_last:
+        if ask.model != AUTO or ask.turns.tool_result_last:
             return ask, {}
+        choice = wishes.task_reader
+        reader = self.readers.chosen(choice)
+        # Recorded only when the workspace chose, so the record says what it asked for.
+        chose = {} if choice is None else {"reader_choice": choice}
+        if reader is None:
+            gone = choice is not None and choice != OFF
+            return ask, {**chose, "reader_unavailable": True} if gone else chose
         live.decide(ask, None, wishes)  # Raises before the reading is paid for if nothing fits.
         found = await reader.read(
             key.workspace,
@@ -135,11 +141,12 @@ class Answers:
             by=key.id,
         )
         if found is None:
-            return ask, {"reader": "failed"}
+            return ask, {**chose, "reader": "failed"}
         cost = None if found.cost_nanos is None else nanos_to_usd(found.cost_nanos)
         said = {"model": found.model, "task": found.task, "share": found.share, "cost": cost}
         new = True if first else found.new
         shown = {
+            **chose,
             "reader": said,
             "new_task": new,
             "task_before": before,
