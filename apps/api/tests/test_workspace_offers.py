@@ -184,3 +184,19 @@ def test_an_own_model_cannot_borrow_a_generated_cards_identity(base: Catalog) ->
     assert match_card(other, current) is not None
     result = view(base, [shared], [other], current)
     assert result.added == () and result.cards == ()
+
+
+def test_an_own_model_cannot_borrow_a_scorecard_card_through_its_canonical_id(
+    base: Catalog,
+) -> None:
+    card = next(c for c in base.cards if c["provider"] == "openai" and not c.get("variant"))
+    other = offer("other-model", canonical_id=card["model_id"])
+    assert match_card(other, base.cards) is not None
+    result = view(base, [], [other])
+    assert result.offers == () and result.cards == ()
+
+
+def test_an_own_model_with_its_own_canonical_id_is_still_offered(base: Catalog) -> None:
+    card = next(c for c in base.cards if c["provider"] == "openai" and not c.get("variant"))
+    own = offer(card["model_id"].partition("/")[2], canonical_id=card["model_id"])
+    assert view(base, [], [own]).added == (own,)

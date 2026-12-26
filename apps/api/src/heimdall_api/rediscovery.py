@@ -101,7 +101,7 @@ class Rediscovery:
                 offers[source.connection] = found
         every = [offer for found in offers.values() for offer in found]
         if every or scores is not None:
-            sightings = await self._sightings()
+            sightings = await self._store.first_sightings()
             result = await asyncio.to_thread(self._find, every, today, sightings, scores)
             # Lists are read every hour and seldom differ. Applying clears what was worked out.
             if self._applied is None or _what(result) != _what(self._applied):
@@ -114,17 +114,6 @@ class Rediscovery:
     ) -> Discovered:
         base = self._base if scores is None else with_scores(self._base, scores, self._cards)
         return discover(base, offers, today, seen)
-
-    async def _sightings(self) -> Sightings:
-        """When each offer was first seen. A source's first reading is told apart."""
-        if (pool := getattr(self._store, "_pool", None)) is None:
-            return {}  # A store without a database, as some tests use.
-        rows = await pool.fetch(
-            "SELECT connection, id, first_seen,"
-            " first_seen = min(first_seen) OVER (PARTITION BY connection) AS first_reading"
-            " FROM core.offers"
-        )
-        return {(r["connection"], r["id"]): (r["first_seen"], r["first_reading"]) for r in rows}
 
     async def try_check(self) -> None:
         """`check`, keeping the models as they are if it cannot be done."""

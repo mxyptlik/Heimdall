@@ -65,7 +65,7 @@ def add_cards(
 ) -> WorkspaceOffers:
     """`base` is the scorecard's own catalog and `current` the matching cards in use now.
 
-    An own offer is left out when it matches no card, matches a generated card of another name,
+    An own offer is left out when it matches no card, matches a card of another name,
     or cannot be priced or bounded. A new card that a shared offer would match is dropped along
     with the own offers that need it.
     """
@@ -95,8 +95,8 @@ def add_cards(
         card = every.match(offer)
         if card is None or "family" not in card:
             continue
-        # A generated card is one exact name: no other name borrows its identity.
-        if card.get("generated") and not _own_name(offer, card["model_id"]):
+        # No other name borrows a card's identity and price, whatever its canonical id says.
+        if not _own_name(offer, card["model_id"]):
             continue
         if offer_problem(offer, card, model_id=card["model_id"], today=today) is None:
             usable.append(offer)

@@ -206,6 +206,9 @@ class Store:
             raise OSError("no database")
         return self.offers if connection == "openrouter" else []
 
+    async def first_sightings(self) -> dict[tuple[str, str], tuple[datetime, bool]]:
+        return {}
+
 
 async def test_a_failed_or_empty_read_changes_nothing() -> None:
     applied: list[Discovered] = []
@@ -339,6 +342,18 @@ async def test_unchanged_lists_are_not_applied_again() -> None:
     store.offers = [offer(), offer("acme/rocket-2")]
     await finder.check()
     assert len(applied) == 2
+
+
+async def test_what_the_store_saw_first_lately_is_marked_new() -> None:
+    class Seen(Store):
+        async def first_sightings(self) -> dict[tuple[str, str], tuple[datetime, bool]]:
+            return {("openrouter", offer().id): (datetime.now(UTC), False)}
+
+    applied: list[Discovered] = []
+    store = Seen()
+    store.offers = [offer()]
+    await rediscovery.Rediscovery(load_catalog(), store, applied.append).check()  # type: ignore[arg-type]
+    assert [c["model_id"] for c in applied[-1].public if c.get("new")] == [offer().id]
 
 
 async def test_a_slow_first_check_does_not_hold_up_the_start(

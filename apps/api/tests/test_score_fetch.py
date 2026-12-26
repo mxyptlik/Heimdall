@@ -5,9 +5,11 @@ import fcntl
 import gzip
 import json
 import os
+import threading
 from collections.abc import AsyncIterator, Callable
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -65,7 +67,7 @@ async def test_off_without_an_address(tmp_path: Path) -> None:
     path.write_bytes(body())
     for url in (None, ""):
         off = Stand(path, url)
-        off.fetcher.load()
+        await off.fetcher.load()
         await asyncio.wait_for(off.fetcher.keep(), 1)
         assert not await off.fetcher.fetch()
         assert off.asked == [] and off.got == []
@@ -79,6 +81,7 @@ async def test_off_without_an_address(tmp_path: Path) -> None:
         "https://",
         "https://u:p@scores.example/x",
         "https://scores.example:no/x",
+        "https://scores.example:0/x",
     ],
 )
 def test_bad_addresses(url: str) -> None:
@@ -97,7 +100,7 @@ async def test_takes_a_good_file_and_keeps_it(stand: Stand) -> None:
     ]
 
     after_restart = Stand(stand.path)
-    after_restart.fetcher.load()
+    await after_restart.fetcher.load()
     assert after_restart.got == stand.got and after_restart.asked == []
 
 
@@ -167,7 +170,7 @@ async def test_too_slow(tmp_path: Path) -> None:
 async def test_a_broken_stored_file_is_refused_and_replaced(stand: Stand) -> None:
     stand.path.parent.mkdir()
     stand.path.write_bytes(b"{broken")
-    stand.fetcher.load()
+    await stand.fetcher.load()
     assert stand.fetcher.current is None
     assert await stand.fetcher.fetch()
     assert stand.path.read_bytes() == body()
@@ -210,19 +213,19 @@ async def test_a_compressed_reply_is_refused_unread(stand: Stand) -> None:
     assert asked == ["identity"] and not packed.read
 
 
-def test_a_fifo_is_not_waited_for(stand: Stand) -> None:
+async def test_a_fifo_is_not_waited_for(stand: Stand) -> None:
     stand.path.parent.mkdir()
     os.mkfifo(stand.path)
-    stand.fetcher.load()
+    await stand.fetcher.load()
     assert stand.fetcher.current is None
 
 
-def test_an_unsearchable_directory(stand: Stand, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_an_unsearchable_directory(stand: Stand, monkeypatch: pytest.MonkeyPatch) -> None:
     def denied(*_: object) -> int:
         raise PermissionError
 
     monkeypatch.setattr("heimdall_api.score_fetch.os.open", denied)
-    stand.fetcher.load()
+    await stand.fetcher.load()
     assert stand.fetcher.current is None
 
 
@@ -264,3 +267,41 @@ async def test_the_lock_is_private_and_not_a_link(stand: Stand, tmp_path: Path) 
     lock.symlink_to(tmp_path / "elsewhere")
     assert await stand.fetcher.fetch()
     assert not (tmp_path / "elsewhere").exists()
+
+
+async def test_a_kept_file_is_loaded_off_the_event_loop(
+    stand: Stand, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stand.path.parent.mkdir(parents=True)
+    stand.path.write_bytes(body())
+    release = threading.Event()
+    real = score_fetch._read
+
+    def slow(*args: Any) -> ScoreFile:
+        assert release.wait(5), "the event loop was blocked"
+        return real(*args)
+
+    monkeypatch.setattr(score_fetch, "_read", slow)
+    loading = asyncio.create_task(stand.fetcher.load())
+    await asyncio.sleep(0)
+    release.set()  # Only reached if the loop goes on while the file is read.
+    await loading
+    assert [s.date for s in stand.got] == [TODAY]
+
+
+async def test_keeping_takes_the_kept_file_before_it_asks_for_a_new_one(stand: Stand) -> None:
+    stand.path.parent.mkdir(parents=True)
+    stand.path.write_bytes(body(value=2.0))
+    taken_when_asked: list[int] = []
+
+    def answer(_: httpx.Request) -> httpx.Response:
+        taken_when_asked.append(len(stand.got))
+        return httpx.Response(500)
+
+    stand.answer = answer
+    keeping = asyncio.create_task(stand.fetcher.keep())
+    async with asyncio.timeout(5):
+        while not taken_when_asked:
+            await asyncio.sleep(0.01)
+    keeping.cancel()
+    assert taken_when_asked == [1]

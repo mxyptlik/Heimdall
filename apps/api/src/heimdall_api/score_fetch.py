@@ -35,9 +35,11 @@ def check_url(url: str) -> str:
     """The address, or ValueError. The message never quotes it: it may hold a token."""
     try:
         parts = urlsplit(url)
-        _ = parts.port  # Raises for a port that is not a number.
+        port = parts.port  # Raises for a port that is not a number.
     except ValueError:
         raise ValueError("the score file address is not valid") from None
+    if port == 0:
+        raise ValueError("the score file address must not use port 0")
     if parts.scheme != "https" or not parts.hostname:
         raise ValueError("the score file address must start with https://")
     if parts.username is not None or parts.password is not None:
@@ -127,9 +129,9 @@ async def _download(client: httpx.AsyncClient, url: str) -> bytes:
                 if not where:
                     raise Refused("redirect_without_address")
                 current = urljoin(current, where)
-                target = urlsplit(check_url(current))
-                if target.port == 0:
+                if urlsplit(current).port == 0:
                     raise Refused("redirect_to_port_0")
+                target = urlsplit(check_url(current))
                 if target.hostname != origin.hostname or (target.port or 443) != (
                     origin.port or 443
                 ):
@@ -172,12 +174,16 @@ class ScoreFetch:
             self._changed(scores)  # First, so that a failure here is tried again.
             self.current = scores
 
-    def load(self) -> None:
-        """The file kept from before, if it is still good. Does nothing when off."""
+    async def load(self) -> None:
+        """The file kept from before, if it is still good. Does nothing when off.
+
+        It may be megabytes, so it is read and checked off the event loop.
+        """
         if self._url is None:
             return
         try:
-            self._take(_read(self._path, self._today(), self.current))
+            kept = await asyncio.to_thread(_read, self._path, self._today(), self.current)
+            self._take(kept)
         except FileNotFoundError:
             pass
         except Refused as exc:
@@ -208,9 +214,10 @@ class ScoreFetch:
         return True
 
     async def keep(self) -> None:
-        """Fetch now and then daily. Returns at once when off."""
+        """Load the kept file, then fetch now and then daily. Returns at once when off."""
         if self._url is None:
             return
+        await self.load()  # First, so that a new file is compared with it.
         while True:
             wait = EVERY_S if await self.fetch() else RETRY_S
             await asyncio.sleep(wait)

@@ -268,9 +268,8 @@ def create_app(settings: Settings) -> FastAPI:
                     scores = ScoreFetch(
                         settings.scores_url, settings.scores_file, client, rediscovery.set_scores
                     )
-                    scores.load()  # The kept file counts from the first check on.
                 await rediscovery.first_check()  # So that a restart loses no model.
-                if scored:
+                if scored:  # It loads the kept file, without holding up the start.
                     score_keeper = asyncio.create_task(scores.keep())
                 finder = asyncio.create_task(rediscovery.keep())
             keeper = asyncio.create_task(
