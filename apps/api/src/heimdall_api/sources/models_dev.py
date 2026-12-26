@@ -3,9 +3,9 @@
 It is not a provider connection and is not in the refresh sources: it cannot serve a request.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from datetime import datetime
-from typing import Any, NamedTuple
+from typing import Any
 
 from ..offer import Abilities, Offer, Price, When
 from ._common import (
@@ -86,11 +86,6 @@ READ = (
     | {f"cost.tiers[].{key}" for key in _COST_KEYS[:4]}
     | {f"experimental.modes.{mode}.cost.{key}" for mode in _MODES for key in _COST_KEYS}
 )
-
-
-class Filled(NamedTuple):
-    offer: Offer
-    disagreements: tuple[tuple[str, Any, Any], ...]
 
 
 def _input_modalities(entry: Mapping[str, Any], modalities: Mapping[str, Any]) -> list[Any]:
@@ -264,109 +259,3 @@ def read_models(data: Mapping[str, Any], read_at: datetime) -> Reading:
 
 
 read = read_models
-
-
-def _missing(value: Any) -> bool:
-    return value is None or value == "" or value == () or value == frozenset() or value == {}
-
-
-def _price_key(price: Price) -> tuple[str, str, When]:
-    return (price.what, price.per, price.when)
-
-
-def _prices_disagree(ours: Sequence[Price], theirs: Sequence[Price]) -> bool:
-    """Whether a shared price line costs different amounts; extra lines are not a clash."""
-    mine = {_price_key(price): price.usd for price in ours}
-    other = {_price_key(price): price.usd for price in theirs}
-    return any(key in other and other[key] != usd for key, usd in mine.items())
-
-
-_FILL_FIELDS = (
-    "maker",
-    "family",
-    "canonical_id",
-    "open_weights",
-    "stage",
-    "released",
-    "knowledge_until",
-    "reads",
-    "writes",
-)
-
-
-def fill_gaps(offer: Offer, models_dev_entry: Mapping[str, Any]) -> Filled:
-    """Fill what the provider did not say from a models.dev entry, and report disagreements."""
-    facts = _facts(models_dev_entry)
-    sources = dict(offer.sources)
-    disagreements: list[tuple[str, Any, Any]] = []
-    updates: dict[str, Any] = {}
-
-    for name in _FILL_FIELDS:
-        theirs = facts.get(name)
-        if theirs is None:
-            continue
-        current = getattr(offer, name)
-        if _missing(current):
-            updates[name] = theirs
-            sources[name] = "models.dev"
-        elif current != theirs:
-            disagreements.append((name, current, theirs))
-
-    limit_updates: dict[str, Any] = {}
-    for name in ("context", "input", "output"):
-        theirs = facts.get(f"limits.{name}")
-        if theirs is None:
-            continue
-        current = getattr(offer.limits, name)
-        if current is None:
-            limit_updates[name] = theirs
-            sources[f"limits.{name}"] = "models.dev"
-        elif current != theirs:
-            disagreements.append((f"limits.{name}", current, theirs))
-    if limit_updates:
-        updates["limits"] = offer.limits.model_copy(update=limit_updates)
-
-    ability_updates: dict[str, Any] = {}
-    for name in ("tools", "structured_output", "reasoning"):
-        theirs = facts.get(f"can.{name}")
-        if theirs is None:
-            continue
-        current = getattr(offer.can, name)
-        if current is None:
-            ability_updates[name] = theirs
-            sources[f"can.{name}"] = "models.dev"
-        elif current != theirs:
-            disagreements.append((f"can.{name}", current, theirs))
-    theirs = facts.get("can.settings")
-    if theirs is not None:
-        current = offer.can.settings
-        if _missing(current):
-            ability_updates["settings"] = theirs
-            sources["can.settings"] = "models.dev"
-        elif current != theirs:
-            disagreements.append(("can.settings", current, theirs))
-    theirs = facts.get("can.effort")
-    if theirs is not None:
-        current = offer.can.effort
-        if current is None or (
-            not current.levels and current.least_tokens is None and current.most_tokens is None
-        ):
-            ability_updates["effort"] = theirs
-            sources["can.effort"] = "models.dev"
-        elif current != theirs:
-            disagreements.append(("can.effort", current, theirs))
-    if ability_updates:
-        updates["can"] = offer.can.model_copy(update=ability_updates)
-
-    theirs = facts.get("prices")
-    if theirs is not None:
-        if not offer.prices:
-            updates["prices"] = theirs
-            sources["prices"] = "models.dev"
-        elif _prices_disagree(offer.prices, theirs):
-            disagreements.append(("prices", offer.prices, theirs))
-
-    if updates or sources != offer.sources:
-        updates["sources"] = sources
-        offer = offer.model_copy(update=updates)
-    return Filled(offer, tuple(disagreements))
