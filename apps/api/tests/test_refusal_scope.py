@@ -203,3 +203,29 @@ def test_rests_that_are_over_are_forgotten() -> None:
     router.rest(SECOND, workspace="last")
     assert list(router._own) == ["last"]
     assert not router._own_not_private
+
+
+@pytest.mark.parametrize("status", [403, 429])
+@pytest.mark.parametrize("asked", [AUTO, FIRST])
+@pytest.mark.parametrize("cap, answer", [("1", 429), ("0.000001", 402)])
+async def test_a_resting_only_connection_says_over_the_cap_when_it_could_never_fit(
+    status: int, asked: str, cap: str, answer: int, database_url: str, tmp_path: Path
+) -> None:
+    catalog = custom_catalog(make_card(FIRST, provider="maker", input_price=1, output_price=2))
+    async with running_app(
+        database_url, tmp_path, pool_file=False, catalog=catalog, env={"HEIMDALL_CAP_USD": cap}
+    ) as world:
+        only = await world.connect(
+            "openai",
+            KEYS["openai"],
+            label="OpenAI",
+            offers=[e2e_offer("openai", model=FIRST, maker="maker")],
+        )
+        service = world.app.state.connection_service
+        if status == 429:
+            service.rest_connection(only.id, for_s=20, rate_limited=True)
+        else:
+            service.rest_model(only.id, FIRST)
+        found = await world.client.post("/v1/chat/completions", json=chat_body(asked))
+        assert found.status_code == answer, found.text
+        assert not world.upstream.requests

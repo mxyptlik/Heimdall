@@ -256,6 +256,9 @@ class LiveRouter:
     ) -> Decision:
         """`left_nanos` is what the workspace may still spend, if that should count, and
         `busy_nanos` what its other running requests hold for the moment."""
+        target = ask.model if ask.model != AUTO else chosen.pinned_model
+        if left_nanos is not None and target is not None:
+            self._refuse_if_never_fits(ask, chosen.rules, target, left_nanos + busy_nanos)
         if ask.model != AUTO:
             resolved = resolve_model_id(ask.model)
             if resolved.aliased:
@@ -504,9 +507,16 @@ class LiveRouter:
         """Explain a missing choice, preferring offer/connection reasons over the model list."""
         if waiting := self._busy_within_cap(view):
             return waiting
+        context = self._offer_context
+        if context is not None and view.money is not None:
+            # No waiting model could ever fit: say so, as without the rest.
+            for name, answer in context.offers.busy.items():
+                rested = self._once_rested(context, name, answer)
+                found = rested._look(view.ask, view.rules, view.setting, view.money, 0)
+                if found.best is None and _only_over_cap(found):
+                    return _nothing(found)
         if _only_over_cap(view):
             return _nothing(view)
-        context = self._offer_context
         if context is not None:
             offered = (
                 set(context.offers.matched)
@@ -563,6 +573,18 @@ class LiveRouter:
             today=context.today,
         )
         return LiveRouter(catalog, clock=self._clock, today=self._today)
+
+    def _refuse_if_never_fits(self, ask: Ask, rules: Rules, model: str, money: int) -> None:
+        """A waiting model dearer than the whole cap is over the cap, not "busy"."""
+        context = self._offer_context
+        model = resolve_model_id(model).resolved
+        answer = None if context is None else context.offers.busy.get(model)
+        if context is None or answer is None or customer_refuses(model, rules) is not None:
+            return
+        rested = self._once_rested(context, model, answer)
+        if model in rested._catalog.models and rested._most(model, ask) > money:
+            message = "What is left under the spending cap is too little for this request."
+            raise ApiError(402, "BUDGET_EXCEEDED", message)
 
     def _wait_if_too_dear(self, ask: Ask, money: int, left: int) -> None:
         """Say "busy", not "over the cap", when only a waiting connection is cheap enough."""
