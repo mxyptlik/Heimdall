@@ -1,6 +1,7 @@
 """The shared score file is taken whole or not at all, and changes only the ranking."""
 
 import json
+import os
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -76,6 +77,8 @@ def test_a_good_file_is_read() -> None:
         (body([score(value=float("inf"))]), "not_finite"),
         (body([score(value=1)]).replace(b'"value": 1', b'"value": 1e999'), "not_finite"),
         (body([score(value=10**400)]), "too_large_value"),
+        (body([score(value=1e10)]), "too_large_value"),
+        (body([score(value=-1e300)]), "too_large_value"),
         (body([score(effort="huge")]), "unknown_effort"),
         (body([score(effort=[])]), "unknown_effort"),
         (body([score(), score(value=41)]), "duplicate"),
@@ -120,12 +123,49 @@ def test_a_path_with_a_nul_byte_is_refused(tmp_path: Path) -> None:
         read(tmp_path / "a\0b", TODAY)
 
 
-@pytest.mark.parametrize("data", [b'{"secret": ', body(date="secret")])
+@pytest.mark.parametrize(
+    "data",
+    [
+        b'{"secret": ',
+        b"\xffsecret",
+        body(date="secret"),
+        body(version="secret"),
+        body([score(value="secret")]),
+        b'{"secret": 1, "secret": 2}',
+    ],
+)
 def test_a_refusal_carries_nothing_from_the_file(data: bytes) -> None:
     with pytest.raises(Refused) as caught:
         parse(data, TODAY)
     assert caught.value.__cause__ is None
-    assert caught.value.__suppress_context__
+    assert caught.value.__context__ is None
+
+
+@pytest.mark.parametrize(
+    "padding",
+    [
+        [score(f"maker/{n}:free") for n in range(3)],
+        [score("maker/0", test=f"made-up-{n}") for n in range(3)],
+        [score("maker/0", effort=e) for e in ("low", "medium", "high")],
+        [score(f"maker/{n}", area="openness") for n in range(3)],
+        [score(f"maker/{n}", source="another") for n in range(3)],
+    ],
+)
+def test_scores_that_replace_nothing_lost_do_not_hide_a_drop(padding: list[Json]) -> None:
+    current = parse(body(several(20)), TODAY)
+    known = {f"maker/{n}{way}" for n in range(20) for way in ("", ":free")}
+    for models in (known, None):
+        with pytest.raises(Refused, match="^too_few_scores$"):
+            parse(body(several(17) + padding), TODAY, current, models)
+
+
+def test_a_pipe_or_a_folder_is_refused_without_waiting(tmp_path: Path) -> None:
+    pipe = tmp_path / "pipe"
+    os.mkfifo(pipe)
+    for path in (pipe, tmp_path, Path(os.devnull)):
+        with pytest.raises(Refused, match="^unreadable$") as caught:
+            read(path, TODAY)
+        assert caught.value.__context__ is None
 
 
 def test_reading_a_path(tmp_path: Path) -> None:
