@@ -225,7 +225,7 @@ async def test_certainly_unbilled_errors_are_refusals(
 
     exc = caught.value
     assert exc.status == status
-    assert exc.reason == message
+    assert exc.reason == (None if status == 402 else message)
     assert exc.privacy is False
     assert replies[0].is_closed
 
