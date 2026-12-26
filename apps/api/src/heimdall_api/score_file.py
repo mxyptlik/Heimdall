@@ -267,9 +267,11 @@ def _ranker(
 ) -> Ranker:
     # As `discovery` does for a shared newcomer: a model of a known line joins that family.
     lines = {line_of(name): kin.partition("/")[2] for name, kin in family.items()}
+    # A variant shares its plain name's standing, so a carded variant's name is placed here too.
+    carded = {name.split(":")[0] for name in family}
     stubs = []
     for name, found in by_model.items():
-        if ":" in name or name in family:
+        if ":" in name or name in carded:
             continue
         maker = name.partition("/")[0]
         kin = lines.get(line_of(name))
