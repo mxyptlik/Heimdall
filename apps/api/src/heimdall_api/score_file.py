@@ -12,14 +12,18 @@ A score may also have a "test" and a "framework".
 
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+import math
+import os
+import stat
+from collections import Counter
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 from typing import Any
 
 from .catalog import EFFORTS, Catalog
-from .ranking import Ranker, Score, read_scores
+from .ranking import NOT_ABILITY, Ranker, Score, read_scores
 
 VERSION = 1
 MAX_BYTES = 5_000_000
@@ -86,7 +90,8 @@ def _entry(item: Any) -> Entry:
         raise Refused("wrong_shape")
     # Compared before converting: an integer may be too long for a float.
     if not -LARGEST_VALUE <= value <= LARGEST_VALUE:
-        raise Refused("not_finite" if isinstance(value, float) else "too_large_value")
+        infinite = isinstance(value, float) and not math.isfinite(value)
+        raise Refused("not_finite" if infinite else "too_large_value")
     test, framework = item.get("test"), item.get("framework")
     return Entry(
         model_id=_text(item["model_id"], part_of_test=False),
@@ -99,28 +104,63 @@ def _entry(item: Any) -> Entry:
     )
 
 
-def parse(data: bytes, today: date, current: ScoreFile | None = None) -> ScoreFile:
-    """Raises Refused. `current` is the last good file, if there is one."""
+def _counted(
+    entries: Sequence[Entry], known: Collection[str] | None
+) -> Counter[tuple[str, str, str]]:
+    """How many scores `apply` would use, by model, area and source.
+
+    It uses none for a variant (the ids with a `:`), and none in an area that says nothing
+    about ability.
+    """
+    return Counter(
+        (e.model_id, e.area, e.source)
+        for e in entries
+        if ":" not in e.model_id
+        and e.area not in NOT_ABILITY
+        and (known is None or e.model_id in known)
+    )
+
+
+def parse(
+    data: bytes,
+    today: date,
+    current: ScoreFile | None = None,
+    known: Collection[str] | None = None,
+) -> ScoreFile:
+    """Raises Refused. `current` is the last good file, if there is one.
+
+    `known` are the models that exist. Only scores that `apply` would use count towards how
+    many the new file may drop, and none makes up for one lost by another model, area or
+    source: more tests or efforts than the current file had there do not count.
+    """
+    try:
+        return _parse(data, today, current, known)
+    except Refused as error:
+        why = str(error)
+    except (ValueError, RecursionError):
+        why = "wrong_shape"
+    # Raised outside the handlers: their errors hold the file's content.
+    raise Refused(why)
+
+
+def _parse(
+    data: bytes,
+    today: date,
+    current: ScoreFile | None,
+    known: Collection[str] | None,
+) -> ScoreFile:
     if len(data) > MAX_BYTES:
         raise Refused("too_large")
-    try:
-        raw = json.loads(
-            data.decode("utf-8"), object_pairs_hook=_unique, parse_constant=_not_finite
-        )
-    except Refused:
-        raise
-    except (ValueError, RecursionError) as exc:
-        raise Refused("wrong_shape") from exc
+    raw = json.loads(data.decode("utf-8"), object_pairs_hook=_unique, parse_constant=_not_finite)
     if not isinstance(raw, dict) or raw.keys() != {"version", "date", "scores"}:
         raise Refused("wrong_shape")
     if type(raw["version"]) is not int or raw["version"] != VERSION:
         raise Refused("wrong_version")
     if not isinstance(raw["scores"], list):
         raise Refused("wrong_shape")
-    try:
-        day = date.fromisoformat(raw["date"])
-    except (TypeError, ValueError) as exc:
-        raise Refused("wrong_shape") from exc
+    if not isinstance(raw["date"], str):
+        raise Refused("wrong_shape")
+    day = date.fromisoformat(raw["date"])
     if day.isoformat() != raw["date"]:
         raise Refused("wrong_shape")
     if day > today:
@@ -136,19 +176,36 @@ def parse(data: bytes, today: date, current: ScoreFile | None = None) -> ScoreFi
             raise Refused("duplicate")
         seen.add(key)
         entries.append(e)
-    if current is not None and len(entries) < len(current.scores) * (1 - MOST_DROP):
-        raise Refused("too_few_scores")
+    if current is not None:
+        before = _counted(current.scores, known)
+        kept = _counted(entries, known) & before  # The smaller count of the two, for each.
+        if kept.total() < before.total() * (1 - MOST_DROP):
+            raise Refused("too_few_scores")
     return ScoreFile(day, tuple(entries))
 
 
-def read(path: Path, today: date, current: ScoreFile | None = None) -> ScoreFile:
-    """Raises Refused. Never reads more than a little over the limit."""
+def read(
+    path: Path,
+    today: date,
+    current: ScoreFile | None = None,
+    known: Collection[str] | None = None,
+) -> ScoreFile:
+    """Raises Refused. Takes only a regular file, and never reads much over the limit."""
+    data = None
     try:
-        with path.open("rb") as file:
-            data = file.read(MAX_BYTES + 1)
-    except OSError as exc:
-        raise Refused("unreadable") from exc
-    return parse(data, today, current)
+        with open(path, "rb", opener=_without_waiting) as file:
+            if stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                data = file.read(MAX_BYTES + 1)
+    except (OSError, ValueError):  # ValueError: a path that holds a NUL byte.
+        pass
+    if data is None:
+        raise Refused("unreadable")
+    return parse(data, today, current, known)
+
+
+def _without_waiting(path: str, flags: int) -> int:
+    """Opening a pipe that nothing writes to would otherwise block for ever."""
+    return os.open(path, flags | os.O_NONBLOCK)
 
 
 def _merged(card: Mapping[str, Any], found: Sequence[Entry], day: date) -> Mapping[str, Any]:
