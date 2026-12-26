@@ -32,7 +32,10 @@ _ID = re.compile(
     r"[a-z0-9][a-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)+(:[A-Za-z0-9][A-Za-z0-9._-]*)?"
 )
 _DATE = re.compile(r"-(20\d\d-\d\d-\d\d|20\d{6})")
-_BATCH = re.compile(r"[-:._]batch(es)?($|[-:._])")
+_BATCH = re.compile(r"[-:]batch($|[-:])")
+"""Sold in batches only, so it gets no card."""
+_BATCH_SPELLING = re.compile(r"[-:._]batch(es)?($|[-:._].*)")
+"""Other spellings of it, and what follows them. These may be in use, so they are only hidden."""
 _SAME_MODEL_VARIANTS = frozenset({"beta", "extended", "fast", "nitro", "thinking"})
 _SUFFIX = re.compile(
     r"(-(20\d\d-\d\d-\d\d|20\d{6}|latest|preview|highspeed|ultrafast|fast|thinking)"
@@ -136,33 +139,48 @@ def _day(name: str) -> tuple[int, int]:
     return 0, 0
 
 
-def _repeats(names: Iterable[str], scored: Iterable[str]) -> set[str]:
-    """The names not to offer unasked: another spelling of a scored model, or of a newcomer.
+def _repeats(names: Iterable[str], scored: Iterable[str]) -> dict[str, frozenset[str]]:
+    """The names not to offer unasked, each with the names that it repeats, if there are any.
 
-    A scored name is never shortened, so that "x" still shows when only "x-preview" is scored.
-    Without a plain name, thinking, preview and fast ones are each offered.
+    They are other spellings of a scored model or of a newcomer, and batch names. A scored name
+    is never shortened, so that "x" still shows when only "x-preview" is scored. Without a plain
+    name, thinking, preview and fast ones are each offered.
     """
-    taken = {_spellings(name)[0][0] for name in scored}
+    taken: dict[str, set[str]] = {}
+    for name in scored:
+        taken.setdefault(_spellings(name)[0][0], set()).add(name)
     groups: dict[str, list[tuple[int, bool, int, int, str, frozenset[str]]]] = {}
-    hidden: set[str] = set()
+    hidden: dict[str, frozenset[str]] = {}
+    batches: list[str] = []
     for name in names:
+        if _BATCH_SPELLING.search(name.lower()):
+            batches.append(name)
+            continue
         found, reordered, kinds = _spellings(name)
-        if taken.intersection(found):
-            hidden.add(name)
+        if same := frozenset(n for spelling in found for n in taken.get(spelling, ())):
+            hidden[name] = same
             continue
         year, day = _day(name)
         entry = len(found), reordered, -year, -day, name, kinds
         groups.setdefault(found[-1], []).append(entry)
     for group in groups.values():
-        plain = any(not entry[-1] for entry in group)
-        kept: set[frozenset[str]] = set()
+        group.sort(key=lambda entry: entry[:5])
+        plain = next((entry[4] for entry in group if not entry[5]), None)
+        kept: dict[frozenset[str], str] = {}
         # The plainest spelling stays, then the latest date.
-        for *_, name, kinds in sorted(group, key=lambda entry: entry[:5]):
-            kind = frozenset[str]() if plain else kinds
-            if kind in kept or (plain and kinds):
-                hidden.add(name)
+        for *_, name, kinds in group:
+            if plain is None:
+                first = kept.setdefault(kinds, name)
             else:
-                kept.add(kind)
+                first = plain
+            if first != name:
+                hidden[name] = frozenset({first})
+        for stays in (plain, *kept.values()):
+            if stays is not None:
+                taken.setdefault(_spellings(stays)[0][0], set()).add(stays)
+    for name in batches:
+        found = _spellings(_BATCH_SPELLING.sub("", name.lower()))[0]
+        hidden[name] = frozenset(n for spelling in found for n in taken.get(spelling, ()))
     return hidden
 
 
@@ -368,6 +386,6 @@ def discover(base: Catalog, offers: Iterable[Offer], today: date) -> Discovered:
         models=models,
         ranker=base.ranker.with_family(family),
         known=frozenset(known),
-        quiet=frozenset(hidden),
+        quiet={c["model_id"]: hidden[c["model_id"]] for c in quiet},
     )
     return Discovered(routing, tuple(listing), (*matching, *blockers), tuple(quiet))

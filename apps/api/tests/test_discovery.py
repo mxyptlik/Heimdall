@@ -1,5 +1,6 @@
 """Models that providers sell and the scorecard does not have yet."""
 
+import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -9,7 +10,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from heimdall_api.catalog import Catalog, load_catalog
-from heimdall_api.connections import BY_ID
+from heimdall_api.choosing import RequestFacts
+from heimdall_api.connections import BY_ID, Connection
 from heimdall_api.discovery import Discovered, discover
 from heimdall_api.errors import ApiError
 from heimdall_api.formats import Turns
@@ -377,8 +379,8 @@ def test_a_different_model_stays_listed(base: Catalog, name: str) -> None:
     assert listed(base, found(base, offers)) == {name}
 
 
-@pytest.mark.parametrize("batch", ["_batch", ".batch", "-batches", "-batch.v2", ":batch"])
-def test_batch_spellings_get_no_card(base: Catalog, batch: str) -> None:
+@pytest.mark.parametrize("batch", ["-batch", ":batch", "-batch-v2"])
+def test_batch_names_get_no_card(base: Catalog, batch: str) -> None:
     result = found(base, offer(f"acme/r-1{batch}"))
     assert result.routing.known == base.known
     assert not new_ids(base, result)
@@ -442,3 +444,67 @@ def test_an_unlisted_repeat_still_works_for_whoever_chose_it(base: Catalog) -> N
         assert name in policy_options(chosen, cards)["allowed_models"]
         assert not policy_options(chosen, cards)["no_longer_available"]
     assert name not in policy_options(Preferences(), _cards_for(wishes, Preferences()))["leaf_ids"]
+
+
+@pytest.mark.parametrize("batch", ["_batch", ".batch", "-batches", "-batch.v2"])
+def test_other_batch_spellings_are_only_hidden(base: Catalog, batch: str) -> None:
+    name = f"acme/r-1{batch}"
+    for offers in ([offer(name)], [offer("acme/r-1"), offer(name, price="0.0000001")]):
+        result = found(base, *offers)
+        assert name not in listed(base, result)
+        router = LiveRouter(result.routing)
+        assert name not in router.allowed(Preferences().rules)
+        assert router.decide(ask(name), None, Preferences()).choice.model == name
+        pinned = Preferences(pinned_model=name)
+        assert router.decide(ask("auto"), None, pinned).choice.model == name
+        saved = Preferences(models=frozenset({name}))
+        assert router.decide(ask("auto"), None, saved).choice.model == name
+        others = frozenset(result.routing.models) - {name, "acme/r-1"}
+        if len(offers) > 1:
+            auto = router.decide(ask("auto"), None, Preferences(blocked=others))
+            assert auto.choice.model == "acme/r-1"
+
+
+@pytest.mark.parametrize(
+    "plain, repeat",
+    [
+        ("acme/rocket-1", "acme/rocket-1-20250101"),
+        ("acme/rocket-1", "acme/rocket-1.batch"),
+        ("openai/gpt-5", "openai/gpt-5-2025-08-07"),
+    ],
+)
+def test_a_repeat_is_quiet_only_where_its_model_is_sold(
+    base: Catalog, plain: str, repeat: str
+) -> None:
+    maker = plain.split("/")[0]
+    both = [offer(plain, maker=maker), offer(repeat, maker=maker, price="0.0000001")]
+    result = found(base, *both)
+    assert result.routing.quiet[repeat] == {plain}
+    facts = RequestFacts(
+        format="chat_completions",
+        now=NOW,
+        input_tokens=100,
+        output_tokens=100,
+        reads=frozenset({"text"}),
+        writes=frozenset({"text"}),
+    )
+    connection = Connection(
+        id=uuid.uuid4(),
+        workspace="workspace",
+        provider="openrouter",
+        label="",
+        ending="0001",
+        auto_switch=True,
+        enabled=True,
+        position=0,
+        created_at=NOW,
+    )
+
+    def chosen(sold: list[Offer]) -> str:
+        offers = build_offer_catalog(sold, result.matching)
+        router = LiveRouter(result.routing)
+        view = router.with_offers(offers, request=facts, connections=[connection])
+        return view.decide(ask("auto"), None, Preferences()).choice.model
+
+    assert chosen(both) == plain
+    assert chosen(both[1:]) == repeat

@@ -662,5 +662,6 @@ def offer_backed_catalog(
         tasks=base.tasks,
         replaced=find_replaced(cards),
         known=base.known | frozenset(models),
-        quiet=base.quiet,
+        # A repeat stands aside only where what it repeats can serve instead.
+        quiet={name: same for name, same in base.quiet.items() if same & models.keys()},
     )
