@@ -44,6 +44,7 @@ from .plan_usage import (
     classify_error,
     fetch_opencode_go_usage,
     fetch_openrouter_credits,
+    refusal_proves_used_up,
     safe_code,
     safe_kind,
     safe_status,
@@ -463,7 +464,9 @@ async def record_limit_observation(
     )
     if snapshot is None:
         return None
-    return await store.record(snapshot)
+    code = int(status) if isinstance(status, str) and status.isdigit() else status
+    proven = isinstance(code, int) and refusal_proves_used_up(provider, code, body=body)
+    return await store.record(replace(snapshot, ran_out=proven))
 
 
 async def record_connection_limit(

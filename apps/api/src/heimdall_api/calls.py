@@ -138,7 +138,8 @@ class Call:
 
 def _carried(plan: Plan) -> dict[str, Any]:
     """What a later try must keep knowing about the ones before it."""
-    return {"plan_ran_out": True} if plan.decision.get("plan_ran_out") else {}
+    said = plan.decision.get("plan_ran_out")
+    return {} if said is None else {"plan_ran_out": said}
 
 
 def _refused(exc: ProviderRefused, plan: Plan) -> ApiError:
@@ -222,9 +223,11 @@ class Calls:
             return
         try:
             ran_out = await self._observe_refusal(call.plan, exc)
-            if ran_out and call.plan.connection_paid_by == "plan":
+            if call.plan.connection_paid_by == "plan":
                 # Kept with the decision, so the receipt can say why a paid one was tried.
-                call.plan.decision["plan_ran_out"] = True
+                # One plan refusing without proof makes it, and every later one, unproven.
+                said = call.plan.decision.get("plan_ran_out")
+                call.plan.decision["plan_ran_out"] = bool(ran_out) and said is not False
         except asyncio.CancelledError:
             raise
         except Exception as error:

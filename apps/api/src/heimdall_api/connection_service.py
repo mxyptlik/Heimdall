@@ -396,10 +396,18 @@ class ConnectionService:
         fallback = chosen.paid_by == "use" and any(
             entry.reason == "plan_used_up" for entry in diagnosis.excluded
         )
-        used_up = {str(s.connection_id) for s in snapshots if proves_used_up(s)}
-        plan_ran_out = fallback and any(
-            entry.reason == "plan_used_up" and str(entry.connection_id) in used_up
+        used_up = {
+            str(s.connection_id)
+            for s in snapshots
+            if proves_used_up(effective_at(s, now, backoff=self._backoff))
+        }
+        # Every plan passed over must be proven used up: one resting after a failure, or used
+        # up without proof, may be why a paid connection was tried.
+        plan_ran_out = fallback and all(
+            str(entry.connection_id) in used_up
             for entry in diagnosis.excluded
+            if entry.reason in {"plan_used_up", "resting"}
+            and BY_ID[entry.provider_id].paid_by == "plan"
         )
         return Serving(
             workspace=workspace,

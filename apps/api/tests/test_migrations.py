@@ -28,6 +28,7 @@ CONNECTION_MIGRATIONS = (
     "0027_session_pin_ticket.sql",
     "0028_session_task_ticket.sql",
     "0029_connection_models_off.sql",
+    "0030_plan_usage_ran_out.sql",
 )
 
 
@@ -650,9 +651,38 @@ async def test_0029_only_adds_a_column_and_leaves_existing_data_unchanged() -> N
 
             assert shape_before <= shape_after
             assert shape_after - shape_before == {
-                ("connections", "models_off", "ARRAY", "NO", "'{}'::text[]")
+                ("connections", "models_off", "ARRAY", "NO", "'{}'::text[]"),
+                ("plan_usage", "ran_out", "boolean", "NO", "false"),  # 0030
             }
             assert rows_after["connections"][0].pop("models_off") == []
             assert rows_after == rows_before
+        finally:
+            await pool.close()
+
+
+async def test_0030_only_adds_a_column_and_old_readings_prove_nothing() -> None:
+    async with new_database() as database:
+        pool = await db.connect(database.url)
+        try:
+            await _apply_through(pool, "0029_connection_models_off.sql")
+            await pool.execute("INSERT INTO core.workspaces (id, cap_nanos) VALUES ('ws', 1)")
+            connection_id = uuid.uuid4()
+            await pool.execute(
+                "INSERT INTO core.connections"
+                " (id, workspace_id, provider, label, credential, ending)"
+                " VALUES ($1, 'ws', 'openai', 'OpenAI', 'ciphertext', '0001')",
+                connection_id,
+            )
+            await pool.execute(
+                "INSERT INTO core.plan_usage (connection_id, provider, source, code)"
+                " VALUES ($1, 'openai', 'error', '402')",
+                connection_id,
+            )
+            [before] = [dict(row) for row in await pool.fetch("SELECT * FROM core.plan_usage")]
+
+            await db.migrate(pool)
+
+            [after] = [dict(row) for row in await pool.fetch("SELECT * FROM core.plan_usage")]
+            assert after == {**before, "ran_out": False}
         finally:
             await pool.close()
