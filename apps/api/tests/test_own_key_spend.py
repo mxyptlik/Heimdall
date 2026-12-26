@@ -42,7 +42,7 @@ from .test_integration_e2e import (
     reply_for,
     running_app,
 )
-from .test_migrations import _apply_through
+from .test_migrations import _apply_between, _apply_through
 
 DONE = Ending("succeeded")
 # The servers a rolling update may run beside this one.
@@ -205,20 +205,175 @@ async def test_a_plan_call_with_no_known_cost_is_counted_until_shown_covered(
     assert await totals(pool, workspace) == (0, 0, 0, 40)
 
 
-async def test_plan_calls_need_no_room_until_one_is_not_shown_covered(pool: db.Database) -> None:
+async def plan_connection(
+    pool: db.Database, workspace: str, windows: list[dict[str, Any]] | None = None
+) -> uuid.UUID:
+    connection = uuid.uuid4()
+    await pool.execute(
+        "INSERT INTO core.connections (id, workspace_id, provider, label, credential, ending)"
+        " VALUES ($1, $2, 'opencode-go', $3, 'ciphertext', '0001')",
+        connection,
+        workspace,
+        str(connection),
+    )
+    if windows is not None:
+        await pool.execute(
+            "INSERT INTO core.plan_usage (connection_id, provider, windows)"
+            " VALUES ($1, 'opencode-go', $2::jsonb)",
+            connection,
+            json.dumps(windows),
+        )
+    return connection
+
+
+async def finish(ledger: Any, hold: Hold, source: str | None, cost: int = 9) -> None:
+    await ledger.settle(hold, Usage(cost_nanos=cost, billing_source=source), DONE)
+
+
+async def at_once(
+    ledger: Any, workspace: str, key: uuid.UUID, connection: uuid.UUID, many: int = 20
+) -> list[Hold]:
+    results = await asyncio.gather(
+        *(reserve(ledger, workspace, key, 40, paid("plan", connection)) for _ in range(many)),
+        return_exceptions=True,
+    )
+    assert all(isinstance(r, Hold | OverOwnLimit) for r in results)
+    return [r for r in results if isinstance(r, Hold)]
+
+
+@pytest.mark.parametrize("source", ["balance", "byok", None])
+async def test_a_call_not_shown_covered_closes_the_plan_however_long_ago(
+    pool: db.Database, source: str | None
+) -> None:
     workspace, key = await ready(pool, cap=0, own=0)
     ledger = Ledger(pool, 60, True)
-    connection = uuid.uuid4()
-    first = await reserve(ledger, workspace, key, 40, paid("plan", connection))
-    await ledger.settle(first, Usage(cost_nanos=9, billing_source="go"), DONE)
-    second = await reserve(ledger, workspace, key, 40, paid("plan", connection))
-    await ledger.settle(second, Usage(cost_nanos=9, billing_source="balance"), DONE)
-    with pytest.raises(OverOwnLimit):
-        await reserve(ledger, workspace, key, 40, paid("plan", connection))
-    # Another plan connection is not tarred with it, and after an hour it is tried again.
-    await reserve(ledger, workspace, key, 40, paid("plan"))
-    await pool.execute("UPDATE core.attempts SET finished_at = finished_at - interval '2 hours'")
+    connection = await plan_connection(pool, workspace)  # Nothing is known of its renewal.
+    (probe,) = await at_once(ledger, workspace, key, connection)  # No earlier result.
+    await finish(ledger, probe, source)
+    await pool.execute(
+        "UPDATE core.attempts SET created_at = created_at - interval '400 days',"
+        " finished_at = finished_at - interval '400 days'"
+    )
+    assert await at_once(ledger, workspace, key, connection) == []
+    assert await totals(pool, workspace) == (0, 0, 0, 9)
+
+
+async def test_over_the_limit_a_covered_plan_is_used_one_call_at_a_time(
+    pool: db.Database,
+) -> None:
+    workspace, key = await ready(pool, cap=0, own=0)
+    ledger = Ledger(pool, 60, True)
+    connection = await plan_connection(pool, workspace)
+    for _ in range(3):
+        (hold,) = await at_once(ledger, workspace, key, connection)
+        await finish(ledger, hold, "go")
+    assert await totals(pool, workspace) == (0, 0, 0, 0)
+
+
+async def test_a_call_in_flight_under_the_limit_counts_against_a_probe(
+    pool: db.Database,
+) -> None:
+    workspace, key = await ready(pool, cap=0, own=50)
+    ledger = Ledger(pool, 60, True)
+    connection = await plan_connection(pool, workspace)
     await reserve(ledger, workspace, key, 40, paid("plan", connection))
+    assert await at_once(ledger, workspace, key, connection) == []
+
+
+@pytest.mark.parametrize(("used_up", "due"), [(True, 2), (False, 30)])
+async def test_after_the_renewal_one_probe_is_let_through(
+    pool: db.Database, used_up: bool, due: int
+) -> None:
+    now = datetime.now(UTC)
+    windows = [
+        {"name": "5h", "renews_at": (now + timedelta(days=2)).isoformat(), "remaining": "0"},
+        {"name": "monthly", "renews_at": (now + timedelta(days=30)).isoformat()},
+    ]
+    if not used_up:
+        windows[0]["remaining"] = "50"
+    workspace, key = await ready(pool, cap=0, own=0)
+    ledger = Ledger(pool, 60, True)
+    connection = await plan_connection(pool, workspace, windows)
+    (probe,) = await at_once(ledger, workspace, key, connection)
+    await finish(ledger, probe, "balance")
+    kept = await pool.fetchval(
+        "SELECT plan_resets_at FROM core.attempts WHERE id = $1", probe.attempt_id
+    )
+    assert abs(kept - (now + timedelta(days=due))) < timedelta(seconds=1)
+    assert await at_once(ledger, workspace, key, connection) == []
+    # As if the renewal had now passed.
+    await pool.execute("UPDATE core.attempts SET plan_resets_at = now()")
+    (again,) = await at_once(ledger, workspace, key, connection)
+    await finish(ledger, again, "balance")
+    assert await at_once(ledger, workspace, key, connection) == []
+    assert await totals(pool, workspace) == (0, 0, 0, 18)
+
+
+async def test_a_late_covered_reply_does_not_reopen_the_plan(pool: db.Database) -> None:
+    workspace, key = await ready(pool, cap=0, own=1000)
+    ledger = Ledger(pool, 60, True)
+    connection = await plan_connection(pool, workspace)
+    slow = await reserve(ledger, workspace, key, 40, paid("plan", connection))
+    quick = await reserve(ledger, workspace, key, 40, paid("plan", connection))
+    await pool.execute("UPDATE core.workspaces SET own_cap_nanos = 0 WHERE id = $1", workspace)
+    await finish(ledger, quick, "balance")
+    await finish(ledger, slow, "go")  # It started before the other had finished.
+    assert await at_once(ledger, workspace, key, connection) == []
+    # A covered call that started after it, made while there was room, does reopen it.
+    await pool.execute("UPDATE core.workspaces SET own_cap_nanos = NULL WHERE id = $1", workspace)
+    later = await reserve(ledger, workspace, key, 40, paid("plan", connection))
+    await finish(ledger, later, "go")
+    await pool.execute("UPDATE core.workspaces SET own_cap_nanos = 0 WHERE id = $1", workspace)
+    assert len(await at_once(ledger, workspace, key, connection)) == 1
+
+
+@pytest.mark.parametrize("commit", OLD_SERVERS)
+async def test_a_probe_an_old_server_settles_closes_the_plan(
+    pool: db.Database, commit: str
+) -> None:
+    before = old_ledger(commit)
+    workspace, key = await ready(pool, cap=0, own=0)
+    ledger = Ledger(pool, 60, True)
+    connection = await plan_connection(pool, workspace)
+    (probe,) = await at_once(ledger, workspace, key, connection)
+    await before.Ledger(pool, 60).settle(
+        probe, before.Usage(cost_nanos=9), before.Ending("succeeded")
+    )
+    assert await at_once(ledger, workspace, key, connection) == []
+
+
+@pytest.mark.parametrize("then", ["settles", "reserves"])
+async def test_0033_waits_for_a_running_call_without_a_deadlock(then: str) -> None:
+    async with new_database() as database:
+        pool = await db.connect(database.url)
+        try:
+            await _apply_through(pool, "0032_plan_usage_ran_out_at.sql")
+            await pool.execute("INSERT INTO core.workspaces (id, cap_nanos) VALUES ('ws', 100)")
+            request, attempt = uuid.uuid4(), uuid.uuid4()
+            await pool.execute(
+                "INSERT INTO core.requests (id, workspace_id, body_hash, requested_model, state)"
+                " VALUES ($1, 'ws', 'h', 'm', 'running')",
+                request,
+            )
+            await pool.execute(
+                "INSERT INTO core.attempts (id, request_id, workspace_id, model, state,"
+                " held_nanos, lease_expires_at) VALUES ($1, $2, 'ws', 'm', 'held', 10, now())",
+                attempt,
+                request,
+            )
+            lock = "SELECT 1 FROM core.attempts FOR UPDATE"
+            touch = "UPDATE core.workspaces SET spent_nanos = spent_nanos + 1"
+            first, second = (lock, touch) if then == "settles" else (touch, lock)
+            async with pool.acquire() as conn:
+                async with conn.transaction():
+                    await conn.execute(first)
+                    upgrade = asyncio.create_task(db.migrate(pool))
+                    await asyncio.sleep(0.5)
+                    await conn.execute(second)
+            await upgrade
+            assert await totals(pool, "ws") == (0, 1, 0, 0)
+        finally:
+            await pool.close()
 
 
 async def test_a_switch_from_plan_to_paid_is_checked_and_counted(pool: db.Database) -> None:
@@ -316,10 +471,11 @@ async def test_0033_only_adds_and_an_earlier_hold_stays_the_operators() -> None:
             )
             [before] = [dict(r) for r in await pool.fetch("SELECT * FROM core.attempts")]
 
-            await db.migrate(pool)
+            await _apply_between(pool, "0030", "0033")
 
             [after] = [dict(r) for r in await pool.fetch("SELECT * FROM core.attempts")]
-            assert after == {**before, "own_key": False, "billing_source": None}
+            new = {"own_key": False, "billing_source": None, "plan_resets_at": None}
+            assert after == {**before, **new}
             await Ledger(pool, 60, True).settle(Hold(request, attempt), Usage(cost_nanos=4), DONE)
             assert await totals(pool, "ws") == (0, 9, 0, 0)
         finally:

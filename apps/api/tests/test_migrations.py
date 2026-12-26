@@ -29,6 +29,7 @@ CONNECTION_MIGRATIONS = (
     "0028_session_task_ticket.sql",
     "0029_connection_models_off.sql",
     "0030_plan_usage_ran_out.sql",
+    "0032_plan_usage_ran_out_at.sql",
 )
 
 
@@ -200,6 +201,13 @@ async def _apply_through(pool: db.Database, last: str) -> None:
                 file.name,
                 hashlib.sha256(sql.encode()).hexdigest(),
             )
+
+
+async def _apply_between(pool: db.Database, after: str, through: str) -> None:
+    """The migrations numbered above `after` and up to `through`, so later ones change nothing."""
+    for file in sorted(MIGRATIONS.glob("*.sql")):
+        if after < file.name[:4] <= through:
+            await pool.execute(file.read_text(encoding="utf-8"))
 
 
 async def test_0023_upgrades_a_seeded_0021_database_and_backfills_connections() -> None:
@@ -633,6 +641,7 @@ async def test_0029_only_adds_a_column_and_leaves_existing_data_unchanged() -> N
                 rows = await pool.fetch(
                     "SELECT table_name, column_name, data_type, is_nullable, column_default"
                     " FROM information_schema.columns WHERE table_schema = 'core'"
+                    " AND table_name <> 'connection_model_lists'"  # 0031, a new table
                 )
                 return {tuple(row.values()) for row in rows}
 
@@ -646,25 +655,16 @@ async def test_0029_only_adds_a_column_and_leaves_existing_data_unchanged() -> N
                 }
 
             shape_before, rows_before = await shape(), await rows()
-            await db.migrate(pool)
+            await _apply_between(pool, "0028", "0032")
             shape_after, rows_after = await shape(), await rows()
 
             assert shape_before <= shape_after
             assert shape_after - shape_before == {
                 ("connections", "models_off", "ARRAY", "NO", "'{}'::text[]"),
                 ("plan_usage", "ran_out", "boolean", "NO", "false"),  # 0030
-                ("workspaces", "own_cap_nanos", "bigint", "YES", None),  # 0033
-                ("workspaces", "own_held_nanos", "bigint", "NO", "0"),
-                ("workspaces", "own_spent_nanos", "bigint", "NO", "0"),
-                ("workspaces", "own_covered_nanos", "bigint", "NO", "0"),
-                ("attempts", "own_key", "boolean", "NO", "false"),
-                ("attempts", "billing_source", "text", "YES", None),
+                ("plan_usage", "ran_out_at", "timestamp with time zone", "YES", None),  # 0032
             }
             assert rows_after["connections"][0].pop("models_off") == []
-            [workspace] = rows_after["workspaces"]
-            assert workspace.pop("own_cap_nanos") is None
-            for column in ("own_held_nanos", "own_spent_nanos", "own_covered_nanos"):
-                assert workspace.pop(column) == 0
             assert rows_after == rows_before
         finally:
             await pool.close()
@@ -690,9 +690,9 @@ async def test_0030_only_adds_a_column_and_old_readings_prove_nothing() -> None:
             )
             [before] = [dict(row) for row in await pool.fetch("SELECT * FROM core.plan_usage")]
 
-            await db.migrate(pool)
+            await _apply_between(pool, "0029", "0032")
 
             [after] = [dict(row) for row in await pool.fetch("SELECT * FROM core.plan_usage")]
-            assert after == {**before, "ran_out": False}
+            assert after == {**before, "ran_out": False, "ran_out_at": None}
         finally:
             await pool.close()

@@ -9,6 +9,28 @@
 -- own_covered_nanos is the part of own_spent_nanos that a flat-fee plan is proven to have
 -- covered. It costs no money, so the own limit leaves it out.
 
+-- Running servers lock these two in both orders (a settle takes the attempt first, a reserve
+-- the workspace), so no fixed order is safe. Never wait long while holding one: give up well
+-- before PostgreSQL would call it a deadlock and pick a server's call to kill, and try again.
+DO $$
+DECLARE
+  v_before text := current_setting('lock_timeout');
+BEGIN
+  FOR i IN 1..20 LOOP
+    BEGIN
+      PERFORM set_config('lock_timeout', '150ms', true);
+      LOCK TABLE core.attempts IN ACCESS EXCLUSIVE MODE;
+      LOCK TABLE core.workspaces IN ACCESS EXCLUSIVE MODE;
+      PERFORM set_config('lock_timeout', v_before, true);
+      RETURN;
+    EXCEPTION WHEN lock_not_available THEN
+      PERFORM pg_sleep(0.05);  -- Leaving the block has given up whatever was locked.
+    END;
+  END LOOP;
+  RAISE EXCEPTION 'the ledger tables stayed busy; start the server again';
+END;
+$$;
+
 ALTER TABLE core.workspaces
   ADD COLUMN own_cap_nanos bigint CHECK (own_cap_nanos >= 0),
   ADD COLUMN own_held_nanos bigint NOT NULL DEFAULT 0 CHECK (own_held_nanos >= 0),
@@ -17,7 +39,9 @@ ALTER TABLE core.workspaces
 
 ALTER TABLE core.attempts
   ADD COLUMN own_key boolean NOT NULL DEFAULT false,
-  ADD COLUMN billing_source text;
+  ADD COLUMN billing_source text,
+  -- For a plan call not shown covered: when the plan was then due to renew. Null if unknown.
+  ADD COLUMN plan_resets_at timestamptz;
 
 CREATE INDEX attempts_own_connection ON core.attempts (connection_id, finished_at)
   WHERE own_key;
@@ -65,23 +89,75 @@ CREATE TRIGGER attempts_count_own
   AFTER INSERT OR UPDATE OF state, held_nanos, cost_nanos, billing_source, connection_paid_by
   ON core.attempts FOR EACH ROW WHEN (NEW.own_key) EXECUTE FUNCTION core.count_own();
 
+-- When the allowance that a plan connection has used up comes back, going by its latest usage
+-- reading: the last of the used-up windows to reset, or with none shown used up the last of all.
+CREATE FUNCTION core.plan_reset(p_connection uuid) RETURNS timestamptz LANGUAGE sql STABLE AS $$
+  SELECT coalesce(
+    max(w.at) FILTER (WHERE w.at > now() AND w.used_up),
+    max(w.at) FILTER (WHERE w.at > now()),
+    max(p.renews_at) FILTER (WHERE p.renews_at > now()))
+  FROM core.plan_usage p
+  LEFT JOIN LATERAL (
+    SELECT (e->>'renews_at')::timestamptz AS at,
+      coalesce((e->>'remaining')::numeric <= 0, false) OR coalesce(e->>'status' IN
+        ('rate-limited', 'rate_limited', 'limited', 'exhausted', 'blocked', 'used_up',
+         'used-up'), false) AS used_up
+    FROM jsonb_array_elements(p.windows) e
+  ) w ON true
+  WHERE p.connection_id = p_connection
+$$;
+
+CREATE FUNCTION core.note_plan_reset() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF (core.own_part(NEW)).spent > (core.own_part(NEW)).covered THEN
+    NEW.plan_resets_at := core.plan_reset(NEW.connection_id);
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER attempts_note_plan_reset
+  BEFORE UPDATE OF state ON core.attempts FOR EACH ROW
+  WHEN (NEW.own_key AND NEW.connection_paid_by = 'plan' AND NEW.state <> OLD.state)
+  EXECUTE FUNCTION core.note_plan_reset();
+
 -- Whether a hold on the workspace's own key may be made. The caller has locked the workspace's
--- row. A call through a plan is expected to cost nothing, so it needs no room under the limit
--- unless the connection's latest call in the past hour was not proven covered.
+-- row, so no other hold appears while this looks. A hold that fits under the limit is made.
+-- Beyond it, only a plan connection may be tried, with one call at a time, and only if nothing
+-- says that it now takes money: it has no finished call; or every call of it not shown covered
+-- has since been followed by a covered one that started after it finished, or the latest of
+-- them finished before a renewal that has now passed. Time alone never reopens it.
 CREATE FUNCTION core.own_within_limit(p_workspace text, p_hold bigint, p_plan uuid)
 RETURNS boolean LANGUAGE plpgsql AS $$
+DECLARE
+  v_fits boolean;
+  v_uncovered core.attempts%ROWTYPE;
 BEGIN
-  IF p_plan IS NOT NULL AND coalesce((
-      SELECT coalesce(a.billing_source IN ('go', 'go-plus', 'free'), false)
-      FROM core.attempts a
-      WHERE a.own_key AND a.connection_id = p_plan AND a.workspace_id = p_workspace
-        AND a.state IN ('settled', 'unknown') AND a.finished_at > now() - interval '1 hour'
-      ORDER BY a.finished_at DESC LIMIT 1), true) THEN
+  SELECT own_cap_nanos IS NULL
+      OR own_held_nanos + p_hold + own_spent_nanos - own_covered_nanos <= own_cap_nanos
+    INTO v_fits FROM core.workspaces WHERE id = p_workspace;
+  IF v_fits OR p_plan IS NULL THEN
+    RETURN v_fits;
+  END IF;
+  IF EXISTS (SELECT 1 FROM core.attempts a WHERE a.own_key AND a.connection_id = p_plan
+      AND a.workspace_id = p_workspace AND a.state = 'held') THEN
+    RETURN false;
+  END IF;
+  SELECT * INTO v_uncovered FROM core.attempts a
+    WHERE a.own_key AND a.connection_id = p_plan AND a.workspace_id = p_workspace
+      AND a.state IN ('settled', 'unknown')
+      AND (core.own_part(a)).spent > (core.own_part(a)).covered
+    ORDER BY a.finished_at DESC LIMIT 1;
+  IF NOT FOUND THEN
+    -- No finished call, or only covered ones (a call that cost nothing says nothing against).
     RETURN true;
   END IF;
-  RETURN (SELECT own_cap_nanos IS NULL
-      OR own_held_nanos + p_hold + own_spent_nanos - own_covered_nanos <= own_cap_nanos
-    FROM core.workspaces WHERE id = p_workspace);
+  RETURN coalesce(v_uncovered.plan_resets_at <= now(), false)
+    OR EXISTS (SELECT 1 FROM core.attempts c
+      WHERE c.own_key AND c.connection_id = p_plan AND c.workspace_id = p_workspace
+        AND c.state = 'settled' AND c.connection_paid_by = 'plan'
+        AND c.billing_source IN ('go', 'go-plus', 'free')
+        AND c.created_at > v_uncovered.finished_at);
 END;
 $$;
 

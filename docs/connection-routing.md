@@ -51,7 +51,11 @@ Off unless `HEIMDALL_OWN_KEY_SPEND=on`. When on:
 
 - A call on a stored connection does not count against the operator's cap. It counts against the workspace's own limit, which is one running total that never starts again. There is no limit until an owner or admin sets one (`PUT /v1/workspaces/{id}/own-key-limit`). API key limits still apply.
 - A call through a flat-fee plan is left out of that total only when the provider's reply says the plan covered it (OpenCode's `usage.opencode.billing_source` of `go`, `go-plus` or `free`). `balance`, `byok`, anything else, no word at all, or a cost that stays unknown all count.
-- A call through a plan needs no room under the limit to start, unless that connection's latest finished call in the past hour was not shown to be covered. So the total can pass the limit by the plan calls that were running or started before one showed that money was being taken.
+- A call that fits under the limit starts. Past the limit, only a plan connection may be tried, **one call at a time** (any call of that connection already running counts), and only if it has no finished call, or every call not shown covered was followed by a covered one that started after it finished, or the plan has renewed since. Time alone never reopens it, and a covered reply that arrives late does not either.
+- The renewal date is noted from the plan's latest usage figures when a call is not shown covered: the last of the used-up limits to reset, or with none shown used up, the last reset of all. With no such figures it never reopens by itself; raising the limit, or a covered call made while there is room, does.
+
+**How far the total can pass the limit:** by one call for each plan connection, each time it goes from covered to taking money: its first call ever past the limit, the first one after a run of covered calls, or the one probe after each renewal. That one call costs what the provider takes for it, normally at most its hold (the worst case worked out before it starts). Removing a plan connection and adding it again makes it a new one with no finished call. Only calls made with the switch on, by servers that have it, are looked at.
+
 - While a call runs, its whole hold counts.
 - Receipts and usage records keep every cost.
 

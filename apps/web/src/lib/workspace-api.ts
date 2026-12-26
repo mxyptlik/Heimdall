@@ -303,6 +303,8 @@ export interface PlanUsageSnapshot {
   readonly used: string | null;
   readonly remaining: string | null;
   readonly limit: string | null;
+  /** When the plan was first seen used up; null without proof. */
+  readonly ran_out_at?: string | null;
 }
 /** A connection with the plan usage the server has for it, if any. */
 export interface ConnectionWithUsage extends Connection {
