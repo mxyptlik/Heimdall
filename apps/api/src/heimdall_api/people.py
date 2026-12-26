@@ -357,7 +357,9 @@ def sign_in_routes(
     if connections is not None:
         routes.include_router(connection_routes(signed_in, access, connections, plans, known))
 
-    routes.include_router(catalog_tree_route(signed_in, cards))
+    routes.include_router(
+        catalog_tree_route(signed_in, cards if wishes is None else lambda: wishes.cards)
+    )
     return routes
 
 

@@ -237,16 +237,26 @@ def parent_warnings(
     return warnings
 
 
-def catalog_tree_route(me: Callable[..., Any], cards: Sequence[Card]) -> APIRouter:
+def catalog_tree_route(
+    me: Callable[..., Any], cards: Sequence[Card] | Callable[[], Sequence[Card]]
+) -> APIRouter:
     """The signed-in catalog tree endpoint: makers -> families -> model leaves."""
     from .people import _private, database
 
     routes = APIRouter(dependencies=[Depends(_private)])
     Me = Annotated[Person, Depends(me)]
+    built: tuple[Sequence[Card], dict[str, Any]] | None = None
 
     @routes.get("/v1/catalog/tree")
     async def tree(_: Me) -> dict[str, Any]:
+        nonlocal built
         async with database():
-            return build_tree(cards)
+            now = cards() if callable(cards) else cards
+            if built is not None and built[0] is now:
+                return built[1]
+            found = build_tree(now)
+            if isinstance(now, tuple):  # A list may change in place; a tuple cannot.
+                built = now, found
+            return found
 
     return routes

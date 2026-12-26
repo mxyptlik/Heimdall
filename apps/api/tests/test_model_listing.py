@@ -5,7 +5,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi.routing import APIRoute
 
+from heimdall_api import rediscovery
+from heimdall_api.access import Person
 from heimdall_api.connection_policy import ConnectionTarget
 from heimdall_api.connection_service import ConnectionService
 from heimdall_api.live import AUTO_NAMES
@@ -20,6 +23,7 @@ from .test_policy_serving import (
     save_prefs,
     two_models,
 )
+from .test_rediscovery import until
 
 __all__ = ["database_url"]
 
@@ -122,6 +126,106 @@ async def test_a_key_the_policy_excludes_gets_an_auto_only_list(
         )
         await narrow_key(world, targets=[{"kind": "provider", "id": "openai"}])
         assert await listed(world) == set()
+
+
+async def test_a_model_its_provider_refused_is_dropped(database_url: str, tmp_path: Path) -> None:
+    async with running_app(database_url, tmp_path, pool_file=False, catalog=two_models()) as world:
+        await world.connect("openrouter", KEYS["openrouter"], label="O", offers=both())
+        service = world.app.state.connection_service
+        (stored,) = await service._connections.every(world.workspace)
+        service.withdraw_model(stored.id, Y)
+        assert await listed(world) == {X}
+
+
+NEW = "openai/brand-new-1"
+ORIGIN = "http://localhost:3000"
+
+
+async def test_a_model_only_a_connection_reaches_can_be_saved_wherever_it_is_listed(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rediscovery, "CHECK_SECONDS", 0.05)
+    env = {
+        "HEIMDALL_GOOGLE_CLIENT_ID": "id",
+        "HEIMDALL_GOOGLE_CLIENT_SECRET": "secret",
+        "HEIMDALL_PUBLIC_URL": ORIGIN,
+    }
+    async with running_app(
+        database_url, tmp_path, pool_file=False, env=env, catalog=two_models()
+    ) as world:
+        app, client = world.app, world.client
+        routes = [r for r in app.routes if isinstance(r, APIRoute)]
+        (tree,) = [r for r in routes if r.path == "/v1/catalog/tree"]
+        account = await world.pool.fetchval(
+            "INSERT INTO core.accounts (issuer, subject, email) VALUES ('t', $1, 'x') RETURNING id",
+            world.workspace,
+        )
+        await world.pool.execute(
+            "INSERT INTO core.members (workspace_id, account_id, role) VALUES ($1, $2, 'owner')",
+            world.workspace,
+            account,
+        )
+        (signed_in,) = [d.call for d in tree.dependant.dependencies if d.name == "_"]
+        assert signed_in is not None
+        app.dependency_overrides[signed_in] = lambda: Person(account, "x")
+        home = f"/v1/workspaces/{world.workspace}"
+
+        offered = [offer("openai", model=NEW, maker="openai")]
+        await world.connect("openai", KEYS["openai"], label="D", offers=offered)
+        await world.connect("openrouter", KEYS["openrouter"], label="O", offers=both())
+
+        async def in_tree() -> bool:
+            return NEW in (await tree.endpoint(None))["leaf_ids"]
+
+        await until(in_tree)
+        assert NEW in await listed(world)
+        # Built once for one reading of the providers' lists, not once for each request.
+        assert await tree.endpoint(None) is await tree.endpoint(None)
+        public = await client.get("/v1/catalog", params={"search": NEW})
+        assert public.json()["models"] == []  # The public list is as it was.
+        offered_to_keys = (await client.get(f"{home}/keys/options")).json()
+        assert NEW in offered_to_keys["leaf_ids"]
+
+        made = await client.post(f"{home}/keys", json={"name": "a", "models": [NEW]})
+        assert made.status_code == 201, made.text
+        key, secret = made.json()["id"], made.json()["key"]
+        renamed = await client.patch(f"{home}/keys/{key}", json={"name": "b", "models": [NEW]})
+        assert renamed.status_code == 200, renamed.text
+        headers = {"Authorization": f"Bearer {secret}"}
+        served = await ask(world, model=NEW, headers=headers)
+        assert served.status_code == 200, served.text
+        assert (await ask(world, model=X, headers=headers)).status_code != 200
+
+        # A model that has since gone stays on the key that holds it, and nowhere else.
+        await world.pool.execute(
+            "UPDATE core.api_keys SET models = $2 WHERE id = $1::uuid", key, [NEW, "acme/gone"]
+        )
+        kept = await client.patch(
+            f"{home}/keys/{key}", json={"name": "c", "models": ["acme/gone", NEW]}
+        )
+        assert kept.status_code == 200, kept.text
+        for unknown in ("acme/never", "acme/gone"):
+            refused = await client.post(f"{home}/keys", json={"name": "d", "models": [unknown]})
+            assert refused.status_code == 400, refused.text
+        refused = await client.patch(f"{home}/keys/{key}", json={"models": ["acme/never"]})
+        assert refused.status_code == 400, refused.text
+
+        saved = await client.put(f"{home}/routing", json={"models": [NEW, X]})
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["no_longer_available"] == []
+        pinned = await client.put(f"{home}/routing", json={"models": [], "pinned_model": NEW})
+        assert pinned.status_code == 200, pinned.text
+        served = await ask(world, headers=headers)
+        assert served.status_code == 200, served.text
+        unpin = {"pinned_model": None}
+        assert (await client.put(f"{home}/routing", json=unpin)).status_code == 200
+        refused = await client.put(f"{home}/routing", json={"models": [NEW, "acme/never"]})
+        assert refused.status_code == 400, refused.text
+        # Kept off the list, the key cannot fall back to any model, but can still be renamed.
+        assert (await client.put(f"{home}/routing", json={"models": [X, Y]})).status_code == 200
+        assert (await ask(world, model=NEW, headers=headers)).status_code == 403
+        renamed = await client.patch(f"{home}/keys/{key}", json={"name": "e", "models": [NEW]})
+        assert renamed.status_code == 200, renamed.text
 
 
 async def test_the_heavy_work_is_off_the_event_loop(database_url: str, tmp_path: Path) -> None:
