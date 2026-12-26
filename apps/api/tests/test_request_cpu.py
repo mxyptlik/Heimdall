@@ -3,6 +3,7 @@ change an answer: each one equals what a service that has kept nothing gives."""
 
 import asyncio
 import threading
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any, cast
 
@@ -179,3 +180,26 @@ async def test_a_small_workspace_does_not_queue_behind_big_ones() -> None:
         release.set()
         for each in busy:
             each.result()
+
+
+async def test_a_resting_model_adds_nothing_to_what_is_kept() -> None:
+    workspace = Workspace()
+    service = workspace.service()
+    service.rest_model(cid(1), NAMES[2])
+
+    async def ask_for_it() -> int:
+        workspace.sold[:] = [Offer.model_validate(o.model_dump()) for o in workspace.sold]
+        said = replace(asking(), model=NAMES[2])
+        view = await service.with_offers(workspace.live, "ws", format_name="chat", ask=said)
+        # With money to count, the router looks at the model as if it were not resting.
+        with pytest.raises(ApiError) as refused:
+            view.decide(said, None, Preferences(), left_nanos=10**12)
+        assert refused.value.code == "PROVIDER_BUSY" or refused.value.status == 429
+        ((_, _, catalog),) = service._catalogs.values()
+        return len(catalog.built.models)
+
+    first = await ask_for_it()
+    held = [workspace.sold[:]]  # Keeps the old offers alive, so their ids are not used again.
+    for _ in range(20):
+        assert await ask_for_it() == first
+        held.append(workspace.sold[:])

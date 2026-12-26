@@ -30,6 +30,7 @@ from .model_identity import resolve_model_id
 from .model_unavailable import ModelWaiting
 from .money import nanos_to_usd
 from .offer_catalog import (
+    Built,
     OfferCatalog,
     diagnose_offer,
     kept_view,
@@ -585,7 +586,8 @@ class LiveRouter:
         resting = context.request.resting
         catalog = offer_backed_catalog(
             self._catalog,
-            replace(context.offers, models={name: group}),
+            # A `built` of its own: these offers are this request's, and must not be kept.
+            replace(context.offers, models={name: group}, built=Built()),
             request=replace(context.request, resting=frozenset()),
             connections=context.connections,
             plans={k: v for k, v in (context.plans or {}).items() if k not in resting},
