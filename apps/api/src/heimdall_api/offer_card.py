@@ -156,4 +156,6 @@ def as_card(offer: Offer, card: Mapping[str, Any] | None) -> dict[str, Any]:
         "hosts": source.get("hosts"),
         "scores": source.get("scores", []),
         "read_on": read_on,
+        # The view made for one connection must treat a newcomer as one too.
+        **({"generated": True} if source.get("generated") else {}),
     }

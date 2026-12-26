@@ -288,6 +288,10 @@ class ConnectionService:
         self._cooldown_s = cooldown_s
         self._cooling: dict[uuid.UUID, datetime] = {}
 
+    def set_cards(self, cards: Sequence[Mapping[str, Any]]) -> None:
+        """Match offers with these cards from the next request on."""
+        self._cards = tuple(cards)
+
     def rest_connection(self, connection_id: uuid.UUID | None) -> None:
         """Keep one connection out of the chooser for the short shared cooldown."""
         if connection_id is None:

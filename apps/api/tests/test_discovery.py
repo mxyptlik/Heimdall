@@ -68,7 +68,8 @@ def found(base: Catalog, *offers: Offer) -> Discovered:
 
 
 def new_ids(base: Catalog, result: Discovered) -> set[str]:
-    return {c["model_id"] for c in result.listing} - {c["model_id"] for c in base.cards}
+    """Every usable model that was found, listed or only reached through a connection."""
+    return {c["model_id"] for c in result.matching if c.get("generated")}
 
 
 def test_a_new_model_gets_a_card_from_its_offer(base: Catalog) -> None:
