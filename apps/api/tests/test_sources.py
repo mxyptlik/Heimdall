@@ -1049,7 +1049,6 @@ def test_fill_gaps_fills_only_empty_fields_and_names_each_in_sources() -> None:
         "can.structured_output",
         "can.reasoning",
         "can.effort",
-        "prices",
     }
     assert set(filled.offer.sources.values()) == {"models.dev"}
     assert filled.offer.maker == "anthropic"
@@ -1059,7 +1058,8 @@ def test_fill_gaps_fills_only_empty_fields_and_names_each_in_sources() -> None:
     assert filled.offer.limits.output == 128_000
     assert filled.offer.can.tools is True
     assert filled.offer.can.effort is not None
-    assert filled.offer.prices != ()
+    # models.dev never sets a price; it only cross-checks one.
+    assert filled.offer.prices == ()
 
 
 def test_fill_gaps_keeps_the_providers_word_and_reports_every_disagreement() -> None:

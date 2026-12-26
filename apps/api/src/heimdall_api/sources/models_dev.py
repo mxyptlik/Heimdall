@@ -359,12 +359,9 @@ def fill_gaps(offer: Offer, models_dev_entry: Mapping[str, Any]) -> Filled:
         updates["can"] = offer.can.model_copy(update=ability_updates)
 
     theirs = facts.get("prices")
-    if theirs is not None:
-        if not offer.prices:
-            updates["prices"] = theirs
-            sources["prices"] = "models.dev"
-        elif _prices_disagree(offer.prices, theirs):
-            disagreements.append(("prices", offer.prices, theirs))
+    # A price is only cross-checked, never filled: models.dev does not set prices.
+    if theirs is not None and offer.prices and _prices_disagree(offer.prices, theirs):
+        disagreements.append(("prices", offer.prices, theirs))
 
     if updates or sources != offer.sources:
         updates["sources"] = sources
