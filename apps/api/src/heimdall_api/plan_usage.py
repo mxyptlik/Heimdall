@@ -201,6 +201,19 @@ UPDATE core.plan_usage
   next_check_at, attempts, plan, source, windows, error, detail, code, kind, revision,
   ran_out, ran_out_at
 """
+# The revision stays, so a refresh already in flight still wins. A plan limited with no known
+# renewal is left alone: moving its check earlier would also send calls back to it, and it is
+# already rechecked with backoff. ``updated_at`` holds the gap between extra checks.
+_MARK_DUE_SQL = """
+UPDATE core.plan_usage p
+ SET next_check_at = $3, updated_at = now()
+ FROM core.connections c
+ WHERE p.connection_id = $1 AND c.id = p.connection_id AND c.workspace_id = $2
+  AND (p.next_check_at IS NULL OR p.next_check_at > $3)
+  AND p.updated_at <= now() - $4::interval
+  AND (p.renews_at IS NOT NULL OR (NOT p.limit_reached AND p.state = 'ok'))
+"""
+MARK_DUE_GAP = timedelta(minutes=5)
 _DEFER_SQL = """
 UPDATE core.plan_usage
  SET next_check_at = $2,
@@ -1972,6 +1985,23 @@ class PlanUsageStore:
         if row is None:
             return None
         return _snapshot_of_row(row)
+
+    async def mark_due(
+        self,
+        connection_id: uuid.UUID | str,
+        *,
+        workspace: str,
+        at: datetime | None = None,
+    ) -> bool:
+        """Ask for one early usage check of this workspace's connection.
+
+        Only the next check time moves, at most once per ``MARK_DUE_GAP``. Nothing is
+        written for a connection with no snapshot yet, as it is checked anyway.
+        """
+        wanted = self._uuid(connection_id)
+        moment = self._now() if at is None else _aware_utc(at)
+        done = await self._pool.execute(_MARK_DUE_SQL, wanted, workspace, moment, MARK_DUE_GAP)
+        return str(done) == "UPDATE 1"
 
     @asynccontextmanager
     async def lease(self, connection_id: uuid.UUID | str) -> AsyncIterator[bool]:

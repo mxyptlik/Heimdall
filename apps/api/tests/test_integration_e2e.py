@@ -2337,3 +2337,58 @@ async def test_only_rate_limited_connections_answer_429_with_the_remaining_wait(
         assert (again.status_code, again.json()["error"]["code"]) == (429, "PROVIDER_BUSY")
         assert 590 <= int(again.headers["retry-after"]) <= 600
         assert len(world.upstream.requests) == sent
+
+
+async def test_reply_billed_to_balance_asks_for_an_early_plan_check(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        connection = await world.connect(
+            "opencode-go", KEYS["opencode-go"], label="Plan", offers=[offer("opencode-go")]
+        )
+        await world.plan(connection.id, renews_at=datetime.now(UTC) + timedelta(hours=2))
+        billed = "go"
+        streamed = False
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            reply = reply_for(request.url.path)
+            reply["usage"]["opencode"] = {"billing_source": billed}
+            if not streamed:
+                return httpx.Response(200, json=reply)
+            reply["object"] = "chat.completion.chunk"
+            reply["choices"] = [{"index": 0, "delta": {}, "finish_reason": "stop"}]
+            return httpx.Response(
+                200,
+                content=f"data: {json.dumps(reply)}\n\ndata: [DONE]\n\n".encode(),
+                headers={"content-type": "text/event-stream"},
+            )
+
+        world.upstream.respond = respond
+
+        async def check_after_call() -> datetime | None:
+            await world.pool.execute(
+                "UPDATE core.plan_usage SET next_check_at = NULL,"
+                " updated_at = now() - interval '1 hour' WHERE connection_id = $1",
+                connection.id,
+            )
+            response = await world.client.post(
+                "/v1/chat/completions",
+                json={
+                    "model": MODEL,
+                    "max_tokens": 10,
+                    "stream": streamed,
+                    "messages": [{"role": "user", "content": "hi"}],
+                },
+            )
+            assert response.status_code == 200, response.text
+            found: datetime | None = await world.pool.fetchval(
+                "SELECT next_check_at FROM core.plan_usage WHERE connection_id = $1",
+                connection.id,
+            )
+            return found
+
+        assert await check_after_call() is None
+        billed = "balance"
+        assert await check_after_call() is not None
+        streamed = True
+        assert await check_after_call() is not None
