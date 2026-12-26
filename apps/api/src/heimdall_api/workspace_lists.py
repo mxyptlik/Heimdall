@@ -11,6 +11,7 @@ import logging
 import random
 import re
 import uuid
+from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -54,6 +55,8 @@ _LEFT_OUT = "embedding and reranking models are not supported"
 ErrorCode = Literal["key_refused", "unreachable", "bad_reply", "too_large", "key_unreadable"]
 
 _OFFERS = TypeAdapter(list[Offer])
+MOST_KEPT_LISTS = 128
+"""Parsed lists kept, the least lately used going first."""
 _STATUS = re.compile(r"answered with status (\d{3})\.")
 
 
@@ -130,6 +133,11 @@ class WorkspaceLists:
 
     def __init__(self, pool: Database) -> None:
         self._pool = pool
+        # By workspace and connection: the digest of what was stored, and its parsing.
+        self._parsed: OrderedDict[tuple[str, uuid.UUID], tuple[str, asyncio.Task[list[Offer]]]] = (
+            OrderedDict()
+        )
+        self._parsing = asyncio.Lock()
 
     async def offers_for(
         self, workspace: str, connection_id: uuid.UUID, now: datetime
@@ -138,15 +146,44 @@ class WorkspaceLists:
 
         None also for a connection that belongs to another workspace.
         """
-        stored = await self._pool.fetchval(
-            "SELECT l.offers FROM core.connection_model_lists l"
+        # The database says whether the content changed, so that it is not read and parsed again.
+        digest = await self._pool.fetchval(
+            "SELECT md5(l.offers::text) FROM core.connection_model_lists l"
             " JOIN core.connections c ON c.id = l.connection_id"
             " WHERE c.workspace_id = $1 AND c.id = $2 AND l.last_success > $3",
             workspace,
             connection_id,
             now - KEPT_FOR,
         )
-        return None if stored is None else _OFFERS.validate_json(stored)
+        if digest is None:
+            return None
+        key = (workspace, connection_id)
+        kept = self._parsed.get(key)
+        if kept is None or kept[0] != digest:
+            task = asyncio.create_task(self._parse(connection_id))
+            kept = self._parsed[key] = (digest, task)
+        self._parsed.move_to_end(key)
+        while len(self._parsed) > MOST_KEPT_LISTS:
+            self._parsed.popitem(last=False)
+        try:
+            # Shielded: one caller giving up must not end the work others wait for.
+            return list(await asyncio.shield(kept[1]))
+        except Exception:
+            if self._parsed.get(key) is kept:
+                del self._parsed[key]
+            raise
+
+    async def _parse(self, connection_id: uuid.UUID) -> list[Offer]:
+        """The stored list, parsed off the event loop. `offers_for` has checked whose it is."""
+        # One at a time, so that many cold workspaces do not crowd the loop out together.
+        async with self._parsing:
+            stored = await self._pool.fetchval(
+                "SELECT offers FROM core.connection_model_lists WHERE connection_id = $1",
+                connection_id,
+            )
+            if stored is None:
+                return []  # Removed since it was looked for.
+            return await asyncio.to_thread(_OFFERS.validate_json, stored)
 
 
 class WorkspaceListRefresher:

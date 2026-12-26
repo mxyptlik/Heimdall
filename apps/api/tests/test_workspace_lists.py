@@ -3,8 +3,10 @@
 Providers are a mock transport. No request leaves the machine.
 """
 
+import asyncio
 import json
 import logging
+import threading
 import uuid
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
@@ -383,3 +385,46 @@ async def test_0031_only_adds_a_table_to_a_populated_database() -> None:
             assert await pool.fetchval("SELECT count(*) FROM core.connection_model_lists") == 0
         finally:
             await pool.close()
+
+
+async def test_a_stored_list_is_parsed_once_for_its_content_off_the_loop(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parsed: list[bool] = []
+    real = wl._OFFERS
+
+    class Counting:
+        def validate_json(self, data: str) -> Any:
+            parsed.append(threading.current_thread() is threading.main_thread())
+            return real.validate_json(data)
+
+        def dump_json(self, value: Any) -> bytes:
+            return real.dump_json(value)
+
+    monkeypatch.setattr(wl, "_OFFERS", Counting())
+    a = await world.connect("ws-a", key=KEY_A)
+    b = await world.connect("ws-b", key=KEY_B)
+    listed = ["gpt-a"]
+    world.handler = lambda request: (
+        models("gpt-b") if KEY_B in request.headers["authorization"] else models(*listed)
+    )
+    await world.tick()
+    together = await asyncio.gather(*(world.ids(a) for _ in range(20)))
+    assert together == [["gpt-a"]] * 20 and parsed == [False]
+    assert await world.ids(a) == ["gpt-a"] and len(parsed) == 1
+    listed.append("gpt-c")
+    await world.tick()
+    assert await world.ids(a) == ["gpt-a", "gpt-c"] and len(parsed) == 2
+    assert await world.ids(b) == ["gpt-b"] and len(parsed) == 3
+    assert await world.ids(a, "ws-b") is None
+
+
+async def test_the_parsed_lists_kept_are_bounded(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(wl, "MOST_KEPT_LISTS", 1)
+    first, second = await world.connect("ws-a"), await world.connect("ws-b")
+    await world.tick()
+    for connection in (first, second):
+        assert await world.ids(connection) == ["gpt-a"]
+    assert len(world.refresher.lists._parsed) == 1

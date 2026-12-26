@@ -11,17 +11,26 @@ from fastapi.responses import JSONResponse
 
 from heimdall_api import db
 from heimdall_api.access import Access, Person
+from heimdall_api.connection_policy import parse_targets
 from heimdall_api.connection_routes import connection_routes
+from heimdall_api.connection_service import ConnectionService
 from heimdall_api.connections import ConnectionStore
 from heimdall_api.errors import ApiError
 from heimdall_api.gates import Rules
 from heimdall_api.keys import key_routes
 from heimdall_api.people import Wishes
-from heimdall_api.preferences import PreferenceStore, preference_routes
+from heimdall_api.preferences import Preferences, PreferenceStore, preference_routes
 from heimdall_api.workspace_models import also_allowed, workspace_model_routes
+from heimdall_api.workspace_offers import WorkspaceOffers
 
 from .conftest import new_database
 from .test_routing_controls import CARDS, GPT, SEED, SONNET, World, card
+from .test_workspace_lists import World as ListWorld
+from .test_workspace_lists import models, world
+from .test_workspace_serving import BOTH, service
+from .test_workspace_serving import OWN as OWN_ID
+
+__all__ = ["service", "world"]
 
 OWN, THEIRS, MADE_UP = "openai/gpt-zz-own", "openai/gpt-zz-theirs", "openai/gpt-zz-none"
 
@@ -34,6 +43,9 @@ class Lists:
 
     async def own_cards(self, workspace: str) -> list[Mapping[str, Any]]:
         return self.of.get(workspace, [])
+
+    async def own_view(self, workspace: str) -> WorkspaceOffers:
+        return WorkspaceOffers((), (), ())
 
 
 @pytest.fixture(scope="module")
@@ -152,3 +164,54 @@ async def test_v1_models_adds_only_what_the_rules_allow() -> None:
     assert await also_allowed(lists, "a", Rules(), [GPT]) == [OWN]
     assert await also_allowed(lists, "a", Rules(blocked=frozenset({OWN})), []) == [GPT]
     assert await also_allowed(lists, "b", Rules(), []) == []
+
+
+async def test_own_models_switched_off_or_barred_by_policy_are_not_offered(
+    world: ListWorld, service: ConnectionService
+) -> None:
+    mine = f"openai/{OWN_ID}"
+    connection = await world.connect("ws-a")
+    world.handler = lambda request: models(BOTH, OWN_ID)
+    await world.tick()
+    preferences = PreferenceStore(world.pool)
+
+    class Anyone:
+        async def workspace(self, person: Person, workspace: str) -> None:
+            return None
+
+    app = FastAPI()
+    app.state.connection_service = service
+    app.state.connections = world.store
+    app.state.preferences = preferences
+
+    async def me() -> Person:
+        return Person(uuid.uuid4(), "x")
+
+    app.include_router(workspace_model_routes(me, Anyone, []))  # type: ignore[arg-type]
+    transport = httpx.ASGITransport(app=app)
+
+    async def offered() -> tuple[bool, bool]:
+        """In /v1/models, and in the workspace's listing."""
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            found = (await client.get("/v1/workspaces/ws-a/models")).json()["models"]
+        named = await also_allowed(service, "ws-a", Rules(), [])
+        return mine in named, mine in [item["id"] for item in found]
+
+    async def policy(provider: str | None) -> None:
+        chosen = Preferences()
+        if provider is not None:
+            targets = parse_targets([{"kind": "provider", "id": provider}])
+            chosen = Preferences(connection_mode="only", connection_targets=targets)
+        async with preferences.changing("ws-a") as conn:
+            await preferences.save("ws-a", chosen, None, conn)
+
+    assert await offered() == (True, True)
+    await world.store.set_model_off("ws-a", connection.id, mine, True)
+    assert await offered() == (False, False)
+    await world.store.set_model_off("ws-a", connection.id, mine, False)
+    await policy("anthropic")
+    assert await offered() == (False, False)
+    await policy("openai")
+    assert await offered() == (True, True)
+    await policy(None)
+    assert await offered() == (True, True)
