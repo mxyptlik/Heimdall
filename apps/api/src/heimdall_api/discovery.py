@@ -32,8 +32,16 @@ _ID = re.compile(
     r"[a-z0-9][a-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)+(:[A-Za-z0-9][A-Za-z0-9._-]*)?"
 )
 _DATE = re.compile(r"-(20\d\d-\d\d-\d\d|20\d{6})")
-_BATCH = re.compile(r"[-:]batch($|[-:])")
-_SOLD_OTHERWISE = re.compile(r"([-:](batch|fast|thinking))+$")
+_BATCH = re.compile(r"[-:._]batch(es)?($|[-:._])")
+_SAME_MODEL_VARIANTS = frozenset({"beta", "extended", "fast", "nitro", "thinking"})
+_SUFFIX = re.compile(
+    r"(-(20\d\d-\d\d-\d\d|20\d{6}|latest|preview|highspeed|ultrafast|fast|thinking)"
+    r"|(?<=-preview)-\d\d-\d\d)$"
+)
+"""Endings, after normalising, that sell or name a model again."""
+_CLAUDE_VERSION_FIRST = re.compile(
+    r"^claude-(\d{1,2}(?:-\d{1,2})?)-(fable|haiku|opus|sonnet)(?=-|$)"
+)
 _MAKERS = {
     "alibaba": "qwen",
     "bytedance": "bytedance-seed",
@@ -81,11 +89,49 @@ def _well_formed(name: str) -> bool:
     return _ID.fullmatch(name) is not None and ".." not in name
 
 
-def _like(name: str) -> str:
-    """Equal for names that are likely one model. Only for hiding, never for joining them."""
+def _spellings(name: str) -> tuple[list[str], bool]:
+    """The name normalised, then with one more ending taken off each time, and whether a Claude
+    name had its version before its family.
+
+    Equal spellings are likely one model. Only for hiding, never for joining them.
+    """
     maker, _, rest = name.lower().partition("/")
-    rest = _SOLD_OTHERWISE.sub("", rest.replace(".", "-").replace("_", "-"))
-    return f"{_MAKERS.get(maker, maker)}/{rest}"
+    rest, _, variant = rest.partition(":")
+    # "gpt5" is "gpt-5".
+    rest = re.sub(r"(?<=[a-z]{2})(?=\d)", "-", rest.replace(".", "-").replace("_", "-"))
+    prefix = f"{_MAKERS.get(maker, maker)}/"
+    # Any other variant, such as ":free", is its own thing to pick.
+    tail = "" if not variant or variant in _SAME_MODEL_VARIANTS else f":{variant}"
+    stems = [rest]
+    while (shorter := _SUFFIX.sub("", stems[-1])) != stems[-1]:
+        stems.append(shorter)
+    ordered = [_CLAUDE_VERSION_FIRST.sub(r"claude-\2-\1", stem) for stem in stems]
+    found = [f"{prefix}{stem}{tail}" for stem in ordered]
+    if variant in _SAME_MODEL_VARIANTS:
+        found.insert(0, f"{prefix}{ordered[0]}:{variant}")
+    return found, ordered != stems
+
+
+def _repeats(names: Iterable[str], scored: Iterable[str]) -> set[str]:
+    """The names not to list: another spelling of a scored model, or of a newcomer that is.
+
+    A scored name is never shortened, so that "x" still shows when only "x-preview" is scored.
+    """
+    taken = {_spellings(name)[0][0] for name in scored}
+    groups: dict[str, list[tuple[int, bool, int, str]]] = {}
+    hidden: set[str] = set()
+    for name in names:
+        found, reordered = _spellings(name)
+        if taken.intersection(found):
+            hidden.add(name)
+            continue
+        date = _DATE.search(name)
+        day = 0 if date is None else int(date[1].replace("-", ""))
+        # The plainest spelling stays, then the latest date.
+        groups.setdefault(found[-1], []).append((len(found), reordered, -day, name))
+    for group in groups.values():
+        hidden.update(entry[-1] for entry in sorted(group)[1:])
+    return hidden
 
 
 def _own_id(offer: Offer) -> str | None:
@@ -271,13 +317,13 @@ def discover(base: Catalog, offers: Iterable[Offer], today: date) -> Discovered:
     listing: list[Card] = list(base.cards)
     matching: list[Card] = list(base.cards)
     models = dict(base.models)
-    alike = {_like(name) for name in scored}
+    hidden = _repeats((n for n, (_, model, _) in built.items() if model is not None), scored)
     for name, (card, model, _) in built.items():
         unreleased = {**card, "released": None}
         matching.append(unreleased)
-        # One that only a connection reaches, or that looks like a model we have, is only
-        # reached by its name.
-        if model is not None and _like(name) not in alike:
+        # One that only a connection reaches, or that looks like a model we have or another
+        # newcomer, is only reached by its name.
+        if model is not None and name not in hidden:
             listing.append(card)
             cards.append(unreleased)
             models[name] = model

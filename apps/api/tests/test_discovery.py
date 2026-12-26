@@ -331,3 +331,72 @@ def test_malformed_ids_are_refused(base: Catalog, bad: str) -> None:
     result = found(base, offer(bad))
     assert result.routing.known == base.known
     assert len(result.matching) == len(base.cards)
+
+
+def listed(base: Catalog, result: Discovered) -> set[str]:
+    return {c["model_id"] for c in result.listing[len(base.cards) :]}
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "anthropic/claude-haiku-4.5-20251001",
+        "anthropic/claude-haiku-4.5-latest",
+        "anthropic/claude-haiku-4.5-preview",
+        "anthropic/claude-haiku-4.5-highspeed",
+        "anthropic/claude-haiku-4.5-ultrafast",
+        "anthropic/claude-4.5-haiku",
+        "anthropic/claude-4-5-haiku-20251001",
+        "anthropic/claude-haiku-4.5:beta",
+        "anthropic/claude-haiku-4.5:extended",
+        "anthropic/claude-haiku-4.5:nitro",
+        "openai/gpt-5-2025-08-07",
+        "openai/gpt5",
+        "google/gemini-3-flash-preview-05-20",
+    ],
+)
+def test_another_spelling_of_a_scored_model_is_not_listed(base: Catalog, name: str) -> None:
+    result = found(base, offer(name, maker=name.split("/")[0]))
+    assert not listed(base, result)
+    assert name not in result.routing.models
+    # Still its own card, reached by its own name.
+    assert new_ids(base, result) == {name}
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "google/gemini-3-flash",  # only the preview is scored
+        "openai/gpt-chat",  # only gpt-chat-latest is scored
+        "morph/morph-v3",  # only the -fast one is scored
+        "anthropic/claude-haiku-4.5-mini",
+        "anthropic/claude-haiku-4.6",
+        "openai/gpt-5:free",
+    ],
+)
+def test_a_different_model_stays_listed(base: Catalog, name: str) -> None:
+    offers = offer(name, maker=name.split("/")[0], price="0" if ":free" in name else "0.000001")
+    assert listed(base, found(base, offers)) == {name}
+
+
+@pytest.mark.parametrize("batch", ["_batch", ".batch", "-batches", "-batch.v2", ":batch"])
+def test_batch_spellings_get_no_card(base: Catalog, batch: str) -> None:
+    result = found(base, offer(f"acme/r-1{batch}"))
+    assert result.routing.known == base.known
+    assert not new_ids(base, result)
+
+
+@pytest.mark.parametrize(
+    "names, kept",
+    [
+        (["rocket-1-latest", "rocket.1", "rocket-1", "rocket1"], "rocket-1"),
+        (["rocket-1-preview", "rocket-1-latest"], "rocket-1-latest"),
+        (["rocket-1-20250101", "rocket-1-20250601"], "rocket-1-20250601"),
+    ],
+)
+def test_newcomers_are_listed_once(base: Catalog, names: list[str], kept: str) -> None:
+    offers = [offer(f"acme/{n}") for n in names]
+    for order in (offers, offers[::-1]):
+        result = found(base, *order)
+        assert listed(base, result) == {f"acme/{kept}"}
+        assert new_ids(base, result) == {f"acme/{n}" for n in names}
