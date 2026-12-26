@@ -249,7 +249,7 @@ async def test_the_operator_can_see_and_set_the_reader(world: World) -> None:
     assert put.headers["cache-control"] == "no-store"
     assert (await world.client.get(path, headers=key)).json() == put.json()
     assert await world.shown(workspace, who["viewer"]) == put.json()
-    assert (await world.store.get(workspace)).version is None
+    assert (await world.store.get(workspace)).version == "1970-01-01T00:00:00+00:00"
     wrong = await world.client.put(path, json={"choice": "not/allowed"}, headers=key)
     assert wrong.status_code == 400
     nowhere = "/v1/operator/workspaces/ws_none/routing/reader"
