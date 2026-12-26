@@ -337,6 +337,21 @@ class ConnectionService:
         until = self._now() + timedelta(seconds=MODEL_RETRY_S)
         self._withdrawn[(connection_id, model)] = until
 
+    def not_offered(
+        self, connections: Sequence[Connection]
+    ) -> dict[uuid.UUID, list[tuple[str, datetime]]]:
+        """For these connections only, the models not offered now and when each is tried again.
+
+        It is what this process has seen: another worker may differ, and a restart forgets.
+        """
+        now = self._now()
+        ids = {each.id for each in connections}
+        found: dict[uuid.UUID, list[tuple[str, datetime]]] = {}
+        for (connection_id, model), until in sorted(self._withdrawn.items()):
+            if connection_id in ids and until > now:
+                found.setdefault(connection_id, []).append((model, until))
+        return found
+
     def _without_withdrawn(
         self, stored: Sequence[Connection], model: str, offers: Sequence[Offer]
     ) -> tuple[tuple[Offer, ...], str | None]:

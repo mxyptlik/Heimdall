@@ -4,6 +4,7 @@ import logging
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 import httpx
@@ -17,6 +18,7 @@ from heimdall_api import db
 from heimdall_api.access import Access, Limits, Person
 from heimdall_api.config import ConfigError, load_settings
 from heimdall_api.connection_routes import connection_routes
+from heimdall_api.connection_service import MODEL_RETRY_S, ConnectionService
 from heimdall_api.connections import (
     ConnectionStore,
     _cipher,
@@ -230,7 +232,7 @@ async def test_create_returns_metadata_and_never_the_key(world: World) -> None:
 
     listed = await world.get(workspace)
     assert listed.status_code == 200
-    assert listed.json()["connections"] == [made]
+    assert listed.json()["connections"] == [{**made, "not_offered": []}]
     assert_no_secret(listed.text, API_KEY)
     assert "credential" not in listed.text
 
@@ -342,6 +344,37 @@ async def test_other_workspaces_and_non_members_cannot_see_change_or_delete(
     ):
         assert reply.status_code == 404
     assert len((await world.get(theirs)).json()["connections"]) == 1
+
+
+async def test_the_list_shows_only_this_workspaces_refused_models(world: World) -> None:
+    ours, theirs = await world.workspace(), await world.workspace()
+    for workspace in (ours, theirs):
+        made = await world.post(workspace, {"provider": "openai", "api_key": API_KEY})
+        assert made.status_code == 201, made.text
+    (mine,) = await world.store.every(ours)
+    (other,) = await world.store.every(theirs)
+    now = [datetime(2026, 12, 26, 12, tzinfo=UTC)]
+    service = ConnectionService(world.store, clock=lambda: now[0])
+    service.withdraw_model(mine.id, "maker/gone")
+    service.withdraw_model(other.id, "maker/theirs")
+
+    app = make_app(world.access, world.store, world.people)
+    app.state.connection_service = service
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+
+        async def shown(who: str) -> list[object]:
+            reply = await client.get(world.path(ours), headers=world.headers(ours, who))
+            assert reply.status_code == 200, reply.text
+            assert "maker/theirs" not in reply.text
+            assert_no_secret(reply.text, API_KEY)
+            (item,) = reply.json()["connections"]
+            return list(item["not_offered"])
+
+        retry_at = (now[0] + timedelta(seconds=MODEL_RETRY_S)).isoformat()
+        assert await shown("viewer") == [{"model": "maker/gone", "retry_at": retry_at}]
+        now[0] += timedelta(seconds=MODEL_RETRY_S)
+        assert await shown("owner") == []
 
 
 # --- Duplicates and input checks ---------------------------------------------------------

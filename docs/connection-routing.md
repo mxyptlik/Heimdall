@@ -367,6 +367,18 @@ table and `core.connections.position`; no schema migration is needed.
   after renewal time/cost and before connection id, so reordering changes which equal-priority
   connection is preferred without changing eligibility rules or sticky-conversation rules.
 
+## Models a provider refused
+
+When a provider clearly says a key cannot use a model, that model is not offered on that
+connection for six hours, then tried again. The workspace's connection list
+(`GET /v1/workspaces/{workspace}/connections`) shows these as `not_offered`, each with `model`
+and `retry_at`, and the Connections page says the same in words. The provider's error text is
+never shown.
+
+This is held in memory in each server process. The list shows only what the process that
+answered has seen: with several workers another may show something different, and a restart
+forgets. An empty list does not prove that no model was refused.
+
 ## Turning a model off on a connection (Task 5b)
 
 A workspace can turn one model off on one connection. Migration

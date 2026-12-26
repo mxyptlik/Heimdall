@@ -4,7 +4,7 @@ import uuid
 from collections.abc import Callable, Collection
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from .access import MANAGES_PEOPLE, Access, Person, missing
@@ -61,12 +61,23 @@ def connection_routes(
     Me = Annotated[Person, Depends(me)]
 
     @routes.get("")
-    async def every(workspace: str, me: Me) -> dict[str, Any]:
+    async def every(workspace: str, me: Me, request: Request) -> dict[str, Any]:
         async with database():
             await access().workspace(me, workspace)
             found = await store().every(workspace)
+        service = getattr(request.app.state, "connection_service", None)
+        refused = service.not_offered(found) if service is not None else {}
         return {
-            "connections": [show_connection(each) for each in found],
+            "connections": [
+                {
+                    **show_connection(each),
+                    "not_offered": [
+                        {"model": model, "retry_at": until.isoformat()}
+                        for model, until in refused.get(each.id, [])
+                    ],
+                }
+                for each in found
+            ],
             "providers": public_providers(),
             "provider_groups": public_provider_groups(),
             "available": store().available,
