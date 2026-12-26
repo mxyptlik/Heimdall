@@ -116,7 +116,7 @@ platform control.
 
 A self-hosted deployment provisions its first operator through a restricted local bootstrap (not a
 hosted signup) and then configures local identity. The hosted platform's founder bootstrap
-(`favoursam49@gmail.com`, operator configuration only) is provisioned only after identity
+(`owner@example.com`, operator configuration only) is provisioned only after identity
 verification and never by matching an email string.
 
 ## 7. Hand-off to FE010
