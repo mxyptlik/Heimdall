@@ -122,6 +122,20 @@ describe('saving the routing choices', () => {
     expect(sent()).not.toHaveProperty('connection_mode');
     expect(sent()).not.toHaveProperty('connection_targets');
   });
+  it('does not send connections that did not change', async () => {
+    const same = { connection_mode: 'prefer', mode_before: 'prefer' };
+    const targets = 'provider:retired\nprovider:openai';
+    await setRouting(null, form({ ...base, ...same, targets, targets_before: targets }));
+    expect(sent()).not.toHaveProperty('connection_mode');
+    expect(sent()).not.toHaveProperty('connection_targets');
+    // The order matters for a preference, but not for a plain allowlist.
+    const turned = 'provider:openai\nprovider:retired';
+    await setRouting(null, form({ ...base, ...same, targets: turned, targets_before: targets }));
+    expect(sent()).toHaveProperty('connection_targets');
+    const only = { connection_mode: 'only', mode_before: 'only' };
+    await setRouting(null, form({ ...base, ...only, targets: turned, targets_before: targets }));
+    expect(sent()).not.toHaveProperty('connection_targets');
+  });
   it('asks for a connection before preferring none', async () => {
     const result = await setRouting(null, form({ ...base, connection_mode: 'only', targets: '' }));
     expect(result.ok).toBe(false);
@@ -135,6 +149,16 @@ describe('saving a key', () => {
     await changeKey(null, form({ ...keyBase, ...some, targets_before: '' }));
     expect(sent()['connection_targets']).toEqual([{ kind: 'provider', id: 'openai' }]);
     await changeKey(null, form({ ...keyBase, ...some, targets_before: 'provider:openai' }));
+    expect(sent()).not.toHaveProperty('connection_targets');
+    await changeKey(
+      null,
+      form({
+        ...keyBase,
+        connection_scope: 'some',
+        targets: 'provider:openrouter\nprovider:openai',
+        targets_before: 'provider:openai\nprovider:openrouter',
+      }),
+    );
     expect(sent()).not.toHaveProperty('connection_targets');
     await changeKey(
       null,
@@ -185,7 +209,7 @@ describe('the routing form', () => {
       connection_targets: [{ kind: 'provider', id: 'retired' }],
     });
     expect(hidden('targets')).toBe('provider:retired');
-    expect(screen.getByRole('checkbox', { name: 'retired' })).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: 'retired (Not available now)' })).toBeTruthy();
   });
   it('shows a pinned model and picks another in its place', async () => {
     const user = userEvent.setup();
@@ -198,13 +222,24 @@ describe('the routing form', () => {
     expect(hidden('pinned')).toBe('maker/one');
     expect(screen.queryByRole('button', { name: /^Select all shown: Pinned/ })).toBeNull();
   });
-  it('hides connection choices it could not load', () => {
+  it('says so when the connection choices could not be loaded', () => {
     render(
       <Toaster>
         <RoutingForm workspace="w" saved={ROUTING} />
       </Toaster>,
     );
     expect(document.querySelector('input[name="connection_mode"]')).toBeNull();
+    expect(screen.getByRole('alert').textContent).toMatch(/connection choices could not be loaded/);
+  });
+  it('marks what the connections were, to tell whether they changed', () => {
+    routingForm({
+      ...ROUTING,
+      connection_mode: 'only',
+      connection_targets: [{ kind: 'provider', id: 'retired' }],
+    });
+    expect(hidden('mode_before')).toBe('only');
+    expect(hidden('targets_before')).toBe('provider:retired');
+    expect(screen.getByText(/no longer knows retired/i)).toBeTruthy();
   });
 });
 
@@ -248,6 +283,18 @@ describe('who sees what', () => {
     expect(document.querySelector('input')).toBeNull();
     expect(screen.getByText('maker/one')).toBeTruthy();
     expect(screen.getByText('Only OpenCode')).toBeTruthy();
+  });
+  it('says on the key pages when the connection choices could not be loaded', async () => {
+    server.api.mockImplementation(async (path: string) =>
+      path.endsWith('/keys/options')
+        ? { ok: false, status: 0, message: 'no' }
+        : {
+            ok: true,
+            value: path.endsWith('/keys') ? { keys: [KEY] } : { total: { requests: 0 } },
+          },
+    );
+    render(await KeyPage({ params: Promise.resolve({ workspaceId: 'w', keyId: 'k' }) }));
+    expect(screen.getByText(/connection choices could not be loaded/)).toBeTruthy();
   });
   it('shows what a key is kept to', async () => {
     server.api.mockImplementation(async (path: string) => ({

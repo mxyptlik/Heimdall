@@ -44,13 +44,19 @@ function noKeyTarget(form: FormData): boolean {
   return text(form, 'connection_scope') === 'some' && names(form, 'targets').length === 0;
 }
 
+/** Whether the same connections are chosen. `ordered` also asks for the same order. */
+function sameTargets(now: string[], before: string[], ordered = false): boolean {
+  const read = (list: string[]) => (ordered ? list : [...list].sort()).join();
+  return read(now) === read(before);
+}
+
 /** The connections a key is kept to, only if its form changed them. */
 function keyTargets(form: FormData): Record<string, unknown> {
   const scope = text(form, 'connection_scope');
   if (!scope) return {};
   const chosen = scope === 'some' ? names(form, 'targets') : [];
   // Sending them unchanged could be refused, and would stop every other setting being saved.
-  if (chosen.join() === names(form, 'targets_before').join()) return {};
+  if (sameTargets(chosen, names(form, 'targets_before'))) return {};
   return { connection_targets: chosen.map(targetFrom) };
 }
 
@@ -208,8 +214,13 @@ export async function setRouting(_: ActionState | null, form: FormData): Promise
   if (scope === 'one' && !pinned) return { ok: false, message: MODEL_ERRORS.needPinned };
   // Each of these is sent only when the form holds it, so what it does not show is kept.
   const mode = text(form, 'connection_mode');
-  const targets = mode === 'any' ? [] : names(form, 'targets').map(targetFrom);
-  if (mode && mode !== 'any' && targets.length === 0) {
+  const chosen = mode === 'any' ? [] : names(form, 'targets');
+  // Unchanged ones are left out: one the server no longer knows would refuse every save.
+  const moved =
+    mode !== '' &&
+    (mode !== text(form, 'mode_before') ||
+      !sameTargets(chosen, names(form, 'targets_before'), mode === 'prefer'));
+  if (moved && mode !== 'any' && chosen.length === 0) {
     return { ok: false, message: CONNECTION_ERRORS.needConnections };
   }
   return change<Routing>(
@@ -221,7 +232,7 @@ export async function setRouting(_: ActionState | null, form: FormData): Promise
       models: scope === 'any' || scope === 'one' ? [] : names(form, 'models'),
       ...(scope === 'one' ? { pinned_model: pinned } : {}),
       ...(scope !== 'one' && flag(form, 'had_pin') ? { pinned_model: null } : {}),
-      ...(mode ? { connection_mode: mode, connection_targets: targets } : {}),
+      ...(moved ? { connection_mode: mode, connection_targets: chosen.map(targetFrom) } : {}),
       blocked: names(form, 'blocked'),
       no_training: form.get('no_training') === 'on',
       // The version this form was filled from, so another person's change is not overwritten.

@@ -86,6 +86,12 @@ export default async function KeysPage({ params }: { params: Promise<{ workspace
           ? 'Each program that uses Heimdall needs a key.'
           : 'Each program that uses Heimdall needs a key. You see the ones you made.'}
       </PageHead>
+      {options.ok ? null : (
+        <p role="alert" className="hd-error">
+          The connection choices could not be loaded, so keys keep their saved connections. Reload
+          the page to change them.
+        </p>
+      )}
       {live.length > 0 ? (
         <Rows home={home} keys={live} />
       ) : (
