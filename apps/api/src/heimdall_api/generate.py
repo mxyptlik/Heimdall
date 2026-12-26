@@ -219,6 +219,11 @@ class Answers:
                 store: PreferenceStore = self._preferences
                 memory = await store.connection_for(workspace_id, keys)
             if memory is not None:
+                if memory.key != keys[0]:
+                    # Found under the opening, which others may share. Start from what it
+                    # says, but save under this conversation's own key.
+                    memory = replace(memory, key=keys[0], snapshot_revision=None)
+                memory.opening = keys[-1]
                 memory.allowed_providers = connection_policy.allowed_providers
                 memory.named_connection = named_connection
                 memory.api_key = api_key.id

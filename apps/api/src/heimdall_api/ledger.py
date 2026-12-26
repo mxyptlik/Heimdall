@@ -187,6 +187,8 @@ class ConnectionMemory:
     allowed_providers: frozenset[str] | None = None
     named_connection: uuid.UUID | None = None
     api_key: uuid.UUID | None = None
+    opening: bytes | None = None
+    """The key without the first answer, which names the conversation to a provider."""
     ticket: int | None = None
     pin_model: str | None = None
     pin_effort: str | None = None
