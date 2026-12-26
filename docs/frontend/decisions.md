@@ -36,7 +36,7 @@ silently, and no paid vendor account or publication action is inferred from plan
 | FO-08 | Classifier (Jev) credentials and funding identity          | T042 live, FE073                             | FE075                                                  |
 | FO-09 | Retention values and legal/privacy materials               | FE025, FE050, FE052                          | FE075                                                  |
 | FO-10 | Launch admission mode (default: invite-only)               | FE071                                        | FE075 (founder may keep default)                       |
-| FO-11 | Verified founder bootstrap (`favoursam49@gmail.com`)       | FE072 operator access                        | FE075 via restricted bootstrap + identity verification |
+| FO-11 | Verified founder bootstrap (`owner@example.com`)       | FE072 operator access                        | FE075 via restricted bootstrap + identity verification |
 
 The earlier decision to avoid Heimdall-owned password hashes is superseded by the user's
 2026-09-26 explicit request for local email/password signup, sign-in, verification and recovery.
@@ -46,7 +46,7 @@ is required before production.
 Authority note (updated 2026-09-26): the explicitly configured
 `HEIMDALL_OPERATOR_BOOTSTRAP_EMAILS` value grants initial platform access only after the identity
 provider asserts that the same email is verified. A mere account/profile email match cannot grant
-access. The default founder address is `favoursam49@gmail.com`; remove/override the setting to
+access. The default founder address is `owner@example.com`; remove/override the setting to
 disable email bootstrap. Additional operators can be pinned by account ID. Weights/limits/retention
 are not guessed here; they are implemented as hooks now and given real values at integration.
 

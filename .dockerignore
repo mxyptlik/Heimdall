@@ -1,0 +1,16 @@
+# For apps/web/Dockerfile (the API image has its own list in apps/api).
+# Only what the website needs. New files stay out unless listed here.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.base.json
+!tsconfig.json
+!apps/web
+!packages
+!content
+**/node_modules
+**/dist
+**/.next*
+**/*.tsbuildinfo
+**/.env*

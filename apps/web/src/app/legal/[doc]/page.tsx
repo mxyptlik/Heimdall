@@ -23,11 +23,11 @@ const LEGAL: Record<
       },
       {
         heading: 'What is kept',
-        body: 'Your Google email address and permanent Google id, your workspaces and roles, a fingerprint of each API key and its settings, and a record of each request: the key, the models considered, the one that answered, the kind of work, time, tokens and cost.',
+        body: 'Your Google email address and permanent Google id, your workspaces and roles, a fingerprint of each API key and its settings, and a record of each request: the key, the models considered, the one that answered, the kind of work, time, tokens and cost. Provider keys you connect are stored encrypted.',
       },
       {
         heading: 'Your messages',
-        body: 'They are passed to OpenRouter and to the company that runs the chosen model, under their own terms. If the server has a task reader, a second model also sees the latest messages. Heimdall does not put messages or answers in its log. If your program sends an Idempotency-Key, the answer is kept for 24 hours and then deleted.',
+        body: 'They are passed to OpenRouter, or to the provider you connected, and to the company that runs the chosen model, under their own terms. If the server has a task reader, a second model also sees the latest messages. If your workspace turns on judging, a sample of messages and answers also goes through OpenRouter to the judge’s host. Heimdall does not put messages or answers in its log. If your program sends an Idempotency-Key, the answer is kept for 24 hours and then deleted.',
       },
       {
         heading: 'How long it is kept',
@@ -53,7 +53,7 @@ const LEGAL: Record<
       },
       {
         heading: 'Other companies',
-        body: 'Models are run by other companies through OpenRouter. Their terms apply to what they receive.',
+        body: 'Models are run by other companies, reached through OpenRouter or a provider you connect. Their terms apply to what they receive.',
       },
     ],
   },

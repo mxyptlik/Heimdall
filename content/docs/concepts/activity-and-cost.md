@@ -18,6 +18,8 @@ order: 12
 2. It holds that amount. If that would pass a cap, the request is refused and nothing is sent.
 3. When the answer is done, the hold is replaced by the real cost.
 
+Calls on a workspace's own connected accounts count against the workspace's cap too, unless the person who runs the server counts them against a limit of your own instead. With that on, calls on a subscription plan are never stopped by a money limit, so a plan that charges your balance can go past it.
+
 A call that never started costs nothing. If the real cost is not known, for example after a crash, the whole hold counts as spent until the real cost is found.
 
 ## The log

@@ -29,6 +29,8 @@ Every error has a code and a message, in the shape your client expects.
 | `KEY_HAS_NO_MODEL`       | 403    | None of the key's models may be used in this workspace.                  | No. Change the key's list                 |
 | `MODEL_NOT_ALLOWED`      | 403    | Your rules do not allow the model you named.                             | No                                        |
 | `WORKSPACE_SUSPENDED`    | 403    | The workspace is suspended.                                              | No. Ask whoever runs the server           |
+| `CONNECTION_NOT_ALLOWED` | 403    | The connection the request named is not allowed for it.                  | No                                        |
+| `KEY_HAS_NO_CONNECTION`  | 403    | The key's saved choice of connections is not valid.                      | No. Change the key                        |
 | `MODEL_NOT_FOUND`        | 404    | There is no such model.                                                  | No                                        |
 | `REQUEST_TOO_SLOW`       | 408    | The request took too long to arrive.                                     | Yes                                       |
 | `REQUEST_IN_PROGRESS`    | 409    | The first request with that `Idempotency-Key` is still running.          | Yes, shortly                              |
@@ -39,9 +41,11 @@ Every error has a code and a message, in the shape your client expects.
 | `BUDGET_BUSY`            | 429    | Other running requests are holding the rest of the budget.               | Yes, shortly                              |
 | `TOO_MANY_REQUESTS`      | 429    | Too many requests this minute.                                           | Yes, after `Retry-After`                  |
 | `TOO_MANY_RUNNING`       | 429    | Too many requests are running at once.                                   | Yes, after `Retry-After`                  |
+| `TOO_MANY_WRONG_KEYS`    | 429    | Too many wrong keys came from this address.                              | With the right key, at once               |
 | `PROVIDER_BUSY`          | 429    | The model's provider is busy.                                            | Yes, shortly                              |
 | `PROVIDER_REFUSED`       | 502    | The provider did not accept the request.                                 | Yes                                       |
 | `PROVIDER_FAILED`        | 502    | The call broke off. It may have been charged.                            | Your choice: it could be charged twice    |
+| `NO_SUITABLE_CONNECTION` | 503    | None of the workspace's connections can serve the model now.             | Later, or after changing your connections |
 | `LEDGER_UNAVAILABLE`     | 503    | Spending could not be checked, so nothing was sent.                      | Yes                                       |
 
 See [safe retries](/docs/concepts/idempotency-and-streaming) before you repeat a request that may have been charged.

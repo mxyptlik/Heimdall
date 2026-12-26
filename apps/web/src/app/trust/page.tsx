@@ -22,18 +22,25 @@ const STORED: readonly string[] = [
   'Keys: a fingerprint of each key, its last characters, its limits, and every change made to it.',
   'Requests: the key, the models considered, the one that answered, the kind of work, time, tokens and cost.',
   'Conversations: a fingerprint that keeps one on the same model. It is deleted 30 days after the last use.',
+  'Connections: the provider keys you save, encrypted by the server, with their last characters and what each provider says about usage and models.',
+  'Judging, if a workspace turns it on: a verdict and its cost for each judged request, not the text.',
 ];
 
 const PASSES: readonly { readonly title: string; readonly detail: string }[] = [
   {
     title: 'The model that answers',
     detail:
-      'Your messages go through OpenRouter to the company that runs the chosen model. Some of those companies store or train on what they get. A workspace can refuse them with one switch.',
+      'With no connections of your own, your messages go through OpenRouter to the company that runs the chosen model. With connections, they go to the provider you connected, and to whoever it passes them on to. Some of those companies store or train on what they get. One switch makes a workspace use only those that say they neither keep nor train on it.',
   },
   {
     title: 'The model that reads the kind of work',
     detail:
       'If the person who runs the server turned this on, your latest messages also go to a small model that says what kind of work it is. The switch above does not cover it.',
+  },
+  {
+    title: 'A judge of finished answers',
+    detail:
+      'Off unless the server and then the workspace turn it on. For a sample of requests that use auto, the latest message, a little of what came before and the answer go through OpenRouter to one named host, which is told not to collect them. A filter removes keys and passwords that are easy to spot, and can miss some. The switch above does not cover it.',
   },
   {
     title: 'Answers, for 24 hours',

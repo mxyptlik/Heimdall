@@ -35,7 +35,7 @@ const RESPONSIBILITIES: readonly { concern: string; app: string; heimdall: strin
   {
     concern: 'Provider credentials',
     app: 'Never sees them',
-    heimdall: 'Uses the server owner’s OpenRouter key',
+    heimdall: 'Uses your connected accounts, or the server owner’s OpenRouter key if you have none',
   },
   {
     concern: 'Spend authority',
@@ -119,6 +119,7 @@ export default function ProductPage() {
         <SectionTitle id="rules">Set the rules. Control the spend.</SectionTitle>
         <ul className="max-w-[72ch] list-disc space-y-2 pl-6">
           <li>Choose which models may be used, and which never.</li>
+          <li>Connect your own provider accounts, and choose which may be used.</li>
           <li>Aim for best, balanced or cheapest.</li>
           <li>Give each key its own limit, models and expiry.</li>
           <li>A call that could pass a spending cap is refused before it is sent.</li>

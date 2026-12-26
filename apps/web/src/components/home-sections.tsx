@@ -108,9 +108,12 @@ export function HomeSections() {
         <details className="border-t border-border py-4 min-[901px]:col-start-2 max-[901px]:col-auto">
           <summary className="min-h-11 py-2 font-semibold">Can I bring my own provider?</summary>
           <p className="mt-4 text-muted">
-            Not yet. All calls go through the OpenRouter account of whoever runs the server, up to
-            the cap set for your workspace.
+            Yes. An owner or admin can connect an OpenRouter, OpenCode Go, OpenCode Zen, OpenAI,
+            Anthropic, Google AI Studio or Vercel AI Gateway key. With no connection, calls go
+            through the OpenRouter account of whoever runs the server, up to your workspace’s cap.
+            Once you connect one, your requests go through your connections.
           </p>
+          <Link href="/docs/concepts/connections">How connections work</Link>
         </details>
         <details className="border-t border-border py-4 min-[901px]:col-start-2 max-[901px]:col-auto">
           <summary className="min-h-11 py-2 font-semibold">
@@ -125,15 +128,16 @@ export function HomeSections() {
         <details className="border-t border-border py-4 min-[901px]:col-start-2 max-[901px]:col-auto">
           <summary className="min-h-11 py-2 font-semibold">Can I self-host?</summary>
           <p className="mt-4 text-muted">
-            Yes, from the source code. You need PostgreSQL and an OpenRouter key.
+            Yes, from the source code. You need PostgreSQL, Node for the website, and an OpenRouter
+            key.
           </p>
           <Link href="/self-host">Self-hosting requirements</Link>
         </details>
         <details className="border-t border-border py-4 min-[901px]:col-start-2 max-[901px]:col-auto">
           <summary className="min-h-11 py-2 font-semibold">What is the pricing?</summary>
           <p className="mt-4 text-muted">
-            There is none. Heimdall is not sold or hosted. Whoever runs the server pays OpenRouter
-            for the models used.
+            There is none. Heimdall is not sold. You pay your own providers for calls on your
+            connections, and whoever runs the server pays OpenRouter for the rest.
           </p>
         </details>
       </section>

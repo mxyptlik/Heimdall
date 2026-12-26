@@ -146,7 +146,7 @@ Verification/recovery codes are deliberately logged because `HEIMDALL_EMAIL_DELI
 
 Suggested checks:
 
-1. Open the signup page, enter name, email and password, and submit. Use the founder bootstrap email `favoursam49@gmail.com` initially. Other emails require whitelist admission while registration is invite-only.
+1. Open the signup page, enter name, email and password, and submit. Use the founder bootstrap email `owner@example.com` initially. Other emails require whitelist admission while registration is invite-only.
 2. Enter the verification code shown in the gateway logs. Confirm you reach the authenticated console.
 3. Sign out, then sign in with the password. Test a wrong password too.
 4. Request password recovery, take the code from the logs, set a new password, and confirm that the old password fails and the new one succeeds.

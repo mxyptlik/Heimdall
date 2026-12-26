@@ -31,6 +31,11 @@ const PAGES: readonly { slug: string; title: string; blurb: string }[] = [
     blurb: 'Models, keys, limits and people.',
   },
   {
+    slug: 'concepts/connections',
+    title: 'Your own provider accounts',
+    blurb: 'What you can connect, and who pays.',
+  },
+  {
     slug: 'concepts/activity-and-cost',
     title: 'Cost and the log',
     blurb: 'How money is held and counted, and what the log shows.',

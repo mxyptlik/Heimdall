@@ -18,7 +18,7 @@ There are currently 75 FE cards: 72 required and three deferred. This count is a
 - Platform dashboard controls invite-only/open signup, including an email allowlist. Default production admission remains invite-only until the founder changes it.
 - Required login capabilities: email/password, Google and GitHub. Apple is optional, initially disabled, and cannot block the first release.
 - Full name/email/password required at registration; company/team, role, intended use and short bio optional. Credentials belong to the IdP, not profile storage.
-- Founder owns public-release, paid-infrastructure and publication approval. Initial support recipient/admin identity: favoursam49@gmail.com, stored in operator configuration and provisioned only after identity verification through restricted bootstrap. An email match does not grant authority.
+- Founder owns public-release, paid-infrastructure and publication approval. Initial support recipient/admin identity: owner@example.com, stored in operator configuration and provisioned only after identity verification through restricted bootstrap. An email match does not grant authority.
 - TOTAL paid test allowance is USD 2.00, across all provider/classifier/evaluation calls and retries. Not per run or per task. No purchase of infrastructure is included.
 - External setup and user configuration are collected at the very end through FE075. No immediate keys are required for local development. Retention values and project license are final-activation decisions, not permission to skip their implementation hooks.
 
@@ -203,7 +203,7 @@ Support:
 - Prevent customer access to internal notes or other tenants' tickets.
 
 The nominated support recipient and initial platform administrator
-email is favoursam49@gmail.com.
+email is owner@example.com.
 Keep it in operator configuration, not public frontend code.
 An email match alone must not grant administrator privileges.
 Provision the verified account through a restricted bootstrap process.

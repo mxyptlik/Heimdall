@@ -10,6 +10,14 @@ export const metadata = {
 
 const CHANGES: readonly { readonly date: string; readonly items: readonly string[] }[] = [
   {
+    date: '2026-12-26',
+    items: [
+      'A workspace can connect its own provider accounts, put them in order, and choose which may be used.',
+      'An evidence report shows how requests turned out, by kind of work and model.',
+      'A second model can judge a sample of finished answers, if the server and the workspace turn it on. It changes no pick.',
+    ],
+  },
+  {
     date: '2026-12-24',
     items: [
       'A Usage page shows what was spent over time, by model, key, person and kind of work. The list of requests can be saved as a spreadsheet.',

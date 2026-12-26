@@ -26,7 +26,7 @@ Heimdall compares about 300 models. For each one it keeps what the model can do,
 
 ## Where the data comes from
 
-Abilities, sizes and prices come from OpenRouter. Scores come from public tests and papers. The facts are a snapshot and do not update themselves.
+Abilities, sizes and prices come from OpenRouter. Scores come from public tests and papers. These facts are a snapshot and do not update themselves. What your own connections offer is read from each provider, about hourly unless the server turns that off.
 
 ## What is missing
 

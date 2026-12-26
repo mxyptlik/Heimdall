@@ -18,7 +18,8 @@ Heimdall sits between your AI agent and the models it uses. For each piece of wo
 
 1. Sign in on the [workspaces page](/workspaces) with the Google account that was invited. The person who runs your Heimdall server creates the workspace and sets its spending cap.
 2. Create an API key. Choose what it may do, how much it may spend, which models it may use and when it expires. The key is shown once, so save it on your server.
-3. Point your agent or program at Heimdall's address, with that key and the model name `auto`.
+3. To pay with your own provider accounts, an owner or admin can [connect them](/docs/concepts/connections). This is optional.
+4. Point your agent or program at Heimdall's address, with that key and the model name `auto`.
 
 - [Python quickstart](/docs/guides/quickstart-python)
 - [TypeScript quickstart](/docs/guides/quickstart-typescript)

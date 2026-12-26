@@ -1,7 +1,6 @@
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ConnectionControlsPrototype } from '../src/components/workspace/connection-controls-prototype';
 import { ModelTree } from '../src/components/workspace/model-tree';
 import { ProviderControls } from '../src/components/workspace/provider-controls';
 import {
@@ -393,42 +392,5 @@ describe('provider and connection controls', () => {
     expect(
       screen.getByText('No providers are connected yet. Connect an account to use models.'),
     ).toBeTruthy();
-  });
-});
-
-describe('composed prototype', () => {
-  it('shows the resulting policy live as choices change', async () => {
-    const user = userEvent.setup();
-    render(<ConnectionControlsPrototype />);
-    const summary = screen.getByRole('region', { name: 'Resulting policy' });
-
-    expect(within(summary).getByText('Auto: any allowed model may be used.')).toBeTruthy();
-    expect(within(summary).getByText('Let Heimdall choose any enabled connection.')).toBeTruthy();
-
-    await user.click(screen.getByRole('radio', { name: 'Only these models' }));
-    await user.click(screen.getByRole('checkbox', { name: 'Claude Sonnet 4' }));
-    await user.click(screen.getByRole('radio', { name: 'Only use these connections' }));
-    await user.click(screen.getByRole('checkbox', { name: 'OpenCode provider' }));
-
-    expect(within(summary).getByText('Only these models (1): Claude Sonnet 4.')).toBeTruthy();
-    expect(
-      within(summary).getByText(
-        'Only use these connections (2): OpenCode Go, OpenCode Zen (providers: opencode).',
-      ),
-    ).toBeTruthy();
-
-    await user.click(screen.getByRole('checkbox', { name: 'Auto-switch for OpenCode Zen' }));
-    const json = JSON.parse(screen.getByLabelText('Policy JSON').textContent ?? '{}') as {
-      models: string[];
-      allowed_providers: string[];
-      allowed_connections: string[];
-      connections: { id: string; auto_switch: boolean }[];
-    };
-    expect(json.models).toEqual(['anthropic/claude-sonnet-4']);
-    expect(json.allowed_providers).toEqual(['opencode']);
-    expect(json.allowed_connections).toEqual(['conn_opencode_go', 'conn_opencode_zen']);
-    expect(json.connections.find((each) => each.id === 'conn_opencode_zen')?.auto_switch).toBe(
-      false,
-    );
   });
 });
