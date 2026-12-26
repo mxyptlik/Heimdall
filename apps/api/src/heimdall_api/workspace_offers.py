@@ -5,16 +5,18 @@ is returned is for that workspace alone. It must never be given to the shared ro
 model choices or offer store.
 """
 
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
+from typing import Any
 
-from .catalog import Catalog
-from .discovery import Card, discover
+from .catalog import Catalog, Unusable, image_ceiling, make_model
+from .discovery import Card, discover, names_of, own_name
 from .model_identity import offer_card_model
 from .offer import Offer
-from .offer_catalog import offer_problem
-from .offer_matching import match_card
+from .offer_card import as_card
+from .offer_catalog import NOT_CHAT_KINDS, offer_problem
+from .offer_matching import CardIndex, match_card
 
 type FillGaps = Callable[[str, Sequence[Offer]], Awaitable[list[Offer]]]
 """`OfferStore.fill_gaps`."""
@@ -77,18 +79,16 @@ def add_cards(
 
     # A shared offer with a card would be left with two, and one without is held back for a
     # reason, such as an absurd price, that a workspace's own model must not lift.
-    dropped = [
-        card
-        for card in new
-        if any(match_card(offer, [card]) is not None for offer in merged.shared)
-    ]
-    cards = tuple(card for card in new if card not in dropped)
+    taken = _taken(new, merged.shared)
+    dropped = CardIndex(card for card in new if card["model_id"] in taken)
+    cards = tuple(card for card in new if card["model_id"] not in taken)
 
     usable: list[Offer] = []
+    every = CardIndex((*current, *cards))
     for offer in merged.added:
-        if any(match_card(offer, [card]) is not None for card in dropped):
+        if any(match_card(offer, [card]) is not None for card in dropped.near(offer)):
             continue
-        card = match_card(offer, (*current, *cards))
+        card = every.match(offer)
         if card is None or "family" not in card:
             continue
         # No other name borrows a card's identity and price, whatever its canonical id says.
@@ -97,3 +97,116 @@ def add_cards(
         if offer_problem(offer, card, model_id=card["model_id"], today=today) is None:
             usable.append(offer)
     return WorkspaceOffers((*merged.shared, *usable), tuple(usable), cards)
+
+
+def _taken(new: Sequence[Card], shared: Iterable[Any]) -> set[str]:
+    """The names of new cards that a shared offer would match."""
+    index = CardIndex(new)
+    return {
+        str(card["model_id"])
+        for offer in shared
+        for card in index.near(offer)
+        if match_card(offer, [card]) is not None
+    }
+
+
+# --- The rows a list is listed from ---------------------------------------------------------------
+#
+# Listing builds no `Offer`: what it needs of one is derived when the list is read, and stored.
+
+_IDENTITY = ("model_id", "provider", "family", "variant", "is_router", "released", "retires")
+
+
+@dataclass(frozen=True)
+class Derived:
+    """What is stored for one offer of one connection's list."""
+
+    offer_id: str
+    names: list[str]
+    card_name: str | None
+    card: Mapping[str, Any] | None
+    offer: str
+    """The filled offer as JSON."""
+
+
+@dataclass(frozen=True)
+class Listed:
+    """One stored row as listing reads it."""
+
+    offer: Any
+    """The fields of an `Offer` that matching and choosing a connection read, unvalidated."""
+    card_name: str | None
+    card: Mapping[str, Any] | None
+
+
+def derive(base: Catalog | None, offers: Sequence[Offer], today: date) -> list[Derived]:
+    """One row for each offer, already filled. Without `base` no offer gets a card."""
+    built: dict[str, Card] = {}
+    if base is not None:
+        # No scorecard name is taken here: which of these names it has is asked when listing.
+        empty = replace(base, cards=(), models={}, known=frozenset(), shared=None)
+        built = {
+            str(c["model_id"]): c for c in discover(empty, offers, today).matching if "family" in c
+        }
+    rows = []
+    for offer in offers:
+        name = own_name(offer)
+        card_name = name if name in built else None
+        identity = built[name] if card_name is not None and name is not None else None
+        card: dict[str, Any] | None = None
+        if base is not None and offer.kind not in NOT_CHAT_KINDS:
+            card = as_card(offer, identity or {"model_id": name or offer.id, "scores": []})
+            if _unusable(card, today):
+                card = None
+        rows.append(
+            Derived(offer.id, sorted(names_of(offer)), card_name, card, offer.model_dump_json())
+        )
+    return rows
+
+
+def _unusable(card: Mapping[str, Any], today: date) -> bool:
+    try:
+        make_model(card, today, image_ceiling(card["model_id"]))
+    except (Unusable, KeyError, TypeError, ValueError, ArithmeticError, AttributeError):
+        return True
+    return False
+
+
+def evaluate(
+    rows: Sequence[Listed], shared: Sequence[Offer], current: Sequence[Card], today: date
+) -> dict[str, list[tuple[Any, Mapping[str, Any]]]]:
+    """By model name, the offers only these rows add that can be used, each with its card.
+
+    The same rules as `merge` and `add_cards`, without building an `Offer`.
+    """
+    taken = {(offer.connection, offer.id) for offer in shared}
+    rows = sorted(
+        (r for r in rows if (r.offer.connection, r.offer.id) not in taken),
+        key=lambda r: (r.offer.connection, r.offer.id),
+    )
+    existing = {card["model_id"] for card in current}
+    new: dict[str, Card] = {}
+    for row in rows:
+        if row.card is not None and row.card_name is not None and row.card_name not in existing:
+            new.setdefault(row.card_name, {**row.card, "released": None, "generated": True})
+    dropped_names = _taken(list(new.values()), shared)
+    dropped = CardIndex(c for n, c in new.items() if n in dropped_names)
+    every = CardIndex((*current, *(c for n, c in new.items() if n not in dropped_names)))
+    found: dict[str, list[tuple[Any, Mapping[str, Any]]]] = {}
+    for row in rows:
+        offer = row.offer
+        if row.card is None:
+            continue
+        if any(match_card(offer, [card]) is not None for card in dropped.near(offer)):
+            continue
+        card = every.match(offer)
+        if card is None or "family" not in card or not _own_name(offer, card["model_id"]):
+            continue
+        facts = {**row.card, **{key: card[key] for key in _IDENTITY if key in card}}
+        facts["name"] = card.get("name", facts["name"])
+        facts["scores"] = card.get("scores", [])
+        facts["open_weight"] = card.get("open_weight", row.card.get("open_weight"))
+        if _unusable(facts, today):
+            continue
+        found.setdefault(str(card["model_id"]), []).append((offer, facts))
+    return found

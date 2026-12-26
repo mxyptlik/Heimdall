@@ -57,6 +57,7 @@ from .score_fetch import ScoreFetch
 from .signin import SignIn
 from .sources import SOURCES
 from .usage import key_usage_route
+from .workspace_lists import WorkspaceListRefresher, WorkspaceLists, keep_workspace_lists
 
 log = logging.getLogger("heimdall")
 
@@ -122,12 +123,20 @@ def create_app(settings: Settings) -> FastAPI:
             app.state.plan_usage = plan_usage
             app.state.plan_backoff = backoff
             app.state.offers = OfferStore(pool)
+            # Off with offer refresh, and then stored lists are not used either.
+            lists_on = (
+                settings.workspace_lists
+                and settings.offer_interval_s > 0
+                and app.state.connections.available
+            )
             connection_service = ConnectionService(
                 app.state.connections,
                 app.state.offers,
                 app.state.plan_usage,
                 cards=settings.catalog.cards if settings.catalog is not None else (),
                 backoff=backoff,
+                lists=WorkspaceLists(pool) if lists_on else None,
+                base=settings.catalog,
             )
             app.state.connection_service = connection_service
             if live is None and await app.state.preferences.anyone_limits():
@@ -225,6 +234,7 @@ def create_app(settings: Settings) -> FastAPI:
                 client,
                 interval=timedelta(seconds=interval_s),
                 keys=keys,
+                references=lists_on,
             )
             app.state.refresher = refresher
             plan_refresher = PlanUsageRefresher(
@@ -282,6 +292,20 @@ def create_app(settings: Settings) -> FastAPI:
                 if settings.offer_interval_s > 0
                 else None
             )
+            list_keeper = (
+                asyncio.create_task(
+                    keep_workspace_lists(
+                        WorkspaceListRefresher(
+                            pool,
+                            app.state.connections,
+                            offers=app.state.offers,
+                            base=settings.catalog,
+                        )
+                    )
+                )
+                if lists_on
+                else None
+            )
             try:
                 yield
             finally:
@@ -290,6 +314,10 @@ def create_app(settings: Settings) -> FastAPI:
                     score_keeper.cancel()
                     with suppress(asyncio.CancelledError):
                         await score_keeper
+                if list_keeper is not None:
+                    list_keeper.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await list_keeper
                 if finder is not None:
                     finder.cancel()
                     with suppress(asyncio.CancelledError):
