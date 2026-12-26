@@ -8,15 +8,18 @@ import uuid
 from collections.abc import AsyncIterator, Coroutine
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import httpx
 import pytest
+from fastapi import FastAPI, Header, Request
+from fastapi.responses import JSONResponse
 
 from heimdall_api import db, judge
-from heimdall_api.access import Access, Limits
+from heimdall_api.access import Access, Limits, Person
 from heimdall_api.config import ConfigError, _judge
 from heimdall_api.connection_policy import ConnectionPolicy, ConnectionTarget
+from heimdall_api.errors import ApiError
 from heimdall_api.evidence import read_evidence
 from heimdall_api.formats.base import Turns
 from heimdall_api.leaving import _ERASE
@@ -718,3 +721,70 @@ async def test_the_server_judges_a_stream(
     finally:
         await gateway.client.aclose()
         gateway.kill()
+
+
+async def test_only_owners_and_admins_turn_it_on(pool: db.Database) -> None:
+    b = await bench(pool, on=False)
+    access, store = Access(pool), PreferenceStore(pool)
+    who = {}
+    for role in ("owner", "admin", "developer", "viewer"):
+        account = await pool.fetchval(
+            "INSERT INTO core.accounts (issuer, subject, email) VALUES ('test', $1, 'x')"
+            " RETURNING id",
+            f"{role}-{b.workspace}",
+        )
+        await pool.execute(
+            "INSERT INTO core.members (workspace_id, account_id, role) VALUES ($1, $2, $3)",
+            b.workspace,
+            account,
+            role,
+        )
+        who[role] = account
+    app = FastAPI()
+    app.state.judge = b.judge
+
+    @app.exception_handler(ApiError)
+    async def refused(_: Request, exc: ApiError) -> JSONResponse:
+        return JSONResponse({"code": exc.code}, exc.status)
+
+    def me(who: Annotated[str, Header()]) -> Person:
+        return Person(uuid.UUID(who), "x")
+
+    app.include_router(judge.judge_routes(me, lambda: access, lambda: store))
+    path = f"/v1/workspaces/{b.workspace}/routing/judge"
+    wanted = {"on": True, "model": MODEL, "host": HOST}
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+
+        async def put(role: str, body: dict[str, Any]) -> httpx.Response:
+            return await client.put(path, json=body, headers={"who": str(who[role])})
+
+        for role in ("developer", "viewer"):
+            assert (await put(role, wanted)).status_code == 403
+        assert (await put("owner", {**wanted, "host": "other"})).status_code == 400
+        assert (await store.get(b.workspace)).judge_model is None
+        assert (await put("admin", wanted)).json()["on"] is True
+        saved = await pool.fetchrow(
+            "SELECT judge_by, judge_at FROM core.preferences WHERE workspace_id = $1", b.workspace
+        )
+        assert saved is not None and saved["judge_by"] == who["admin"] and saved["judge_at"]
+        seen = await client.get(path, headers={"who": str(who["viewer"])})
+        assert seen.json()["on"] is True
+        assert (await put("owner", {"on": False})).json()["on"] is False
+
+
+async def test_the_judge_never_holds_up_the_caller(pool: db.Database) -> None:
+    b = await bench(pool)
+    b.fake.gate = asyncio.Event()  # The judge does not answer until this is set.
+    sample = b.judge.offer(b.workspace, await b.preferences(), ConnectionPolicy(), turns(), "chat")
+    assert sample is not None
+    sample.whole(json.dumps({"choices": [{"message": {"content": REPLY}}]}).encode())
+    sample.deliver(await b.request())  # Returns at once: nothing here is awaited.
+    for _ in range(200):
+        if b.fake.seen:
+            break
+        await asyncio.sleep(0.01)
+    assert b.fake.seen and [r["verdict"] for r in await b.rows()] == [None]
+    b.fake.gate.set()
+    await b.finish()
+    assert [r["verdict"] for r in await b.rows()] == ["pass"]
