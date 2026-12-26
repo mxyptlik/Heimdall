@@ -333,6 +333,24 @@ class Ledger:
         )
         return found
 
+    async def _hold_connections(
+        self, conn: asyncpg.pool.PoolConnectionProxy, workspace: str
+    ) -> None:
+        """Lock the workspace, then all its connections, before any conversation row is locked.
+
+        Deleting a connection locks it and then rewrites the conversation rows naming it. A
+        settlement holding such a row must never still be waiting for a connection. The
+        workspace comes first, as in deleting and reordering through the API: a call a sweep
+        already closed does not lock it while settling.
+        """
+        await conn.execute(
+            "SELECT 1 FROM core.workspaces WHERE id = $1 FOR NO KEY UPDATE", workspace
+        )
+        await conn.execute(
+            "SELECT 1 FROM core.connections WHERE workspace_id = $1 ORDER BY id FOR KEY SHARE",
+            workspace,
+        )
+
     async def _lock_note(
         self, conn: asyncpg.pool.PoolConnectionProxy, memory: ConnectionMemory
     ) -> None:
@@ -1789,6 +1807,7 @@ class Ledger:
                     )
                 await conn.fetchrow(sql, *args)
                 if stored is not None:
+                    await self._hold_connections(conn, stored.workspace)
                     if confirmed_success:
                         await self._lock_note(conn, stored)
                     await self._finalize_pending_safe(
@@ -1839,6 +1858,7 @@ class Ledger:
         try:
             async with self._pool.acquire(timeout=10) as conn, conn.transaction():
                 await conn.fetchrow(sql, *args)
+                await self._hold_connections(conn, stored.workspace)
                 if confirmed_success:
                     await self._lock_note(conn, stored)
                 await self._finalize_pending_safe(
