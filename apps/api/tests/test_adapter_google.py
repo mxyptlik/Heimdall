@@ -93,7 +93,7 @@ async def test_chat_json_request_auth_headers_and_unconsumed_reply() -> None:
     request = seen[0]
     assert request.method == "POST"
     assert request.url == httpx.URL(BASE + "/chat/completions")
-    assert request.headers["x-goog-api-key"] == KEY
+    assert "x-goog-api-key" not in request.headers
     assert request.headers["authorization"] == f"Bearer {KEY}"
     assert request.headers["content-type"] == "application/json"
     assert request.headers["accept-encoding"] == "identity"

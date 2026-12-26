@@ -238,7 +238,8 @@ class Refresher:
         if auth == "anthropic":
             return {"x-api-key": key, "anthropic-version": "2023-06-01"}
         if auth == "google":
-            return {"x-goog-api-key": key, "Authorization": f"Bearer {key}"}
+            # Google's native list refuses a request that also carries Authorization.
+            return {"x-goog-api-key": key}
         return {"Authorization": f"Bearer {key}"}
 
     def _source(self, connection: str) -> Source:
