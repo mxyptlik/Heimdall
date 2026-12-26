@@ -162,7 +162,7 @@ async def test_keyed_sources_send_their_providers_headers(
         assert "authorization" not in request.headers
     else:
         assert request.headers["x-goog-api-key"] == key
-        assert request.headers["authorization"] == f"Bearer {key}"
+        assert "authorization" not in request.headers
         assert "x-api-key" not in request.headers
 
 
@@ -502,6 +502,10 @@ async def test_every_page_of_a_list_is_read(
     first, second = (dict(request.url.params) for request in asked)
     assert first == {SIZE_PARAM[connection]: "1000"}
     assert second == {SIZE_PARAM[connection]: "1000", CURSOR_PARAM[connection]: cursor}
+    if connection == "google-ai-studio":
+        for request in asked:
+            assert request.headers["x-goog-api-key"] == GOOGLE_KEY
+            assert "authorization" not in request.headers
     assert all(ALL_KEYS[connection] not in str(request.url) for request in asked)
     assert ALL_KEYS[connection] not in caplog.text
 

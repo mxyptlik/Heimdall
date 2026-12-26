@@ -450,6 +450,6 @@ def auth_headers(provider: Provider, api_key: str) -> dict[str, str]:
     """Headers a provider needs for a request, including its key. Never logged."""
     if provider.auth == "anthropic":
         return {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
-    if provider.auth == "google":
-        return {"x-goog-api-key": api_key, "Authorization": f"Bearer {api_key}"}
+    # Every base URL here is called in the OpenAI way, Google's /v1beta/openai included: the key
+    # goes once, as a Bearer token. Google's native list takes x-goog-api-key (see refresh.py).
     return {"Authorization": f"Bearer {api_key}"}

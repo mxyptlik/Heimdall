@@ -923,10 +923,7 @@ def test_auth_headers_for_each_provider_style() -> None:
         "x-api-key": key,
         "anthropic-version": "2023-06-01",
     }
-    assert auth_headers(provider_of("google-ai-studio"), key) == {
-        "x-goog-api-key": key,
-        "Authorization": f"Bearer {key}",
-    }
+    assert auth_headers(provider_of("google-ai-studio"), key) == {"Authorization": f"Bearer {key}"}
     with pytest.raises(ApiError) as refused:
         provider_of("no-such-provider")
     assert (refused.value.status, refused.value.code) == (400, "INVALID_REQUEST")

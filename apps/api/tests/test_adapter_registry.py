@@ -75,7 +75,7 @@ async def test_adapter_for_builds_each_concrete_provider_adapter(
         assert request.headers["anthropic-version"] == "2023-06-01"
     elif provider == "google-ai-studio":
         assert request.headers["authorization"] == f"Bearer {KEY}"
-        assert request.headers["x-goog-api-key"] == KEY
+        assert "x-goog-api-key" not in request.headers
     else:
         assert request.headers["authorization"] == f"Bearer {KEY}"
         assert "x-goog-api-key" not in request.headers

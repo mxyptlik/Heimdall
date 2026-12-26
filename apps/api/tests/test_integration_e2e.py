@@ -472,7 +472,7 @@ async def test_every_provider_adapter_dispatches_through_the_app(
                 assert sent.headers["x-api-key"] == secret
                 assert "authorization" not in sent.headers
             elif provider == "google-ai-studio":
-                assert sent.headers["x-goog-api-key"] == secret
+                assert "x-goog-api-key" not in sent.headers
                 assert sent.headers["authorization"] == f"Bearer {secret}"
             else:
                 assert sent.headers["authorization"] == f"Bearer {secret}"
