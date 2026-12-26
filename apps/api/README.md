@@ -273,6 +273,7 @@ Optional, for people and limits:
 | `HEIMDALL_CONCURRENT_REQUESTS`                                                | 50 unless set                                                                                                          |
 | `HEIMDALL_WORKERS`                                                            | Whole number from 1 to 64. 1 unless set; more starts that many processes on the same port                              |
 | `HEIMDALL_OFFER_INTERVAL_S`                                                   | Background offer and plan usage refresh interval in seconds. 3600 unless set; 0 turns both off (otherwise 60 to 86400) |
+| `HEIMDALL_WORKSPACE_LISTS` | Hourly read of each connected account's model list with its own key. 1 unless set; 0 turns it off (also off when offer refresh is off) |
 | `HEIMDALL_PLAN_BACKOFF_START_S`                                               | First wait before re-checking a plan whose renewal time is unknown. 900 (15 minutes) unless set                        |
 | `HEIMDALL_PLAN_BACKOFF_FACTOR`                                                | Growth multiplier for each further unknown-renewal check. 2 unless set (whole number from 1 to 100)                    |
 | `HEIMDALL_PLAN_BACKOFF_CAP_S`                                                 | Largest wait between unknown-renewal checks. 28800 (8 hours) unless set                                                |

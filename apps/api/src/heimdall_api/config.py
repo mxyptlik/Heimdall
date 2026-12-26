@@ -56,6 +56,8 @@ class Settings:
     workers: int
     offer_interval_s: float
     """How often the background offer and plan usage refreshes run. Zero turns them off."""
+    workspace_lists: bool = True
+    """Read each connection's model list with its own key, while offer refresh is on."""
     plan_backoff_start_s: float = 900.0
     """First wait before re-checking a plan whose renewal time is unknown (15 minutes)."""
     plan_backoff_factor: int = 2
@@ -251,6 +253,9 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         raise ConfigError("HEIMDALL_OFFER_INTERVAL_S must be 0 (off) or from 60 to 86400") from exc
     if not (offer_interval == 0 or 60 <= offer_interval <= 86400):
         raise ConfigError("HEIMDALL_OFFER_INTERVAL_S must be 0 (off) or from 60 to 86400")
+    workspace_lists = env.get("HEIMDALL_WORKSPACE_LISTS", "1").strip() or "1"
+    if workspace_lists not in ("0", "1"):
+        raise ConfigError("HEIMDALL_WORKSPACE_LISTS must be 0 (off) or 1")
     plan_backoff_start_s, plan_backoff_factor, plan_backoff_cap_s = _plan_backoff(env)
     if not 0 <= cap <= MAX_CAP_NANOS:
         raise ConfigError("HEIMDALL_CAP_USD must be between 0 and 1000000")
@@ -304,6 +309,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         port=port,
         workers=workers,
         offer_interval_s=offer_interval,
+        workspace_lists=workspace_lists == "1",
         plan_backoff_start_s=plan_backoff_start_s,
         plan_backoff_factor=plan_backoff_factor,
         plan_backoff_cap_s=plan_backoff_cap_s,
