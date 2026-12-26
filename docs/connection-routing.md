@@ -33,6 +33,8 @@ Where the renewal time is unknown, try again now and then with growing waits (15
 
 Offers of one model can differ in window, price, privacy and how it is run. Each keeps its own facts. Two offers count as one model only when they match the same card, so a wrong match would send a request to a different model. No match is safer.
 
+A long-prompt price starts at the offer's threshold. On OpenRouter and Vercel a prompt of exactly that many input tokens already pays it. On other connections only a longer prompt does.
+
 ## When a plan runs out
 
 Decided by the user on 2026-12-24: **switching to a paid connection is on by default.** Someone who connects a pay-as-you-go account means to use it.
@@ -40,7 +42,7 @@ Decided by the user on 2026-12-24: **switching to a paid connection is on by def
 - While connecting one, the page says so in plain words, with the switch beside it: "When your plan runs out, Heimdall carries on with this account, and you pay for what it uses. You can turn this off here or later in Settings."
 - The switch belongs to each paid connection. When it is off, that connection is used only if the user names it.
 - The spending cap always holds, switched on or not.
-- The usage page and the receipt show when a request went to a paid connection because a plan had run out.
+- The usage page and the receipt show when a request went to a paid connection, and which connection it was. They say "A plan ran out" only with proof: the plan's usage figures show a limit used up, or its refusal said that money, credit or a spending limit was gone. A rate limit, an outage or a bare status is not proof, and every plan passed over as used up or resting must be proven. Otherwise they say only that the first connection could not serve the request. A move from one paid connection to another is never called a plan running out.
 - When the plan renews, new conversations use it again. One already under way moves back only if that is worth losing its cache.
 
 ## Subscriptions and provider accounts
@@ -268,7 +270,8 @@ plan-usage pages.
   keys, ciphertext or raw provider text.
 - **Cost fallback:** `costs.py` (`price_from_model`, `price_from_offer`, `cost_of`) calculates
   exact nano-dollar costs from token counts for all three formats when a provider returns no
-  dollar cost, using `Decimal`, rounding each component up, strict long-prompt thresholds and
+  dollar cost, using `Decimal`, rounding each component up, long-prompt thresholds (see "Not the
+  same thing twice") and
   the input price for missing cache prices. Provider-reported costs, including zero, remain
   authoritative. Migration `0020_calculated_cost.sql` adds the `calculated` cost source and keeps
   the old settlement function arity through a default. `Calls._finish` settles calculated costs
