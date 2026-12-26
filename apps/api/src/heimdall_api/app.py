@@ -18,6 +18,7 @@ from . import caller, db
 from .access import Access, Key, Limits
 from .books import DB_ERRORS, keep_books, keep_offers, ledger_down, ledger_errors
 from .calls import Calls, Plan
+from .catalog import SCORECARD, read_cards
 from .config import ConfigError, Settings, load_settings
 from .connection_service import ConnectionService
 from .connections import ConnectionStore
@@ -51,6 +52,7 @@ from .receipts import show_receipt, show_tasks
 from .rediscovery import Priced, Rediscovery
 from .refresh import DEFAULT_INTERVAL, Refresher
 from .routing import AUTO, Router
+from .score_fetch import ScoreFetch
 from .signin import SignIn
 from .sources import SOURCES
 from .usage import key_usage_route
@@ -243,6 +245,7 @@ def create_app(settings: Settings) -> FastAPI:
             )
             app.state.plan_refresher = plan_refresher
             finder = None
+            score_keeper = None
             if live is not None and settings.catalog is not None:
                 router, choosing = live, wishes
                 assert choosing is not None  # noqa: S101 - made with the catalog
@@ -253,8 +256,21 @@ def create_app(settings: Settings) -> FastAPI:
                     choosing.reload(found.listing, found.routing.known, found.public)
                     connection_service.set_cards(found.matching)
 
-                rediscovery = Rediscovery(settings.catalog, app.state.offers, take)
+                scored = settings.scores_url is not None and settings.scores_file is not None
+                rediscovery = Rediscovery(
+                    settings.catalog,
+                    app.state.offers,
+                    take,
+                    cards=read_cards(SCORECARD) if scored else (),
+                )
+                if settings.scores_url is not None and settings.scores_file is not None:
+                    scores = ScoreFetch(
+                        settings.scores_url, settings.scores_file, client, rediscovery.set_scores
+                    )
+                    scores.load()  # The kept file counts from the first check on.
                 await rediscovery.first_check()  # So that a restart loses no model.
+                if scored:
+                    score_keeper = asyncio.create_task(scores.keep())
                 finder = asyncio.create_task(rediscovery.keep())
             keeper = asyncio.create_task(
                 keep_books(
@@ -291,6 +307,10 @@ def create_app(settings: Settings) -> FastAPI:
                     list_keeper.cancel()
                     with suppress(asyncio.CancelledError):
                         await list_keeper
+                if score_keeper is not None:
+                    score_keeper.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await score_keeper
                 if finder is not None:
                     finder.cancel()
                     with suppress(asyncio.CancelledError):

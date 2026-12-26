@@ -21,6 +21,7 @@ from .offer_card import as_card
 from .offer_catalog import NOT_CHAT_KINDS
 from .offer_matching import match_card
 from .pool import Model
+from .score_file import apply
 from .sources import fill, model_prices, models_dev
 
 ROUTED = "openrouter"
@@ -376,11 +377,37 @@ def _marked(cards: Iterable[Card], new: set[str]) -> tuple[Card, ...]:
     return tuple({**c, "new": True} if c["model_id"] in new else c for c in cards)
 
 
+def _ranked(
+    base: Catalog,
+    built: Mapping[str, tuple[dict[str, Any], Model | None, dict[str, Any]]],
+    family: Mapping[str, str],
+) -> tuple[Catalog, dict[str, tuple[dict[str, Any], Model | None, dict[str, Any]]]]:
+    """`base` and the new cards with the score file's scores, and one ranking over both.
+
+    A score is a new model's only if it names that model's exact id.
+    """
+    assert base.shared is not None  # noqa: S101 - the caller asked
+    scores, scorecard = base.shared
+    # A new model without a known family is alone in one, so its scores vouch for no other.
+    stubs = [
+        card if name.split(":")[0] in family else {**card, "family": name}
+        for name, (card, _, _) in built.items()
+    ]
+    every = (*base.cards, *(card for card, _, _ in built.values()))
+    ranked = apply(replace(base, cards=every), scores, [*scorecard, *stubs])
+    found = {c["model_id"]: c["scores"] for c in ranked.cards}
+    built = {
+        name: ({**card, "scores": found[name]}, model, identity)
+        for name, (card, model, identity) in built.items()
+    }
+    return replace(base, ranker=ranked.ranker), built
+
+
 def discover(
     base: Catalog, offers: Iterable[Offer], today: date, seen: Sightings | None = None
 ) -> Discovered:
     """`offers` are what is sold now, as `OfferStore.present` gives them. Without `seen`,
-    nothing is marked new.
+    nothing is marked new. A `base` from `score_file.apply` also scores the new models.
 
     Always start from the scorecard's own catalog, not from an earlier result.
     """
@@ -423,6 +450,8 @@ def discover(
         if kin:
             family[name.split(":")[0]] = f"{maker}/{kin}"
     blockers = _set_apart(offers, built, scored)
+    if base.shared is not None:
+        base, built = _ranked(base, built, family)
 
     cards: list[Card] = list(base.cards)
     listing: list[Card] = list(base.cards)

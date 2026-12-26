@@ -11,8 +11,8 @@ from typing import Any
 import httpx
 import pytest
 
-from heimdall_api import rediscovery
-from heimdall_api.catalog import SCORECARD, Catalog, load_catalog
+from heimdall_api import rediscovery, score_fetch
+from heimdall_api.catalog import SCORECARD, Catalog, load_catalog, read_cards
 from heimdall_api.discovery import Discovered, discover
 from heimdall_api.errors import ApiError
 from heimdall_api.gates import (
@@ -25,10 +25,12 @@ from heimdall_api.gates import (
     line_of,
     reasons,
 )
+from heimdall_api.model_list import is_estimated
 from heimdall_api.offer import Offer
 from heimdall_api.offer_card import as_card
 from heimdall_api.ranking import Candidate, Estimate
 from heimdall_api.refresh import Refresher
+from heimdall_api.score_file import Entry, ScoreFile, apply
 from heimdall_api.shortlist import Place
 from heimdall_api.sources import BY_CONNECTION
 from heimdall_api.value import make_field, pick_from
@@ -382,3 +384,107 @@ async def test_only_what_appears_after_a_first_reading_is_marked_new(
         await release(world, sold("acme/rocket-1"), sold("acme/rocket-2"))
         await finder.check()
         assert [c["model_id"] for c in applied[-1].public if c.get("new")] == ["acme/rocket-2"]
+
+
+def score_file_for(*names: str, value: float = 90.0) -> ScoreFile:
+    entries = tuple(Entry(n, "coding", "a-site", None, None, None, value) for n in names)
+    return ScoreFile(TODAY, entries)
+
+
+def test_scores_reach_new_and_listed_cards() -> None:
+    base = load_catalog()
+    cards = read_cards(SCORECARD)
+    plain = discover(base, [offer()], TODAY)
+    name = "acme/rocket-1"
+    assert is_estimated(next(c for c in plain.public if c["model_id"] == name))
+    found = discover(apply(base, score_file_for(name), cards), [offer()], TODAY)
+    for listing in (found.public, found.listing, found.routing.cards, found.matching):
+        card = next(c for c in listing if c["model_id"] == name)
+        assert not is_estimated(card)
+        assert card["family"] == "acme"
+    assert found.routing.version != base.version
+    assert len(found.listing) == len(plain.listing)
+
+
+async def test_scores_apply_without_offers_and_a_new_file_is_applied_again() -> None:
+    applied: list[Discovered] = []
+    base = load_catalog()
+    name = next(c["model_id"] for c in base.cards if is_estimated(c) and c["variant"] is None)
+    finder = rediscovery.Rediscovery(
+        base,
+        Store(),  # type: ignore[arg-type]
+        applied.append,
+        cards=read_cards(SCORECARD),
+    )
+    await finder.check()
+    assert not applied
+    finder.set_scores(score_file_for(name))
+    await finder.check()
+    assert not is_estimated(next(c for c in applied[-1].public if c["model_id"] == name))
+    finder.set_scores(score_file_for(name, value=10.0))
+    await finder.check()
+    assert len(applied) == 2
+
+
+async def test_a_file_that_arrives_during_a_rebuild_is_not_lost(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    applied: list[Discovered] = []
+    store = Store()
+    finder = rediscovery.Rediscovery(
+        load_catalog(),
+        store,  # type: ignore[arg-type]
+        applied.append,
+        cards=read_cards(SCORECARD),
+    )
+    present = store.present
+
+    async def arrives(connection: str) -> list[Offer]:
+        finder.set_scores(score_file_for("acme/rocket-1"))
+        return await present(connection)
+
+    store.offers = [offer()]
+    monkeypatch.setattr(store, "present", arrives)
+    await finder.check()
+    monkeypatch.setattr(store, "present", present)
+    await finder.check()
+    assert [is_estimated(a.public[-1]) for a in applied] == [True, False]
+
+
+async def test_a_running_server_takes_the_score_file(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = next(
+        c["model_id"] for c in load_catalog().cards if is_estimated(c) and c["variant"] is None
+    )
+    body = {
+        "version": 1,
+        "date": TODAY.isoformat(),
+        "scores": [
+            {"model_id": name, "area": "coding", "source": "a-site", "effort": None, "value": 9}
+        ],
+    }
+    ready = asyncio.Event()
+
+    async def download(*_: object) -> bytes:
+        await ready.wait()
+        return json.dumps(body).encode()
+
+    monkeypatch.setattr(score_fetch, "_download", download)
+    env = {
+        "HEIMDALL_SCORES_URL": "https://scores.example/scores.json",
+        "HEIMDALL_SCORES_FILE": str(tmp_path / "kept.json"),
+    }
+    async with running_app(database_url, tmp_path, pool_file=False, env=env) as world:
+
+        async def estimated() -> bool:
+            found = await world.client.get("/v1/catalog", params={"search": name, "limit": 100})
+            return bool(next(m for m in found.json()["models"] if m["id"] == name)["estimated"])
+
+        async def scored() -> bool:
+            return not await estimated()
+
+        assert await estimated()
+        ready.set()
+        await until(scored)
+    assert (tmp_path / "kept.json").exists()
