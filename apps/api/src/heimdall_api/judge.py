@@ -103,27 +103,41 @@ _WORDS = (
     "webhook",
     "hooks.slack.com",
 )
-# Any name holding one of these, in any spelling, that is then given a value.
-_STEMS = (
-    "token",
-    "key",
-    "secret",
-    "pass",
-    "pw",
-    "sig",
-    "auth",
-    "cred",
-    "pin",
-    "login",
-    "session",
+# A name with one of these as a whole part of it, that is then given a value. Parts are split
+# at `_`, `-`, digits and capitals, so that "design" and "keyword" are left alone.
+_STEMS = frozenset(
+    word + plural
+    for word in (
+        "token",
+        "key",
+        "secret",
+        "pass",
+        "pw",
+        "pwd",
+        "sig",
+        "auth",
+        "cred",
+        "pin",
+        "login",
+        "session",
+        "sid",
+        "passcode",
+        "apikey",
+        "apitoken",
+        "authtoken",
+        "accesstoken",
+        "refreshtoken",
+    )
+    for plural in ("", "s")
 )
+_PART = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
 _NAMED = re.compile(r"[A-Za-z0-9_-]+")
 _GIVEN = re.compile(
     r"[\"'`\])]{0,3}[ \t\r\n]{0,200}(?:[:=]|is\b|was\b|(?:code[ \t]{1,20})?[0-9])", re.IGNORECASE
 )
 _CALLED = re.compile(
     r"\b(?:is|as)[ \t]{1,20}(?:(?:the|my|our|your|a|an)[ \t]{1,20})?(?:[A-Za-z]{1,20}[ _-])?"
-    r"(?:key|token|pin|pw|passcode|login)\b",
+    r"(?:key|token|pin|pw|passcode|login)\b(?![ \t]{1,5}(?:point|idea|part|thing|factor|to)\b)",
     re.IGNORECASE,
 )
 _SIGN_IN = re.compile(r"\blog[ -]?in\b[^\n/]{0,80}/", re.IGNORECASE)
@@ -139,6 +153,7 @@ _KEY_START = re.compile(
 # Those searched through a text. `_GIVEN` is only tried once, at the end of a name.
 PATTERNS = (
     _NAMED,
+    _PART,
     _CALLED,
     _SIGN_IN,
     _URL_LOGIN,
@@ -174,10 +189,9 @@ def _without_key(found: re.Match[str]) -> str:
 
 def _gives_a_secret(text: str) -> bool:
     for found in _NAMED.finditer(text):
-        name = found[0].lower()
-        if name == "sid" or name.endswith("_sid") or any(stem in name for stem in _STEMS):
+        if any(part[0].lower() in _STEMS for part in _PART.finditer(found[0])):
             # A flag takes what follows it as its value.
-            if name.startswith("-") or _GIVEN.match(text, found.end()):
+            if found[0].startswith("-") or _GIVEN.match(text, found.end()):
                 return True
     return False
 

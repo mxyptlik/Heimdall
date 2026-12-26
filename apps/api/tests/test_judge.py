@@ -124,6 +124,9 @@ _NAMED = (
     "the pin code 481516 opens it",
     "login admin / zq81vv",
     "zq81vv is the key",
+    "apikeys: zq81vv",
+    "OAuthToken2 = zq81vv",
+    "client-creds: zq81vv",
 )
 
 
@@ -132,7 +135,34 @@ def test_a_named_secret_is_never_sent(text: str) -> None:
     assert judge.cleaned(f"before {text} after") is None
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "design: keep the header small",
+        "The design is done and the signal = strong",
+        "author: Jane Doe",
+        "keyword: routing",
+        "compass is pointing north",
+        "spin: 3 times a day",
+        "assign = the next free worker",
+        "the keyboard is broken",
+        "monkey is a mammal",
+        "Passage 3 is about pipelines",
+        "opinion: the signpost was credible",
+        "authority is shared, --design flat",
+        "This is the key point of the essay",
+        "That was as a key part of history",
+        "aaaA sigma = 2, pinned: true, passive: false",
+    ],
+)
+def test_ordinary_sentences_are_not_skipped(text: str) -> None:
+    assert judge.cleaned(text) == text
+
+
 _HOSTILE = (
+    "aB",
+    "A",
+    "key_",
     "-key ",
     "--",
     "login ",
