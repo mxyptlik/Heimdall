@@ -54,7 +54,9 @@ log = logging.getLogger("heimdall")
 
 
 class Rests(Protocol):
-    def rest(self, model: str, *, not_private: bool = False) -> None: ...
+    def rest(
+        self, model: str, *, not_private: bool = False, workspace: str | None = None
+    ) -> None: ...
 
 
 class Sender(Protocol):
@@ -122,6 +124,8 @@ class Call:
     """Whether the workspace still allows a model, asked before a backup is used."""
     refresh: Callable[[], Awaitable[tuple[ConnectionPolicy, bool] | None]] | None = None
     """Reloads the workspace/key policy and privacy setting just before failover."""
+    workspace: str | None = None
+    """Who is asking."""
 
     @property
     def headers(self) -> dict[str, str]:
@@ -508,7 +512,9 @@ class Calls:
             return moved
         if exc.status in _UNAVAILABLE:
             theirs = exc.privacy and call.plan.no_training
-            self._router.rest(call.plan.model, not_private=theirs)
+            # A refusal of the workspace's own account says nothing about anyone else's.
+            own = None if call.plan.connection_id is None else call.workspace
+            self._router.rest(call.plan.model, not_private=theirs, workspace=own)
         elif not (exc.status in (400, 413) and _TOO_LONG.search(exc.reason or "")):
             return None
         first = call.plan.decision.get("instead_of", call.plan.model)

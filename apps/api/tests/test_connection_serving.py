@@ -301,7 +301,7 @@ def plan_for(serving: Serving) -> Plan:
 
 
 class NoRest:
-    def rest(self, model: str, *, not_private: bool = False) -> None:
+    def rest(self, model: str, *, not_private: bool = False, **_: Any) -> None:
         return None
 
 
@@ -1117,7 +1117,7 @@ async def test_calls_classify_refusal_statuses_for_connection_cooldown(
         def __init__(self) -> None:
             self.rested: list[tuple[str, bool]] = []
 
-        def rest(self, model: str, *, not_private: bool = False) -> None:
+        def rest(self, model: str, *, not_private: bool = False, **_: Any) -> None:
             self.rested.append((model, not_private))
 
     router = RecordingRouter()

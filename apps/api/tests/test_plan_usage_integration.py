@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated, cast
+from typing import Annotated, Any, cast
 
 import httpx
 import pytest
@@ -1018,7 +1018,7 @@ async def test_calls_observer_receives_a_refusal_and_never_breaks_the_call(
             raise ProviderRefused(429)
 
     class NoRest:
-        def rest(self, model: str, *, not_private: bool = False) -> None:
+        def rest(self, model: str, *, not_private: bool = False, **_: Any) -> None:
             return None
 
     class FakeLedger:

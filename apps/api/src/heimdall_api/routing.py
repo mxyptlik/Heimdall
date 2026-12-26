@@ -13,10 +13,11 @@ Ordinary code decides, by fixed rules, so nothing written in a prompt can relax 
    the safe default. Never "whatever is left".
 """
 
+import copy
 import hashlib
 import json
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 from uuid import UUID
@@ -120,17 +121,37 @@ def session_keys(own: str | None, ask_id: str | None, turns: Turns) -> list[byte
     return [*answered, _key(*opening)]
 
 
+def later(shared: Mapping[str, float], own: Mapping[str, float]) -> dict[str, float]:
+    """Two sets of resting models as one, each resting until the later time."""
+    return {m: max(shared.get(m, 0), own.get(m, 0)) for m in shared.keys() | own.keys()}
+
+
 class Router:
     def __init__(self, pool: Pool, clock: Callable[[], float] = time.monotonic) -> None:
         self._pool = pool
         self._clock = clock
         self._resting: dict[str, float] = {}
+        self._own: dict[str, dict[str, float]] = {}
+        """What rests for one workspace only, because its own connection was refused."""
 
-    def rest(self, model: str, *, not_private: bool = False) -> None:
-        """Avoid a model for a short while after it was unavailable."""
+    def rest(self, model: str, *, not_private: bool = False, workspace: str | None = None) -> None:
+        """Avoid a model for a short while after it was unavailable.
+
+        With a `workspace`, only that workspace avoids it.
+        """
         if not_private:
             return  # It still works for customers who chose otherwise.
-        self._resting[model] = self._clock() + COOLDOWN_S
+        resting = self._resting if workspace is None else self._own.setdefault(workspace, {})
+        resting[model] = self._clock() + COOLDOWN_S
+
+    def for_workspace(self, workspace: str) -> "Router":
+        """This router, also avoiding what rests for this workspace alone."""
+        own = self._own.get(workspace)
+        if not own:
+            return self
+        view = copy.copy(self)
+        view._resting = later(self._resting, own)
+        return view
 
     def _blocked(self, model: Model, ask: Ask) -> str | None:
         """Why a model cannot take this request, whatever its price."""

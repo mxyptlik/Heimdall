@@ -524,6 +524,9 @@ async def test_backup_model_plan_uses_backup_offers_facts() -> None:
     )
 
     class OneBackupTable:
+        def for_workspace(self, workspace: str) -> "OneBackupTable":
+            return self
+
         def decide(self, ask: Any, pin: Any) -> Decision:
             return Decision(
                 Choice(MODEL, None),

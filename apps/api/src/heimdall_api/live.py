@@ -10,6 +10,7 @@
 There is always a choice while the customer's rules, and the request itself, allow any model.
 """
 
+import copy
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
@@ -40,6 +41,7 @@ from .routing import (
     Decision,
     Pin,
     SessionState,
+    later,
 )
 from .shortlist import Place, Shortlist
 from .value import CLOSENESS, MOST_BACKUPS, MOST_PRIVATE_BACKUPS, Pick, Setting, pick_from
@@ -115,6 +117,9 @@ class LiveRouter:
         self._resting: dict[str, float] = {}
         self._not_private: dict[str, float] = {}
         """Models that no host offered to customers who refuse training, and until when."""
+        self._own: dict[str, dict[str, float]] = {}
+        self._own_not_private: dict[str, dict[str, float]] = {}
+        """The same two for one workspace only, because its own connection was refused."""
         self._offer_context: _OfferContext | None = None
 
     def _take(self, catalog: Catalog) -> None:
@@ -134,15 +139,28 @@ class LiveRouter:
         self._take(catalog)
         self._dearest.cache_clear()
 
-    def rest(self, model: str, *, not_private: bool = False) -> None:
+    def rest(self, model: str, *, not_private: bool = False, workspace: str | None = None) -> None:
         """Put a model last for a while after it was unavailable.
 
         `not_private` means only for customers who refuse hosts that train on prompts.
+        With a `workspace`, only that workspace is affected.
         """
-        if not_private:
-            self._not_private[model] = self._clock() + NOT_PRIVATE_S
-        else:
-            self._resting[model] = self._clock() + COOLDOWN_S
+        resting = self._not_private if not_private else self._resting
+        if workspace is not None:
+            own = self._own_not_private if not_private else self._own
+            resting = own.setdefault(workspace, {})
+        resting[model] = self._clock() + (NOT_PRIVATE_S if not_private else COOLDOWN_S)
+
+    def for_workspace(self, workspace: str) -> "LiveRouter":
+        """This router, also putting last what rests for this workspace alone."""
+        own = self._own.get(workspace, {})
+        not_private = self._own_not_private.get(workspace, {})
+        if not own and not not_private:
+            return self
+        view = copy.copy(self)
+        view._resting = later(self._resting, own)
+        view._not_private = later(self._not_private, not_private)
+        return view
 
     def with_offers(
         self,
