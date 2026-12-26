@@ -20,6 +20,7 @@ from .config import Settings
 from .connection_routes import connection_routes
 from .connections import ConnectionStore
 from .errors import ApiError, invalid
+from .evidence import evidence_routes
 from .keys import key_routes
 from .leaving import delete_account, delete_workspace
 from .ledger import Ledger
@@ -401,6 +402,7 @@ def sign_in_routes(
     )
     routes.include_router(log_routes(signed_in, access, ledger))
     routes.include_router(usage_routes(signed_in, access, ledger))
+    routes.include_router(evidence_routes(signed_in, access, ledger))
     if wishes is not None:
         routes.include_router(preference_routes(signed_in, access, wishes))
     if connections is not None:

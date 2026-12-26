@@ -172,6 +172,8 @@ The receipt also says how the request turned out, as `result` and `source`: `wor
 
 `GET /v1/usage/history` adds up spending, requests and tokens over time. `period` is `day`, `week`, `month` or `year`, and `by` is `model`, `key` or `task`. A `call` key sees only its own; the others may add `key=`. Costs add up to what counts against the cap, so an unknown cost counts as its whole hold, and `task-reader` is what recognising tasks cost. People can also split it by person, meaning whoever made the key.
 
+`GET /v1/workspaces/{id}/evidence` is for people; every member may read it. For each kind of work, model and effort over a `week`, `month` (the default) or `quarter`, it shows the pass rate callers reported (`tests`, else `user`; never `judge`) with its 95% interval, trouble and complaint signs, what is unknown, and the cost per success beside the best model. Under 30 counted reports there is no rate. One key or conversation counts at most 10 times per row, kinds a caller named are listed apart, and only the newest 20,000 requests are read. It is observation, not a comparison, and changes no pick.
+
 ## Who can do what
 
 **Programs** use an API key. It belongs to one workspace, is shown once, and only a hash is stored. It can never manage people or keys. A key starts with `hdk_` and ends with a check, so a mistyped one is refused without looking it up. Each key has its own limits:
