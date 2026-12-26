@@ -139,3 +139,23 @@ async def test_the_heavy_work_is_off_the_event_loop(database_url: str, tmp_path:
             patch.setattr(ConnectionService, "_usable_offers", recording)
             assert await listed(world) == {X, Y}
         assert threads and threading.get_ident() not in threads
+
+
+async def test_a_resting_model_stays_listed(database_url: str, tmp_path: Path) -> None:
+    async with running_app(database_url, tmp_path, pool_file=False, catalog=two_models()) as world:
+        await world.connect("openrouter", KEYS["openrouter"], label="O", offers=both())
+        service = world.app.state.connection_service
+        service.rest_model(await world.pool.fetchval("SELECT id FROM core.connections"), X)
+        shared = service._model_resting
+        without = service._without_withdrawn.__func__
+        seen: list[bool] = []
+
+        def recording(self: Any, *args: Any, **kwargs: Any) -> Any:
+            # The thread works on its own copy, which serving may not change under it.
+            seen.append(self._model_resting is shared)
+            return without(self, *args, **kwargs)
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(ConnectionService, "_without_withdrawn", recording)
+            assert await listed(world) == {X, Y}
+        assert seen and not any(seen)

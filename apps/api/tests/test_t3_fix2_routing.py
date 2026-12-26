@@ -670,7 +670,10 @@ async def test_midstream_pump_failure_rests_connection() -> None:
         headers = httpx.Headers()
         is_stream_consumed = False
 
-        async def aiter_raw(self) -> AsyncIterator[bytes]:
+        def aiter_raw(self) -> AsyncIterator[bytes]:
+            return self.aiter_bytes()
+
+        async def aiter_bytes(self) -> AsyncIterator[bytes]:
             raise httpx.ReadError("cut")
             yield b""
 

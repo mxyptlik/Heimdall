@@ -178,11 +178,15 @@ async def test_a_refused_model_leaves_only_itself_on_that_connection(provider: s
     assert await resolve(service, "other") == cid(3)
 
 
-async def test_an_unclear_404_still_rests_the_connection() -> None:
+async def test_an_unclear_404_rests_only_that_model_for_a_short_while() -> None:
     service = one_google_and_openai()
     exc = await refusal("google-ai-studio", 404, {"detail": "Not Found"})
-    assert await refuse(service, exc) == [MODEL]
-    assert service.resting_connections() == frozenset({cid(1)})
+    assert await refuse(service, exc) == []
+    assert service.resting_connections() == frozenset()
+    with pytest.raises(ApiError) as refused:
+        await resolve(service)
+    assert refused.value.status == 429
+    assert await resolve(service, "other") == cid(3)
 
 
 async def test_a_withdrawn_model_is_not_offered_until_it_is_tried_again() -> None:

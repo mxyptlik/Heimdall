@@ -62,6 +62,7 @@ async def servable(
     # on a copy of what a refusal may change meanwhile.
     frozen = copy.copy(service)
     frozen._withdrawn = dict(service._withdrawn)
+    frozen._model_resting = dict(service._model_resting)
     return await asyncio.to_thread(_named, frozen, stored, raw, now, rules, policy)
 
 
@@ -73,7 +74,8 @@ def _named(
     rules: Rules,
     policy: ConnectionPolicy,
 ) -> set[str]:
-    catalog = service._offer_catalog(stored, policy, raw, today=now.date())
+    # A model resting after a refusal comes back by itself, so it stays listed.
+    catalog = service._offer_catalog(stored, policy, raw, today=now.date(), resting=False)
     asked: list[RequestFacts] = [
         facts_for_request(
             request_format=name,

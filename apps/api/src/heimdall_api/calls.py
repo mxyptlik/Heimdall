@@ -255,6 +255,13 @@ def _model_refused(plan: Plan, exc: ProviderRefused) -> bool:
     return model_unavailable(exc.status, _sent_model(plan.payload), exc.body, exc.reason)
 
 
+def _only_this_model(plan: Plan, exc: ProviderRefused) -> bool:
+    """Whether a refusal on a connection says nothing about its other models."""
+    return _model_refused(plan, exc) or (
+        plan.connection_id is not None and exc.status in _ABOUT_ONE
+    )
+
+
 def _why(exc: ProviderRefused) -> str:
     return "privacy rule" if exc.privacy else f"status {exc.status}"
 
@@ -264,6 +271,8 @@ _FAILED = "The provider failed part-way."
 # Request faults (400, 413, 422) are the caller's request, so they never rest the connection.
 _SECONDS = re.compile(r"[0-9]{1,20}(\.[0-9]{1,9})?")
 _UNAVAILABLE = frozenset({None, 401, 403, 404, 408, 425, 429, 500, 502, 503, 504, 529})
+# What one request can bring about: the model or what was asked, not the key or the provider.
+_ABOUT_ONE = frozenset({403, 404})
 # Only the model knows how many tokens a text has, so a guess can turn out too low.
 _TOO_LONG = re.compile(
     r"context[ _](length|window)|prompt is too long|too many (input )?tokens", re.IGNORECASE
@@ -354,9 +363,12 @@ class Calls:
         A process-shared in-memory cooldown on the shared ConnectionService is used so one
         request's refusal is respected by the next request without a database round trip.
         """
-        if _model_refused(plan, exc):
+        if _only_this_model(plan, exc):
             if self._connections is not None and plan.connection_id is not None:
-                self._connections.withdraw_model(plan.connection_id, plan.model)
+                if _model_refused(plan, exc):
+                    self._connections.withdraw_model(plan.connection_id, plan.model)
+                else:
+                    self._connections.rest_model(plan.connection_id, plan.model)
             return
         if exc.status not in _UNAVAILABLE:
             return
@@ -608,12 +620,14 @@ class Calls:
         moved = await self._fail_over_connection(call)
         if moved is not None:
             return moved
-        if _model_refused(call.plan, exc):
-            pass  # Only this connection lacks the model, so nothing wider rests.
+        if _only_this_model(call.plan, exc):
+            pass  # Only this connection refused the model, so nothing wider rests.
         elif exc.status in _UNAVAILABLE:
             theirs = exc.privacy and call.plan.no_training
-            # A refusal of the workspace's own account says nothing about anyone else's.
-            own = None if call.plan.connection_id is None else call.workspace
+            # A refusal of the workspace's own account says nothing about anyone else's,
+            # nor does one that its request may have brought about.
+            mine = call.plan.connection_id is not None or theirs or exc.status in _ABOUT_ONE
+            own = call.workspace if mine else None
             self._router.rest(
                 call.plan.model, not_private=theirs, workspace=own, for_s=retry_after_s(exc)
             )
