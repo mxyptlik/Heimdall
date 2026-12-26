@@ -411,8 +411,11 @@ class Readers:
 
         None is returned for "off", and for a model the server no longer allows: another model
         would get the workspace's text, and cost money, without anyone having chosen it.
+        The server's own model is always allowed, also by name and off the list.
         """
-        return self.default if choice is None else self.offered.get(choice)
+        if choice is None or (self.default is not None and choice == self.default.model):
+            return self.default
+        return self.offered.get(choice)
 
 
 def make_readers(

@@ -18,7 +18,12 @@ from heimdall_api.config import ConfigError, _reader_choices
 from heimdall_api.errors import ApiError
 from heimdall_api.generate import Answers
 from heimdall_api.people import Wishes
-from heimdall_api.preferences import Preferences, PreferenceStore, preference_routes
+from heimdall_api.preferences import (
+    Preferences,
+    PreferenceStore,
+    operator_preference_routes,
+    preference_routes,
+)
 from heimdall_api.reader import Readers, TaskReading
 
 from .conftest import new_database
@@ -134,7 +139,13 @@ async def world() -> AsyncIterator[World]:
         def me(who: Annotated[str, Header()]) -> Person:
             return Person(uuid.UUID(who), "x")
 
-        app.include_router(preference_routes(me, lambda: access, Wishes(lambda: store, [], {})))  # type: ignore[arg-type]
+        def operator(operator: Annotated[str, Header()] = "") -> None:
+            if operator != "yes":
+                raise ApiError(401, "UNAUTHENTICATED", "The operator key is required.")
+
+        wishes = Wishes(lambda: store, [])
+        app.include_router(preference_routes(me, lambda: access, wishes))
+        app.include_router(operator_preference_routes(operator, wishes))
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             yield World(access, store, client, app)
@@ -182,3 +193,64 @@ async def test_a_model_taken_off_the_list_is_shown_as_unavailable(world: World) 
     finally:
         world.app.state.answers = before
     assert (shown["choice"], shown["available"], shown["models"]) == ("other/decider", False, [])
+
+
+async def test_a_first_reader_save_does_not_make_other_settings_stale(world: World) -> None:
+    workspace, who = await world.workspace()
+    path, headers = f"/v1/workspaces/{workspace}/routing", {"who": who["owner"]}
+    seen = (await world.client.get(path, headers=headers)).json()["version"]
+    assert seen is None
+    await world.put(workspace, who["owner"], "off")
+    assert (await world.client.get(path, headers=headers)).json()["version"] is None
+    saved = await world.client.put(path, json={"version": seen}, headers=headers)
+    assert saved.status_code == 200, saved.text
+    version = saved.json()["version"]
+    assert version is not None
+    await world.put(workspace, who["owner"], "default")
+    assert (await world.store.get(workspace)).version == version
+    stale = await world.client.put(path, json={"version": None}, headers=headers)
+    assert stale.status_code == 409
+
+
+def test_the_default_model_cannot_be_listed_at_another_price() -> None:
+    env = {
+        "HEIMDALL_TASK_READER": "a/b",
+        "HEIMDALL_TASK_READER_USD_PER_MILLION": "0.5",
+    }
+    same = _reader_choices({**env, "HEIMDALL_TASK_READER_CHOICES": "a/b=0.50,c/d=1"})
+    assert [c.model for c in same] == ["a/b", "c/d"]
+    for price in ("0", "0.6"):
+        with pytest.raises(ConfigError, match="a/b.*two different prices"):
+            _reader_choices({**env, "HEIMDALL_TASK_READER_CHOICES": f"a/b={price}"})
+
+
+async def test_the_default_model_saved_by_name_still_works_off_the_list(world: World) -> None:
+    both = readers()
+    assert both.chosen("maker/own") is both.default
+    workspace, who = await world.workspace()
+    saved = await world.put(workspace, who["owner"], "maker/own")
+    assert saved.status_code == 200, saved.text
+    assert (saved.json()["choice"], saved.json()["available"]) == ("maker/own", True)
+
+
+async def test_the_operator_can_see_and_set_the_reader(world: World) -> None:
+    workspace, who = await world.workspace()
+    path = f"/v1/operator/workspaces/{workspace}/routing/reader"
+    key = {"operator": "yes"}
+    for headers in ({}, {"who": who["owner"]}):
+        assert (await world.client.get(path, headers=headers)).status_code == 401
+        refused = await world.client.put(path, json={"choice": "off"}, headers=headers)
+        assert refused.status_code == 401
+    assert (await world.store.get(workspace)).task_reader is None
+    put = await world.client.put(path, json={"choice": "off"}, headers=key)
+    assert put.status_code == 200, put.text
+    assert put.headers["cache-control"] == "no-store"
+    assert (await world.client.get(path, headers=key)).json() == put.json()
+    assert await world.shown(workspace, who["viewer"]) == put.json()
+    assert (await world.store.get(workspace)).version is None
+    wrong = await world.client.put(path, json={"choice": "not/allowed"}, headers=key)
+    assert wrong.status_code == 400
+    nowhere = "/v1/operator/workspaces/ws_none/routing/reader"
+    assert (await world.client.get(nowhere, headers=key)).status_code == 404
+    gone = await world.client.put(nowhere, json={"choice": "off"}, headers=key)
+    assert gone.status_code == 404
