@@ -123,10 +123,17 @@ export interface Model {
   readonly name: string;
   readonly maker: string;
   readonly released: string | null;
-  readonly input_usd_per_million: number;
-  readonly output_usd_per_million: number;
-  readonly context_tokens: number;
+  /** Null, like the other price and the context, only while details are pending. */
+  readonly input_usd_per_million: number | null;
+  readonly output_usd_per_million: number | null;
+  readonly context_tokens: number | null;
   readonly can: readonly ('tools' | 'images' | 'files' | 'free')[];
+  /** First seen at a provider in the last 14 days. */
+  readonly new?: boolean;
+  /** No test results yet, so its standing is a guess from its family. */
+  readonly estimated?: boolean;
+  /** Its price or a limit is unknown, so it cannot be used or picked. */
+  readonly pending?: boolean;
 }
 export interface ModelPage {
   readonly models: readonly Model[];
@@ -172,6 +179,8 @@ export interface CatalogTree {
         readonly maker: string;
         readonly family: string;
         readonly variant: string | null;
+        readonly new?: boolean;
+        readonly estimated?: boolean;
       }[];
     }[];
   }[];

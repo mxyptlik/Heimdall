@@ -3,6 +3,7 @@
 import { useContext, useEffect, useId, useRef, useState } from 'react';
 import type { Model, ModelPage } from '@/lib/workspace-api';
 import { price } from '@/lib/workspace-words';
+import { ModelLabels } from './model-labels';
 import { FormState } from './save-hold';
 
 const CAN = { free: 'Free', tools: 'Uses tools', images: 'Reads images', files: 'Reads files' };
@@ -140,7 +141,7 @@ export function ModelList({
         params.set('limit', String(MOST_A_PAGE));
         const page: ModelPage = await readPage(params, stop.signal);
         stop.signal.throwIfAborted();
-        ids.push(...page.models.map((each) => each.id));
+        ids.push(...page.models.filter((each) => !each.pending).map((each) => each.id));
         offset = page.next;
       }
       const after = new Set([...(chosen.current ?? []), ...ids]);
@@ -245,11 +246,15 @@ export function ModelList({
             <>
               <span className="min-w-0 flex-1">
                 <strong>{model.name}</strong>
+                <ModelLabels model={model} />
                 <small>{model.id}</small>
               </span>
-              <span className="hd-price">
-                {price(model.input_usd_per_million, model.output_usd_per_million)}
-              </span>
+              {model.input_usd_per_million === null ||
+              model.output_usd_per_million === null ? null : (
+                <span className="hd-price">
+                  {price(model.input_usd_per_million, model.output_usd_per_million)}
+                </span>
+              )}
             </>
           );
           return (
@@ -260,7 +265,9 @@ export function ModelList({
                     type="checkbox"
                     aria-label={model.name}
                     checked={picked.includes(model.id)}
-                    disabled={!picked.includes(model.id) && picked.length >= MOST_PICKED}
+                    disabled={
+                      !picked.includes(model.id) && (model.pending || picked.length >= MOST_PICKED)
+                    }
                     onChange={(event) => onPick?.(model.id, event.target.checked)}
                   />
                   {about}
