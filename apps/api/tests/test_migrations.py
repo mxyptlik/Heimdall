@@ -202,6 +202,13 @@ async def _apply_through(pool: db.Database, last: str) -> None:
             )
 
 
+async def _apply_between(pool: db.Database, after: str, through: str) -> None:
+    """The migrations numbered above `after` and up to `through`, so later ones change nothing."""
+    for file in sorted(MIGRATIONS.glob("*.sql")):
+        if after < file.name[:4] <= through:
+            await pool.execute(file.read_text(encoding="utf-8"))
+
+
 async def test_0023_upgrades_a_seeded_0021_database_and_backfills_connections() -> None:
     async with new_database() as database:
         pool = await db.connect(database.url)
@@ -647,7 +654,7 @@ async def test_0029_only_adds_a_column_and_leaves_existing_data_unchanged() -> N
                 }
 
             shape_before, rows_before = await shape(), await rows()
-            await db.migrate(pool)
+            await _apply_between(pool, "0028", "0032")
             shape_after, rows_after = await shape(), await rows()
 
             assert shape_before <= shape_after
@@ -681,7 +688,7 @@ async def test_0030_only_adds_a_column_and_old_readings_prove_nothing() -> None:
             )
             [before] = [dict(row) for row in await pool.fetch("SELECT * FROM core.plan_usage")]
 
-            await db.migrate(pool)
+            await _apply_between(pool, "0029", "0032")
 
             [after] = [dict(row) for row in await pool.fetch("SELECT * FROM core.plan_usage")]
             assert after == {**before, "ran_out": False}

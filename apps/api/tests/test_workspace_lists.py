@@ -18,7 +18,7 @@ from heimdall_api import workspace_lists as wl
 from heimdall_api.connections import Connection, ConnectionStore
 
 from .conftest import new_database
-from .test_migrations import _apply_through
+from .test_migrations import MIGRATIONS, _apply_through
 
 KEY_A = "sk-test-workspace-a-000001"
 KEY_B = "sk-test-workspace-b-000002"
@@ -377,7 +377,8 @@ async def test_0031_only_adds_a_table_to_a_populated_database() -> None:
                 return json.dumps([[tuple(r) for r in columns], [r[0] for r in rows]])
 
             before = await snapshot()
-            await db.migrate(pool)
+            # Only 0031: later migrations may rightly change other tables.
+            await pool.execute((MIGRATIONS / "0031_connection_model_lists.sql").read_text("utf-8"))
             assert await snapshot() == before
             assert await pool.fetchval("SELECT count(*) FROM core.connection_model_lists") == 0
         finally:
