@@ -1,5 +1,6 @@
 """Models that providers sell and the scorecard does not have yet."""
 
+import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -9,7 +10,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from heimdall_api.catalog import Catalog, load_catalog
-from heimdall_api.connections import BY_ID
+from heimdall_api.choosing import RequestFacts
+from heimdall_api.connections import BY_ID, Connection
 from heimdall_api.discovery import Discovered, discover
 from heimdall_api.errors import ApiError
 from heimdall_api.formats import Turns
@@ -331,3 +333,166 @@ def test_malformed_ids_are_refused(base: Catalog, bad: str) -> None:
     result = found(base, offer(bad))
     assert result.routing.known == base.known
     assert len(result.matching) == len(base.cards)
+
+
+def listed(base: Catalog, result: Discovered) -> set[str]:
+    """The new models on the public list."""
+    return {c["model_id"] for c in result.public[len(base.cards) :]}
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "anthropic/claude-haiku-4.5-20251001",
+        "anthropic/claude-haiku-4.5-latest",
+        "anthropic/claude-haiku-4.5-preview",
+        "anthropic/claude-haiku-4.5-highspeed",
+        "anthropic/claude-haiku-4.5-ultrafast",
+        "anthropic/claude-4.5-haiku",
+        "anthropic/claude-4-5-haiku-20251001",
+        "anthropic/claude-haiku-4.5:beta",
+        "anthropic/claude-haiku-4.5:extended",
+        "anthropic/claude-haiku-4.5:nitro",
+        "openai/gpt-5-2025-08-07",
+        "openai/gpt5",
+        "google/gemini-3-flash-preview-05-20",
+    ],
+)
+def test_another_spelling_of_a_scored_model_is_not_listed(base: Catalog, name: str) -> None:
+    result = found(base, offer(name, maker=name.split("/")[0]))
+    assert not listed(base, result)
+    assert new_ids(base, result) == {name}
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "google/gemini-3-flash",  # only the preview is scored
+        "openai/gpt-chat",  # only gpt-chat-latest is scored
+        "morph/morph-v3",  # only the -fast one is scored
+        "anthropic/claude-haiku-4.5-mini",
+        "anthropic/claude-haiku-4.6",
+        "openai/gpt-5:free",
+    ],
+)
+def test_a_different_model_stays_listed(base: Catalog, name: str) -> None:
+    offers = offer(name, maker=name.split("/")[0], price="0" if ":free" in name else "0.000001")
+    assert listed(base, found(base, offers)) == {name}
+
+
+@pytest.mark.parametrize("batch", ["-batch", ":batch", "-batch-v2"])
+def test_batch_names_get_no_card(base: Catalog, batch: str) -> None:
+    result = found(base, offer(f"acme/r-1{batch}"))
+    assert result.routing.known == base.known
+    assert not new_ids(base, result)
+
+
+@pytest.mark.parametrize(
+    "names, kept",
+    [
+        (["rocket-1-latest", "rocket.1", "rocket-1", "rocket1"], "rocket-1"),
+        (["rocket-1-preview", "rocket-1-latest"], "rocket-1-latest"),
+        (["rocket-1-20250101", "rocket-1-20250601"], "rocket-1-20250601"),
+    ],
+)
+def test_newcomers_are_listed_once(base: Catalog, names: list[str], kept: str) -> None:
+    offers = [offer(f"acme/{n}") for n in names]
+    for order in (offers, offers[::-1]):
+        result = found(base, *order)
+        assert listed(base, result) == {f"acme/{kept}"}
+        assert {f"acme/{n}" for n in names} <= set(result.routing.models)
+        assert new_ids(base, result) == {f"acme/{n}" for n in names}
+
+
+@pytest.mark.parametrize(
+    "names, kept",
+    [
+        (["x-preview-05-20", "x-preview-06-05", "x-preview-03-01"], {"x-preview-06-05"}),
+        (["x-thinking", "x-preview", "x-fast"], {"x-thinking", "x-preview", "x-fast"}),
+        (["x-thinking", "x-preview", "x-fast", "x"], {"x"}),
+        (["x-fast", "x-fast-20250101"], {"x-fast"}),
+    ],
+)
+def test_which_newcomers_are_offered(base: Catalog, names: list[str], kept: set[str]) -> None:
+    result = found(base, *(offer(f"acme/{n}") for n in names))
+    assert listed(base, result) == {f"acme/{n}" for n in kept}
+
+
+def test_a_repeat_is_left_off_the_public_list_only(base: Catalog) -> None:
+    name = "acme/rocket-1-20250101"
+    result = found(base, offer(), offer(name, price="0.0000001"))
+    assert listed(base, result) == {"acme/rocket-1"}
+    wishes = Wishes(lambda: None, base.cards, base.known)  # type: ignore[arg-type, return-value]
+    wishes.reload(result.listing, result.routing.known, result.public)
+    app = FastAPI()
+    app.include_router(model_list_route(wishes.shown))
+    page = TestClient(app).get("/v1/catalog", params={"search": "acme/"}).json()
+    assert [m["id"] for m in page["models"]] == ["acme/rocket-1"]
+    # Saving, keys and routing screens see it.
+    assert name in _CurrentNames(wishes)
+    assert name in policy_options(Preferences(), wishes.cards)["allowed_models"]
+    router = LiveRouter(result.routing)
+    assert name in router.allowed(Preferences().rules)
+    assert router.decide(ask(name), None, Preferences()).choice.model == name
+
+
+@pytest.mark.parametrize("batch", ["_batch", ".batch", "-batches", "-batch.v2"])
+def test_other_batch_spellings_are_only_hidden(base: Catalog, batch: str) -> None:
+    name = f"acme/r-1{batch}"
+    for offers in ([offer(name)], [offer("acme/r-1"), offer(name, price="0.0000001")]):
+        result = found(base, *offers)
+        assert (name in listed(base, result)) == (len(offers) == 1)
+        router = LiveRouter(result.routing)
+        assert name in router.allowed(Preferences().rules)
+        assert router.decide(ask(name), None, Preferences()).choice.model == name
+        pinned = Preferences(pinned_model=name)
+        assert router.decide(ask("auto"), None, pinned).choice.model == name
+        saved = Preferences(models=frozenset({name}))
+        assert router.decide(ask("auto"), None, saved).choice.model == name
+
+
+@pytest.mark.parametrize(
+    "plain, repeat",
+    [
+        ("acme/rocket-1", "acme/rocket-1-20250101"),
+        ("acme/rocket-1", "acme/rocket-1.batch"),
+        ("openai/gpt-5", "openai/gpt-5-2025-08-07"),
+    ],
+)
+@pytest.mark.parametrize("why", ["blocked", "too_dear"])
+def test_a_repeat_serves_when_its_plain_model_cannot(
+    base: Catalog, plain: str, repeat: str, why: str
+) -> None:
+    maker = plain.split("/")[0]
+    sold = [
+        offer(plain, maker=maker, price="0.0001"),
+        offer(repeat, maker=maker, price="0.000001"),
+    ]
+    result = found(base, *sold)
+    facts = RequestFacts(
+        format="chat_completions",
+        now=NOW,
+        input_tokens=100,
+        output_tokens=100,
+        reads=frozenset({"text"}),
+        writes=frozenset({"text"}),
+    )
+    connection = Connection(
+        id=uuid.uuid4(),
+        workspace="workspace",
+        provider="openrouter",
+        label="",
+        ending="0001",
+        auto_switch=True,
+        enabled=True,
+        position=0,
+        created_at=NOW,
+    )
+    view = LiveRouter(result.routing).with_offers(
+        build_offer_catalog(sold, result.matching), request=facts, connections=[connection]
+    )
+    chosen = Preferences(blocked=frozenset({plain}) if why == "blocked" else frozenset())
+    # A tenth of a dollar covers the repeat's hold and not the plain model's.
+    left = 100_000_000 if why == "too_dear" else None
+    assert view.decide(ask("auto"), None, chosen, left_nanos=left).choice.model == repeat
+    assert repeat in view.allowed(chosen.rules)

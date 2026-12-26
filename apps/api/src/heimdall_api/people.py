@@ -98,10 +98,20 @@ class Wishes:
     cards: Sequence[Mapping[str, Any]]
     others: frozenset[str] = frozenset()
     """Further models that can be blocked."""
+    public: Sequence[Mapping[str, Any]] | None = None
+    """The public model list, when it shows fewer than `cards`."""
 
-    def reload(self, cards: Sequence[Mapping[str, Any]], others: frozenset[str]) -> None:
+    def reload(
+        self,
+        cards: Sequence[Mapping[str, Any]],
+        others: frozenset[str],
+        public: Sequence[Mapping[str, Any]] | None = None,
+    ) -> None:
         """Every route made from this reads the new cards from its next request on."""
-        self.cards, self.others = cards, others
+        self.cards, self.others, self.public = cards, others, public
+
+    def shown(self) -> Sequence[Mapping[str, Any]]:
+        return self.cards if self.public is None else self.public
 
 
 class Body(BaseModel):
