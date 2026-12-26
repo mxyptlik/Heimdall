@@ -261,7 +261,7 @@ A provider billing more than the hold is the one way past the cap. Each OpenRout
 
 | Variable                | Meaning                                       |
 | ----------------------- | --------------------------------------------- |
-| `HEIMDALL_DATABASE_URL` | PostgreSQL address                            |
+| `HEIMDALL_DATABASE_URL` | PostgreSQL address. Unset, `DATABASE_URL`     |
 | `HEIMDALL_API_KEY`      | Key callers must send, at least 24 characters |
 | `HEIMDALL_WORKSPACE_ID` | Name the spending is recorded under           |
 | `HEIMDALL_CAP_USD`      | Total spending cap                            |
@@ -304,6 +304,12 @@ The workspace named in the settings takes its key, cap and limits from them at e
 `HEIMDALL_POOL_FILE` replaces the choice from published scores with a table written by hand, in the form of `pool.json`. The evaluation lab uses it. The server will not start with one while any workspace has its own model list, because the table would ignore it.
 
 `HEIMDALL_HOST`, `HEIMDALL_PORT`, `HEIMDALL_WORKERS`, `HEIMDALL_PROVIDER_URL`, `HEIMDALL_PROVIDER_TIMEOUT_S` and `HEIMDALL_PROVIDER_IDLE_S` are optional. The server does not read `.env` files.
+
+The port is `HEIMDALL_PORT`, else `PORT`, else 8080. `HEIMDALL_HOST=::` listens on IPv6 and IPv4, as a private network such as Railway's may need.
+
+`/healthz` says the process is running. `/readyz` also asks the database and answers 503 if it does not.
+
+After 30 wrong keys in a minute from one address, further wrong keys get a delayed 429. Valid keys are never held back. The address is the connection's; behind a proxy, all callers share one count unless uvicorn's `FORWARDED_ALLOW_IPS` names the proxy.
 
 With `HEIMDALL_WORKERS` above 1, each worker process runs its own copy of the server on the same port, so every processor core can be used. Each process opens up to 10 database connections. Each process also keeps its own memory of recent work, such as which models are resting after a refusal, the short connection cooldown, and the first-failure plan-refresh backoff before a snapshot row exists; persisted plan snapshots still use database CAS. Each runs the bookkeeping loop.
 

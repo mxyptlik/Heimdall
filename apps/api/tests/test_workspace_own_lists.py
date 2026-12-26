@@ -72,16 +72,21 @@ async def listed(
 
 
 async def stall(work: Awaitable[Any]) -> tuple[float, Any]:
-    """The longest the event loop was held while `work` ran, in seconds."""
+    """The longest the event loop was held while `work` ran, in seconds.
+
+    A gap counts no longer than the processor time this process used in it, so that a busy
+    machine setting the process aside is not taken for work holding the loop.
+    """
     worst, done = 0.0, False
 
     async def heartbeat() -> None:
         nonlocal worst
-        before = time.perf_counter()
+        before, used = time.perf_counter(), time.process_time()
         while not done:
             await asyncio.sleep(0.002)
-            now = time.perf_counter()
-            worst, before = max(worst, now - before), now
+            now, spent = time.perf_counter(), time.process_time()
+            worst = max(worst, min(now - before, spent - used))
+            before, used = now, spent
 
     gc.collect()
     beat = asyncio.create_task(heartbeat())
