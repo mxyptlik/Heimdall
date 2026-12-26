@@ -20,7 +20,7 @@ from . import (
     openrouter,
     vercel,
 )
-from ._common import Reading
+from ._common import Paging, Reading
 
 Auth = Literal["none", "bearer", "anthropic", "google"]
 
@@ -35,6 +35,8 @@ class Source(NamedTuple):
     """How the key is sent when a list address needs one."""
     follow: Callable[[Any, datetime], tuple[str, str]] | None = None
     """Set when the address only names the real list: its address and SHA-256."""
+    paging: Paging | None = None
+    """Set when the list comes in pages."""
 
     def read(self, reply: Any, read_at: datetime) -> Reading:
         return self.reader(reply, read_at)
@@ -44,9 +46,23 @@ SOURCES: tuple[Source, ...] = (
     Source("openrouter", openrouter.URL, openrouter.read_models),
     Source("opencode-go", opencode.GO_URL, opencode.read_go),
     Source("opencode-zen", opencode.ZEN_URL, opencode.read_zen),
-    Source("anthropic", anthropic.URL, anthropic.read_models, True, "anthropic"),
+    Source(
+        "anthropic",
+        anthropic.URL,
+        anthropic.read_models,
+        True,
+        "anthropic",
+        paging=anthropic.PAGING,
+    ),
     Source("openai", openai.URL, openai.read_models, True, "bearer"),
-    Source("google-ai-studio", google.URL, google.read_models, True, "google"),
+    Source(
+        "google-ai-studio",
+        google.URL,
+        google.read_models,
+        True,
+        "google",
+        paging=google.PAGING,
+    ),
     Source("vercel", vercel.URL, vercel.read_models),
 )
 

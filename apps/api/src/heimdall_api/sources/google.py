@@ -6,6 +6,7 @@ from typing import Any
 
 from ..offer import Door, Kind, Limits, Offer
 from ._common import (
+    Paging,
     Reading,
     Skip,
     add_not_understood,
@@ -48,6 +49,18 @@ _IMAGE = frozenset({"predict", "generateimage"})
 _VIDEO = frozenset({"predictlongrunning", "generatevideo"})
 
 DOORS = (Door(format="chat_completions", base_url=BASE_URL),)
+
+
+def _cursor(page: Mapping[str, Any]) -> str | None:
+    token = page.get("nextPageToken")
+    if token is None or token == "":
+        return None
+    if not isinstance(token, str):
+        raise ValueError("the next page token is not text")
+    return token
+
+
+PAGING = Paging("models", ("pageSize", 1000), "pageToken", _cursor)
 
 
 def _kind(raw: Any) -> Kind:

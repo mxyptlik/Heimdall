@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
 from typing import Protocol
-from urllib.parse import SplitResult, urljoin, urlsplit
+from urllib.parse import SplitResult, urlencode, urljoin, urlsplit
 
 import asyncpg
 import httpx
@@ -18,6 +18,7 @@ import httpx
 from .db import Database
 from .offer_store import LostLease, OfferStore, ReadingState, RefreshResult
 from .sources import REFERENCES, fill
+from .sources._common import Paging
 from .sources._common import Reading as Reading
 
 log = logging.getLogger("heimdall")
@@ -26,6 +27,10 @@ TIMEOUT_S = 30.0
 MAX_BYTES = 32 * 1024 * 1024
 MAX_DEPTH = 128
 MAX_REDIRECTS = 5
+MAX_PAGES = 10
+MAX_PAGED_ENTRIES = 2000
+MAX_PAGED_BYTES = 4 * 1024 * 1024
+"""Limits for one provider's list that comes in pages, all pages together."""
 REDIRECT_CODES = frozenset({301, 302, 303, 307, 308})
 RECENT = timedelta(seconds=60)
 """A second button press within this time returns the last result without asking again."""
@@ -64,6 +69,10 @@ class Source(Protocol):
 
 class FetchError(Exception):
     """A reply that could not be fetched or understood, with a message for people."""
+
+
+class _TooLarge(FetchError):
+    pass
 
 
 async def _log_alert(message: str) -> None:
@@ -178,9 +187,18 @@ class Refresher:
         began = asyncio.get_running_loop().time()
         try:
             headers = self._headers(source)
-            reply = await download(
-                self._client, source.url, max_bytes=self._max_bytes, headers=headers
-            )
+            if (paging := getattr(source, "paging", None)) is not None:
+                reply = await download_pages(
+                    self._client,
+                    source.url,
+                    paging,
+                    max_bytes=min(self._max_bytes, MAX_PAGED_BYTES),
+                    headers=headers,
+                )
+            else:
+                reply = await download(
+                    self._client, source.url, max_bytes=self._max_bytes, headers=headers
+                )
             if (follow := getattr(source, "follow", None)) is not None:
                 url, digest = follow(reply, at)
                 # Both downloads share one time limit, so that they end well within the lease.
@@ -284,9 +302,84 @@ async def download(
 
     With `digest`, a reply with another SHA-256 is refused.
     """
+    raw = await _raw(client, url, max_bytes, timeout_s, headers)
+    if digest is not None and sha256(raw).hexdigest() != digest:
+        raise FetchError("The reply is not the file that was asked for.")
+    # A long list takes seconds, and other requests must not wait for it.
+    return await asyncio.to_thread(_parse, raw)
+
+
+async def download_pages(
+    client: httpx.AsyncClient,
+    url: str,
+    paging: Paging,
+    *,
+    max_bytes: int = MAX_PAGED_BYTES,
+    timeout_s: float = TIMEOUT_S,
+    headers: Mapping[str, str] | None = None,
+) -> object:
+    """Reads every page of a list and joins them into one reply, or fails as a whole.
+
+    `max_bytes` and `timeout_s` are for all pages together. A first page without a list of
+    entries is returned as it is, for the reader to report.
+    """
     try:
         async with asyncio.timeout(timeout_s):
-            raw = await _body(client, url, max_bytes, headers)
+            return await _pages(client, url, paging, max_bytes, timeout_s, headers)
+    except TimeoutError as exc:
+        raise FetchError(f"The reply took longer than {timeout_s:g} seconds.") from exc
+
+
+async def _pages(
+    client: httpx.AsyncClient,
+    url: str,
+    paging: Paging,
+    max_bytes: int,
+    timeout_s: float,
+    headers: Mapping[str, str] | None,
+) -> object:
+    query: dict[str, str | int] = dict([paging.size])
+    seen: set[str] = set()
+    entries: list[object] = []
+    envelope: dict[str, object] = {}
+    left = max_bytes
+    for number in range(MAX_PAGES):
+        address = f"{url}?{urlencode(query)}"
+        try:
+            raw = await _raw(client, address, left, timeout_s, headers)
+        except _TooLarge as exc:
+            raise FetchError(_too_large(max_bytes)) from exc
+        left -= len(raw)
+        page = await asyncio.to_thread(_parse, raw)
+        found = page.get(paging.entries) if isinstance(page, dict) else None
+        if not isinstance(page, dict) or not isinstance(found, list):
+            if number == 0:
+                return page
+            raise FetchError("A later page of the list is not a list of models.")
+        entries.extend(found)
+        if len(entries) > MAX_PAGED_ENTRIES:
+            raise FetchError(f"The list has more than {MAX_PAGED_ENTRIES} entries.")
+        envelope.update(page)
+        cursor = paging.cursor(page)
+        if cursor is None:
+            return {**envelope, paging.entries: entries}
+        if cursor in seen:
+            raise FetchError("The list repeated a page cursor.")
+        seen.add(cursor)
+        query[paging.cursor_param] = cursor
+    raise FetchError(f"The list has more than {MAX_PAGES} pages.")
+
+
+async def _raw(
+    client: httpx.AsyncClient,
+    url: str,
+    max_bytes: int,
+    timeout_s: float,
+    headers: Mapping[str, str] | None,
+) -> bytes:
+    try:
+        async with asyncio.timeout(timeout_s):
+            return await _body(client, url, max_bytes, headers)
     except (TimeoutError, httpx.TimeoutException) as exc:
         raise FetchError(f"The reply took longer than {timeout_s:g} seconds.") from exc
     except httpx.HTTPError as exc:
@@ -295,10 +388,6 @@ async def download(
         raise FetchError(f"The provider could not be reached ({type(exc).__name__}).") from exc
     except ValueError as exc:
         raise FetchError(f"The address is not valid: {exc}.") from exc
-    if digest is not None and sha256(raw).hexdigest() != digest:
-        raise FetchError("The reply is not the file that was asked for.")
-    # A long list takes seconds, and other requests must not wait for it.
-    return await asyncio.to_thread(_parse, raw)
 
 
 async def _body(
@@ -345,12 +434,12 @@ def _port(parts: SplitResult) -> int:
 async def _limited(reply: httpx.Response, max_bytes: int) -> bytes:
     length = reply.headers.get("content-length", "")
     if length.isdigit() and int(length) > max_bytes:
-        raise FetchError(_too_large(max_bytes))
+        raise _TooLarge(_too_large(max_bytes))
     raw = bytearray()
     async for chunk in reply.aiter_bytes():
         raw.extend(chunk)
         if len(raw) > max_bytes:
-            raise FetchError(_too_large(max_bytes))
+            raise _TooLarge(_too_large(max_bytes))
     return bytes(raw)
 
 

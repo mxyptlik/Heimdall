@@ -6,6 +6,7 @@ from typing import Any
 
 from ..offer import Abilities, Door, Effort, Limits, Media, Offer
 from ._common import (
+    Paging,
     Reading,
     Stage,
     day,
@@ -49,6 +50,19 @@ _READ_WORDS = (
 READ = frozenset(_READ_WORDS.split()) | {
     f"capabilities.effort.{level}.supported" for level in _LEVELS
 }
+
+
+def _cursor(page: Mapping[str, Any]) -> str | None:
+    more = page.get("has_more")
+    if more is None or more is False:
+        return None
+    last = page.get("last_id")
+    if more is not True or not isinstance(last, str) or not last:
+        raise ValueError("the list says there are more pages but not where they start")
+    return last
+
+
+PAGING = Paging("data", ("limit", 1000), "after_id", _cursor)
 
 
 def _supported(node: Any, *keys: str) -> bool | None:

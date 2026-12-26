@@ -1,9 +1,10 @@
 """Keyed provider refresh: provider headers, missing keys, logging and redirect safety."""
 
+import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator, Callable, Mapping
-from datetime import UTC, datetime
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +15,8 @@ from heimdall_api import db
 from heimdall_api.app import create_app
 from heimdall_api.config import load_settings
 from heimdall_api.offer_store import OfferStore, RefreshResult
-from heimdall_api.refresh import Refresher
-from heimdall_api.sources import BY_CONNECTION
+from heimdall_api.refresh import FetchError, Refresher, download_pages
+from heimdall_api.sources import BY_CONNECTION, anthropic
 
 from .conftest import POOL, new_database
 
@@ -150,7 +151,7 @@ async def test_keyed_sources_send_their_providers_headers(
     assert result.ok and result.offers == 1, result.error
     assert len(asked) == 1
     request = asked[0]
-    assert str(request.url) == BY_CONNECTION[connection].url
+    assert str(request.url.copy_with(query=None)) == BY_CONNECTION[connection].url
     if connection == "openai":
         assert request.headers["authorization"] == f"Bearer {key}"
         assert "x-api-key" not in request.headers
@@ -375,7 +376,9 @@ async def test_a_keyed_redirect_to_plain_http_is_refused(
     )
     assert not result.ok
     assert result.error == "The provider redirected to an address that is not https."
-    assert [str(request.url) for request in asked] == ["https://api.anthropic.com/v1/models"]
+    assert [str(request.url) for request in asked] == [
+        "https://api.anthropic.com/v1/models?limit=1000"
+    ]
     assert ANTHROPIC_KEY not in caplog.text
 
 
@@ -431,3 +434,132 @@ async def test_app_only_refreshes_keyed_sources_whose_keys_are_configured(
                 "anthropic": "anthropic-secret",
                 "google-ai-studio": "gemini-secret",
             }
+
+
+# --- Lists that come in pages ------------------------------------------------------------
+
+PAGED = ["anthropic", "google-ai-studio"]
+ENTRIES = {"anthropic": "data", "google-ai-studio": "models"}
+CURSOR_PARAM = {"anthropic": "after_id", "google-ai-studio": "pageToken"}
+SIZE_PARAM = {"anthropic": "limit", "google-ai-studio": "pageSize"}
+
+
+def page_of(connection: str, ids: list[str], cursor: str | None, pad: int = 0) -> dict[str, Any]:
+    if connection == "anthropic":
+        entries = [{"id": i, "type": "model", "display_name": i} for i in ids]
+        page: dict[str, Any] = {"data": entries, "has_more": cursor is not None}
+        if cursor is not None:
+            page["last_id"] = cursor
+    else:
+        page = {"models": [{"name": f"models/{i}"} for i in ids]}
+        if cursor is not None:
+            page["nextPageToken"] = cursor
+    if pad:
+        page[ENTRIES[connection]][0]["description" if connection != "anthropic" else "type"] = (
+            "x" * pad
+        )
+    return page
+
+
+async def read_pages(
+    pool: db.Database, connection: str, pages: Sequence[dict[str, Any] | httpx.Response]
+) -> tuple[RefreshResult, list[httpx.Request]]:
+    """One good single-page reading, then a reading that is answered with `pages`."""
+    replies = [page_of(connection, ["old"], None), *pages]
+    asked: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        reply = replies.pop(0)
+        return reply if isinstance(reply, httpx.Response) else httpx.Response(200, json=reply)
+
+    clock = Clock()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        refresher = Refresher(pool, [BY_CONNECTION[connection]], client, clock=clock, keys=ALL_KEYS)
+        assert (await refresher.refresh(connection)).ok
+        clock.now += timedelta(hours=1)
+        result = await refresher.refresh(connection)
+    return result, asked[1:]
+
+
+async def stored(pool: db.Database, connection: str) -> set[str]:
+    return {offer.id for offer in await OfferStore(pool).present(connection)}
+
+
+@pytest.mark.parametrize("connection", PAGED)
+async def test_every_page_of_a_list_is_read(
+    pool: db.Database, connection: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    cursor = "next &key=1"
+    result, asked = await read_pages(
+        pool,
+        connection,
+        [page_of(connection, ["old", "a"], cursor), page_of(connection, ["b"], None)],
+    )
+    assert result.ok and result.offers == 3, result.error
+    assert await stored(pool, connection) == {"old", "a", "b"}
+    first, second = (dict(request.url.params) for request in asked)
+    assert first == {SIZE_PARAM[connection]: "1000"}
+    assert second == {SIZE_PARAM[connection]: "1000", CURSOR_PARAM[connection]: cursor}
+    assert all(ALL_KEYS[connection] not in str(request.url) for request in asked)
+    assert ALL_KEYS[connection] not in caplog.text
+
+
+def bad_pages(connection: str) -> dict[str, tuple[list[Any], str]]:
+    def more(ids: list[str], cursor: str, pad: int = 0) -> dict[str, Any]:
+        return page_of(connection, ids, cursor, pad)
+
+    many = [f"m{n}" for n in range(1001)]
+    return {
+        "status": ([more(["a"], "c1"), httpx.Response(500)], "status 500"),
+        "json": ([more(["a"], "c1"), httpx.Response(200, content=b"{")], "not valid JSON"),
+        "shape": ([more(["a"], "c1"), {"error": "no"}], "later page"),
+        "repeat": ([more(["a"], "c1"), more(["b"], "c2"), more(["c"], "c1")], "repeated"),
+        "pages": ([more([f"a{n}"], f"c{n}") for n in range(10)], "more than 10 pages"),
+        "entries": ([more(many[:1000], "c1"), more(many, "c2")], "more than 2000 entries"),
+        "bytes": (
+            [more(["a"], "c1", 2_200_000), more(["b"], "c2", 2_200_000)],
+            "larger than 4 MB",
+        ),
+    }
+
+
+@pytest.mark.parametrize("connection", PAGED)
+@pytest.mark.parametrize("case", sorted(bad_pages("anthropic")))
+async def test_a_bad_later_page_keeps_the_last_good_offers(
+    pool: db.Database, connection: str, case: str
+) -> None:
+    pages, expected = bad_pages(connection)[case]
+    result, asked = await read_pages(pool, connection, pages)
+    assert not result.ok and expected in (result.error or ""), result.error
+    assert len(asked) == len(pages)
+    assert await stored(pool, connection) == {"old"}
+    state = await OfferStore(pool).state(connection)
+    assert state is not None and state.last_error == result.error and state.failures == 1
+
+
+async def test_ten_pages_are_allowed(pool: db.Database) -> None:
+    pages = [page_of("anthropic", [f"a{n}"], f"c{n}" if n < 9 else None) for n in range(10)]
+    result, _ = await read_pages(pool, "anthropic", pages)
+    assert result.ok and result.offers == 10, result.error
+
+
+async def test_more_pages_without_a_cursor_is_a_failed_reading(pool: db.Database) -> None:
+    page = {**page_of("anthropic", ["a"], None), "has_more": True}
+    result, _ = await read_pages(pool, "anthropic", [page])
+    assert not result.ok and "more pages" in (result.error or "")
+    assert await stored(pool, "anthropic") == {"old"}
+
+
+async def test_the_time_limit_covers_all_pages_together() -> None:
+    async def handler(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(0.15)
+        number = int(request.url.params.get("after_id", "0"))
+        return httpx.Response(200, json=page_of("anthropic", ["a"], str(number + 1)))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(FetchError, match="longer than 0.4 seconds"):
+            await download_pages(
+                client, BY_CONNECTION["anthropic"].url, anthropic.PAGING, timeout_s=0.4
+            )

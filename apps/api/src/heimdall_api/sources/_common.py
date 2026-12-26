@@ -66,6 +66,19 @@ class Reading:
     skipped: tuple[tuple[str, str], ...] = ()
 
 
+@dataclass(frozen=True)
+class Paging:
+    """How a list that comes in pages is asked for."""
+
+    entries: str
+    """The key that holds a page's entries."""
+    size: tuple[str, int]
+    """The query parameter and number that ask for large pages."""
+    cursor_param: str
+    cursor: Callable[[Mapping[str, Any]], str | None]
+    """The cursor of the page after this one, or None at the end. Raises ValueError if unclear."""
+
+
 class Skip(Exception):
     """One entry cannot become an offer, with a plain reason."""
 
