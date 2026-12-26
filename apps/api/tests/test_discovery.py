@@ -16,8 +16,9 @@ from heimdall_api.formats import Turns
 from heimdall_api.gates import find_replaced, line_of
 from heimdall_api.live import LiveRouter
 from heimdall_api.model_list import model_list_route
-from heimdall_api.offer import Abilities, Door, Limits, Offer, Price
+from heimdall_api.offer import Abilities, Door, Limits, Offer, Price, When
 from heimdall_api.offer_catalog import build_offer_catalog
+from heimdall_api.offer_matching import match_card
 from heimdall_api.people import Wishes, _CurrentCards, _CurrentNames
 from heimdall_api.preferences import Preferences, policy_options
 from heimdall_api.ranking import Candidate
@@ -230,3 +231,102 @@ def test_readers_see_reloaded_cards(base: Catalog) -> None:
     assert "acme/pending-1" in wishes.others
     assert len(cards) == len(result.listing) and cards[-1]["model_id"] == "acme/rocket-1"
     assert {"acme/rocket-1", "x"} - names == {"x"}
+
+
+def sent(result: Discovered, offers: list[Offer], model: str) -> list[str]:
+    """The provider ids that can serve this model through a connection."""
+    group = build_offer_catalog(offers, result.matching).models.get(model)
+    return [] if group is None else [o.id for o in group.offers]
+
+
+@pytest.mark.parametrize("own_price", ["0.0001", None])
+def test_a_sibling_never_supplies_price_or_sent_name(base: Catalog, own_price: str | None) -> None:
+    cheap = offer("acme/0-cheap", canonical_id="acme/a", price="0.000001")
+    own = offer("acme/a", price=own_price)
+    result = found(base, cheap, own)
+    if own_price is None:
+        assert "acme/a" not in result.routing.models
+    else:
+        assert result.routing.models["acme/a"].prices[0].input == 100_000_000_000
+    assert "acme/0-cheap" not in sent(result, [cheap, own], "acme/a")
+
+
+def test_an_unusable_sibling_is_set_apart_too(base: Catalog) -> None:
+    other = offer("acme/0-cheap", canonical_id="acme/a", limits=Limits(context=1000))
+    own = offer("acme/a")
+    result = found(base, other, own)
+    assert sent(result, [other, own], "acme/a") == ["acme/a"]
+    assert match_card(other, result.matching) is None
+
+
+@pytest.mark.parametrize("listed_price", ["0.000001", None])
+def test_a_dated_name_does_not_take_the_listed_one(base: Catalog, listed_price: str | None) -> None:
+    dated = "openai/gpt-99-2027-01-01"
+    routed = offer("openai/gpt-99", maker="openai", canonical_id=dated, price=listed_price)
+    direct = offer("gpt-99", "openai", "openai", sources={"prices": "model-prices"})
+    snapshot = offer("gpt-99-2027-01-01", "openai", "openai")
+    result = found(base, routed, direct, snapshot)
+    assert "openai/gpt-99" in new_ids(base, result)
+    assert "gpt-99" in sent(result, [routed, direct, snapshot], "openai/gpt-99")
+    if listed_price:
+        assert result.routing.models["openai/gpt-99"]
+        assert dated not in new_ids(base, result)
+    # An unpriced listing of the dated name takes nothing away either.
+    bare = offer(dated, maker="openai", price=None)
+    priced = offer("openai/gpt-99", maker="openai", canonical_id=dated)
+    assert new_ids(base, found(base, priced, bare)) == {"openai/gpt-99"}
+    alone = found(base, offer("openai/gpt-99", maker="openai", canonical_id=dated))
+    assert new_ids(base, alone) == {"openai/gpt-99"}
+
+
+def lines(input: str, output: str, above: int | None = None) -> tuple[Price, ...]:
+    when = When(above_tokens=above)
+    return (
+        Price(what="input", usd=Decimal(input), when=when),
+        Price(what="output", usd=Decimal(output), when=when),
+    )
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"prices": lines("0", "0")},
+        {"prices": lines("0", "2")},
+        {"prices": lines("1", "2") + lines("0", "0", 200_000)},
+        {"prices": lines("1e-30", "2")},
+        {"prices": lines("1", "5000")},
+        {"limits": Limits(context=10**15, output=100)},
+        {"limits": Limits(context=1000, output=2000)},
+    ],
+)
+def test_zero_and_absurd_values_are_never_used(base: Catalog, bad: dict[str, Any]) -> None:
+    for offers in ([offer(**bad)], [offer(**bad), offer(connection="vercel")]):
+        result = found(base, *offers)
+        assert "acme/rocket-1" in result.routing.known
+        assert "acme/rocket-1" not in result.routing.models
+        assert not new_ids(base, result)
+
+
+def test_only_a_free_name_may_cost_nothing(base: Catalog) -> None:
+    result = found(base, offer("acme/rocket-1:free", price="0"))
+    assert new_ids(base, result) == {"acme/rocket-1:free"}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "acme/a\x07b",
+        "acme/a\u202eb",
+        "acme/",
+        "acme/x:",
+        "acme/..",
+        "acme/a..b",
+        "acme/a?b",
+        "acme/a#b",
+        "acme/a b",
+    ],
+)
+def test_malformed_ids_are_refused(base: Catalog, bad: str) -> None:
+    result = found(base, offer(bad))
+    assert result.routing.known == base.known
+    assert len(result.matching) == len(base.cards)

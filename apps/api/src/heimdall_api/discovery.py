@@ -2,10 +2,12 @@
 
 Pure: the same catalog and offers always give the same result, and nothing is read or saved. A
 new card holds only what an offer says, with gaps already filled by `sources.fill`. A model whose
-price or limits are unknown is only known by name, so it can be blocked and is never used, listed
-or shown as free. A scorecard card always wins.
+price or limits are unknown, zero or absurd is only known by name, so it can be blocked and is
+never used, listed or shown as free. Only a ":free" name may cost nothing. A scorecard card always
+wins, and a new card takes its price, limits and sent name only from offers of that exact name.
 """
 
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date
@@ -25,6 +27,11 @@ ROUTED = "openrouter"
 """Traffic without a connection goes here, so only its offers add models to the base router."""
 REFERENCES = frozenset({model_prices.CONNECTION, models_dev.CONNECTION})
 """Lists to check facts against. Nothing is bought from them."""
+
+_ID = re.compile(
+    r"[a-z0-9][a-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)+(:[A-Za-z0-9][A-Za-z0-9._-]*)?"
+)
+_DATE = re.compile(r"-(20\d\d-\d\d-\d\d|20\d{6})")
 
 type Card = Mapping[str, Any]
 
@@ -48,6 +55,18 @@ def _names(offer: Offer) -> set[str]:
     return {name for name in found if name}
 
 
+def _literal(offer: Offer) -> str | None:
+    """The card name that is this offer's own, not one it says it is also known by."""
+    mapped = offer_card_model(offer.connection, offer.id)
+    if mapped or "/" in offer.id:
+        return mapped or offer.id
+    return None if offer.maker is None else f"{offer.maker}/{offer.id}"
+
+
+def _well_formed(name: str) -> bool:
+    return _ID.fullmatch(name) is not None and ".." not in name
+
+
 def _own_id(offer: Offer) -> str | None:
     """The id a new card for this offer would have, or None when it must not have one."""
     if (
@@ -60,8 +79,11 @@ def _own_id(offer: Offer) -> str | None:
         or (offer.canonical_id or "").startswith("~")
     ):
         return None
-    mapped = offer_card_model(offer.connection, offer.id)
-    name = mapped or (offer.id if "/" in offer.id else f"{offer.maker}/{offer.id}")
+    name = _literal(offer)
+    # A request sends the offer's id, so it must be as clean as the card's.
+    sent = offer.id if "/" in offer.id else f"{offer.maker}/{offer.id}"
+    if name is None or not _well_formed(name) or not _well_formed(sent):
+        return None
     # The same identity that matching will ask for, or the card would never get its offer.
     stated = {offer.maker}
     stated |= {n.partition("/")[0] for n in (offer.id, offer.canonical_id) if n and "/" in n}
@@ -81,6 +103,27 @@ def _priced(offer: Offer) -> Offer:
     if offer.connection in fill.PROVIDERS and offer.sources.get("prices") == models_dev.CONNECTION:
         return offer.model_copy(update={"prices": ()})
     return offer
+
+
+def _absurd(offer: Offer, free: bool) -> bool:
+    """Whether a price or limit is there and cannot be true. A missing one is not absurd."""
+    limits = offer.limits
+    sizes = (limits.context, limits.input, limits.output)
+    if any(n is not None and n > model_prices.MOST_CONTEXT for n in sizes):
+        return True
+    if limits.context is not None and (limits.output or 0) > limits.context:
+        return True
+    for price in offer.prices:
+        when = price.when
+        if when.tier or when.batch or when.region or when.detail:
+            continue  # Never asked for, so never charged.
+        if price.what not in ("input", "output"):
+            continue
+        if price.per != "million_tokens" or price.usd > model_prices.HIGHEST_USD:
+            return True
+        if price.usd < model_prices.LOWEST_USD and not (free and price.usd == 0):
+            return True
+    return False
 
 
 def _build(
@@ -108,16 +151,58 @@ def _groups(base: Catalog, offers: Iterable[Offer]) -> dict[str, list[Offer]]:
             claimed |= names  # A second card with one of these names would make it ambiguous.
         elif (name := _own_id(offer)) is not None:
             unmatched.append((offer, name))
-    ids = {name for _, name in unmatched}
     found: dict[str, list[Offer]] = {}
     for offer, name in sorted(unmatched, key=lambda item: _rank(item[0])):
-        # A provider that says which other listed model this is, is believed, as matching does.
-        other = offer.canonical_id
-        if other in ids and other.partition(":")[2] == name.partition(":")[2]:
-            name = other
         if name not in claimed:
             found.setdefault(name, []).append(offer)
     return found
+
+
+def _set_apart(offers: list[Offer], built: dict[str, Any], scored: set[str]) -> list[Card]:
+    """Keep each new card to the offers of its own name.
+
+    Matching also believes the other name an offer gives for itself, which would let a different
+    model's price and id stand in for this one. A second card with the offer's own name makes such
+    an offer match nothing. Some entries are dropped from `built` instead.
+    """
+    # A dated name that a listed model gives for itself is that model, so the listed one stays.
+    for offer in offers:
+        name, other = _own_id(offer), offer.canonical_id
+        if name in built and other in built:
+            start, _, variant = name.partition(":")
+            longer, _, its = other.partition(":")
+            if (
+                variant == its
+                and longer.startswith(start)
+                and _DATE.fullmatch(longer[len(start) :])
+            ):
+                del built[other]
+    # What an offer matching a scorecard card calls itself, which no second card may take.
+    taken = set(scored)
+    for offer in offers:
+        names = _names(offer)
+        if names & scored:
+            taken |= names
+    blockers: dict[str, Card] = {}
+    for offer in offers:
+        if offer.connection in REFERENCES:
+            continue
+        near = [built[n][2] for n in _names(offer) if n in built]
+        reached = match_card(offer, [*near, *(blockers[n] for n in _names(offer) if n in blockers)])
+        literal = _literal(offer)
+        if reached is None or reached["model_id"] in (literal, None):
+            continue
+        if literal is None or literal in taken or reached["model_id"] not in built:
+            built.pop(reached["model_id"], None)
+        elif literal not in built:
+            blockers[literal] = {
+                "model_id": literal,
+                "provider": literal.partition("/")[0],
+                "variant": literal.partition(":")[2] or None,
+                "released": None,
+                "scores": [],
+            }
+    return list(blockers.values())
 
 
 def discover(base: Catalog, offers: Iterable[Offer], today: date) -> Discovered:
@@ -126,40 +211,50 @@ def discover(base: Catalog, offers: Iterable[Offer], today: date) -> Discovered:
     Always start from the scorecard's own catalog, not from an earlier result.
     """
     lines = {line_of(c["model_id"]): str(c["family"]) for c in base.cards}
-    cards: list[Card] = list(base.cards)
-    listing: list[Card] = list(base.cards)
-    matching: list[Card] = list(base.cards)
-    models = dict(base.models)
+    scored = {str(c["model_id"]) for c in base.cards}
+    offers = list(offers)
     known = set(base.known)
+    built: dict[str, tuple[dict[str, Any], Model | None, dict[str, Any]]] = {}
     family: dict[str, str] = {}
     for name, group in sorted(_groups(base, offers).items()):
         known.add(name)
         maker, _, rest = name.partition("/")
+        variant = rest.partition(":")[2] or None
+        # One offer of nothing or of nonsense could be the one chosen, so the model waits.
+        if any(_absurd(offer, variant == "free") for offer in group):
+            continue
         best = group[0]
         kin = lines.get(line_of(name)) or best.family
         identity: dict[str, Any] = {
             "model_id": name,
-            "name": best.name,
+            "name": best.name if best.name.isprintable() else name,
             "provider": maker,
             "family": kin or maker,
-            "variant": rest.partition(":")[2] or None,
+            "variant": variant,
             "is_router": maker == ROUTED,
             "scores": [],
         }
         routed = _build((o for o in group if o.connection == ROUTED), identity, today)
-        built = routed or _build(group, identity, today)
-        if built is None:
+        usable = routed or _build(group, identity, today)
+        if usable is None:
             continue
-        card, model = built
-        unreleased = {**card, "released": None}
-        listing.append(card)
-        matching.append(unreleased)
-        if routed is not None:
-            cards.append(unreleased)
-            models[name] = model
+        built[name] = usable[0], None if routed is None else routed[1], identity
         # Without a family it stays unplaced: its maker's name is not evidence.
         if kin:
             family[name.split(":")[0]] = f"{maker}/{kin}"
+    blockers = _set_apart(offers, built, scored)
+
+    cards: list[Card] = list(base.cards)
+    listing: list[Card] = list(base.cards)
+    matching: list[Card] = list(base.cards)
+    models = dict(base.models)
+    for name, (card, model, _) in built.items():
+        unreleased = {**card, "released": None}
+        listing.append(card)
+        matching.append(unreleased)
+        if model is not None:
+            cards.append(unreleased)
+            models[name] = model
     routing = replace(
         base,
         cards=tuple(cards),
@@ -167,4 +262,4 @@ def discover(base: Catalog, offers: Iterable[Offer], today: date) -> Discovered:
         ranker=base.ranker.with_family(family),
         known=frozenset(known),
     )
-    return Discovered(routing, tuple(listing), tuple(matching))
+    return Discovered(routing, tuple(listing), (*matching, *blockers))
