@@ -1,9 +1,12 @@
 """`/v1/models` lists what a request naming each model could reach."""
 
+import threading
 from pathlib import Path
 from typing import Any
 
-from heimdall_api.connection_policy import ConnectionPolicy
+import pytest
+
+from heimdall_api.connection_policy import ConnectionPolicy, ConnectionTarget
 from heimdall_api.connection_service import ConnectionService
 from heimdall_api.gates import Rules
 from heimdall_api.live import AUTO_NAMES
@@ -107,6 +110,52 @@ async def test_queries_do_not_grow_with_models(database_url: str, tmp_path: Path
         service._offers.present = counting
         assert await listed(world) == {X, Y}
         assert asked == ["openrouter"]
+
+
+@pytest.mark.parametrize("connected", [False, True])
+async def test_a_key_the_policy_excludes_gets_an_auto_only_list(
+    connected: bool, database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path, pool_file=False, catalog=two_models()) as world:
+        if connected:
+            await world.connect("openrouter", KEYS["openrouter"], label="O", offers=both())
+        await save_prefs(
+            world,
+            connection_mode="only",
+            connection_targets=(ConnectionTarget("provider", "openrouter"),),
+        )
+        await narrow_key(world, targets=[{"kind": "provider", "id": "openai"}])
+        assert await listed(world) == set()
+
+
+async def test_a_model_resting_after_a_refusal_stays_listed(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path, pool_file=False, catalog=two_models()) as world:
+        await world.connect("openrouter", KEYS["openrouter"], label="O", offers=both())
+        service = world.app.state.connection_service
+        (stored,) = await service._connections.every(world.workspace)
+        service.rest_model(stored.id, X)
+        assert await listed(world) == {X, Y}
+        service.withdraw_model(stored.id, Y)  # Refused as unavailable: that one does go.
+        assert await listed(world) == {X}
+
+
+async def test_the_heavy_work_is_off_the_event_loop(database_url: str, tmp_path: Path) -> None:
+    async with running_app(database_url, tmp_path, pool_file=False, catalog=two_models()) as world:
+        await world.connect("openrouter", KEYS["openrouter"], label="O", offers=both())
+        service = world.app.state.connection_service
+        usable = service._usable_offers.__func__
+        threads: set[int] = set()
+
+        def recording(self: Any, *args: Any, **kwargs: Any) -> Any:
+            threads.add(threading.get_ident())
+            return usable(self, *args, **kwargs)
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(ConnectionService, "_usable_offers", recording)
+            assert await listed(world) == {X, Y}
+        assert threads and threading.get_ident() not in threads
 
 
 async def test_a_list_only_model_is_listed_for_its_workspace_alone(

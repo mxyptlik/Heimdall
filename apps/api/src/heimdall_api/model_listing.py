@@ -6,15 +6,20 @@ itself (rate limits, used-up plans, resting connections) does not change the lis
 request's own size or tools.
 """
 
+import asyncio
+import copy
 from collections.abc import Sequence
+from datetime import datetime
 
 from .choosing import RequestFacts
 from .connection_policy import ConnectionPolicy
 from .connection_service import ConnectionService, facts_for_request
+from .connections import Connection
 from .formats.base import Turns
 from .gates import Rules, customer_refuses
 from .offer_card import as_card
 from .routing import Ask
+from .workspace_offers import WorkspaceOffers
 
 _FORMATS = ("chat", "messages", "responses")
 _SMALLEST = Ask(
@@ -54,6 +59,23 @@ async def servable(
         return None if policy.allowed_providers is None else []
     now = service._now()
     view, known = await service._view(stored, now)
+    # Seconds of CPU on a big catalog would stall every other request, so it runs in a thread,
+    # on copies of what a refusal may change meanwhile.
+    frozen = copy.copy(service)
+    frozen._withdrawn = dict(service._withdrawn)
+    frozen._model_resting = dict(service._model_resting)
+    return await asyncio.to_thread(_named, frozen, stored, view, known, now, rules, policy)
+
+
+def _named(
+    service: ConnectionService,
+    stored: Sequence[Connection],
+    view: WorkspaceOffers,
+    known: bool,
+    now: datetime,
+    rules: Rules,
+    policy: ConnectionPolicy,
+) -> list[str]:
     catalog = service._offer_catalog(
         stored,
         policy,
@@ -61,6 +83,7 @@ async def servable(
         (*service._cards, *view.cards),
         known=known,
         today=now.date(),
+        resting=False,  # A rest passes by itself.
     )
     asked: list[RequestFacts] = [
         facts_for_request(

@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import uuid
-from collections.abc import AsyncIterator, Coroutine, Mapping
+from collections.abc import AsyncIterator, Coroutine, Mapping, Sequence
 from contextlib import asynccontextmanager, suppress
 from datetime import timedelta
 from typing import Annotated, Any, Literal
@@ -413,8 +413,14 @@ def create_app(settings: Settings) -> FastAPI:
         if live is not None:
             chosen = await app.state.answers.preferences(key)
             service = app.state.connection_service
-            policy = connection_policy_for(chosen, key)
-            reachable = await servable(service, key.workspace, chosen.rules, policy)
+            try:
+                policy = connection_policy_for(chosen, key)
+            except ApiError as exc:
+                if exc.code != "KEY_HAS_NO_CONNECTION":
+                    raise
+                reachable: Sequence[str] | None = []  # No request with this key is served.
+            else:
+                reachable = await servable(service, key.workspace, chosen.rules, policy)
             if reachable is None:
                 names = [*AUTO_NAMES, *live.allowed(chosen.rules)]
                 names += await also_allowed(service, key.workspace, chosen.rules, names)

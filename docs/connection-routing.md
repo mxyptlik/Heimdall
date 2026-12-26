@@ -192,7 +192,11 @@ state.
   stored encrypted connections.
 - **Reorder and per-model disable:** both now have API routes (see "Connection reorder" and
   "Turning a model off on a connection" below); the web console has no controls for them yet.
-- `/v1/models` still lists the full router catalog, not the offer-backed view.
+- `/v1/models` lists, for a workspace with connections (or a connection policy), only the models
+  its connections could serve: connections and models turned on, the connection policy, the model
+  lists, and offers with known limits and prices. Rate limits, used-up plans, rests and a
+  request's size or tools do not change it. The list is format-agnostic: a model reachable in only
+  one of the three request formats is listed.
 - The web console has the connections and usage pages, but not all of the newer routing policy
   controls and key narrowing fields.
 - Live provider verification of direct adapters and plan usage endpoints still needs the
