@@ -8,9 +8,10 @@ from typing import Any
 
 import httpx
 
+from .bounded import fetch
 from .formats.base import Format, clean_text, cost_nanos
 from .ledger import Usage
-from .provider import ProviderRefused, ProviderUncertain, Upstream, read_all
+from .provider import MAX_REPLY_BYTES, ProviderRefused, ProviderUncertain, Upstream, read_all
 
 DEFAULT_BASE_URL = "https://ai-gateway.vercel.sh/v1"
 
@@ -148,8 +149,11 @@ class VercelAdapter:
     async def look_up(self, generation_id: str) -> Usage | None:
         """Ask what a finished generation really cost. None means not known yet."""
         try:
-            reply = await self._client.get(
+            reply, content = await fetch(
+                self._client,
+                "GET",
                 f"{self._base}/generation",
+                MAX_REPLY_BYTES,
                 params={"id": generation_id},
                 headers=self._headers,
                 timeout=20,
@@ -159,7 +163,7 @@ class VercelAdapter:
         if reply.status_code != 200:
             return None
         try:
-            payload = json.loads(reply.content, parse_float=Decimal)
+            payload = json.loads(content or b"", parse_float=Decimal)
         except (ValueError, TypeError, RecursionError):
             return None
         if not isinstance(payload, dict):
