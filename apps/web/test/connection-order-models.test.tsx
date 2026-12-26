@@ -168,6 +168,54 @@ describe('models on a connection', () => {
     });
   });
 
+  const ownReply = (own: () => Response) =>
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        url.startsWith('/v1/workspaces/w1/models')
+          ? own()
+          : Response.json({
+              models: [
+                {
+                  id: 'maker/one',
+                  name: 'One',
+                  maker: 'maker',
+                  input_usd_per_million: null,
+                  output_usd_per_million: null,
+                },
+              ],
+              total: 1,
+              next: null,
+            }),
+      ),
+    );
+
+  it('turns off a model only your connections offer', async () => {
+    ownReply(() =>
+      Response.json({
+        models: [
+          {
+            id: 'mine/own',
+            name: 'Own',
+            maker: 'mine',
+            input_usd_per_million: null,
+            output_usd_per_million: null,
+          },
+        ],
+        total: 1,
+      }),
+    );
+    const { user, dialog } = await open();
+    await user.click(await dialog.findByRole('checkbox', { name: 'Own' }));
+    expect(sent(actions.setModelOff)).toMatchObject({ model: 'mine/own', off: 'true' });
+  });
+
+  it('still lists the public models on a server without your own', async () => {
+    ownReply(() => new Response('{}', { status: 404 }));
+    const { dialog } = await open();
+    expect(await dialog.findByRole('checkbox', { name: 'One' })).toBeTruthy();
+  });
+
   it('turns a model back on, even one the list lacks', async () => {
     const { user, dialog } = await open(['maker/old']);
     await user.click(dialog.getByRole('button', { name: 'Turn on maker/old' }));
