@@ -48,6 +48,7 @@ from heimdall_api.plan_usage import (
     PlanState,
     PlanUsageStore,
     PlanWindow,
+    is_available_at,
 )
 from heimdall_api.provider import OpenRouter, ProviderRefused
 
@@ -1756,3 +1757,81 @@ async def test_balance_billing_leaves_a_limit_with_unknown_renewal_alone(world: 
     before = await world.plans.get(go.id, raw=True)
     assert not await world.plans.mark_due(go.id, workspace=workspace, at=NOW)
     assert await world.plans.get(go.id, raw=True) == before
+
+
+async def test_balance_billing_does_not_lift_a_limit_with_a_known_reset(world: World) -> None:
+    workspace = await world.workspace()
+    go = await world.create(workspace, "opencode-go", "Go", "sk-balance-reset-unique-key-0001")
+    reset = NOW + timedelta(hours=3)
+    await world.plans.record(
+        PlanSnapshot(
+            connection_id=go.id,
+            provider="opencode-go",
+            observed_at=NOW,
+            source="error",
+            state=PlanState.LIMITED,
+            limit_reached=True,
+            renews_at=reset,
+            next_check_at=reset,
+        )
+    )
+    await world.pool.execute(
+        "UPDATE core.plan_usage SET updated_at = now() - interval '6 minutes'"
+        " WHERE connection_id = $1",
+        go.id,
+    )
+    before = await world.plans.get(go.id, raw=True)
+    assert not await world.plans.mark_due(go.id, workspace=workspace, at=NOW)
+    assert await world.plans.get(go.id, raw=True) == before
+    shown = await world.plans.get(go.id, at=NOW)
+    assert shown is not None
+    assert not is_available_at(shown, NOW)
+
+
+async def test_a_failed_early_check_backs_off_and_is_not_marked_again(world: World) -> None:
+    workspace = await world.workspace()
+    go = await world.create(workspace, "opencode-go", "Go", "sk-balance-backoff-unique-key-01")
+    await world.plans.record(
+        PlanSnapshot(
+            connection_id=go.id,
+            provider="opencode-go",
+            observed_at=NOW,
+            source="opencode-go-usage",
+            state=PlanState.OK,
+        )
+    )
+    stored = await world.plans.get(go.id, raw=True)
+    assert stored is not None
+    deferred = await world.plans.defer_refresh(go.id, previous=stored, at=NOW)
+    assert deferred is not None and deferred.next_check_at is not None
+    later = deferred.next_check_at + timedelta(seconds=1)
+    async with httpx.AsyncClient() as client:
+        refresher = PlanUsageRefresher(
+            world.store, world.plans, client, interval=timedelta(hours=1)
+        )
+        assert not refresher._due(deferred, later)
+    await world.pool.execute(
+        "UPDATE core.plan_usage SET updated_at = now() - interval '6 minutes'"
+        " WHERE connection_id = $1",
+        go.id,
+    )
+    assert not await world.plans.mark_due(go.id, workspace=workspace, at=NOW)
+
+
+async def test_a_passed_check_time_on_a_limited_row_does_not_bring_its_poll_forward(
+    world: World,
+) -> None:
+    # One window used up with no reset time beside one with a known future reset.
+    snapshot = PlanSnapshot(
+        connection_id=uuid.uuid4(),
+        provider="opencode-go",
+        observed_at=NOW,
+        source="opencode-go-usage",
+        state=PlanState.UNKNOWN,
+        limit_reached=True,
+        renews_at=NOW + timedelta(days=2),
+        next_check_at=NOW + BACKOFF_START,
+    )
+    async with httpx.AsyncClient() as client:
+        refresher = PlanUsageRefresher(world.store, world.plans, client)
+        assert not refresher._due(snapshot, NOW + BACKOFF_START + timedelta(hours=1))

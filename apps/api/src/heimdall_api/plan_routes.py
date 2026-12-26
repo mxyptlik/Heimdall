@@ -204,8 +204,16 @@ class PlanUsageRefresher:
         return _aware(self._clock())
 
     def _due(self, snapshot: PlanSnapshot, moment: datetime) -> bool:
-        if snapshot.next_check_at is not None:
-            return snapshot.next_check_at <= moment
+        if snapshot.next_check_at is not None and snapshot.next_check_at > moment:
+            return False
+        if (
+            # Only ``mark_due`` puts a time on a healthy row with no failed check.
+            snapshot.next_check_at is not None
+            and snapshot.state is PlanState.OK
+            and not snapshot.limit_reached
+            and snapshot.attempts == 0
+        ):
+            return True
         if snapshot.renews_at is not None and snapshot.renews_at <= moment:
             return True
         if snapshot.limit_reached or snapshot.state in {

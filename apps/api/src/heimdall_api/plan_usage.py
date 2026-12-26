@@ -201,17 +201,17 @@ UPDATE core.plan_usage
   next_check_at, attempts, plan, source, windows, error, detail, code, kind, revision,
   ran_out, ran_out_at
 """
-# The revision stays, so a refresh already in flight still wins. A plan limited with no known
-# renewal is left alone: moving its check earlier would also send calls back to it, and it is
-# already rechecked with backoff. ``updated_at`` holds the gap between extra checks.
+# Only a healthy row is marked: not limited, no failed check waiting and no time already set.
+# That leaves routing as it was, and lets the refresher tell a marked row from the others.
+# The revision stays, so a refresh already in flight still wins. ``updated_at`` holds the gap.
 _MARK_DUE_SQL = """
 UPDATE core.plan_usage p
  SET next_check_at = $3, updated_at = now()
  FROM core.connections c
  WHERE p.connection_id = $1 AND c.id = p.connection_id AND c.workspace_id = $2
-  AND (p.next_check_at IS NULL OR p.next_check_at > $3)
+  AND p.state = 'ok' AND NOT p.limit_reached AND p.attempts = 0
+  AND p.next_check_at IS NULL
   AND p.updated_at <= now() - $4::interval
-  AND (p.renews_at IS NOT NULL OR (NOT p.limit_reached AND p.state = 'ok'))
 """
 MARK_DUE_GAP = timedelta(minutes=5)
 _DEFER_SQL = """
