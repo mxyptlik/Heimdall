@@ -983,3 +983,30 @@ async def test_other_connections_do_not_read_the_lists() -> None:
 def test_a_price_line_for_long_prompts_is_not_mistaken_for_the_usual_one() -> None:
     lines = (Price(what="input", usd=Decimal(9), when=When(above_tokens=1)),)
     assert fill._usual(lines, "input") is None
+
+
+async def test_an_alert_tells_the_operator_what_happened_and_what_to_do(world: World) -> None:
+    await world.run()
+    world.down = {PRICES}
+    for _ in range(24 * 8):
+        await world.run(timedelta(hours=1))
+    day, week = world.alerts
+    last = f"{NOW:%Y-%m-%d %H:%M} UTC"
+    stops = f"{NOW + fill.LONGEST:%Y-%m-%d %H:%M} UTC"
+    for message in (day, week):
+        assert "model-prices list" in message and last in message
+        assert "The provider answered with status 503." in message
+        assert "OpenAI, Anthropic and Google" in message
+        assert "What to do:" in message and "raw.githubusercontent.com" in message
+        assert "https://" not in message and not any(key in message for key in KEYS.values())
+    assert "for 1 day" in day and "last good copy" in day and stops in day
+    assert "for 7 days" in week and "no longer" in week and stops in week
+
+
+async def test_an_alert_for_a_list_never_read_says_there_is_no_copy(world: World) -> None:
+    world.down = {FACTS}
+    await world.run()
+    (message,) = world.alerts
+    assert "models-dev" in message and "never been read" in message
+    assert "no stored copy" in message and "status 503" in message
+    assert "What to do:" in message and "models.dev" in message
