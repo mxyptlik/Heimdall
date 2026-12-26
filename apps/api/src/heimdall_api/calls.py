@@ -162,14 +162,12 @@ def _in_conversation(plan: Plan, route: Route) -> Route:
     """The route with a name for this conversation, for the adapters that send one.
 
     It is a hash, so no conversation key or id of ours reaches a provider, and it differs for
-    every workspace, API key, connection and opening. Conversations that open alike keep sharing
-    it, as the first request can't tell them apart and a later change would lose the cache.
+    every workspace, API key, connection and conversation.
     """
     memory = plan.connection_memory
     if memory is None or route.session is not None:
         return route
-    about = [memory.workspace, str(memory.api_key), str(route.connection_id)]
-    about.append((memory.opening or memory.key).hex())
+    about = [memory.workspace, str(memory.api_key), str(route.connection_id), memory.key.hex()]
     digest = hashlib.sha256(json.dumps(["provider-session", *about]).encode()).hexdigest()
     return replace(route, session=f"heimdall-{digest[:32]}")
 
