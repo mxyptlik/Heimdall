@@ -9,6 +9,7 @@ Not used for live requests yet: the evaluation lab has to show first that one of
 
 import hashlib
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import ROUND_CEILING, Decimal
 from math import isfinite
@@ -133,6 +134,7 @@ class Decider:
         *,
         questions: dict[str, Any] = QUESTIONS,
         timeout_s: float = 10,
+        provider: Mapping[str, Any] | None = None,
     ) -> None:
         if output_usd_per_million:
             # Its size could not be known beforehand, so neither could the cost.
@@ -144,6 +146,8 @@ class Decider:
         self._headers = {"Authorization": f"Bearer {key}"}
         self._price = input_usd_per_million
         self._timeout = timeout_s
+        self._provider = dict(provider or {})
+        """More rules for who may serve it, which override the usual ones."""
         # A fee for each request is not in the hold, so a model that has one is refused.
         self._most_price = {
             "prompt": str(input_usd_per_million),
@@ -159,6 +163,7 @@ class Decider:
             "provider": {
                 "max_price": self._most_price,
                 "data_collection": "allow",  # Whoever runs the server chose this model.
+                **self._provider,
             },
         }
         return json.dumps(body, ensure_ascii=False).encode()

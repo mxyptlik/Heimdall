@@ -735,3 +735,21 @@ async def test_a_migration_gives_up_a_table_lock_it_cannot_get(
         finally:
             await other.close()
             await pool.close()
+
+
+async def test_the_judge_migration_applies_after_a_later_numbered_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for file in MIGRATIONS.glob("*.sql"):
+        if file.name != "0039_judge.sql":
+            (tmp_path / file.name).write_bytes(file.read_bytes())
+    async with new_database() as database:
+        pool = await db.connect(database.url)
+        try:
+            with monkeypatch.context() as patch:
+                patch.setattr(db, "_PACKAGED", tmp_path)
+                await db.migrate(pool)
+            await db.migrate(pool)
+            assert await pool.fetchval("SELECT to_regclass('core.judgements') IS NOT NULL")
+        finally:
+            await pool.close()

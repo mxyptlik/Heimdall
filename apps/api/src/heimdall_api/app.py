@@ -27,6 +27,7 @@ from .errors import ApiError, invalid
 from .formats import FORMATS, Format
 from .generate import Answers
 from .guard import Guard
+from .judge import Judge
 from .keys import key_usage
 from .ledger import Ledger
 from .live import AUTO_NAMES, LiveRouter
@@ -158,6 +159,19 @@ def create_app(settings: Settings) -> FastAPI:
                     settings.catalog.tasks,
                     spawn,
                 )
+            judge = None
+            if settings.judge is not None and settings.catalog is not None:
+                judge = Judge(
+                    client,
+                    settings.provider_url,
+                    settings.provider_key,
+                    settings.judge,
+                    pool,
+                    app.state.preferences,
+                    settings.catalog.tasks,
+                    spawn,
+                )
+            app.state.judge = judge
             rests = live or table
             assert rests is not None  # noqa: S101 - load_settings makes one of them
 
@@ -215,6 +229,7 @@ def create_app(settings: Settings) -> FastAPI:
                 priced,
                 spawn,
                 connections=connection_service,
+                judge=judge,
             )
             interval_s = settings.offer_interval_s or DEFAULT_INTERVAL.total_seconds()
             keys = {

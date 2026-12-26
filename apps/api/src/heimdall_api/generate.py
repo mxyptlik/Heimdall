@@ -35,6 +35,7 @@ from .errors import ApiError, invalid
 from .formats import Format, Json
 from .gates import customer_refuses
 from .guard import read_body
+from .judge import Judge
 from .ledger import Balance, ConnectionMemory, Hold, Ledger, Replay, own_key
 from .live import AUTO_NAMES, LiveRouter
 from .model_identity import resolve_model_id
@@ -89,6 +90,7 @@ class Answers:
         models: Mapping[str, Model],
         spawn: Callable[[Coroutine[Any, Any, Any]], asyncio.Task[Any]],
         connections: ConnectionService | None = None,
+        judge: Judge | None = None,
     ) -> None:
         self._ledger = ledger
         self._access = access
@@ -100,6 +102,7 @@ class Answers:
         self._models = models
         self._spawn = spawn
         self._connections = connections
+        self._judge = judge
 
     async def preferences(self, key: Key) -> Preferences:
         """What the workspace chose, kept to what this key may use."""
@@ -516,6 +519,11 @@ class Answers:
             allowed=allowed,
             refresh=refreshed,
             workspace=workspace_id,
+            sample=(
+                self._judge.offer(workspace_id, wishes, connection_policy, turns, fmt.name)
+                if self._judge is not None and ask.model == AUTO and named_connection is None
+                else None
+            ),
         )
         calls: Calls = self._calls
         return await (calls.stream(call, request) if stream else calls.whole(call))

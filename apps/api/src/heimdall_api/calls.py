@@ -23,6 +23,7 @@ from typing import Any, Protocol
 
 import httpx
 from fastapi import Request, Response
+from starlette.background import BackgroundTask
 from starlette.types import Receive, Scope, Send
 
 from .adapters import Route, adapter_for
@@ -33,6 +34,7 @@ from .connection_service import PROVIDER_BUSY, ConnectionService
 from .costs import cost_of
 from .errors import ApiError
 from .formats import Format, Outcome
+from .judge import Sample
 from .ledger import (
     Attribution,
     ConnectionMemory,
@@ -144,6 +146,8 @@ class Call:
     """Reloads the workspace/key policy and privacy setting just before failover."""
     workspace: str | None = None
     """Who is asking."""
+    sample: Sample | None = field(default=None, repr=False, compare=False)
+    """What is held for the judge, if this request was drawn for it."""
 
     @property
     def headers(self) -> dict[str, str]:
@@ -295,6 +299,13 @@ async def _caller_gone(request: Request) -> None:
 RefusalObserver = Callable[[Plan, ProviderRefused], Awaitable[bool | None]]
 # Given the reply's raw usage and who asked.
 SuccessObserver = Callable[[Plan, Mapping[str, Any], str | None], Awaitable[None]]
+
+
+async def _judge_whole(
+    sample: Sample, content: bytes, request_id: uuid.UUID, cut_off: bool
+) -> None:
+    sample.whole(content)
+    sample.deliver(request_id, cut_off=cut_off)
 
 
 class Calls:
@@ -452,7 +463,15 @@ class Calls:
             raise ApiError(502, "PROVIDER_FAILED", _FAILED, billed="maybe")
         await self._finish(call, outcome, "succeeded", None, content)
         await self._succeed(call, outcome)
-        return Response(content, media_type="application/json", headers=call.headers)
+        after = None
+        if call.sample is not None:
+            # Runs once the reply has been sent, so judging never delays it.
+            after = BackgroundTask(
+                _judge_whole, call.sample, content, call.hold.request_id, outcome.cut_off
+            )
+        return Response(
+            content, media_type="application/json", headers=call.headers, background=after
+        )
 
     async def stream(self, call: Call, request: Request) -> Response:
         """Wait for the provider to accept, then relay its events as they arrive."""
@@ -573,6 +592,8 @@ class Calls:
         with suppress(OSError):  # which includes running out of time
             async with asyncio.timeout(LAST_WORDS_S):
                 await send({"type": "http.response.body", "body": b"", "more_body": False})
+            if call.sample is not None and outcome.finished and not (outcome.failed or left):
+                call.sample.deliver(call.hold.request_id, cut_off=outcome.cut_off)
 
     async def _pump(
         self, call: Call, upstream: Upstream, outcome: Outcome, kept: bytearray, send: Send
@@ -583,6 +604,8 @@ class Calls:
             data = data_of(event)
             if data is not None:
                 call.fmt.read_event(data, outcome)
+                if call.sample is not None:
+                    call.sample.event(data)
             if call.keep_reply:
                 kept.extend(event)
             await send({"type": "http.response.body", "body": event, "more_body": True})

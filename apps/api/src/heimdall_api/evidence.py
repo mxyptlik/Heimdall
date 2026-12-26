@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends
 from .access import Access, Person
 from .db import Database
 from .errors import ApiError
+from .judge import judge_figures
 from .ledger import Ledger
 from .money import nanos_to_usd
 from .reader import API as READER
@@ -235,15 +236,20 @@ async def read_evidence(
             COMPLAINT,
             MOST_COUNTED,
         )
+        judged, judge_spend = await judge_figures(
+            conn, workspace, since, wilson, READER, most, MOST_COUNTED
+        )
     kinds: dict[str, list[dict[str, Any]]] = {}
     for r in sorted(rows, key=lambda r: (-r["requests"], r["model"] or "", r["effort"] or "")):
-        if r["origin"] == "reader":
-            kinds.setdefault(r["task"], []).append(_model(r))
+        if r["origin"] == "reader":  # Only those are judged.
+            bucket = (r["task"], r["model"], r["effort"])
+            kinds.setdefault(r["task"], []).append({**_model(r), "judge": judged.get(bucket)})
     caller_named, left_out = named(rows)
     total = sum(r["requests"] for r in rows)
     return {
         "currency": "USD",
         "period": period,
+        "judge_spend": judge_spend,
         "since": since.isoformat(),
         "requests": total,
         "truncated": total >= most,

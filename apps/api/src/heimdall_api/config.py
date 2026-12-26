@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .catalog import Catalog, load_catalog
+from .judge import JudgeSettings
 from .mail import LOCAL, MailSettings
 from .money import MAX_CAP_NANOS, usd_to_nanos
 from .plan_usage import BackoffSchedule
@@ -79,6 +80,9 @@ class Settings:
     own_key_spend: bool = False
     """Whether calls on a workspace's own key count against its own limit, not the cap."""
 
+    judge: JudgeSettings | None = None
+    """The judge of finished answers. None: nothing is judged."""
+
     @property
     def models(self) -> Mapping[str, Model]:
         source = self.pool or self.catalog
@@ -131,6 +135,30 @@ def _reader_choices(env: Mapping[str, str]) -> tuple[ReaderSettings, ...]:
             f" and in {name}. Give one price, or leave it out of {name}."
         )
     return tuple(found.values())
+
+
+def _judge(env: Mapping[str, str]) -> JudgeSettings | None:
+    """None, so that nothing is judged, unless it is switched on and fully set up."""
+    on = _switch(env, "HEIMDALL_JUDGE")
+    model, price, host, ours, everyones = (
+        env.get(f"HEIMDALL_JUDGE_{name}", "").strip()
+        for name in ("MODEL", "USD_PER_MILLION", "HOST", "WORKSPACE_USD", "SERVER_USD")
+    )
+    try:
+        usd = Decimal(price or "0")
+        budgets = usd_to_nanos(ours or "0"), usd_to_nanos(everyones or "0")
+        sample = float(env.get("HEIMDALL_JUDGE_SAMPLE", "").strip() or "0.05")
+        cap = int(env.get("HEIMDALL_JUDGE_CAP", "").strip() or "10")
+    except (ValueError, InvalidOperation) as exc:
+        raise ConfigError("the judge's price, budgets, sample and cap must be numbers") from exc
+    if not (usd.is_finite() and 0 <= usd <= 100 and 0 <= sample <= 1 and cap >= 1):
+        raise ConfigError("the judge needs a price from 0 to 100, a sample from 0 to 1 and a cap")
+    if not all(0 <= budget <= MAX_CAP_NANOS for budget in budgets):
+        raise ConfigError("the judge's budgets must be between 0 and 1000000")
+    if not (on and model and price and host and all(budgets)):
+        return None
+    name = env.get("HEIMDALL_JUDGE_PROVIDER_NAME", "").strip() or host
+    return JudgeSettings(model, usd, host, name, budgets[0], budgets[1], sample, cap)
 
 
 def _sign_in(env: Mapping[str, str]) -> SignInSettings | None:
@@ -343,6 +371,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         catalog=catalog,
         reader=None if pool else _reader(env),
         reader_choices=() if pool else _reader_choices(env),
+        judge=None if pool else _judge(env),
         provider_url=_provider_url(env),
         provider_timeout_s=timeout,
         provider_idle_s=idle,
