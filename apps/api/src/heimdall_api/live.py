@@ -29,7 +29,14 @@ from .lineup import OVER_CAP, Kind, Lineup, Lineups
 from .model_identity import resolve_model_id
 from .model_unavailable import ModelWaiting
 from .money import nanos_to_usd
-from .offer_catalog import OfferCatalog, diagnose_offer, offer_backed_catalog, offer_problem
+from .offer_catalog import (
+    Built,
+    OfferCatalog,
+    diagnose_offer,
+    kept_view,
+    offer_backed_catalog,
+    offer_problem,
+)
 from .pool import Choice, Model
 from .preferences import Preferences
 from .ranking import Candidate, EffortRanker, Task
@@ -73,6 +80,9 @@ MAX_DIAGNOSED_MODELS = 5
 """How many ineligible models one 503 diagnoses before sharing the remaining text."""
 MAX_EXPLANATIONS = 3
 """How many distinct explanations one multi-model 503 lists."""
+VIEW_KINDS = 8
+VIEW_LINEUPS = 16
+"""How many kinds of request and line-ups a kept workspace view remembers."""
 
 
 @dataclass(frozen=True)
@@ -218,15 +228,19 @@ class LiveRouter:
             if today is not None
             else (now.replace(tzinfo=UTC) if now.tzinfo is None else now).astimezone(UTC).date()
         )
-        catalog = offer_backed_catalog(
+        made = kept_view(
             self._catalog,
             offers,
             request=request,
             connections=connections,
             plans=plans,
             today=day,
+            make=_lasting_view,
         )
-        view = LiveRouter(catalog, clock=self._clock, today=lambda: day)
+        # Its line-ups are kept for the next request; what follows is this request's own.
+        view = copy.copy(made)
+        view._clock, view._today = self._clock, lambda: day
+        view._own, view._own_not_private = {}, {}
         view._resting = dict(self._resting)
         view._not_private = dict(self._not_private)
         view._offer_context = _OfferContext(
@@ -237,6 +251,12 @@ class LiveRouter:
             today=day,
         )
         return view
+
+    @property
+    def offer_count(self) -> int | None:
+        """How many models a workspace's view was built from, or None for the shared router."""
+        context = self._offer_context
+        return None if context is None else len(context.offers.matched)
 
     def _resting_now(self, no_training: bool) -> frozenset[str]:
         now = self._clock()
@@ -598,7 +618,8 @@ class LiveRouter:
         resting = context.request.resting
         catalog = offer_backed_catalog(
             self._catalog,
-            replace(context.offers, models={name: group}),
+            # A `built` of its own: these offers are this request's, and must not be kept.
+            replace(context.offers, models={name: group}, built=Built()),
             request=replace(context.request, resting=frozenset()),
             connections=context.connections,
             plans={k: v for k, v in (context.plans or {}).items() if k not in resting},
@@ -733,6 +754,16 @@ class LiveRouter:
             "selection_probability": 1,
             "features": ask.features(),
         }
+
+
+def _lasting_view(catalog: Catalog) -> LiveRouter:
+    """A router kept between one workspace's requests, so it remembers fewer kinds of request."""
+    view = LiveRouter(catalog)
+    lineups = view._lineups
+    lineups._judged = lru_cache(VIEW_KINDS)(lineups._judge)
+    lineups._made = lru_cache(VIEW_LINEUPS)(lineups._make)
+    view._dearest = lru_cache(VIEW_KINDS)(view._find_dearest)
+    return view
 
 
 def _considered(view: _View, to: Candidate, others: list[Place]) -> list[dict[str, Any]]:
