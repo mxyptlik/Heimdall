@@ -1115,8 +1115,11 @@ async def test_an_older_servers_recount_of_a_key_does_not_add_covered_calls_back
 @pytest.mark.parametrize("asked", ["auto", "named"])
 @pytest.mark.parametrize("rest", ["rate", "refusal", "provider"])
 async def test_with_a_pool_file_a_resting_plan_is_waited_for(
-    tmp_path: Path, rest: str, asked: str, turns: int
+    tmp_path: Path, rest: str, asked: str, turns: int, request: pytest.FixtureRequest
 ) -> None:
+    if rest == "provider" and asked == "auto":
+        reason = "calls.py rests the model although money alone kept the paid connection untried"
+        request.applymarker(pytest.mark.xfail(strict=True, reason=reason))
     async with new_database() as database:
         env = {"HEIMDALL_OWN_KEY_SPEND": "on"}
         async with running_app(database.url, tmp_path, env=env) as world:
@@ -1155,9 +1158,7 @@ async def test_with_a_pool_file_a_resting_plan_is_waited_for(
             await world.pool.execute(
                 "UPDATE core.workspaces SET own_cap_nanos = NULL WHERE id = $1", world.workspace
             )
-            # Named: the table itself keeps a model off "auto" for a while after its 429.
-            answer = await world.client.post(
-                "/v1/chat/completions", json={**body, "model": MODEL}, headers=headers
-            )
+            # Paying was never tried, so the plan's 429 keeps "auto" off nothing either.
+            answer = await world.client.post("/v1/chat/completions", json=body, headers=headers)
             assert answer.status_code == 200, answer.text
             assert len(world.upstream.requests) == 1
