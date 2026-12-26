@@ -50,8 +50,8 @@ class Field:
 def make_field(order: Sequence[Place], setting: Setting) -> Field:
     failing = [p for p in order if how_far_back(p.against) == 2]
     usable = [p for p in order if how_far_back(p.against) != 2]
-    passers = _passers(usable or failing)
-    close = _no_cheaper_newcomers(_close(passers, CLOSENESS[setting]))
+    passers = _passers(_without_outrated_newcomers(usable or failing))
+    close = _close(passers, CLOSENESS[setting])
     reason: Reason
     if not passers:
         reason = "strongest_below_pass_mark"
@@ -123,14 +123,15 @@ def _close(passers: Sequence[Place], closeness: float) -> list[Place]:
     return [p for p in passers if p.estimate.cautious >= best - closeness]
 
 
-def _no_cheaper_newcomers(close: list[Place]) -> list[Place]:
-    """An untested model competes on cost only if it is rated above every tested one here."""
-    untested = [p for p in close if any(r.name == UNPROVEN for r in p.against)]
-    tested = [p for p in close if p not in untested]
-    if not tested:
-        return close
-    bar = max(p.estimate.cautious for p in tested)
-    return tested + [p for p in untested if p.estimate.cautious > bar]
+def _without_outrated_newcomers(places: Sequence[Place]) -> list[Place]:
+    """An untested model competes on cost only if it is rated above every good tested one,
+    those with an objection too."""
+    untested = [p for p in places if any(r.name == UNPROVEN for r in p.against)]
+    bar = max(
+        (p.estimate.cautious for p in places if p not in untested),
+        default=-inf,
+    )
+    return [p for p in places if p not in untested or bar < PASS_MARK or p.estimate.cautious > bar]
 
 
 def _models(places: Iterable[Place]) -> int:

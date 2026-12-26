@@ -32,6 +32,20 @@ _ID = re.compile(
     r"[a-z0-9][a-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)+(:[A-Za-z0-9][A-Za-z0-9._-]*)?"
 )
 _DATE = re.compile(r"-(20\d\d-\d\d-\d\d|20\d{6})")
+_BATCH = re.compile(r"[-:]batch($|[-:])")
+_SOLD_OTHERWISE = re.compile(r"([-:](batch|fast|thinking))+$")
+_MAKERS = {
+    "alibaba": "qwen",
+    "bytedance": "bytedance-seed",
+    "meta": "meta-llama",
+    "mistral": "mistralai",
+    "particle": "particle-ai",
+    "spacexai": "x-ai",
+    "xai": "x-ai",
+    "zai": "z-ai",
+    "zhipuai": "z-ai",
+}
+"""Other names that provider lists give the scorecard's makers."""
 
 type Card = Mapping[str, Any]
 
@@ -41,7 +55,7 @@ class Discovered:
     routing: Catalog
     """The base catalog and the new models that can be reached without a connection."""
     listing: tuple[Card, ...]
-    """Every usable model, for people to see and pick."""
+    """What people see and pick: every model that is usable without a connection."""
     matching: tuple[Card, ...]
     """The cards to match offers with. New ones have no release date, so that a newcomer never
     marks a proven model as replaced."""
@@ -67,6 +81,13 @@ def _well_formed(name: str) -> bool:
     return _ID.fullmatch(name) is not None and ".." not in name
 
 
+def _like(name: str) -> str:
+    """Equal for names that are likely one model. Only for hiding, never for joining them."""
+    maker, _, rest = name.lower().partition("/")
+    rest = _SOLD_OTHERWISE.sub("", rest.replace(".", "-").replace("_", "-"))
+    return f"{_MAKERS.get(maker, maker)}/{rest}"
+
+
 def _own_id(offer: Offer) -> str | None:
     """The id a new card for this offer would have, or None when it must not have one."""
     if (
@@ -83,6 +104,8 @@ def _own_id(offer: Offer) -> str | None:
     # A request sends the offer's id, so it must be as clean as the card's.
     sent = offer.id if "/" in offer.id else f"{offer.maker}/{offer.id}"
     if name is None or not _well_formed(name) or not _well_formed(sent):
+        return None
+    if _BATCH.search(name.lower()) or _BATCH.search(sent.lower()):
         return None
     # The same identity that matching will ask for, or the card would never get its offer.
     stated = {offer.maker}
@@ -248,11 +271,14 @@ def discover(base: Catalog, offers: Iterable[Offer], today: date) -> Discovered:
     listing: list[Card] = list(base.cards)
     matching: list[Card] = list(base.cards)
     models = dict(base.models)
+    alike = {_like(name) for name in scored}
     for name, (card, model, _) in built.items():
         unreleased = {**card, "released": None}
-        listing.append(card)
         matching.append(unreleased)
-        if model is not None:
+        # One that only a connection reaches, or that looks like a model we have, is only
+        # reached by its name.
+        if model is not None and _like(name) not in alike:
+            listing.append(card)
             cards.append(unreleased)
             models[name] = model
     routing = replace(

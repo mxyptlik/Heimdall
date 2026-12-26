@@ -47,7 +47,7 @@ from .preferences import PreferenceStore
 from .provider import OpenRouter, ProviderRefused
 from .reader import TaskReader
 from .receipts import show_receipt, show_tasks
-from .rediscovery import Rediscovery
+from .rediscovery import Priced, Rediscovery
 from .refresh import DEFAULT_INTERVAL, Refresher
 from .routing import AUTO, Router
 from .signin import SignIn
@@ -82,7 +82,7 @@ def create_app(settings: Settings) -> FastAPI:
     live = None if settings.catalog is None else LiveRouter(settings.catalog)
     models = settings.models
     # For pricing a call. Found models are added and none is taken out, as a request may be midway.
-    priced = dict(models)
+    priced = Priced(models)
     wishes: Wishes | None = None
 
     def spawn[T](work: Coroutine[Any, Any, T]) -> asyncio.Task[T]:
@@ -234,7 +234,7 @@ def create_app(settings: Settings) -> FastAPI:
                     connection_service.set_cards(found.matching)
 
                 rediscovery = Rediscovery(settings.catalog, app.state.offers, take)
-                await rediscovery.try_check()  # So that a restart loses no model.
+                await rediscovery.first_check()  # So that a restart loses no model.
                 finder = asyncio.create_task(rediscovery.keep())
             keeper = asyncio.create_task(
                 keep_books(

@@ -11,14 +11,33 @@ from datetime import UTC, date, datetime
 
 from .books import DB_ERRORS
 from .catalog import Catalog
+from .connection_service import NO_SUITABLE_CONNECTION
 from .discovery import Discovered, discover
+from .errors import ApiError
 from .offer import Offer
 from .offer_store import OfferStore
+from .pool import Model
 from .sources import SOURCES
 
 log = logging.getLogger("heimdall")
 
 CHECK_SECONDS = 60.0
+STARTUP_SECONDS = 10.0
+"""The longest a start waits for the first check. It is tried again a minute later."""
+
+
+class Priced(dict[str, Model]):
+    """What prices a call when no connection's offer does."""
+
+    def __missing__(self, name: str) -> Model:
+        # A model that only a connection reaches, and that connection is gone.
+        message = f"No connection can serve {name} now."
+        raise ApiError(503, NO_SUITABLE_CONNECTION, message)
+
+
+def _what(found: Discovered) -> tuple[object, ...]:
+    """Everything that applying a result changes."""
+    return found.routing.cards, found.routing.known, found.listing, found.matching
 
 
 class Rediscovery:
@@ -31,6 +50,7 @@ class Rediscovery:
         self._apply = apply
         self._offers: dict[str, list[Offer]] = {}
         """The last offers each source had."""
+        self._applied: Discovered | None = None
         self._seen: tuple[date, tuple[tuple[str, datetime | None], ...]] | None = None
 
     async def check(self) -> None:
@@ -46,7 +66,11 @@ class Rediscovery:
                 offers[source.connection] = found
         every = [offer for found in offers.values() for offer in found]
         if every:
-            self._apply(await asyncio.to_thread(discover, self._base, every, today))
+            result = await asyncio.to_thread(discover, self._base, every, today)
+            # Lists are read every hour and seldom differ. Applying clears what was worked out.
+            if self._applied is None or _what(result) != _what(self._applied):
+                self._apply(result)
+                self._applied = result
         self._offers, self._seen = offers, seen
 
     async def try_check(self) -> None:
@@ -57,6 +81,12 @@ class Rediscovery:
             log.warning("finding new models failed: %s", type(exc).__name__)
         except Exception:
             log.exception("finding new models failed unexpectedly")
+
+    async def first_check(self) -> None:
+        try:
+            await asyncio.wait_for(self.try_check(), STARTUP_SECONDS)
+        except TimeoutError:
+            log.warning("finding new models took too long at the start")
 
     async def keep(self) -> None:
         while True:

@@ -3,6 +3,7 @@
 import asyncio
 import json
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,7 @@ import pytest
 from heimdall_api import rediscovery
 from heimdall_api.catalog import SCORECARD, Catalog, load_catalog
 from heimdall_api.discovery import Discovered, discover
+from heimdall_api.errors import ApiError
 from heimdall_api.gates import (
     UNPROVEN,
     Needs,
@@ -32,7 +34,8 @@ from heimdall_api.sources import BY_CONNECTION
 from heimdall_api.value import make_field, pick_from
 
 from .test_discovery import offer
-from .test_integration_e2e import Client, database_url, running_app
+from .test_integration_e2e import KEYS, Client, database_url, running_app
+from .test_integration_e2e import offer as connected_offer
 
 __all__ = ["database_url"]
 OPERATOR = "rediscovery-operator-key-0001"
@@ -242,6 +245,110 @@ def test_price_alone_never_picks_an_untested_model(strength: float, chosen: str)
     order = [place("old/model", 2.0), place("new/model", strength, unproven=True)]
     best = pick_from(make_field(order, "save"), lambda p: 1 if p.who.model == "new/model" else 9)
     assert best is not None and best.place.who.model == chosen
+
+
+def test_an_objection_does_not_hide_a_better_tested_model_from_a_newcomer() -> None:
+    doubted = replace(place("old/best", 2.0), against=(Reason("preview_release", "rather_not"),))
+    weaker = place("old/plain", 1.2)
+    new = place("new/model", 1.5, unproven=True)
+
+    def cost(p: Place) -> float:
+        return {"new/model": 1, "old/plain": 5, "old/best": 9}[p.who.model]
+
+    for setting in ("best", "balanced", "save"):
+        without = pick_from(make_field([weaker, doubted], setting), cost)
+        with_it = pick_from(make_field([weaker, new, doubted], setting), cost)
+        assert without is not None and with_it is not None
+        assert with_it.place == without.place
+
+
+@pytest.mark.parametrize(
+    ("id", "maker"),
+    [
+        ("anthropic/claude-haiku-4-5", "anthropic"),
+        ("alibaba/qwen3.7-max", "alibaba"),
+        ("anthropic/claude-haiku-4.5-fast", "anthropic"),
+        ("anthropic/claude-haiku-4.5-thinking", "anthropic"),
+    ],
+)
+def test_a_lookalike_is_not_listed_and_borrows_nothing(id: str, maker: str) -> None:
+    base = load_catalog()
+    result = discover(base, [offer(id, maker=maker)], TODAY)
+    assert list(result.listing) == list(base.cards)
+    assert result.routing.models == base.models
+    # It can still be named through a connection, as itself.
+    assert result.matching[-1]["model_id"] == id
+    assert result.matching[-1]["scores"] == []
+
+
+@pytest.mark.parametrize("id", ["acme/rocket-1-batch", "acme/rocket-1:batch"])
+def test_a_batch_model_is_not_found_at_all(id: str) -> None:
+    base = load_catalog()
+    for connection in ("openrouter", "vercel"):
+        result = discover(base, [offer(id, connection)], TODAY)
+        assert result.routing.known == base.known
+        assert len(result.matching) == len(base.cards)
+
+
+async def test_a_connection_only_model_is_named_but_not_listed_or_saved(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rediscovery, "CHECK_SECONDS", 0.05)
+    name = "anthropic/claude-rocket-1"
+    env = {"HEIMDALL_OPERATOR_KEY": OPERATOR}
+    ask = {"model": name, "max_tokens": 10, "messages": [{"role": "user", "content": "hi"}]}
+    operator = {"Authorization": f"Bearer {OPERATOR}"}
+    async with running_app(database_url, tmp_path, pool_file=False, env=env) as world:
+        await world.connect(
+            "anthropic",
+            KEYS["anthropic"],
+            offers=[connected_offer("anthropic", model="claude-rocket-1", maker="anthropic")],
+        )
+
+        async def answers() -> bool:
+            return (await world.client.post("/v1/messages", json=ask)).status_code == 200
+
+        await until(answers)
+        found = await world.client.get("/v1/catalog", params={"search": "rocket"})
+        assert found.json()["models"] == []
+        routing = f"/v1/operator/workspaces/{world.workspace}/routing"
+        others = sorted(load_catalog().models)[:2]
+        saved = await world.client.put(routing, json={"models": [name, *others]}, headers=operator)
+        assert saved.status_code == 400, saved.text
+
+
+def test_pricing_a_model_that_only_a_gone_connection_had_is_refused() -> None:
+    with pytest.raises(ApiError) as refused:
+        rediscovery.Priced()["acme/rocket-1"]
+    assert refused.value.code == "NO_SUITABLE_CONNECTION"
+
+
+async def test_unchanged_lists_are_not_applied_again() -> None:
+    applied: list[Discovered] = []
+    store = Store()
+    finder = rediscovery.Rediscovery(load_catalog(), store, applied.append)  # type: ignore[arg-type]
+    store.offers = [offer()]
+    await finder.check()
+    await finder.check()
+    assert len(applied) == 1
+    store.offers = [offer(), offer("acme/rocket-2")]
+    await finder.check()
+    assert len(applied) == 2
+
+
+async def test_a_slow_first_check_does_not_hold_up_the_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(rediscovery, "STARTUP_SECONDS", 0.05)
+
+    class Stuck(Store):
+        async def readings(self) -> list[Any]:
+            await asyncio.sleep(60)
+            return []
+
+    finder = rediscovery.Rediscovery(load_catalog(), Stuck(), lambda _: None)  # type: ignore[arg-type]
+    async with asyncio.timeout(5):
+        await finder.first_check()
 
 
 def test_an_untested_model_alone_can_be_chosen() -> None:
