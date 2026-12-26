@@ -60,8 +60,10 @@ from .signin import SignIn
 from .sources import SOURCES
 from .usage import key_usage_route
 from .workspace_lists import WorkspaceListRefresher, WorkspaceLists, keep_workspace_lists
+from .wrong_keys import WrongKeys
 
 log = logging.getLogger("heimdall")
+READY_S = 3
 
 
 def from_environment() -> FastAPI:
@@ -376,8 +378,17 @@ def create_app(settings: Settings) -> FastAPI:
             headers["Retry-After"] = str(exc.retry_after)
         return JSONResponse(body, status_code=exc.status, headers=headers)
 
+    wrong_keys = WrongKeys()
+
     @app.exception_handler(ApiError)
     async def on_api_error(request: Request, exc: ApiError) -> JSONResponse:
+        sent = request.headers.get("authorization") or request.headers.get("x-api-key")
+        if exc.code == "UNAUTHENTICATED" and sent:  # A wrong key, not a lapsed sign-in.
+            wait = wrong_keys.wrong(request.client.host if request.client else "")
+            if wait is not None:
+                await wrong_keys.hold_back()
+                message = "Too many wrong keys from this address. Try again later."
+                exc = ApiError(429, "TOO_MANY_WRONG_KEYS", message, retry_after=wait)
         return error(request, exc)
 
     @app.exception_handler(RequestValidationError)
@@ -412,9 +423,28 @@ def create_app(settings: Settings) -> FastAPI:
 
     CallingKey = Annotated[Key, Depends(calling_key)]
 
+    checked: tuple[float, bool] = (float("-inf"), False)
+    checking = asyncio.Lock()
+
     @app.get("/healthz")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/readyz")
+    async def ready() -> JSONResponse:
+        """Whether the database answers. Callers share one check a second, as anyone may ask."""
+        nonlocal checked
+        async with checking:
+            clock = asyncio.get_running_loop().time
+            if clock() - checked[0] >= 1:
+                try:
+                    async with asyncio.timeout(READY_S):
+                        await app.state.ledger.pool.fetchval("SELECT 1")
+                    checked = (clock(), True)
+                except (*DB_ERRORS, TimeoutError):
+                    checked = (clock(), False)
+        status = "ok" if checked[1] else "unavailable"
+        return JSONResponse({"status": status}, status_code=200 if checked[1] else 503)
 
     @app.get("/v1/usage")
     async def usage(key: KeyUsed) -> dict[str, Any]:

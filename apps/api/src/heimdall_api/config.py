@@ -216,6 +216,8 @@ def _mail(env: Mapping[str, str], sign_in: SignInSettings | None) -> MailSetting
 
 def _database(url: str) -> str:
     """Checked here because the driver's own complaint can quote part of the password."""
+    if not url:
+        raise ConfigError("HEIMDALL_DATABASE_URL (or DATABASE_URL) is required")
     try:
         parts = urlsplit(url)
     except ValueError:
@@ -223,7 +225,8 @@ def _database(url: str) -> str:
     odd = parts.fragment or "@" in parts.path or "@" in parts.query
     if parts.scheme not in ("postgresql", "postgres") or odd:
         raise ConfigError(
-            "HEIMDALL_DATABASE_URL must be a postgresql:// address. In its password, write"
+            "HEIMDALL_DATABASE_URL (or DATABASE_URL) must be a postgresql:// address. In its"
+            " password, write"
             " characters such as / # ? @ in their %-encoded form"
         )
     return url
@@ -297,6 +300,10 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
             raise ConfigError(f"{name} is required")
         return value
 
+    def either(name: str, theirs: str) -> str:
+        """Our own name, or the one hosting platforms set. Ours wins."""
+        return env.get(name, "").strip() or env.get(theirs, "").strip()
+
     api_key = need("HEIMDALL_API_KEY")
     if len(api_key) < 24:
         raise ConfigError("HEIMDALL_API_KEY must be at least 24 characters")
@@ -304,7 +311,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         cap = usd_to_nanos(need("HEIMDALL_CAP_USD"))
         timeout = float(env.get("HEIMDALL_PROVIDER_TIMEOUT_S", "1800"))
         idle = float(env.get("HEIMDALL_PROVIDER_IDLE_S", "300"))
-        port = int(env.get("HEIMDALL_PORT", "8080"))
+        port = int(either("HEIMDALL_PORT", "PORT") or "8080")
         per_minute = int(env.get("HEIMDALL_REQUESTS_PER_MINUTE", "600"))
         at_once = int(env.get("HEIMDALL_CONCURRENT_REQUESTS", "50"))
     except ValueError as exc:
@@ -356,7 +363,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
     except PoolError as exc:
         raise ConfigError(str(exc)) from exc
     return Settings(
-        database_url=_database(need("HEIMDALL_DATABASE_URL")),
+        database_url=_database(either("HEIMDALL_DATABASE_URL", "DATABASE_URL")),
         api_key=api_key,
         operator_key=operator_key,
         sign_in=sign_in,

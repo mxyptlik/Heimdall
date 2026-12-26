@@ -340,13 +340,14 @@ async def test_a_single_slot_is_free_again_when_the_reading_returns(
     bench: Bench, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await bench.limit(running=1)
+    # A long wait, so that a busy machine cannot turn a good reading into a given-up one.
+    bench.reader = bench.make(timeout_s=60)
     assert await bench.read() is not None
     assert await bench.read() is not None
     bench.maker.delay = 30
     # The model is still given up on after 4 s. Everything left is for settling, so that how
     # busy the machine is cannot decide whether `read` returns before the hold is settled.
     monkeypatch.setattr(reader, "_ASKING_PART", 4 / 60)
-    bench.reader = bench.make(timeout_s=60)
     settle = bench.ledger.settle_unknown
 
     async def slow_settle(hold: Hold, ending: Ending) -> None:
@@ -357,6 +358,7 @@ async def test_a_single_slot_is_free_again_when_the_reading_returns(
     assert await bench.read() is None
     assert (await bench.balance()).held_nanos == 0
     bench.maker.delay = 0
+    monkeypatch.setattr(reader, "_ASKING_PART", 0.8)
     assert await bench.read() is not None
 
 
