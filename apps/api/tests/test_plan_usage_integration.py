@@ -1835,3 +1835,114 @@ async def test_a_passed_check_time_on_a_limited_row_does_not_bring_its_poll_forw
     async with httpx.AsyncClient() as client:
         refresher = PlanUsageRefresher(world.store, world.plans, client)
         assert not refresher._due(snapshot, NOW + BACKOFF_START + timedelta(hours=1))
+
+
+def _go_usage(percent: int, resets: datetime, *, status: str = "ok") -> dict[str, Any]:
+    window = {"status": status, "percent": percent, "resetsAt": resets.isoformat()}
+    return {"usage": {"rolling": window}}
+
+
+class EarlyChecks:
+    """One healthy OpenCode Go plan that keeps being billed to the balance."""
+
+    def __init__(self, world: World, workspace: str, go: Connection) -> None:
+        self.world, self.workspace, self.go = world, workspace, go
+
+    async def check(self, body: object, at: datetime = NOW) -> None:
+        calls: list[tuple[str, str]] = []
+        transport = httpx.MockTransport(usage_handler(calls, opencode=body))
+        async with httpx.AsyncClient(transport=transport) as client:
+            refresher = PlanUsageRefresher(
+                self.world.store,
+                self.world.plans,
+                client,
+                interval=timedelta(hours=24),
+                clock=lambda: at,
+            )
+            written = await refresher.run_due()
+        assert self.go.id in {snapshot.connection_id for snapshot in written}
+
+    async def marked_after(self, minutes: int, at: datetime = NOW) -> bool:
+        await self.world.pool.execute(
+            "UPDATE core.plan_usage SET updated_at = now() - make_interval(mins => $2)"
+            " WHERE connection_id = $1",
+            self.go.id,
+            minutes,
+        )
+        return await self.world.plans.mark_due(self.go.id, workspace=self.workspace, at=at)
+
+    async def expect_gap(self, minutes: int, body: object, at: datetime = NOW) -> None:
+        assert not await self.marked_after(minutes - 1, at), f"marked before {minutes} minutes"
+        assert await self.marked_after(minutes, at), f"not marked after {minutes} minutes"
+        await self.check(body, at)
+
+
+async def _early_checks(world: World, key: str) -> EarlyChecks:
+    world.now[0] = NOW
+    workspace = await world.workspace()
+    go = await world.create(workspace, "opencode-go", "Go", key)
+    early = EarlyChecks(world, workspace, go)
+    await early.check(_go_usage(30, NOW + timedelta(hours=3)))
+    return early
+
+
+async def test_healthy_early_checks_back_off_to_hourly(world: World) -> None:
+    early = await _early_checks(world, "sk-early-backoff-unique-key-001")
+    body = _go_usage(30, NOW + timedelta(hours=3))
+    for minutes in (5, 10, 20, 40, 60, 60, 60):
+        await early.expect_gap(minutes, body)
+    shown = await world.plans.get(early.go.id, at=NOW)
+    assert shown is not None and not shown.limit_reached and shown.attempts == 0
+
+
+async def test_a_renewal_resets_the_early_check_back_off(world: World) -> None:
+    early = await _early_checks(world, "sk-early-renewal-unique-key-001")
+    reset = NOW + timedelta(hours=3)
+    for minutes in (5, 10, 20):
+        await early.expect_gap(minutes, _go_usage(30, reset))
+    after = reset + timedelta(minutes=1)
+    await early.expect_gap(40, _go_usage(0, after + timedelta(hours=5)), after)
+    await early.expect_gap(5, _go_usage(1, after + timedelta(hours=5)), after)
+
+
+async def test_a_passed_reset_time_with_unchanged_usage_keeps_the_back_off(world: World) -> None:
+    early = await _early_checks(world, "sk-early-idle-unique-key-00001")
+    reset = NOW + timedelta(hours=3)
+    for minutes in (5, 10):
+        await early.expect_gap(minutes, _go_usage(0, reset))
+    after = reset + timedelta(minutes=1)
+    await early.expect_gap(20, _go_usage(0, after + timedelta(hours=5)), after)
+    await early.expect_gap(40, _go_usage(0, after + timedelta(hours=5)), after)
+
+
+async def test_a_change_of_state_resets_the_early_check_back_off(world: World) -> None:
+    early = await _early_checks(world, "sk-early-state-unique-key-0001")
+    reset = NOW + timedelta(hours=3)
+    healthy = _go_usage(30, reset)
+    for minutes in (5, 10, 20):
+        await early.expect_gap(minutes, healthy)
+    await early.expect_gap(40, _go_usage(100, reset, status="rate-limited"))
+    assert not await early.marked_after(600)  # a used-up plan is left to its renewal
+    after = reset + timedelta(minutes=1)
+    await early.check(_go_usage(0, after + timedelta(hours=5)), after)
+    await early.expect_gap(5, _go_usage(0, after + timedelta(hours=5)), after)
+
+
+async def test_a_refusal_resets_the_early_check_back_off(world: World) -> None:
+    early = await _early_checks(world, "sk-early-refusal-unique-key-01")
+    body = _go_usage(30, NOW + timedelta(hours=3))
+    for minutes in (5, 10, 20):
+        await early.expect_gap(minutes, body)
+    await record_limit_observation(
+        world.plans,
+        connection_id=early.go.id,
+        provider="opencode-go",
+        status=429,
+        body={"error": {"type": "rate_limit_error"}},
+        at=NOW,
+    )
+    assert not await early.marked_after(600)
+    await record_call_success(
+        world.plans, connection_id=early.go.id, provider="opencode-go", at=NOW
+    )
+    await early.expect_gap(5, body)

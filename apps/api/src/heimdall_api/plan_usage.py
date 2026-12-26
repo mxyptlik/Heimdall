@@ -211,9 +211,19 @@ UPDATE core.plan_usage p
  WHERE p.connection_id = $1 AND c.id = p.connection_id AND c.workspace_id = $2
   AND p.state = 'ok' AND NOT p.limit_reached AND p.attempts = 0
   AND p.next_check_at IS NULL
-  AND p.updated_at <= now() - $4::interval
+  AND p.updated_at <= now() - CASE p.detail
+    WHEN 'early:1' THEN $4::interval * 2
+    WHEN 'early:2' THEN $4::interval * 4
+    WHEN 'early:3' THEN $4::interval * 8
+    WHEN 'early:4' THEN $4::interval * 12
+    ELSE $4::interval
+  END
 """
 MARK_DUE_GAP = timedelta(minutes=5)
+# How many early checks in a row found the plan healthy, kept in ``detail`` of a healthy row.
+# The wait before the next one grows with it: 5, 10, 20, 40, then 60 minutes. Any other write
+# of the row, including one by an older server, clears it.
+EARLY_MARKS = ("early:1", "early:2", "early:3", "early:4")
 _DEFER_SQL = """
 UPDATE core.plan_usage
  SET next_check_at = $2,
@@ -1884,7 +1894,7 @@ class PlanUsageStore:
             snapshot.source,
             _windows_json(snapshot.windows),
             None,
-            None,
+            snapshot.detail if snapshot.detail in EARLY_MARKS else None,
             safe_code(snapshot.code),
             safe_kind(snapshot.kind),
             snapshot.ran_out,
@@ -1995,7 +2005,8 @@ class PlanUsageStore:
     ) -> bool:
         """Ask for one early usage check of this workspace's connection.
 
-        Only the next check time moves, at most once per ``MARK_DUE_GAP``. Nothing is
+        Only the next check time moves, at most once per ``MARK_DUE_GAP``, and less often
+        while earlier such checks found the plan healthy (see ``EARLY_MARKS``). Nothing is
         written for a connection with no snapshot yet, as it is checked anyway.
         """
         wanted = self._uuid(connection_id)
