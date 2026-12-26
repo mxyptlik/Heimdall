@@ -201,7 +201,9 @@ async def test_a_first_reader_save_does_not_make_other_settings_stale(world: Wor
     seen = (await world.client.get(path, headers=headers)).json()["version"]
     assert seen is None
     await world.put(workspace, who["owner"], "off")
-    assert (await world.client.get(path, headers=headers)).json()["version"] is None
+    # Shown as older servers show it, and the form read before the row still saves.
+    shown = (await world.client.get(path, headers=headers)).json()["version"]
+    assert shown == "1970-01-01T00:00:00+00:00"
     saved = await world.client.put(path, json={"version": seen}, headers=headers)
     assert saved.status_code == 200, saved.text
     version = saved.json()["version"]

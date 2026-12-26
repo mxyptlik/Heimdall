@@ -33,6 +33,9 @@ export function RoutingForm({
         (each) => !targets.some((choice) => targetKey(choice) === targetKey(each)),
       )
     : [];
+  // An "only" list that names nothing known allows no connection at all.
+  const stopped =
+    saved.connection_mode === 'only' && unknown.length === (saved.connection_targets ?? []).length;
   const toast = useToast();
   const fields = {
     workspace,
@@ -85,8 +88,9 @@ export function RoutingForm({
             <input type="hidden" name="targets_before" value={before.join('\n')} />
             {unknown.length > 0 ? (
               <p className="hd-notice">
-                Heimdall no longer knows {unknown.map((each) => each.id).join(', ')}. Nothing on
-                this page can be saved until you untick it below.
+                Heimdall no longer knows {unknown.map((each) => each.id).join(', ')}. It stays saved
+                and serves nothing until you untick it below.
+                {stopped ? ' Until you choose another connection, no request can be served.' : ''}
               </p>
             ) : null}
             <RadioCards

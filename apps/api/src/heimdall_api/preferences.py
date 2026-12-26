@@ -38,8 +38,11 @@ from .value import DEFAULT, Setting
 log = logging.getLogger("heimdall")
 
 _NEVER_SAVED = datetime(1970, 1, 1, tzinfo=UTC)
-"""The `updated_at` of a row made only to hold the decision model: its other choices have no
-version yet, so saving them from before that row was made is not stale."""
+"""The `updated_at` of a row made only to hold the decision model: nothing else was saved yet.
+
+Its version is shown as this time, not as None, because older servers on the same database
+show and compare it that way. Saving from before the row was made, with None, is not stale.
+"""
 
 OFF = "off"
 """What a workspace saves to have no decision model read its requests."""
@@ -194,7 +197,7 @@ def _read(row: asyncpg.Record) -> Preferences:
         models=frozenset(row["models"]),
         blocked=frozenset(row["blocked"]),
         no_training=row["no_training"],
-        version=None if row["updated_at"] == _NEVER_SAVED else row["updated_at"].isoformat(),
+        version=row["updated_at"].isoformat(),
         pinned_model=row["pinned_model"],
         connection_mode=row["connection_mode"],
         connection_targets=targets,
@@ -389,7 +392,8 @@ def check(
     """Refuse a choice that cannot work. Returns warnings about one that can.
 
     `others` are further names that can be blocked. What was `saved` before may stay, even if it
-    has left the catalog since.
+    has left the catalog since. So may a saved connection target whose provider or group is no
+    longer known: it is kept as saved and allows no provider, so an "only" list never widens.
     """
     before = saved or Preferences()
     for name, entries in (
@@ -399,8 +403,10 @@ def check(
     ):
         if len(entries) > MOST_ENTRIES:
             raise invalid(f"{name} can have at most {MOST_ENTRIES} entries.")
+    new = [t for t in chosen.connection_targets if t not in before.connection_targets]
     try:
-        validate_workspace_policy(chosen.connection_mode, chosen.connection_targets)
+        parse_targets(new)  # refuses unknown names
+        validate_workspace_policy(chosen.connection_mode, chosen.connection_targets, known=False)
     except ConnectionTargetError as exc:
         raise invalid(str(exc)) from exc
     models = _names(cards)
@@ -543,7 +549,8 @@ class Choice(BaseModel):
     """Family parent names, expanded to current leaves before saving."""
 
     def refuse_if_stale(self, saved: Preferences) -> None:
-        if "version" in self.model_fields_set and self.version != saved.version:
+        never = self.version is None and saved.version == _NEVER_SAVED.isoformat()
+        if "version" in self.model_fields_set and self.version != saved.version and not never:
             message = "Someone else has changed these settings since. Read them again first."
             raise ApiError(409, "CHANGED_MEANWHILE", message)
 
@@ -587,7 +594,7 @@ class Choice(BaseModel):
             mode = saved.connection_mode
         if "connection_targets" in given:
             try:
-                targets = parse_targets(self.connection_targets)
+                targets = parse_targets(self.connection_targets, known=False)  # see `check`
             except ConnectionTargetError as exc:
                 raise invalid(str(exc)) from exc
         elif "connection_mode" in given and self.connection_mode == "any":
