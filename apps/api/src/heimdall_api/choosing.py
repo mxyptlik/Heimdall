@@ -7,7 +7,9 @@ without changing how a decision is made.
 The order among eligible connections is:
 
 1. a connection the caller or user named;
-2. the connection the conversation is already on, because its cache is warm;
+2. the connection the conversation is already on, because its cache is warm. The one exception:
+   a conversation on a paid-by-use connection moves back to an eligible plan when the caller says
+   this is a safe point (``may_move_back``);
 3. a plan with allowance left, and of several the one that renews soonest;
 4. the cheapest paid-by-use connection.
 
@@ -57,6 +59,7 @@ from .offer import Door, Hours, Media, Offer, Price, shortest_long_prompt
 ChoiceReason = Literal[
     "named_connection",
     "same_conversation",
+    "back_to_plan",
     "plan_renews_soonest",
     "cheapest_paid_by_use",
 ]
@@ -68,6 +71,7 @@ The order of these reasons is the preference order, exposed in :data:`ORDERING`.
 ORDERING: tuple[ChoiceReason, ...] = (
     "named_connection",
     "same_conversation",
+    "back_to_plan",
     "plan_renews_soonest",
     "cheapest_paid_by_use",
 )
@@ -102,6 +106,11 @@ class RequestFacts:
     named_connection: uuid.UUID | None = None
     conversation_connection: uuid.UUID | None = None
     """The connection this conversation is already on, if it has one."""
+    may_move_back: bool = False
+    """Whether this request may leave a paid-by-use conversation connection for a plan.
+
+    Never true while a tool call is open.
+    """
     resting: frozenset[uuid.UUID] = frozenset()
     refused: frozenset[uuid.UUID] = frozenset()
     output_default: bool = False
@@ -664,6 +673,13 @@ def _why_conversation(candidate: _Candidate) -> str:
     )
 
 
+def _why_back(candidate: _Candidate) -> str:
+    return (
+        f"{_label(candidate.connection, candidate.provider)} is a plan that can serve again, so"
+        " this conversation moved back to it."
+    )
+
+
 def _why_plan(candidate: _Candidate) -> str:
     label = _label(candidate.connection, candidate.provider)
     if candidate.plan.renews_at is None:
@@ -807,6 +823,13 @@ def diagnose_connections(
         sticky = [c for c in candidates if c.connection.id == conversation_id]
         if sticky:
             best = min(sticky, key=_connection_key)
+            plans_open = [c for c in candidates if c.paid_by == "plan"]
+            if request.may_move_back and best.paid_by == "use" and plans_open:
+                renewed = min(plans_open, key=_plan_key)
+                return ChoiceDiagnosis(
+                    _choice(renewed, "back_to_plan", _why_back(renewed), policy),
+                    tuple(excluded),
+                )
             return ChoiceDiagnosis(
                 _choice(best, "same_conversation", _why_conversation(best), policy),
                 tuple(excluded),
@@ -854,9 +877,9 @@ def excluded_connections(
 def as_new_conversation(request: RequestFacts) -> RequestFacts:
     """The same request with no conversation to stay on.
 
-    A renewed plan is preferred for a new conversation (optional plan before paid). An ongoing
-    conversation keeps its sticky connection when the caller still passes
-    ``conversation_connection``. ``ORDERING`` exposes that order so the caller can choose.
+    A plan is preferred over paid-by-use for a new conversation. An ongoing conversation keeps
+    its sticky connection when the caller still passes ``conversation_connection``, unless it is
+    paid by use and ``may_move_back`` lets it return to a plan. ``ORDERING`` exposes that order.
     """
     return replace(request, conversation_connection=None)
 

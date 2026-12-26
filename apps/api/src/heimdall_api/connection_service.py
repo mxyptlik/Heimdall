@@ -19,6 +19,7 @@ The route is ephemeral and never placed on a decision, receipt or log line.
 
 from __future__ import annotations
 
+import math
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -57,20 +58,32 @@ from .plan_usage import (
     proves_used_up,
 )
 from .plan_usage import PlanState as UsagePlanState
-from .routing import Ask
+from .routing import AUTO, Ask
 
 NAMED_CONNECTION_HEADER = "Heimdall-Connection"
 """Optional header naming one connection by its UUID. A malformed value is a 400."""
 NO_SUITABLE_CONNECTION = "NO_SUITABLE_CONNECTION"
 CONNECTION_NOT_ALLOWED = "CONNECTION_NOT_ALLOWED"
+PROVIDER_BUSY = "PROVIDER_BUSY"
 MOST_EXPLANATION = 1000
 CONNECTION_COOLDOWN_S = 30
-"""How long a refused or failed connection stays out of the chooser.
+"""How long a refused or failed connection stays out of the chooser, unless it said how long.
 
 The cooldown is held in memory on the shared ``ConnectionService`` instance so one request's
 refusal is visible to the next request in the same process. A multi-worker deployment gives each
-worker its own short cooldown; successful recovery simply waits these 30 seconds.
+worker its own cooldown, which recovery simply waits out.
 """
+
+MODEL_RETRY_S = 6 * 60 * 60
+"""How long a model its provider refused as unavailable is not offered on that connection.
+
+Held in memory like the cooldown, under the connection's id, so it never reaches another
+workspace. After it the model is offered again, and one more refusal takes it away again. A new
+key is a new connection, so it starts with every model; a restart also forgets.
+"""
+
+_NOT_CANDIDATES = frozenset({"no_offer", "disabled", "connection_policy", "auto_switch_off"})
+"""Exclusions that mean a connection could never have served this request."""
 
 _FORMATS: Mapping[str, FormatName] = {
     "chat": "chat_completions",
@@ -148,6 +161,7 @@ def facts_for_request(
         no_training=no_training,
         named_connection=named_connection,
         conversation_connection=conversation_connection,
+        may_move_back=not ask.turns.tool_result_last,
         refused=refused,
         resting=resting,
         output_default=ask.output_limit is None,
@@ -287,22 +301,134 @@ class ConnectionService:
         self._backoff = backoff
         self._cooldown_s = cooldown_s
         self._cooling: dict[uuid.UUID, datetime] = {}
+        self._rate_limited: set[uuid.UUID] = set()
+        """Which of the cooling connections are waiting out a rate limit."""
+        self._withdrawn: dict[tuple[uuid.UUID, str], datetime] = {}
 
     def set_cards(self, cards: Sequence[Mapping[str, Any]]) -> None:
         """Match offers with these cards from the next request on."""
         self._cards = tuple(cards)
 
-    def rest_connection(self, connection_id: uuid.UUID | None) -> None:
-        """Keep one connection out of the chooser for the short shared cooldown."""
+    def rest_connection(
+        self,
+        connection_id: uuid.UUID | None,
+        *,
+        for_s: int | None = None,
+        rate_limited: bool = False,
+    ) -> None:
+        """Keep one connection out of the chooser.
+
+        ``for_s`` is how long the provider asked to wait; without it the short shared cooldown
+        applies. A rest already running is never cut short.
+        """
         if connection_id is None:
             return
-        self._cooling[connection_id] = self._now() + timedelta(seconds=self._cooldown_s)
+        wait = self._cooldown_s if for_s is None else for_s
+        until = self._now() + timedelta(seconds=wait)
+        running = self._cooling.get(connection_id)
+        self._cooling[connection_id] = until if running is None else max(until, running)
+        if rate_limited:
+            self._rate_limited.add(connection_id)
+        else:
+            self._rate_limited.discard(connection_id)
+
+    def withdraw_model(self, connection_id: uuid.UUID, model: str) -> None:
+        """Stop offering one model on one connection; the connection goes on serving others."""
+        until = self._now() + timedelta(seconds=MODEL_RETRY_S)
+        self._withdrawn[(connection_id, model)] = until
+
+    def _without_withdrawn(
+        self, stored: Sequence[Connection], model: str, offers: Sequence[Offer]
+    ) -> tuple[tuple[Offer, ...], str | None]:
+        """Drop offers on connections that may not use ``model``, and say which those were."""
+        now = self._now()
+        self._withdrawn = {key: until for key, until in self._withdrawn.items() if until > now}
+        withdrawn = {item.provider for item in stored if (item.id, model) in self._withdrawn}
+        kept = tuple(item for item in offers if item.connection not in withdrawn)
+        dropped = sorted({item.connection for item in offers if item.connection in withdrawn})
+        if not dropped:
+            return kept, None
+        return kept, f"{model} is not available to the key on: {', '.join(dropped)}"
 
     def resting_connections(self) -> frozenset[uuid.UUID]:
         """Connection ids currently cooling down after a refusal or transient failure."""
         now = self._now()
         self._cooling = {found: until for found, until in self._cooling.items() if until > now}
         return frozenset(self._cooling)
+
+    def _without_rate_limits(
+        self,
+        facts: RequestFacts,
+        stored: Sequence[Connection],
+        snapshots: Sequence[PlanSnapshot],
+    ) -> tuple[RequestFacts, list[PlanSnapshot], dict[uuid.UUID, datetime]]:
+        """The request as if no rate limit were being waited out.
+
+        Also the snapshots that are left, and until when each set-aside one marked its connection.
+        """
+        # The rests are process-wide; another workspace's must not set this one's wait.
+        limited = facts.resting & self._rate_limited & {item.id for item in stored}
+        marked: dict[uuid.UUID, datetime] = {}
+        kept: list[PlanSnapshot] = []
+        for snapshot in snapshots:
+            found = uuid.UUID(str(snapshot.connection_id)) if snapshot.connection_id else None
+            now_at = effective_at(snapshot, facts.now, backoff=self._backoff)
+            if (
+                found in limited
+                and now_at.state is UsagePlanState.LIMITED
+                and not proves_used_up(now_at)
+            ):
+                due = availability_at(snapshot, facts.now, backoff=self._backoff).next_check_at
+                if due is not None:
+                    marked[found] = due
+                continue
+            kept.append(snapshot)
+        return replace(facts, resting=facts.resting - limited), kept, marked
+
+    def _busy(
+        self,
+        model: str,
+        facts: RequestFacts,
+        stored: Sequence[Connection],
+        offers: Sequence[Offer],
+        snapshots: Sequence[PlanSnapshot],
+    ) -> ApiError | None:
+        """A 429 when only rate limits keep every candidate from serving, else None.
+
+        The refusal that rested a connection also marks its allowance as limited, so that mark is
+        set aside too. A connection that is used up, or resting for another reason, gives None.
+        """
+        relaxed_facts, kept, marked = self._without_rate_limits(facts, stored, snapshots)
+        limited = facts.resting - relaxed_facts.resting
+        if not limited:
+            return None
+        relaxed = diagnose_connections(
+            relaxed_facts,
+            stored,
+            offers,
+            plan_states(kept, facts.now, backoff=self._backoff),
+        )
+        if relaxed.choice is None:
+            return None
+        blocked = {
+            entry.connection_id for entry in relaxed.excluded if entry.reason not in _NOT_CANDIDATES
+        }
+        if facts.named_connection is None and blocked:
+            return None
+        waits = [
+            max(self._cooling[found], marked.get(found, self._cooling[found]))
+            for found in limited - {entry.connection_id for entry in relaxed.excluded}
+            if facts.named_connection in (None, found)
+        ]
+        if not waits:
+            return None
+        return ApiError(
+            429,
+            PROVIDER_BUSY,
+            f"Every connection that can serve {model} is waiting out a rate limit. Try again"
+            " shortly.",
+            retry_after=max(1, math.ceil((min(waits) - facts.now).total_seconds())),
+        )
 
     def _now(self) -> datetime:
         now = self._clock()
@@ -382,6 +508,7 @@ class ConnectionService:
         matched = offers_for_model(await self._stored_offers(stored), model, self._cards)
         allowed = tuple(item for item in matched if policy.allows(item.connection))
         allowed, off = _without_off(stored, model, allowed)
+        allowed, gone = self._without_withdrawn(stored, model, allowed)
         usable, problems = self._usable_offers(allowed, model, card, today=today)
         plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
         snapshots: Sequence[PlanSnapshot] = ()
@@ -390,10 +517,14 @@ class ConnectionService:
             plans = plan_states(snapshots, now, backoff=self._backoff)
         diagnosis = diagnose_connections(facts, stored, usable, plans)
         if diagnosis.choice is None:
+            busy = self._busy(model, facts, stored, usable, snapshots)
+            if busy is not None:
+                raise busy
             if problems and not usable:
                 raise _unusable_offers(model, problems)
             shown = problems if named_connection is not None else ()
-            raise _no_connection(model, diagnosis, shown if off is None else (off, *shown))
+            notes = tuple(note for note in (off, gone) if note is not None)
+            raise _no_connection(model, diagnosis, (*notes, *shown))
         chosen = diagnosis.choice
         chosen_facts = replace(facts, output_tokens=effective_output_tokens(facts, chosen.offer))
         route = await self._route(workspace, chosen)
@@ -407,11 +538,16 @@ class ConnectionService:
         }
         # Every plan passed over must be proven used up: one resting after a failure, or used
         # up without proof, may be why a paid connection was tried.
-        plan_ran_out = fallback and all(
-            str(entry.connection_id) in used_up
-            for entry in diagnosis.excluded
-            if entry.reason in {"plan_used_up", "resting"}
-            and BY_ID[entry.provider_id].paid_by == "plan"
+        # A plan passed over because it refused the model did not run out either.
+        plan_ran_out = (
+            fallback
+            and gone is None
+            and all(
+                str(entry.connection_id) in used_up
+                for entry in diagnosis.excluded
+                if entry.reason in {"plan_used_up", "resting"}
+                and BY_ID[entry.provider_id].paid_by == "plan"
+            )
         )
         return Serving(
             workspace=workspace,
@@ -499,6 +635,7 @@ class ConnectionService:
         matched = offers_for_model(await self._stored_offers(stored), model, self._cards)
         allowed = tuple(item for item in matched if policy.allows(item.connection))
         allowed, _ = _without_off(stored, model, allowed)
+        allowed, _ = self._without_withdrawn(stored, model, allowed)
         usable, _ = self._usable_offers(allowed, model, card, today=now.date())
         plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
         if stored and self._plans is not None:
@@ -541,6 +678,7 @@ class ConnectionService:
         matched = offers_for_model(await self._stored_offers(stored), serving.model, self._cards)
         allowed = tuple(item for item in matched if policy.allows(item.connection))
         allowed, _ = _without_off(stored, serving.model, allowed)
+        allowed, _ = self._without_withdrawn(stored, serving.model, allowed)
         usable, _ = self._usable_offers(allowed, serving.model, card, today=now.date())
         plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
         if stored and self._plans is not None:
@@ -629,12 +767,31 @@ class ConnectionService:
             resting=self.resting_connections(),
             connection_policy=policy,
         )
+        # This view picks the model. A plan must never change that, so only the connection
+        # for the chosen model (`resolve`) may move back to one.
+        facts = replace(facts, may_move_back=False)
         plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
+        snapshots: Sequence[PlanSnapshot] = ()
         if stored and self._plans is not None:
-            plans = plan_states(
-                await self._plans.for_workspace(workspace, at=now), now, backoff=self._backoff
-            )
+            snapshots = await self._plans.for_workspace(workspace, at=now)
+            plans = plan_states(snapshots, now, backoff=self._backoff)
         catalog = await self._offer_catalog(stored, policy, today=now.date())
+        # The router would leave out a model that is only waiting out a rate limit and answer 503.
+        # Let it choose as if it were not, so its own rules (pin, allowed models) still answer
+        # first; `resolve` then says "busy" for the model it chose.
+        wanted = [found for name, found in catalog.models.items() if ask.model in (AUTO, name)]
+        if (
+            facts.resting
+            and not any(
+                diagnose_connections(facts, stored, found.offers, plans).choice for found in wanted
+            )
+            and any(
+                self._busy(found.model_id, facts, stored, found.offers, snapshots)
+                for found in wanted
+            )
+        ):
+            facts, kept, _ = self._without_rate_limits(facts, stored, snapshots)
+            plans = plan_states(kept, facts.now, backoff=self._backoff)
         return catalog, stored, plans, facts
 
     async def _offer_catalog(
@@ -657,8 +814,9 @@ class ConnectionService:
                 unmatched.append(group)
                 continue
             offers, off = _without_off(stored, group.model_id, group.offers)
-            noted = () if off is None else (off,)
-            if off is not None:
+            offers, gone = self._without_withdrawn(stored, group.model_id, offers)
+            noted = tuple(note for note in (off, gone) if note is not None)
+            if noted:
                 problems_by_model[group.model_id] = noted
             if not offers:
                 continue

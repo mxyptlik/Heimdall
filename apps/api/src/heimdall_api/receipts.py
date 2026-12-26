@@ -25,6 +25,7 @@ _REASONS: dict[str, str] = {
     "plan_renews_soonest": (
         "Chose this connection because its plan has allowance left and renews soonest."
     ),
+    "back_to_plan": "Chose your plan again for this conversation, as it can serve it once more.",
     "cheapest_paid_by_use": (
         "Chose this connection because it is the cheapest paid-by-use one for this request."
     ),

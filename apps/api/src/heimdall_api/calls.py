@@ -5,6 +5,7 @@ provider or is cancelled by the caller.
 """
 
 import asyncio
+import hashlib
 import inspect
 import json
 import logging
@@ -27,7 +28,7 @@ from starlette.types import Receive, Scope, Send
 from .adapters import Route, adapter_for
 from .books import DB_ERRORS, book
 from .connection_policy import ConnectionPolicy
-from .connection_service import ConnectionService
+from .connection_service import PROVIDER_BUSY, ConnectionService
 from .costs import cost_of
 from .errors import ApiError
 from .formats import Format, Outcome
@@ -45,6 +46,7 @@ from .ledger import (
     Suspended,
     TooManyRunning,
 )
+from .model_unavailable import model_unavailable
 from .offer import Offer
 from .pool import Model
 from .provider import OpenRouter, ProviderRefused, ProviderUncertain, Upstream, read_all
@@ -148,6 +150,20 @@ class Call:
         }
 
 
+def _in_conversation(plan: Plan, route: Route) -> Route:
+    """The route with a name for this conversation, for the adapters that send one.
+
+    It is a hash, so no conversation key or id of ours reaches a provider, and it differs for
+    every workspace, API key, connection and conversation.
+    """
+    memory = plan.connection_memory
+    if memory is None or route.session is not None:
+        return route
+    about = [memory.workspace, str(memory.api_key), str(route.connection_id), memory.key.hex()]
+    digest = hashlib.sha256(json.dumps(["provider-session", *about]).encode()).hexdigest()
+    return replace(route, session=f"heimdall-{digest[:32]}")
+
+
 def _carried(plan: Plan) -> dict[str, Any]:
     """What a later try must keep knowing about the ones before it."""
     said = plan.decision.get("plan_ran_out")
@@ -213,6 +229,22 @@ def _refused(exc: ProviderRefused, plan: Plan) -> ApiError:
         "The provider did not accept the request.",
         retry_after=retry_after_s(exc),
     )
+
+
+def _sent_model(payload: bytes) -> str | None:
+    """The model named in the request as it went to the provider."""
+    try:
+        model = json.loads(payload)["model"]
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return None
+    return model if isinstance(model, str) else None
+
+
+def _model_refused(plan: Plan, exc: ProviderRefused) -> bool:
+    """Whether the workspace's connection refused only this model, not its key or account."""
+    if plan.connection_id is None or exc.privacy:
+        return False
+    return model_unavailable(exc.status, _sent_model(plan.payload), exc.body, exc.reason)
 
 
 def _why(exc: ProviderRefused) -> str:
@@ -305,19 +337,29 @@ class Calls:
         if plan.connection_memory is not None and plan.connection_id is not None:
             plan.connection_memory.attempted.discard(plan.connection_id)
 
-    def _rest_connection(self, plan: Plan, status: int | None) -> None:
+    def _rest_connection(self, plan: Plan, exc: ProviderRefused) -> None:
         """Cool the connection down after a transient/auth refusal, never a request fault.
+
+        It waits as long as the provider's Retry-After says, when it says one.
 
         A process-shared in-memory cooldown on the shared ConnectionService is used so one
         request's refusal is respected by the next request without a database round trip.
         """
-        if status not in _UNAVAILABLE:
+        if _model_refused(plan, exc):
+            if self._connections is not None and plan.connection_id is not None:
+                self._connections.withdraw_model(plan.connection_id, plan.model)
             return
-        self._rest_transient_connection(plan)
+        if exc.status not in _UNAVAILABLE:
+            return
+        self._rest_transient_connection(plan, retry_after_s(exc), rate_limited=exc.status == 429)
 
-    def _rest_transient_connection(self, plan: Plan) -> None:
+    def _rest_transient_connection(
+        self, plan: Plan, for_s: int | None = None, *, rate_limited: bool = False
+    ) -> None:
         if self._connections is not None and plan.connection_id is not None:
-            self._connections.rest_connection(plan.connection_id)
+            self._connections.rest_connection(
+                plan.connection_id, for_s=for_s, rate_limited=rate_limited
+            )
 
     def _sender(self, plan: Plan) -> Sender:
         """The adapter for this plan: its route's own adapter, or the legacy provider."""
@@ -330,7 +372,7 @@ class Calls:
                 "Connecting provider accounts is not set up on this server.",
             )
         idle = self._timeout if self._idle_timeout_s is None else self._idle_timeout_s
-        return adapter_for(self._client, plan.route, idle)
+        return adapter_for(self._client, _in_conversation(plan, plan.route), idle)
 
     async def whole(self, call: Call) -> Response:
         # Finishes even if the caller leaves: it is paid for either way.
@@ -442,7 +484,7 @@ class Calls:
             upstream = opening.result()
         except ProviderRefused as exc:
             self._mark_attempted(call.plan)
-            self._rest_connection(call.plan, exc.status)
+            self._rest_connection(call.plan, exc)
             await self._observe(call, exc)
             try:
                 backup = None if gone.done() else await self._fall_back(call, exc)
@@ -553,11 +595,13 @@ class Calls:
 
     async def _fall_back(self, call: Call, exc: ProviderRefused) -> Call | None:
         """After a certain refusal, try another connection first, then a backup model."""
-        self._rest_connection(call.plan, exc.status)
+        self._rest_connection(call.plan, exc)
         moved = await self._fail_over_connection(call)
         if moved is not None:
             return moved
-        if exc.status in _UNAVAILABLE:
+        if _model_refused(call.plan, exc):
+            pass  # Only this connection lacks the model, so nothing wider rests.
+        elif exc.status in _UNAVAILABLE:
             theirs = exc.privacy and call.plan.no_training
             # A refusal of the workspace's own account says nothing about anyone else's.
             own = None if call.plan.connection_id is None else call.workspace
@@ -568,9 +612,14 @@ class Calls:
             return None
         first = call.plan.decision.get("instead_of", call.plan.model)
         for tried, make in enumerate(call.backups, 1):
-            made = make()
-            if inspect.isawaitable(made):
-                made = await made
+            try:
+                made = make()
+                if inspect.isawaitable(made):
+                    made = await made
+            except ApiError as error:
+                if error.code != PROVIDER_BUSY:
+                    raise
+                continue  # This backup's connections are rate limited; try the next.
             if made is None:
                 continue
             plan = made

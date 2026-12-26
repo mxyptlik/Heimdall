@@ -18,7 +18,7 @@ DEFAULT_BASE_URL = "https://api.anthropic.com/v1"
 # https://platform.claude.com/docs/en/api/errors
 _EXPLAINED = {400, 413, 422}
 # Bodies read for explanations and for limit classification.
-_READ = {*_EXPLAINED, 402, 403, 429}
+_READ = {*_EXPLAINED, 402, 403, 404, 429}
 # Rejected before any model ran. 500, 502, 503 and 504 stay uncertain.
 _REFUSED = {400, 401, 402, 403, 404, 409, 413, 422, 429, 529}
 _REQUEST_ID = re.compile(r"[0-9A-Za-z_.:-]{1,120}")

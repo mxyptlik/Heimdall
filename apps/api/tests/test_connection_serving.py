@@ -4,7 +4,7 @@ import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator, Coroutine, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -806,12 +806,22 @@ async def test_sticky_conversation_prefers_saved_connection_but_new_one_uses_pla
         "ws",
         model=MODEL,
         format_name="chat",
-        ask=asking(),
+        ask=replace(asking(), turns=replace(asking().turns, tool_result_last=True)),
         conversation_connection=cid(2),
     )
     assert ongoing is not None
     assert ongoing.choice.connection_id == cid(2)
     assert ongoing.choice.reason == "same_conversation"
+    back = await service.resolve(
+        "ws", model=MODEL, format_name="chat", ask=asking(), conversation_connection=cid(2)
+    )
+    assert back is not None
+    assert (back.choice.connection_id, back.choice.reason) == (cid(1), "back_to_plan")
+    # The view that picks the model never moves, so a plan cannot change the model.
+    _, _, _, view = await service.catalog_for(
+        "ws", format_name="chat", ask=asking(), conversation_connection=cid(2)
+    )
+    assert view.may_move_back is False
     fresh = await service.resolve("ws", model=MODEL, format_name="chat", ask=asking())
     assert fresh is not None
     assert fresh.choice.connection_id == cid(1)
@@ -2293,3 +2303,96 @@ async def test_cancel_before_send_restores_the_prior_connection() -> None:
             assert await memory_row(pool, workspace, key) == (prior, None, 4)
         finally:
             await pool.close()
+
+
+@pytest.mark.parametrize(
+    "status, said, wait",
+    [(429, "120", 120), (503, "5", 5), (429, "86400", 600), (429, None, 30), (500, "120", 30)],
+)
+async def test_a_refused_connection_rests_as_long_as_its_retry_after(
+    status: int, said: str | None, wait: int
+) -> None:
+    now = [NOW]
+    service = ConnectionService(
+        cast(ConnectionStore, FakeConnectionStore([], {})),
+        clock=lambda: now[0],
+        cooldown_s=30,
+    )
+    calls = Calls(
+        cast(Ledger, None), cast(OpenRouter, None), NoRest(), 5.0, spawn, connections=service
+    )
+    plan = Plan(MODEL, None, b"{}", 1, {}, None, connection_id=cid(1))
+    headers = {} if said is None else {"retry-after": said}
+    calls._rest_connection(plan, ProviderRefused(status, headers=headers))
+    service.rest_connection(cid(1), for_s=1)  # A shorter rest does not cut it short.
+    now[0] = NOW + timedelta(seconds=wait - 1)
+    assert service.resting_connections() == frozenset({cid(1)})
+    now[0] = NOW + timedelta(seconds=wait + 1)
+    assert service.resting_connections() == frozenset()
+
+
+@pytest.mark.parametrize(
+    "second, wait",
+    [("rate_limited", 100), ("failing", None), ("used_up", None), ("absent", 600)],
+)
+async def test_busy_only_when_every_candidate_waits_out_a_rate_limit(
+    second: str, wait: int | None
+) -> None:
+    rows = [connection("openai", id=cid(1))]
+    if second != "absent":
+        rows.append(connection("openrouter", id=cid(2), position=1))
+    plans = FakePlanStore()
+    if second == "used_up":
+        plans = FakePlanStore(
+            [
+                snapshot(
+                    cid(2),
+                    provider="openrouter",
+                    state=UsagePlanState.EXHAUSTED,
+                    next_check_at=NOW + timedelta(hours=1),
+                )
+            ]
+        )
+    service = make_service(
+        FakeConnectionStore(rows, {}),
+        FakeOfferStore({"openai": [offer("openai")], "openrouter": [offer("openrouter")]}),
+        plans,
+    )
+    service.rest_connection(cid(1), for_s=600, rate_limited=True)
+    if second == "rate_limited":
+        service.rest_connection(cid(2), for_s=100, rate_limited=True)
+    if second == "failing":
+        service.rest_connection(cid(2))
+    with pytest.raises(ApiError) as refused:
+        await service.resolve("ws", model=MODEL, format_name="chat", ask=asking())
+    found = refused.value
+    expected = (503, NO_SUITABLE_CONNECTION) if wait is None else (429, "PROVIDER_BUSY")
+    assert (found.status, found.code, found.retry_after) == (*expected, wait)
+
+
+async def test_another_workspaces_rate_limit_never_sets_this_ones_wait() -> None:
+    service = make_service(
+        FakeConnectionStore([connection("openai", id=cid(1))], {}),
+        FakeOfferStore({"openai": [offer("openai")]}),
+        FakePlanStore(),
+    )
+    service.rest_connection(cid(1), for_s=600, rate_limited=True)
+    service.rest_connection(cid(9), for_s=7, rate_limited=True)  # Someone else's.
+    with pytest.raises(ApiError) as refused:
+        await service.resolve("ws", model=MODEL, format_name="chat", ask=asking())
+    assert (refused.value.code, refused.value.retry_after) == ("PROVIDER_BUSY", 600)
+
+
+async def test_a_rate_limited_backup_is_skipped_and_the_first_refusal_stands() -> None:
+    def busy() -> Plan:
+        raise ApiError(429, "PROVIDER_BUSY", "busy", retry_after=9)
+
+    calls = Calls(cast(Ledger, None), cast(OpenRouter, None), NoRest(), 5.0, spawn)
+    call = Call(
+        fmt=Chat(),
+        hold=Hold(uuid.uuid4(), uuid.uuid4()),
+        plan=Plan(MODEL, None, b"{}", 1, {"data_collection": "allow"}, None),
+        backups=(busy,),
+        keep_reply=False,
+    )
+    assert await calls._fall_back(call, ProviderRefused(503)) is None

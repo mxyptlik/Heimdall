@@ -1,8 +1,10 @@
 """Choosing a connection for one model: ordering, eligibility, price and failover rules."""
 
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any
 
 import pytest
 
@@ -210,6 +212,7 @@ def test_ordering_is_named_then_sticky_then_plan_then_cheapest_paid() -> None:
     assert ORDERING == (
         "named_connection",
         "same_conversation",
+        "back_to_plan",
         "plan_renews_soonest",
         "cheapest_paid_by_use",
     )
@@ -1072,3 +1075,51 @@ def test_named_ineligible_connection_never_falls_back_and_unknown_provider_is_ex
     assert [(entry.connection_id, entry.reason) for entry in diagnosis.excluded] == [
         (unknown.id, "unknown_provider")
     ]
+
+
+def _paid_and_plan() -> tuple[list[Connection], list[Offer], RequestFacts]:
+    plan = connection("opencode-go", id=cid(1), position=0, label="Plan")
+    paid = connection("openrouter", id=cid(2), position=1, label="Paid")
+    offers = [offer("opencode-go"), offer("openrouter")]
+    facts = replace(request(conversation_connection=paid.id), may_move_back=True)
+    return [plan, paid], offers, facts
+
+
+def test_a_paid_conversation_moves_back_to_a_plan_at_a_safe_point() -> None:
+    connections, offers, facts = _paid_and_plan()
+    chosen = choose_connection(facts, connections, offers)
+    assert chosen is not None
+    assert (chosen.connection_id, chosen.reason) == (cid(1), "back_to_plan")
+    held = choose_connection(replace(facts, may_move_back=False), connections, offers)
+    assert held is not None
+    assert (held.connection_id, held.reason) == (cid(2), "same_conversation")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"plans": {cid(1): PlanState(used_up=True)}},
+        {"facts": {"resting": frozenset({cid(1)})}},
+        {"facts": {"input_tokens": 150_000}},
+        {"facts": {"named_connection": cid(2)}},
+    ],
+)
+def test_no_move_back_to_a_plan_that_cannot_serve_or_past_a_named_one(
+    change: dict[str, Any],
+) -> None:
+    connections, offers, facts = _paid_and_plan()
+    offers[1] = offer("openrouter", limits=Limits(context=900_000, input=800_000, output=16_000))
+    facts = replace(facts, **change.get("facts", {}))
+    chosen = choose_connection(facts, connections, offers, change.get("plans"))
+    assert chosen is not None
+    assert chosen.connection_id == cid(2)
+
+
+def test_a_conversation_on_a_plan_stays_even_if_another_renews_sooner() -> None:
+    first = connection("opencode-go", id=cid(1), position=0)
+    other = connection("opencode-go", id=cid(3), position=1)
+    facts = replace(request(conversation_connection=other.id), may_move_back=True)
+    plans = {first.id: PlanState(renews_at=datetime(2026, 12, 26, tzinfo=UTC))}
+    chosen = choose_connection(facts, [first, other], [offer("opencode-go")], plans)
+    assert chosen is not None
+    assert (chosen.connection_id, chosen.reason) == (other.id, "same_conversation")
