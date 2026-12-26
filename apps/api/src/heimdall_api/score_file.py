@@ -1,0 +1,210 @@
+"""The daily shared score file: read it, and put its scores on top of the shipped ones.
+
+Pure but for `read`, and not yet used by the app. A file is taken whole or not at all, so that
+the last good one stays. `apply` belongs before `discovery.discover`, which builds on the ranking.
+
+    {"version": 1, "date": "2026-12-26",
+     "scores": [{"model_id": "maker/one", "area": "coding", "source": "a-site",
+                 "effort": null, "value": 41.5}]}
+
+A score may also have a "test" and a "framework".
+"""
+
+import hashlib
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+from .catalog import EFFORTS, Catalog
+from .ranking import Ranker, Score, read_scores
+
+VERSION = 1
+MAX_BYTES = 5_000_000
+MOST_DROP = 0.10
+LONGEST_TEXT = 200
+LARGEST_VALUE = 1e9
+"""Far above any real score, and small enough that the ranking's sums stay finite."""
+_REQUIRED = frozenset({"model_id", "area", "source", "effort", "value"})
+_OPTIONAL = frozenset({"test", "framework"})
+_MALFORMED = (KeyError, TypeError, ValueError, ArithmeticError, AttributeError)
+
+
+class Refused(ValueError):
+    """Why the file was not taken. Never holds anything read from it."""
+
+
+@dataclass(frozen=True)
+class Entry:
+    model_id: str
+    area: str
+    source: str
+    test: str | None
+    framework: str | None
+    effort: str | None
+    value: float
+
+
+@dataclass(frozen=True)
+class ScoreFile:
+    date: date
+    scores: tuple[Entry, ...]
+
+
+def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    found = dict(pairs)
+    if len(found) != len(pairs):
+        raise Refused("duplicate")
+    return found
+
+
+def _not_finite(_: str) -> float:
+    raise Refused("not_finite")
+
+
+def _text(value: Any, *, part_of_test: bool = True) -> str:
+    """`|` joins the parts of a test's name in the ranking, so it may not be inside one."""
+    if (
+        not isinstance(value, str)
+        or not 0 < len(value) <= LONGEST_TEXT
+        or (part_of_test and "|" in value)
+        or any("\ud800" <= c <= "\udfff" for c in value)
+    ):
+        raise Refused("wrong_shape")
+    return value
+
+
+def _entry(item: Any) -> Entry:
+    if not isinstance(item, dict) or not _REQUIRED <= item.keys() <= _REQUIRED | _OPTIONAL:
+        raise Refused("wrong_shape")
+    effort, value = item["effort"], item["value"]
+    if effort is not None and (not isinstance(effort, str) or effort not in EFFORTS):
+        raise Refused("unknown_effort")
+    if type(value) not in (int, float):
+        raise Refused("wrong_shape")
+    # Compared before converting: an integer may be too long for a float.
+    if not -LARGEST_VALUE <= value <= LARGEST_VALUE:
+        raise Refused("not_finite" if isinstance(value, float) else "too_large_value")
+    test, framework = item.get("test"), item.get("framework")
+    return Entry(
+        model_id=_text(item["model_id"], part_of_test=False),
+        area=_text(item["area"]),
+        source=_text(item["source"]),
+        test=None if test is None else _text(test),
+        framework=None if framework is None else _text(framework),
+        effort=effort,
+        value=float(value),
+    )
+
+
+def parse(data: bytes, today: date, current: ScoreFile | None = None) -> ScoreFile:
+    """Raises Refused. `current` is the last good file, if there is one."""
+    if len(data) > MAX_BYTES:
+        raise Refused("too_large")
+    try:
+        raw = json.loads(
+            data.decode("utf-8"), object_pairs_hook=_unique, parse_constant=_not_finite
+        )
+    except Refused:
+        raise
+    except (ValueError, RecursionError) as exc:
+        raise Refused("wrong_shape") from exc
+    if not isinstance(raw, dict) or raw.keys() != {"version", "date", "scores"}:
+        raise Refused("wrong_shape")
+    if type(raw["version"]) is not int or raw["version"] != VERSION:
+        raise Refused("wrong_version")
+    if not isinstance(raw["scores"], list):
+        raise Refused("wrong_shape")
+    try:
+        day = date.fromisoformat(raw["date"])
+    except (TypeError, ValueError) as exc:
+        raise Refused("wrong_shape") from exc
+    if day.isoformat() != raw["date"]:
+        raise Refused("wrong_shape")
+    if day > today:
+        raise Refused("in_the_future")
+    if current is not None and day < current.date:
+        raise Refused("older_than_current")
+    entries: list[Entry] = []
+    seen: set[tuple[str | None, ...]] = set()
+    for item in raw["scores"]:
+        e = _entry(item)
+        key = (e.model_id, e.area, e.source, e.test, e.framework, e.effort)
+        if key in seen:
+            raise Refused("duplicate")
+        seen.add(key)
+        entries.append(e)
+    if current is not None and len(entries) < len(current.scores) * (1 - MOST_DROP):
+        raise Refused("too_few_scores")
+    return ScoreFile(day, tuple(entries))
+
+
+def read(path: Path, today: date, current: ScoreFile | None = None) -> ScoreFile:
+    """Raises Refused. Never reads more than a little over the limit."""
+    try:
+        with path.open("rb") as file:
+            data = file.read(MAX_BYTES + 1)
+    except OSError as exc:
+        raise Refused("unreadable") from exc
+    return parse(data, today, current)
+
+
+def _merged(card: Mapping[str, Any], found: Sequence[Entry], day: date) -> Mapping[str, Any]:
+    """The card with the file's scores in place of its own from the same sources."""
+    if not found or card.get("variant") is not None:
+        return card
+    sources = {e.source for e in found}
+    kept = [s for s in card["scores"] if s["source"] not in sources]
+    added = [
+        {
+            "area": e.area,
+            "source": e.source,
+            "test": e.test,
+            "framework": e.framework,
+            "effort": e.effort,
+            "value": e.value,
+            "read_on": day.isoformat(),
+        }
+        for e in found
+    ]
+    return {**card, "scores": [*kept, *added]}
+
+
+def apply(base: Catalog, scores: ScoreFile, cards: Sequence[Mapping[str, Any]]) -> Catalog:
+    """A new catalog ranked with the file's scores. The same models at the same prices.
+
+    `cards` are all of the scorecard's (`catalog.read_cards`): models that cannot be used still
+    help to place the ones that can, and the base catalog does not keep them. For a model and a
+    source that the file names, its scores replace the card's. Everything else stays. Scores for
+    a model without a card, or for a variant, are ignored.
+    """
+    by_model: dict[str, list[Entry]] = {}
+    for e in scores.scores:
+        by_model.setdefault(e.model_id, []).append(e)
+    merged: dict[str, Mapping[str, Any]] = {}
+    ranked: list[Score] = []
+    family: dict[str, str] = {}
+    for card in cards:
+        name = card["model_id"]
+        try:
+            # The same cards are passed over as in `catalog.load_catalog`.
+            date.fromisoformat(card["read_on"])
+            if card["released"] is not None:
+                date.fromisoformat(card["released"])
+            read_scores([card])
+            kin = f"{card['provider']}/{card['family']}"
+            new = _merged(card, by_model.get(name, []), scores.date)
+            own = read_scores([new])
+        except _MALFORMED:
+            continue
+        ranked += own
+        family[name], merged[name] = kin, new
+    digest = hashlib.sha256(repr(scores.scores).encode()).hexdigest()[:8]
+    return replace(
+        base,
+        version=f"{base.version}+scores-{scores.date.isoformat()}-{digest}",
+        cards=tuple(merged.get(c["model_id"], c) for c in base.cards),
+        ranker=Ranker(ranked, family),
+    )
