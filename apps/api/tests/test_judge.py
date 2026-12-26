@@ -4,6 +4,8 @@ import asyncio
 import gc
 import json
 import logging
+import threading
+import time
 import uuid
 from collections.abc import AsyncIterator, Coroutine
 from decimal import Decimal
@@ -71,16 +73,79 @@ SETTINGS = judge.JudgeSettings(
     ],
 )
 def test_obvious_secrets_are_removed(secret: str) -> None:
-    cleaned = judge.without_secrets(f"before {secret} after")
-    assert cleaned.startswith("before ")
+    cleaned = judge.cleaned(f"before {secret} after") or ""
     for part in ("abcdefgh", "IOSFODNN", "MIIEow", "b3Blbn", "hunter2", "q9w8e7", "s3cretpw"):
         assert part not in cleaned
     assert secret not in cleaned
 
 
 def test_ordinary_text_stays() -> None:
-    text = "The password reset page is slow; see https://example.com/a/b and tokenise it."
-    assert judge.without_secrets(text) == text
+    text = "The reset page is slow; see https://example.com/a/b and tokenise the input."
+    assert judge.cleaned(text) == text
+
+
+# Each made up, and each built from pieces so that no scanner takes it for a real one.
+_MISSED = {
+    "aws env": ("AWS_SECRET_ACCESS_KEY=" + "wJalrXUtnFEMI/K7MDENG/bPxRfiCYzz", "wJalrX"),
+    "basic": ("Authorization: Basic " + "dXNlcjpodW50ZXIy", "dXNlcj"),
+    "bare basic": ("send Basic " + "dXNlcjpodW50ZXIy with it", "dXNlcj"),
+    "password is": ("my password is Tr0ub4dor", "Tr0ub4"),
+    "client secret": ('"client_secret": "' + 'Zq8.abc~def"', "Zq8"),
+    "mysql": ("mysql -u root -pS3cr3tPw app", "S3cr3t"),
+    "redis": ("redis://:" + "h0tsauce@cache:6379", "h0tsauce"),
+    "sendgrid": ("SG" + ".abcDEF123456.ghiJKL789012mnoPQR", "abcDEF"),
+    "google": ("ya" + "29.a0AfH6SMBxxxxxxxxxxxx", "a0AfH6"),
+    "azure": ("AccountKey=" + "abcd1234efgh5678==;", "abcd1234"),
+    "curl": ("curl -u admin:letmein9 https://x.example", "letmein9"),
+    "cookie": ("Cookie: session=" + "s%3Aabc123def456", "abc123"),
+    "slack hook": ("https://hooks.slack" + ".com/services/T00/B00/XyZzY123", "XyZzY"),
+    "quoted": ('password: "correct horse battery"', "horse"),
+    "bare aws": ("wJalrXUtnFEMI/K7MDENG/" + "bPxRfiCYEXAMPLEKEY", "K7MDENG"),
+    "passphrase": ("the passphrase correct horse battery staple", "staple"),
+}
+
+
+@pytest.mark.parametrize("secret,part", _MISSED.values(), ids=_MISSED.keys())
+def test_more_secrets_never_get_through(secret: str, part: str) -> None:
+    assert part not in (judge.cleaned(f"before {secret} after") or "")
+
+
+_HOSTILE = (
+    "eyJ-",
+    "sk-",
+    "a",
+    "a1",
+    "-----BEGIN ",
+    "://",
+    "://a",
+    "a:",
+    "basic ",
+    "bearer ",
+    "key ",
+    "token=",
+    "session",
+    "mysql -p",
+    "curl ",
+    "-",
+    ".",
+    "=",
+    " ",
+    "\n",
+    "Aa+/",
+)
+
+
+@pytest.mark.parametrize("unit", _HOSTILE)
+def test_every_pattern_is_linear(unit: str) -> None:
+    text = unit * (1_000_000 // len(unit))
+    for pattern in judge.PATTERNS:
+        started = time.perf_counter()
+        for _ in pattern.finditer(text):
+            pass
+        assert time.perf_counter() - started < 1, pattern.pattern
+    started = time.perf_counter()
+    judge.cleaned(text)
+    assert time.perf_counter() - started < 3
 
 
 def test_settings_are_off_unless_everything_is_given() -> None:
@@ -247,7 +312,9 @@ class Bench:
     async def preferences(self) -> Preferences:
         return await PreferenceStore(self.pool).get(self.workspace)
 
-    async def request(self, **decision: Any) -> uuid.UUID:
+    after_hold: Any = None
+
+    async def request(self, key: uuid.UUID | None = None, **decision: Any) -> uuid.UUID:
         record = {
             "model": "test/model",
             "effort": "low",
@@ -255,7 +322,7 @@ class Bench:
             "task_from": "reader",
             "reason": "auto",
         } | decision
-        hold = Hold(uuid.uuid4(), uuid.uuid4(), None)
+        hold = Hold(uuid.uuid4(), uuid.uuid4(), key)
         await self.ledger.reserve(
             self.workspace,
             "test/model",
@@ -280,9 +347,10 @@ class Bench:
         request: uuid.UUID | None = None,
         tool: bool = False,
         cut_off: bool = False,
+        key: uuid.UUID | None = None,
         **decision: Any,
     ) -> uuid.UUID:
-        request = request or await self.request(**decision)
+        request = request or await self.request(key, **decision)
         sample = self.judge.offer(
             self.workspace,
             await self.preferences(),
@@ -477,6 +545,8 @@ async def test_an_old_server_deletes_a_workspace_with_judge_rows(pool: db.Databa
         ({"cut_off": True}, "cut_off"),
         ({"text": "x" * 7000}, "too_long"),
         ({"reply": "x " * 7000}, "too_long"),
+        ({"text": "my password is hunter22"}, "secret"),
+        ({"reply": "the passphrase is correct horse"}, "secret"),
     ],
 )
 async def test_what_is_not_judged(pool: db.Database, changes: dict[str, Any], why: str) -> None:
@@ -548,21 +618,24 @@ async def test_each_key_and_conversation_counts_at_most_the_cap(pool: db.Databas
 async def test_held_texts_are_bounded(pool: db.Database) -> None:
     b = await bench(pool)
     wishes = await b.preferences()
-    held = [
-        b.judge.offer(b.workspace, wishes, ConnectionPolicy(), turns(), "chat")
-        for _ in range(judge.MOST_HELD)
-    ]
-    assert all(s is not None and s.skip is None for s in held)
-    extra = b.judge.offer(b.workspace, wishes, ConnectionPolicy(), turns(), "chat")
-    assert extra is not None and (extra.skip, extra.before) == ("memory_full", "")
+
+    def offer(workspace: str) -> Any:
+        return b.judge.offer(workspace, wishes, ConnectionPolicy(), turns(), "chat")
+
+    held = [offer(b.workspace) for _ in range(judge.MOST_HELD_EACH)]
+    assert all(s.skip is None for s in held)
+    extra = offer(b.workspace)
+    assert (extra.skip, extra.latest, extra.earlier) == ("memory_full", "", ())
+    others = [offer(f"ws-other-{n}") for n in range(judge.MOST_HELD)]
+    taken = [s for s in others if s.skip is None]
+    assert len(held) + len(taken) == judge.MOST_HELD  # One workspace cannot take them all.
+    assert len(taken) > judge.MOST_HELD_EACH
     extra.deliver(await b.request())
     await b.finish()
     assert await b.skips() == {"memory_full": 1} and b.fake.seen == []
-    del held
-    del extra
+    del held, others, taken, extra
     gc.collect()
-    again = b.judge.offer(b.workspace, wishes, ConnectionPolicy(), turns(), "chat")
-    assert again is not None and again.skip is None
+    assert offer(b.workspace).skip is None
 
 
 def test_a_long_stream_is_not_kept() -> None:
@@ -788,3 +861,109 @@ async def test_the_judge_never_holds_up_the_caller(pool: db.Database) -> None:
     b.fake.gate.set()
     await b.finish()
     assert [r["verdict"] for r in await b.rows()] == ["pass"]
+
+
+async def test_filtering_stays_off_the_loop(
+    pool: db.Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    b, on = await bench(pool), []
+    real = judge.cleaned
+
+    def seen(text: str) -> str | None:
+        on.append(threading.current_thread() is threading.main_thread())
+        return real(text)
+
+    monkeypatch.setattr(judge, "cleaned", seen)
+    await b.judged()
+    assert b.fake.seen and on and not any(on)
+
+
+async def test_a_very_long_earlier_message_skips_the_sample(pool: db.Database) -> None:
+    b = await bench(pool)
+    sample = b.judge.offer(
+        b.workspace,
+        await b.preferences(),
+        ConnectionPolicy(),
+        turns(earlier=(("user", "x " * 20_000),)),
+        "chat",
+    )
+    assert sample is not None and (sample.skip, sample.earlier) == ("too_long", ())
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "UPDATE core.api_keys SET revoked_at = now() WHERE workspace_id = $1",
+        "UPDATE core.api_keys SET paused_at = now() WHERE workspace_id = $1",
+        "UPDATE core.api_keys SET expires_at = now() - interval '1 s' WHERE workspace_id = $1",
+        "UPDATE core.workspaces SET status = 'suspended' WHERE id = $1",
+        "UPDATE core.preferences SET judge_model = NULL WHERE workspace_id = $1",
+    ],
+)
+async def test_it_is_asked_again_right_before_sending(
+    pool: db.Database, change: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    b = await bench(pool)
+    key = await pool.fetchval("SELECT id FROM core.api_keys WHERE workspace_id = $1", b.workspace)
+    hold = judge.Judge._hold
+
+    async def then_changed(*args: Any) -> bool:
+        kept = await hold(*args)
+
+        async def later() -> None:  # Once the hold is saved.
+            await pool.execute(change, b.workspace)
+
+        b.after_hold = later
+        return kept
+
+    send = judge.Judge._still_allowed
+
+    async def checked(*args: Any) -> bool:
+        await b.after_hold()
+        return await send(*args)
+
+    monkeypatch.setattr(judge.Judge, "_hold", then_changed)
+    monkeypatch.setattr(judge.Judge, "_still_allowed", checked)
+    await b.judged(key=key)
+    assert b.fake.seen == [] and await b.rows() == []
+    assert await b.money() == (0, 0)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "other/model",
+        f"{MODEL} QUINCE-MARKER",
+        f"{MODEL}-ZEBEDIAH-MARKER",
+        f"{MODEL}" + "-1" * 60,
+        None,
+    ],
+)
+async def test_an_odd_model_name_is_not_stored(pool: db.Database, said: str | None) -> None:
+    b = await bench(pool)
+    b.fake.extra = {"model": said}
+    request = await b.judged()
+    (row,) = await b.rows()
+    assert (row["judge"], row["verdict"]) == (MODEL, None)
+    receipt = show_receipt(await b.ledger.receipt(b.workspace, request))  # type: ignore[arg-type]
+    assert receipt["judge"]["model"] == MODEL
+
+
+async def test_a_failed_call_is_no_version_in_the_report(pool: db.Database) -> None:
+    b = await bench(pool)
+    await b.judged()
+    b.fake.status = 500
+    await b.judged()
+    (row,) = (await read_evidence(pool, b.workspace, "month"))["kinds"][0]["models"]
+    assert [v["judge"] for v in row["judge"]["versions"]] == [f"{MODEL}-20261201"]
+    assert (row["judge"]["sampled"], row["judge"]["skipped"]) == (2, {"failed": 1})
+
+
+async def test_the_report_keeps_its_own_caps_and_read_limit(pool: db.Database) -> None:
+    b = await bench(pool, cap=100)
+    for _ in range(12):
+        await b.judged()
+    (row,) = (await read_evidence(pool, b.workspace, "quarter"))["kinds"][0]["models"]
+    assert row["judge"]["versions"][0]["n"] == 10  # One key, so ten, as for reports.
+    (row,) = (await read_evidence(pool, b.workspace, "quarter", most=3))["kinds"][0]["models"]
+    assert (row["judge"]["sampled"], row["judge"]["versions"][0]["n"]) == (3, 3)

@@ -236,7 +236,9 @@ async def read_evidence(
             COMPLAINT,
             MOST_COUNTED,
         )
-        judged, judge_spend = await judge_figures(conn, workspace, since, wilson)
+        judged, judge_spend = await judge_figures(
+            conn, workspace, since, wilson, READER, most, MOST_COUNTED
+        )
     kinds: dict[str, list[dict[str, Any]]] = {}
     for r in sorted(rows, key=lambda r: (-r["requests"], r["model"] or "", r["effort"] or "")):
         if r["origin"] == "reader":  # Only those are judged.

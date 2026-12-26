@@ -7,6 +7,9 @@ judged, are never stored, and never appear in a log or an error: log lines here 
 of fault. Whatever goes wrong loses the sample, never the request.
 """
 
+import asyncio
+import base64
+import binascii
 import hashlib
 import json
 import logging
@@ -15,7 +18,7 @@ import re
 import time
 import uuid
 import weakref
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -49,8 +52,13 @@ MOST_EARLIER = 400
 """The most of each earlier message."""
 MOST_ANSWER = 12_000
 """The longest answer that is judged."""
+MOST_SCANNED = 20_000
+"""The longest earlier message that is filtered. A longer one skips the sample: cutting it
+first could leave half a secret that no longer looks like one."""
 MOST_HELD = 8
 """How many samples one server holds at once, which with the sizes bounds their memory."""
+MOST_HELD_EACH = 2
+"""And how many of them may be one workspace's."""
 SURE_ENOUGH = 0.7
 _TIMEOUT_S = 10
 _FAILURES_BEFORE_PAUSE = 3
@@ -71,32 +79,81 @@ _QUESTIONS: dict[str, Any] = {
 _VERSION = hashlib.sha256(json.dumps(_QUESTIONS).encode()).hexdigest()[:12]
 
 # The filter is for obvious secrets. It will miss some, and the settings screen says so.
-_KEY_END = r"(?:-----END [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----|\Z)"
-_SECRETS = tuple(
-    re.compile(pattern, flags)
-    for pattern, flags in (
-        (r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----.*?" + _KEY_END, re.DOTALL),
-        (r"\b(?:sk|rk|pk)[-_][A-Za-z0-9_-]{16,}", 0),
-        (r"\b(?:gh[pousr]_|github_pat_|xox[baprs]-|glpat-|hf_|npm_)[A-Za-z0-9_-]{10,}", 0),
-        (r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b", 0),
-        (r"\bAIza[0-9A-Za-z_-]{30,}", 0),
-        (r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}", 0),
-        (r"\bBearer\s+[A-Za-z0-9._~+/=-]{8,}", re.IGNORECASE),
-        (r"(?<=://)[^/\s:@]{1,100}:[^/\s@]{1,200}(?=@)", 0),
-        (
-            r"(?:password|passwd|secret|token|api[_-]?key)[\"']?\s*[:=]\s*[\"']?[^\s\"',;]{6,}",
-            re.IGNORECASE,
-        ),
-        # A long run of letters and digits mixed is more likely a key than a word.
-        (r"\b(?=[A-Za-z+_]{0,200}[0-9])(?=[0-9+_]{0,200}[A-Za-z])[A-Za-z0-9+_]{32,}={0,2}", 0),
-    )
+# Where a text speaks of a secret, where the secret ends cannot be told, so nothing is sent.
+# Lone tokens that look like keys are removed. Every pattern must stay linear.
+_WORDS = (
+    "password",
+    "passwd",
+    "passphrase",
+    "secret",
+    "credential",
+    "cookie",
+    "authorization",
+    "bearer ",
+    "private key",
+    "private_key",
+    "api key",
+    "api_key",
+    "api-key",
+    "apikey",
+    "access key",
+    "access_key",
+    "accountkey",
+    "accesskey",
+    "webhook",
+    "hooks.slack.com",
 )
+_ASSIGNED = re.compile(
+    r"(?:\b|_)(?:pwd|pass|pin|token|key|auth|sid|session(?:[_-]?id)?)[\"']?[ \t]{0,3}(?:[:=]|is\b)",
+    re.IGNORECASE,
+)
+_URL_LOGIN = re.compile(r"://[^\s/@]*@")
+_BASIC = re.compile(r"\bbasic[ \t]{1,5}([A-Za-z0-9+/]{8,200}={0,2})", re.IGNORECASE)
+_P_FLAG = re.compile(r"(?<!\S)-p(?=\S)")
+_USER_FLAG = re.compile(r"(?<!\S)(?:-u|--user)")
+_TOKEN = re.compile(r"[A-Za-z0-9+/=_.-]+")
+_KEY_START = re.compile(
+    r"(?<![A-Za-z0-9])(?:[srp]k[-_]|gh[pousr]_|github_pat_|xox[baprs]-|glpat-|hf_|npm_"
+    r"|AKIA|ASIA|AIza|SG\.|ya29\.|eyJ)"
+)
+PATTERNS = (_ASSIGNED, _URL_LOGIN, _BASIC, _P_FLAG, _USER_FLAG, _TOKEN, _KEY_START)
 
 
-def without_secrets(text: str) -> str:
-    for pattern in _SECRETS:
-        text = pattern.sub("[removed]", text)
-    return text
+def _is_login(encoded: str) -> bool:
+    try:
+        return b":" in base64.b64decode(encoded + "=" * (-len(encoded) % 4))
+    except binascii.Error:
+        return False
+
+
+def _without_key(found: re.Match[str]) -> str:
+    token = found[0]
+    if len(token) >= 12 and _KEY_START.search(token):
+        return "[removed]"
+    # A long run of mixed characters is more likely a key than a word.
+    if len(token) >= 32:
+        letters = any(c.isalpha() for c in token)
+        mixed = token != token.lower() and token != token.upper()
+        if letters and (
+            any(c.isdigit() for c in token) or (mixed and ("+" in token or "/" in token))
+        ):
+            return "[removed]"
+    return token
+
+
+def cleaned(text: str) -> str | None:
+    """The text without obvious secrets, or None when it cannot safely be sent at all."""
+    lower = text.lower()
+    if (
+        any(word in lower for word in _WORDS)
+        or _ASSIGNED.search(text)
+        or _URL_LOGIN.search(text)
+        or any(_is_login(found[1]) for found in _BASIC.finditer(text))
+        or (("mysql" in lower or "sshpass" in lower) and _P_FLAG.search(text))
+        or ("curl" in lower and _USER_FLAG.search(text))
+    ):
+        return None
+    return _TOKEN.sub(_without_key, text)
 
 
 @dataclass(frozen=True)
@@ -180,14 +237,36 @@ class Sample:
     """What is held of one request chosen for judging. Its place is free once it is dropped."""
 
     def __init__(
-        self, judge: "Judge", workspace: str, before: str, skip: str | None, fmt: str
+        self,
+        judge: "Judge",
+        workspace: str,
+        skip: str | None,
+        fmt: str,
+        latest: str = "",
+        earlier: tuple[tuple[str, str], ...] = (),
     ) -> None:
         self._judge = judge
         self.workspace = workspace
-        self.before = before
+        self.latest = latest
+        self.earlier = earlier
         self.skip = skip
         self.answer = Answer(fmt)
         self._broken = False
+
+    def compose(self) -> str | None:
+        """What would be sent about this request, filtered. None if it cannot be. Slow for
+        long text, so not for the event loop."""
+        parts = [cleaned(said) for _, said in self.earlier]
+        latest, answer = cleaned(self.latest), cleaned(self.answer.text)
+        if latest is None or answer is None or None in parts:
+            return None
+        earlier = "".join(
+            f"{role}: {said[:MOST_EARLIER]}\n"
+            for (role, _), said in zip(self.earlier, parts, strict=True)
+            if said is not None
+        )
+        start = f"Earlier in the conversation:\n{earlier}\n" if earlier else ""
+        return f"{start}The request:\n{latest}\n\nThe answer:\n{answer}"
 
     def whole(self, content: bytes) -> None:
         self._read(self.answer.whole, content)
@@ -249,13 +328,16 @@ class Judge:
                 "data_collection": "deny",
             },
         )
+        self._model_name = re.compile(
+            re.escape(settings.model) + r"(?:-[0-9]{4,8}|-[0-9]{4}-[0-9]{2}-[0-9]{2})?"
+        )
         self._pool = pool
         self._store = store
         self._tasks = tasks
         self._spawn = spawn
         self._draw = draw
         self._clock = clock
-        self._held = 0
+        self._held: Counter[str] = Counter()
         self._failures = 0
         self._resume_at = 0.0
         self._wrong_host = False
@@ -285,27 +367,24 @@ class Judge:
             return None
         if self._draw() >= self.settings.sample:
             return None
-        if self._held >= MOST_HELD:  # Holds no text, so that the skip can still be counted.
-            return Sample(self, workspace, "", "memory_full", fmt)
-        before, skip = "", None
+        if self._held.total() >= MOST_HELD or self._held[workspace] >= MOST_HELD_EACH:
+            return Sample(self, workspace, "memory_full", fmt)  # Holds no text.
         if turns.needs:
-            skip = "media"
-        elif len(turns.last_user_text) > MOST_REQUEST:
-            skip = "too_long"
+            made = Sample(self, workspace, "media", fmt)
+        elif len(turns.last_user_text) > MOST_REQUEST or any(
+            len(said) > MOST_SCANNED for _, said in turns.earlier
+        ):
+            made = Sample(self, workspace, "too_long", fmt)
         else:
-            # Each part is filtered before any is cut, so no secret survives in pieces.
-            earlier = "".join(
-                f"{role}: {without_secrets(said)[:MOST_EARLIER]}\n" for role, said in turns.earlier
-            )
-            before = f"Earlier in the conversation:\n{earlier}\n" if earlier else ""
-            before += f"The request:\n{without_secrets(turns.last_user_text)}"
-        made = Sample(self, workspace, before, skip, fmt)
-        self._held += 1
-        weakref.finalize(made, self._free)
+            made = Sample(self, workspace, None, fmt, turns.last_user_text, turns.earlier)
+        self._held[workspace] += 1
+        weakref.finalize(made, self._free, workspace)
         return made
 
-    def _free(self) -> None:
-        self._held -= 1
+    def _free(self, workspace: str) -> None:
+        self._held[workspace] -= 1
+        if not self._held[workspace]:
+            del self._held[workspace]
 
     def run(self, sample: Sample, request: uuid.UUID) -> None:
         # The sample goes along, so its place stays taken until the work is over.
@@ -333,6 +412,11 @@ class Judge:
 
     async def _judge(self, sample: Sample, request: uuid.UUID) -> None:
         workspace = sample.workspace
+        body = None
+        if sample.skip is None:
+            body = await asyncio.to_thread(sample.compose)
+            if body is None:
+                sample.skip = "secret"
         async with self._pool.acquire(timeout=10) as conn, conn.transaction():
             # Held against the workspace's erasure, and none is judged once it is deleted.
             if not await conn.fetchval(
@@ -349,15 +433,20 @@ class Judge:
             if sample.skip is not None:
                 await self._skipped(conn, workspace, found, sample.skip)
                 return
-            text = (
-                f"The kind of work: {kind.does}\n\n{sample.before}\n\n"
-                f"The answer:\n{without_secrets(sample.answer.text)}"
-            )
+            text = f"The kind of work: {kind.does}\n\n{body}"
             text = text.encode("utf-8", "replace").decode()
             held = self._decider.most(text)
             month = datetime.now(UTC).date().replace(day=1)
             if not await self._hold(conn, workspace, request, found, month, held):
                 return
+        if not await self._still_allowed(workspace, found):
+            async with self._pool.acquire(timeout=10) as conn, conn.transaction():
+                await conn.execute(
+                    "SELECT 1 FROM core.judge_server_budget WHERE month = $1 FOR UPDATE", month
+                )
+                await self._money(conn, workspace, month, -held, 0)
+                await conn.execute("DELETE FROM core.judgements WHERE request_id = $1", request)
+            return
         await self._send(workspace, request, found, month, held, text)
 
     async def _hold(
@@ -380,17 +469,7 @@ class Judge:
             " WHERE month = $1 FOR UPDATE",
             month,
         )
-        chosen = await self._store.get(workspace, conn)
-        key_targets = await conn.fetchval(
-            "SELECT connection_targets FROM core.api_keys WHERE id = $1", found["api_key_id"]
-        )
-        from .preferences import connection_policy_for
-
-        try:
-            policy = connection_policy_for(chosen, _KeyTargets(key_targets))  # type: ignore[arg-type]
-        except ApiError:
-            return False
-        if not self.agreed(chosen) or not self._host_allowed(policy):
+        if not await self._permitted(conn, workspace, found["api_key_id"]):
             return False
         counted = await conn.fetchrow(
             _COUNTED,
@@ -445,6 +524,45 @@ class Judge:
         await self._money(conn, workspace, month, held, 0)
         return True
 
+    async def _permitted(self, conn: Any, workspace: str, key: uuid.UUID | None) -> bool:
+        """Whether the workspace and the key may still be used, and still allow this judge."""
+        if not await conn.fetchval(
+            "SELECT 1 FROM core.workspaces WHERE id = $1 AND status = 'active'"
+            " AND deleted_at IS NULL",
+            workspace,
+        ):
+            return False
+        targets = None
+        if key is not None:
+            # A removed member's keys are revoked, so this covers them too.
+            row = await conn.fetchrow(
+                "SELECT connection_targets FROM core.api_keys WHERE id = $1 AND workspace_id = $2"
+                " AND revoked_at IS NULL AND paused_at IS NULL"
+                " AND (expires_at IS NULL OR expires_at > now())",
+                key,
+                workspace,
+            )
+            if row is None:
+                return False
+            targets = row["connection_targets"]
+        from .preferences import connection_policy_for
+
+        chosen = await self._store.get(workspace, conn)
+        try:
+            policy = connection_policy_for(chosen, _KeyTargets(targets))  # type: ignore[arg-type]
+        except ApiError:
+            return False
+        return self.agreed(chosen) and self._host_allowed(policy)
+
+    async def _still_allowed(self, workspace: str, found: Any) -> bool:
+        """Asked right before sending, as things change while a hold waits its turn."""
+        try:
+            async with self._pool.acquire(timeout=10) as conn, conn.transaction():
+                return await self._permitted(conn, workspace, found["api_key_id"])
+        except Exception as exc:
+            log.warning("request not judged: %s", type(exc).__name__)
+            return False
+
     async def _money(self, conn: Any, workspace: str, month: date, held: int, spent: int) -> None:
         await conn.execute(
             "UPDATE core.judge_server_budget SET held_nanos = held_nanos + $2,"
@@ -495,8 +613,12 @@ class Judge:
                 elif data.get("truncated") is True:
                     why = "truncated"
                 else:
-                    version = str(data["model"])[:300].replace("\x00", "")
-                    verdict, probability = _verdict(data["answers"]["done"])
+                    said = data.get("model")
+                    if isinstance(said, str) and self._model_name.fullmatch(said):
+                        version = said
+                        verdict, probability = _verdict(data["answers"]["done"])
+                    else:  # It could hold anything, such as a piece of the text.
+                        why = "wrong_model"
             except Exception as exc:
                 why, version = "failed", None
                 log.warning("request not judged: %s", type(exc).__name__)
@@ -592,6 +714,39 @@ WHERE j.workspace_id = $1 AND j.created_at >= $2 AND j.task = $3
 
 # --- The report ---------------------------------------------------------------------------------
 
+_FIGURES = """
+WITH recent AS MATERIALIZED (
+  SELECT id, task_id, api_key_id, created_at FROM core.requests
+  WHERE workspace_id = $1 AND created_at >= $2 AND api <> $3 AND state = 'succeeded'
+  ORDER BY created_at DESC, id DESC LIMIT $4
+),
+seen AS (
+  SELECT j.task, j.model, j.effort, j.judge, j.host, j.questions, j.verdict,
+    r.api_key_id AS key, coalesce(t.conversation, r.id) AS conversation, r.created_at, r.id
+  FROM recent r
+  JOIN core.judgements j ON j.request_id = r.id AND j.workspace_id = $1
+  LEFT JOIN core.tasks t ON t.id = r.task_id
+),
+talked AS (
+  SELECT *, verdict IS NOT NULL AND row_number() OVER (
+    PARTITION BY task, model, effort, verdict IS NOT NULL, conversation
+    ORDER BY created_at DESC, id DESC) <= $5 AS told
+  FROM seen
+),
+capped AS (
+  SELECT *, told AND count(*) FILTER (WHERE told) OVER (
+    PARTITION BY task, model, effort, key ORDER BY created_at DESC, id DESC) <= $5 AS counted
+  FROM talked
+)
+SELECT task, model, effort, judge, host, questions, count(*) AS sampled,
+  count(*) FILTER (WHERE counted AND verdict = 'pass') AS passes,
+  count(*) FILTER (WHERE counted AND verdict = 'fail') AS fails,
+  count(*) FILTER (WHERE counted AND verdict = 'unsure') AS unsure
+FROM capped
+GROUP BY task, model, effort, judge, host, questions
+ORDER BY judge, host, questions
+"""
+
 type Bucket = tuple[str, str | None, str | None]
 
 
@@ -600,19 +755,16 @@ async def judge_figures(
     workspace: str,
     since: datetime,
     interval: Callable[[int, int], tuple[float, float]],
+    left_out: str,
+    most: int,
+    counted: int,
 ) -> tuple[dict[Bucket, dict[str, Any]], dict[str, str]]:
-    """By (task, model, effort), and this month's spend. Judge versions are never mixed."""
-    rows = await conn.fetch(
-        "SELECT task, model, effort, judge, host, questions, count(*) AS sampled,"
-        " count(*) FILTER (WHERE verdict = 'pass') AS passes,"
-        " count(*) FILTER (WHERE verdict = 'fail') AS fails,"
-        " count(*) FILTER (WHERE verdict = 'unsure') AS unsure"
-        " FROM core.judgements WHERE workspace_id = $1 AND created_at >= $2"
-        " GROUP BY task, model, effort, judge, host, questions"
-        " ORDER BY judge, host, questions",
-        workspace,
-        since,
-    )
+    """By (task, model, effort), and this month's spend. Judge versions are never mixed.
+
+    It reads the same requests as the rest of the report, and counts one key and one
+    conversation as often, however many months the period spans.
+    """
+    rows = await conn.fetch(_FIGURES, workspace, since, left_out, most, counted)
     skips = await conn.fetch(
         "SELECT task, nullif(model, '') AS model, nullif(effort, '') AS effort, reason,"
         " sum(n)::bigint AS n FROM core.judge_skips WHERE workspace_id = $1 AND day >= $2"
@@ -637,6 +789,8 @@ async def judge_figures(
         part["sampled"] += r["sampled"]
         n = r["passes"] + r["fails"]
         answered = n + r["unsure"]
+        if not answered:  # No verdict came back: that is a skip, not a version of the judge.
+            continue
         part["versions"].append(
             {
                 "judge": r["judge"],

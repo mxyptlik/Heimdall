@@ -180,6 +180,7 @@ class Upstream:
             said["usage"] = {"cost": 0, "input_tokens": 9}
             if self.host_name is not None:
                 said["provider"] = self.host_name
+                said["model"] = request["model"]  # The judge accepts no other.
             await self._reply(send, 200, json.dumps(said).encode())
             return
         if self.script is None or self.status != 200:
