@@ -58,7 +58,7 @@ from .plan_usage import (
     proves_used_up,
 )
 from .plan_usage import PlanState as UsagePlanState
-from .routing import AUTO, Ask
+from .routing import Ask
 
 NAMED_CONNECTION_HEADER = "Heimdall-Connection"
 """Optional header naming one connection by its UUID. A malformed value is a 400."""
@@ -776,22 +776,16 @@ class ConnectionService:
             snapshots = await self._plans.for_workspace(workspace, at=now)
             plans = plan_states(snapshots, now, backoff=self._backoff)
         catalog = await self._offer_catalog(stored, policy, today=now.date())
-        # The router would leave out a model that is only waiting out a rate limit and answer 503.
-        # Let it choose as if it were not, so its own rules (pin, allowed models) still answer
-        # first; `resolve` then says "busy" for the model it chose.
-        wanted = [found for name, found in catalog.models.items() if ask.model in (AUTO, name)]
-        if (
-            facts.resting
-            and not any(
-                diagnose_connections(facts, stored, found.offers, plans).choice for found in wanted
-            )
-            and any(
-                self._busy(found.model_id, facts, stored, found.offers, snapshots)
-                for found in wanted
-            )
-        ):
-            facts, kept, _ = self._without_rate_limits(facts, stored, snapshots)
-            plans = plan_states(kept, facts.now, backoff=self._backoff)
+        # The router leaves out a model that is only waiting out a rate limit. If its own rules
+        # then leave it nothing, it says "busy" for that model rather than 503.
+        if facts.resting:
+            busy = {
+                name: answer
+                for name, found in catalog.models.items()
+                if not diagnose_connections(facts, stored, found.offers, plans).choice
+                and (answer := self._busy(name, facts, stored, found.offers, snapshots))
+            }
+            catalog = replace(catalog, busy=busy)
         return catalog, stored, plans, facts
 
     async def _offer_catalog(

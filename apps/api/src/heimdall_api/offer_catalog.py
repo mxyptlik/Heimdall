@@ -50,6 +50,7 @@ from .choosing import (
 from .connections import Connection, PaidBy
 from .costs import TokenPrice as NanosTokenPrice
 from .costs import price_from_offer as standard_price_from_offer
+from .errors import ApiError
 from .gates import find_replaced
 from .money import token_cost_ceiling
 from .offer import Allowance, Door, Limits, Offer, Price, Privacy
@@ -269,6 +270,8 @@ class OfferCatalog:
     matched: Mapping[str, ModelOffers] = field(default_factory=dict)
     problems: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     stored: bool = False
+    busy: Mapping[str, ApiError] = field(default_factory=dict)
+    """Models left out only by a rate limit, with the answer to give if one is asked for."""
 
     @property
     def model_ids(self) -> tuple[str, ...]:
@@ -465,7 +468,13 @@ def diagnose_offer(
     connections: Sequence[Connection],
     plans: Mapping[uuid.UUID, PlanState] | None = None,
 ) -> ChoiceDiagnosis:
-    """Diagnose a connection choice for one matched model, or no choice if it is unmatched."""
+    """Diagnose a connection choice for one matched model, or no choice if it is unmatched.
+
+    The router asks this only about a model its own rules permit and that it cannot use, so a
+    model that is only waiting out a rate limit raises its ``busy`` answer here.
+    """
+    if model_id in catalog.busy:
+        raise catalog.busy[model_id]
     group = catalog.models.get(model_id)
     if group is None:
         group = catalog.matched.get(model_id)

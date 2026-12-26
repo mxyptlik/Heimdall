@@ -558,3 +558,32 @@ async def test_pinned_known_model_without_eligible_offer_is_503_not_404(
         message = reply.json()["error"]["message"]
         assert "no_offer" in message
         assert "no longer available" not in message.lower()
+
+
+@pytest.mark.parametrize(
+    "rules, model",
+    [
+        ({"pinned_model": X}, "auto"),
+        ({"models": frozenset({X})}, "auto"),
+        ({"blocked": frozenset({Y})}, "auto"),
+        ({}, X),
+    ],
+)
+async def test_a_free_model_the_rules_refuse_does_not_turn_busy_into_unavailable(
+    rules: dict[str, Any], model: str, database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path, pool_file=False, catalog=two_models()) as world:
+        limited = await world.connect(
+            "openrouter",
+            KEYS["openrouter"],
+            offers=[offer("openrouter", model=X, maker="anthropic")],
+        )
+        await world.connect(
+            "openai", KEYS["openai"], offers=[offer("openai", model=Y, maker="openai")]
+        )
+        await save_prefs(world, **rules)
+        world.app.state.connection_service.rest_connection(limited.id, for_s=600, rate_limited=True)
+        found = await ask(world, model=model)
+        assert (found.status_code, found.json()["error"]["code"]) == (429, "PROVIDER_BUSY")
+        assert 590 <= int(found.headers["retry-after"]) <= 600
+        assert world.upstream.requests == []
