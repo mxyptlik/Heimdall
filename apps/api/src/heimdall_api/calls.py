@@ -621,7 +621,7 @@ class Calls:
         moved = await self._fail_over_connection(call, unpaid)
         if moved is not None:
             return moved
-        if unpaid and self._ledger.own_key_spend:
+        if unpaid and self._ledger.own_key_spend and exc.status in _UNAVAILABLE:
             pass  # A connection that sells the model was never tried, only for money.
         elif _only_this_model(call.plan, exc):
             pass  # Only this connection refused the model, so nothing wider rests.

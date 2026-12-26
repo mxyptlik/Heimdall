@@ -1185,3 +1185,35 @@ async def test_a_model_still_rests_after_a_plan_429_when_money_is_not_the_only_r
             again = await world.client.post("/v1/chat/completions", json=body)
             assert again.status_code == 503, again.text
             assert not sent
+
+
+@pytest.mark.parametrize("asked", ["auto", "named"])
+@pytest.mark.parametrize("status", [400, 422])
+async def test_a_request_the_plan_faults_is_not_tried_on_a_backup_at_the_limit(
+    tmp_path: Path, status: int, asked: str
+) -> None:
+    async with new_database() as database:
+        env = {"HEIMDALL_OWN_KEY_SPEND": "on"}
+        async with running_app(
+            database.url, tmp_path, env=env, pool_file=False, catalog=priced_catalog()
+        ) as world:
+            await world.connect(
+                "opencode-go", KEYS["opencode-go"], offers=selling("opencode-go", DEAR, CHEAP)
+            )
+            await world.connect("openai", KEYS["openai"], offers=selling("openai", DEAR))
+            await world.pool.execute(
+                "UPDATE core.workspaces SET own_cap_nanos = 0 WHERE id = $1", world.workspace
+            )
+            sent: list[str] = []
+
+            def respond(request: httpx.Request) -> httpx.Response:
+                sent.append(json.loads(request.content)["model"])
+                if len(sent) == 1:
+                    return httpx.Response(status, json={"error": {"message": "bad request"}})
+                return httpx.Response(200, json=reply_for(request.url.path))
+
+            world.upstream.respond = respond
+            body = {**CHAT, "model": DEAR if asked == "named" else "auto"}
+            answer = await world.client.post("/v1/chat/completions", json=body)
+            assert answer.status_code == 400, answer.text  # A 422 is passed on as 400.
+            assert len(sent) == 1
