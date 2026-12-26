@@ -97,6 +97,7 @@ INSERT INTO core.plan_usage
   -- The first sight of this used-up spell is kept until a reading shows it is over.
   ran_out_at = CASE
     WHEN EXCLUDED.ran_out_at IS NOT NULL
+     AND core.plan_usage.limit_reached
      AND (core.plan_usage.renews_at IS NULL
           OR core.plan_usage.renews_at > EXCLUDED.ran_out_at)
     THEN COALESCE(core.plan_usage.ran_out_at, EXCLUDED.ran_out_at)
@@ -136,6 +137,7 @@ INSERT INTO core.plan_usage
   -- The first sight of this used-up spell is kept until a reading shows it is over.
   ran_out_at = CASE
     WHEN EXCLUDED.ran_out_at IS NOT NULL
+     AND core.plan_usage.limit_reached
      AND (core.plan_usage.renews_at IS NULL
           OR core.plan_usage.renews_at > EXCLUDED.ran_out_at)
     THEN COALESCE(core.plan_usage.ran_out_at, EXCLUDED.ran_out_at)
@@ -175,6 +177,7 @@ INSERT INTO core.plan_usage
   -- The first sight of this used-up spell is kept until a reading shows it is over.
   ran_out_at = CASE
     WHEN EXCLUDED.ran_out_at IS NOT NULL
+     AND core.plan_usage.limit_reached
      AND (core.plan_usage.renews_at IS NULL
           OR core.plan_usage.renews_at > EXCLUDED.ran_out_at)
     THEN COALESCE(core.plan_usage.ran_out_at, EXCLUDED.ran_out_at)
@@ -743,7 +746,11 @@ _PASSING_WORDS = re.compile(
     r"rate[ _-]?limit|too[ _-]many[ _-]requests|per[ _-]?(second|minute|hour)"
     r"|per[ _-](s|sec|min|hr)(?![a-z])|/ ?(s|sec|second|min|minute|hr|hour)s?(?![a-z])"
     r"|requests?[ _-]per|this[ _-](second|minute|hour)"
-    r"|(retry|try again)[ _-](in|after)[ _-]?(\d+m)?\d+(\.\d+)? ?(ms|s|secs?|seconds?)(?![a-z])"
+    r"|(a|an|each|every)[ _-](second|minute|hour)(?![a-z])"
+    # "retry in 5m", "try again in 1h2m3s", and a bare number of seconds; not days or dates.
+    r"|(retry|try again)[ _-](in|after)[ _-]?"
+    r"((\d+(\.\d+)? ?(milliseconds?|ms|seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h))+(?![a-z])"
+    r"|\d+(?!\d|[.:/-]\d| ?[a-z]))"
     r"|\b(tpm|rpm|tph|rph|tps|rps)\b|concurren|in[ _-]flight|throughput"
 )
 # Window statuses that say the allowance is spent; "rate-limited" and "blocked" do not.

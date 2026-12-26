@@ -1102,6 +1102,13 @@ def test_a_usage_window_proves_it_only_when_it_is_spent(
         "usage limit reached for this minute",
         "usage limit reached, retry in 20s",
         "usage limit reached. Please try again in 6m0s",
+        "usage limit reached, try again in 2 minutes",
+        "usage limit reached, retry in 5m",
+        "usage limit reached, try again in 1h2m3s",
+        "usage limit reached, retry after 30",
+        "usage limit reached, retry after 30.",
+        "usage limit reached, retry in 30 milliseconds",
+        "usage limit reached: limit 5 a minute",
     ],
 )
 def test_short_limit_wording_is_not_a_used_up_plan(wording: str) -> None:
@@ -1152,3 +1159,63 @@ async def test_store_keeps_the_first_time_a_plan_was_seen_used_up(pool: db.Datab
     clock[0] = NOW + 4 * hour
     renewed = await store.get(connection_id)
     assert show_plan_snapshot(renewed, provider="opencode-go")["ran_out_at"] is None
+
+
+@pytest.mark.parametrize(
+    "wording",
+    [
+        "monthly usage limit reached",
+        "monthly usage limit reached, try again in 12 days",
+        "spend limit reached, retry after 2027-01-01",
+        "You are out of credits. Add a payment method and try again.",
+        "usage limit reached, retry after 30 days",
+    ],
+)
+def test_long_limit_wording_is_still_a_used_up_plan(wording: str) -> None:
+    assert refusal_proves_used_up("openai", 429, wording)
+
+
+# The upsert of the previous server version, which does not know ran_out_at.
+_OLD_RECORD_SQL = """
+INSERT INTO core.plan_usage
+ (connection_id, provider, state, limit_reached, observed_at, renews_at, next_check_at,
+  attempts, plan, source, windows, error, detail, code, kind, ran_out)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $16)
+ ON CONFLICT (connection_id) DO UPDATE SET
+  provider = EXCLUDED.provider, state = EXCLUDED.state,
+  limit_reached = EXCLUDED.limit_reached, observed_at = EXCLUDED.observed_at,
+  renews_at = EXCLUDED.renews_at, next_check_at = EXCLUDED.next_check_at,
+  attempts = EXCLUDED.attempts, plan = EXCLUDED.plan, source = EXCLUDED.source,
+  windows = EXCLUDED.windows, error = EXCLUDED.error, detail = EXCLUDED.detail,
+  code = EXCLUDED.code, kind = EXCLUDED.kind, ran_out = EXCLUDED.ran_out,
+  revision = core.plan_usage.revision + 1, updated_at = now()
+"""
+
+
+@pytest.mark.parametrize("old_writes", [(10,), (10, 100)])
+async def test_a_previous_version_writing_available_ends_the_spell(
+    pool: db.Database, old_writes: tuple[int, ...]
+) -> None:
+    workspace = f"ws_{uuid.uuid4().hex[:8]}"
+    connection_id = await make_connection(pool, workspace, "opencode-go")
+    store = PlanUsageStore(pool, clock=lambda: NOW + timedelta(minutes=10))
+
+    def reading(percent: int, minutes: int) -> PlanSnapshot:
+        status = "rate-limited" if percent == 100 else "ok"
+        window = {"status": status, "percent": percent}
+        window["resetsAt"] = (NOW + timedelta(days=1)).isoformat()
+        return parse_opencode_go_usage(
+            {"usage": {"monthly": window}},
+            connection_id=connection_id,
+            observed_at=NOW + timedelta(minutes=minutes),
+        )
+
+    await store.record(reading(100, 1))
+    for minute, percent in enumerate(old_writes, start=2):
+        old = reading(percent, minute)
+        args = store._arguments(old, connection_id, 0)[:16]
+        await pool.execute(_OLD_RECORD_SQL, *args)
+        got = await store.get(connection_id)
+        assert show_plan_snapshot(got, provider="opencode-go")["ran_out_at"] is None
+    latest = await store.record(reading(100, 5))
+    assert latest.ran_out_at == NOW + timedelta(minutes=5)
