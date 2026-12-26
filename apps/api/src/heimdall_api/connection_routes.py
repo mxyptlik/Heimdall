@@ -2,6 +2,7 @@
 
 import uuid
 from collections.abc import Callable, Collection
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -14,6 +15,7 @@ from .errors import ApiError
 from .model_identity import canonical_model_id
 from .plan_routes import show_connection_plan
 from .plan_usage import PlanUsageStore
+from .workspace_lists import WorkspaceLists
 from .workspace_models import own_cards
 
 
@@ -66,12 +68,15 @@ def connection_routes(
         async with database():
             await access().workspace(me, workspace)
             found = await store().every(workspace)
+            lists = WorkspaceLists(store()._pool)  # The same database as the connections.
+            read = await lists.states(workspace, datetime.now(UTC))
         service = getattr(request.app.state, "connection_service", None)
         refused = service.not_offered(found) if service is not None else {}
         return {
             "connections": [
                 {
                     **show_connection(each),
+                    "model_list": read.get(each.id),
                     "not_offered": [
                         {"model": model, "retry_at": until.isoformat()}
                         for model, until in refused.get(each.id, [])

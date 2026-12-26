@@ -5,6 +5,7 @@ import { addConnection, changeConnection, removeConnection } from '@/lib/workspa
 import type {
   ConnectionProvider,
   ConnectionWithUsage,
+  ModelListState,
   PlanUsageSnapshot,
   PlanUsageWindow,
 } from '@/lib/workspace-api';
@@ -27,6 +28,30 @@ const STATE_TEXT: Record<string, string> = {
   exhausted: 'Used up',
   unknown: 'unknown',
 };
+
+const LIST_FAILURE_TEXT: Record<NonNullable<ModelListState['error']>, string> = {
+  key_refused: 'the provider refused the key',
+  unreachable: 'the provider could not be reached',
+  bad_reply: 'the reply could not be read',
+  too_large: 'the list was too large',
+  key_unreadable: 'the saved key could not be read',
+};
+
+function ModelListLine({ state }: { state: ModelListState }) {
+  return (
+    <span className="block text-sm">
+      Model list:{' '}
+      {state.last_read ? (
+        <>
+          {state.out_of_date ? 'out of date, ' : ''}last read <LocalTime at={state.last_read} />
+        </>
+      ) : (
+        'not read yet'
+      )}
+      .{state.error ? ` The last try failed: ${LIST_FAILURE_TEXT[state.error]}.` : ''}
+    </span>
+  );
+}
 
 function numberText(value: string | number): string {
   const parsed = Number(value);
@@ -365,6 +390,7 @@ export function Connections({
                       Ran out: seen used up since <LocalTime at={connection.usage.ran_out_at} />
                     </span>
                   ) : null}
+                  {connection.model_list ? <ModelListLine state={connection.model_list} /> : null}
                   {connection.not_offered?.map((each) => (
                     <span key={each.model} className="block text-sm">
                       Not offered: {each.model}. The provider refused it for this key. Heimdall will

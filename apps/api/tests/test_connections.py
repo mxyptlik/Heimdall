@@ -238,7 +238,7 @@ async def test_create_returns_metadata_and_never_the_key(world: World) -> None:
 
     listed = await world.get(workspace)
     assert listed.status_code == 200
-    assert listed.json()["connections"] == [{**made, "not_offered": []}]
+    assert listed.json()["connections"] == [{**made, "not_offered": [], "model_list": None}]
     assert_no_secret(listed.text, API_KEY)
     assert "credential" not in listed.text
 
