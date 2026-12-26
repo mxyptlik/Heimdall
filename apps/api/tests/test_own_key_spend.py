@@ -1109,3 +1109,55 @@ async def test_an_older_servers_recount_of_a_key_does_not_add_covered_calls_back
     await pool.execute("UPDATE core.api_keys SET limit_period = 'day' WHERE id = $1", key)
     await pool.execute("UPDATE core.key_covered SET day = day - 2")
     assert await pool.fetchval("SELECT core.covered_of_key($1)", key) == 0
+
+
+@pytest.mark.parametrize("turns", [1, 2])
+@pytest.mark.parametrize("asked", ["auto", "named"])
+@pytest.mark.parametrize("rest", ["rate", "refusal", "provider"])
+async def test_with_a_pool_file_a_resting_plan_is_waited_for(
+    tmp_path: Path, rest: str, asked: str, turns: int
+) -> None:
+    async with new_database() as database:
+        env = {"HEIMDALL_OWN_KEY_SPEND": "on"}
+        async with running_app(database.url, tmp_path, env=env) as world:
+            plan = await connect_both(world)
+            headers = {"Heimdall-Session": "waits"} if turns == 2 else {}
+            hi = {"role": "user", "content": "hi"}
+            messages = [hi] if turns == 1 else [hi, {"role": "assistant", "content": "x"}, hi]
+            body = {**CHAT, "model": MODEL if asked == "named" else "auto", "messages": messages}
+            service = world.app.state.connection_service
+            if rest == "rate":
+                service.rest_connection(plan, for_s=20, rate_limited=True)
+            elif rest == "refusal":
+                service.rest_model(plan, MODEL)
+            else:
+
+                def respond(request: httpx.Request) -> httpx.Response:
+                    if "opencode-go" in request.url.path:
+                        return httpx.Response(429, headers={"retry-after": "20"}, json={})
+                    return httpx.Response(200, json=reply_for(request.url.path))
+
+                world.upstream.respond = respond
+            for own in (0, 1):
+                await world.pool.execute(
+                    "UPDATE core.workspaces SET own_cap_nanos = $2 WHERE id = $1",
+                    world.workspace,
+                    own,
+                )
+                if rest == "provider" and own == 0:
+                    await world.client.post("/v1/chat/completions", json=body, headers=headers)
+                world.upstream.requests.clear()
+                answer = await world.client.post("/v1/chat/completions", json=body, headers=headers)
+                assert answer.status_code == 429, answer.text
+                assert 0 < int(answer.headers["retry-after"]) <= 60
+                assert not world.upstream.requests
+
+            await world.pool.execute(
+                "UPDATE core.workspaces SET own_cap_nanos = NULL WHERE id = $1", world.workspace
+            )
+            # Named: the table itself keeps a model off "auto" for a while after its 429.
+            answer = await world.client.post(
+                "/v1/chat/completions", json={**body, "model": MODEL}, headers=headers
+            )
+            assert answer.status_code == 200, answer.text
+            assert len(world.upstream.requests) == 1
