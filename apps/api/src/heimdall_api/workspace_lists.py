@@ -3,8 +3,6 @@
 A list belongs to one connection of one workspace. It is stored under the connection's id, read
 back only together with the workspace that owns the connection, and never written to the shared
 offers. A key is sent only to its own provider's fixed list address.
-
-Nothing here is used for serving yet, and nothing starts `keep_workspace_lists`.
 """
 
 import asyncio

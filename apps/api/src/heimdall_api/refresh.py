@@ -95,7 +95,9 @@ class Refresher:
         max_bytes: int = MAX_BYTES,
         keys: Mapping[str, str] | None = None,
         alert: Callable[[str], Awaitable[None]] = _log_alert,
+        references: bool = False,
     ) -> None:
+        """`references` reads the price and fact lists even with no source that needs them."""
         if lease <= timedelta(0):
             raise ValueError("the lease must be positive")
         self._sources: dict[str, Source] = {}
@@ -105,7 +107,7 @@ class Refresher:
             self._sources[source.connection] = source
         needed = fill.PROVIDERS.keys() & self._sources.keys()
         self._references: dict[str, Source] = (
-            {source.connection: source for source in REFERENCES} if needed else {}
+            {source.connection: source for source in REFERENCES} if needed or references else {}
         )
         self._client = client
         self._clock = clock
