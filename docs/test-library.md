@@ -16,7 +16,7 @@ Unless a case says otherwise: PostgreSQL 16, one server, workspace `W1` with cap
 
 ## Queued work
 
-Cases marked (queued) need work not yet merged: `task/evidence-report`, `task/list-failures`, `task/models-cpu`, and the judge in `docs/design-outcome-judge.md` on `task/judge-design`. Check their expected results against the merged code before running them.
+Cases marked (queued) need work not yet in the main line: the evidence report, list failures and `/v1/models` speed-up are on `task/next-combined-4`; the judge (with its Settings form) is on `task/judge-shadow`. Check their expected results against the merged code before running them.
 
 ## 1. Request formats and serving
 
@@ -106,7 +106,7 @@ Cases marked (queued) need work not yet merged: `task/evidence-report`, `task/li
 - Mode: stand-in
 - Setup: Common.
 - Steps: Send twice with one `Idempotency-Key`.
-- Expected: One provider call; second reply identical with `Idempotency-Replayed: true`; charged once.
+- Expected: One provider call; second reply has the same body and `Heimdall-Request-Id` with `Idempotency-Replayed: true`; `Heimdall-Model`, `Heimdall-Reason` and `Heimdall-Ignored` are not repeated; charged once.
 
 ### TL-012 Idempotency misuse
 
@@ -275,8 +275,8 @@ Cases marked (queued) need work not yet merged: `task/evidence-report`, `task/li
 - Status: [ ]
 - Mode: stand-in
 - Setup: Stand-in refuses the chosen model before billing.
-- Steps: Send `auto`.
-- Expected: Up to three others tried; reason `backup` and `instead_of` on the receipt; only the served one charged.
+- Steps: Send `auto`, without and with keep-data-out-of-training.
+- Expected: Up to 3 others tried (up to 10 with keep-data-out-of-training); reason `backup` and `instead_of` on the receipt; only the served one charged.
 
 ### TL-033 Pinned model on and off
 
@@ -284,7 +284,7 @@ Cases marked (queued) need work not yet merged: `task/evidence-report`, `task/li
 - Mode: stand-in
 - Setup: Common.
 - Steps: Pin a model, make it fail, then clear the pin.
-- Expected: While pinned, always that model, no failover, `model_mode: pinned`; cleared, `auto` again.
+- Expected: While pinned, always that model and no backup model (another connection serving the same model may still take over), `model_mode: pinned`; cleared, `auto` again.
 
 ### TL-034 My models and Never use
 
@@ -534,9 +534,9 @@ Cases marked (queued) need work not yet merged: `task/evidence-report`, `task/li
 
 - Status: [ ]
 - Mode: stand-in
-- Setup: Every connection returns 429.
+- Setup: Every connection returns 429, with a usable, a missing, a malformed and an expired `Retry-After`.
 - Steps: Send.
-- Expected: 429 `PROVIDER_BUSY` with `Retry-After`.
+- Expected: 429 `PROVIDER_BUSY`; `Retry-After` when a usable wait is known (at most 600 s from a provider), otherwise the header may be absent.
 
 ### TL-065 Bad key
 
@@ -762,7 +762,7 @@ Cases marked (queued) need work not yet merged: `task/evidence-report`, `task/li
 - Mode: stand-in
 - Setup: Provider omits cost or the call times out.
 - Steps: Send; later make the lookup answer.
-- Expected: Whole hold counts as spent; corrected within 24 h.
+- Expected: Whole hold counts as spent. Corrected only when a provider request id exists, the provider is OpenRouter or Vercel (or the call had no connection) and the lookup answers within 24 h; otherwise the hold stays spent.
 
 ### TL-093 Cost calculated from tokens
 
@@ -833,8 +833,8 @@ Cases marked (queued) need work not yet merged: `task/evidence-report`, `task/li
 - Status: [ ]
 - Mode: stand-in
 - Setup: `HEIMDALL_OPERATOR_KEY` set, then unset.
-- Steps: Create, cap, suspend a workspace.
-- Expected: Works with that key only; unset: routes do not exist; wrong key refused.
+- Steps: Create, cap and suspend a workspace; change the cap, rate and running limit of the environment workspace.
+- Expected: Works with that key only; the environment workspace limits give 409 `SET_BY_ENVIRONMENT` (its status can change); unset: routes do not exist; wrong key refused.
 
 ## 6. Keys
 
@@ -974,7 +974,7 @@ Cases marked (queued) need work not yet merged: `task/evidence-report`, `task/li
 - Mode: stand-in
 - Setup: One person per role.
 - Steps: Try every `/v1/workspaces/{id}` route with each, a non-member and a program key.
-- Expected: Matches the README role table; 403 `FORBIDDEN`; keys cannot manage; non-members 404.
+- Expected: Matches the README role table; 403 `FORBIDDEN` for a role that may not; a developer acting on another person's key gets 404; keys cannot manage; non-members 404.
 
 ### TL-119 Owner rules
 
@@ -1045,8 +1045,8 @@ Cases marked (queued) need work not yet merged: `task/evidence-report`, `task/li
 - Status: [ ]
 - Mode: stand-in
 - Setup: Running stream.
-- Steps: Suspend; call; add a connection.
-- Expected: Calls and changes refused 403 `WORKSPACE_SUSPENDED`; stream finishes.
+- Steps: Suspend; call; add a connection, make and replace a key, invite; rename, set the own-key limit, change the decision model.
+- Expected: Calls, new connections, keys and invitations refused 403 `WORKSPACE_SUSPENDED`; rename, own-key limit and decision model still save; the stream finishes.
 
 ### TL-128 Rename workspace
 
@@ -1112,7 +1112,7 @@ Cases marked (queued) need work not yet merged: `task/evidence-report`, `task/li
 - Mode: stand-in
 - Setup: Ids of `W1`'s requests, keys, members, connections.
 - Steps: Use them from `W2` by key and by sign-in.
-- Expected: 404 everywhere; nothing changes; no reply reveals the owner.
+- Expected: 404 for ids in paths; a foreign id in `Heimdall-Connection` gives 403 `CONNECTION_NOT_ALLOWED`; nothing changes; no reply reveals the owner.
 
 ### TL-136 Same idempotency key in two workspaces
 
@@ -1153,8 +1153,8 @@ Cases marked (queued) need work not yet merged: `task/evidence-report`, `task/li
 - Status: [ ]
 - Mode: stand-in
 - Setup: Slow call.
-- Steps: Close early.
-- Expected: It finishes; cost recorded.
+- Steps: Close before anything is sent to the provider; then again after it is sent.
+- Expected: Before: 499 `CANCELLED`, no generation, nothing charged. After: the call finishes and its cost is recorded.
 
 ### TL-141 Provider cuts a stream
 
@@ -1169,8 +1169,8 @@ Cases marked (queued) need work not yet merged: `task/evidence-report`, `task/li
 - Status: [ ]
 - Mode: stand-in
 - Setup: Short `HEIMDALL_PROVIDER_IDLE_S` and `_TIMEOUT_S`.
-- Steps: Stall.
-- Expected: Ends at the limit with a 502 or error event; hold counted.
+- Steps: Stall before the request is sent, before response headers, and mid-stream; streamed and not.
+- Expected: Ends at the limit with a 502 or error event. Not yet sent (stream): the hold is released or the call moves to another connection. Possibly sent: the hold counts as spent.
 
 ### TL-143 Graceful stop
 
@@ -1178,7 +1178,7 @@ Cases marked (queued) need work not yet merged: `task/evidence-report`, `task/li
 - Mode: stand-in
 - Setup: Calls running.
 - Steps: SIGTERM.
-- Expected: Running calls finish within 60 s, then exit; costs settled.
+- Expected: The server waits up to 60 s for running calls (background work has a further short bound), then exits; finished calls are settled, any cut off are handled as in TL-144.
 
 ### TL-144 Hard kill
 
@@ -1210,7 +1210,7 @@ Cases marked (queued) need work not yet merged: `task/evidence-report`, `task/li
 - Mode: stand-in
 - Setup: Each variable malformed in turn; short keys; equal keys; http provider URL.
 - Steps: Start.
-- Expected: Clear configuration error naming the variable, with no secret in it.
+- Expected: Clear configuration error with no secret in it, naming the variable or the small group it belongs to. `http` is accepted only for a provider on this computer.
 
 ## 10. Database loss, update, backup
 
@@ -1357,8 +1357,8 @@ Cases marked (queued) need work not yet merged: `task/evidence-report`, `task/li
 - Status: [ ]
 - Mode: stand-in
 - Setup: Known traffic including unknown costs and reader calls.
-- Steps: History by day, week, month, year; by model, key, task, connection, person.
-- Expected: Sums equal what counts against the cap; a `call` key sees only itself.
+- Steps: Signed in: history by day, week, month, year; by model, key, task, connection, person. With a program key: the same without person.
+- Expected: Totals match the stored attempt costs, including own-key costs and unknown holds (so not necessarily the operator cap spend); `by=person` refused for keys; a `call` key sees only itself.
 
 ### TL-166 CSV export
 
@@ -1643,7 +1643,7 @@ Cases marked (queued) need work not yet merged: `task/evidence-report`, `task/li
 - Status: [ ]
 - Mode: stand-in
 - Setup: As built.
-- Steps: Turn judging on and off; view the report.
+- Steps: Turn judging on and off on the Settings page; read the evidence report (no screen for it: use the API).
 - Expected: Wording and numbers as in sections 12 and 13; if there is no screen, note it.
 
 ### TL-201 Theme, narrow screen, keyboard, screen reader
@@ -1766,7 +1766,7 @@ Cases marked (queued) need work not yet merged: `task/evidence-report`, `task/li
 - Mode: stand-in
 - Setup: Server and web.
 - Steps: Inspect replies.
-- Expected: `no-store`, `nosniff`; session cookie HttpOnly, and Secure on https.
+- Expected: `nosniff` everywhere; `no-store` everywhere except `/v1/catalog`, which sends `public, max-age=300`; session cookie HttpOnly, and Secure on https.
 
 ### TL-216 Injection and server-side fetch
 
@@ -1782,4 +1782,380 @@ Cases marked (queued) need work not yet merged: `task/evidence-report`, `task/li
 - Mode: stand-in
 - Setup: Many wrong keys; forged callback and state.
 - Steps: Send.
-- Expected: All 401; sign-in refused `SIGN_IN_FAILED`; server stays responsive.
+- Expected: Wrong keys all 401; a callback missing state, code or ticket is 400 `INVALID_REQUEST`, a forged one is refused (`SIGN_IN_FAILED` 401); browsers get a 303 to the problem page; server stays responsive.
+
+## 16. Overlaps: money, isolation and authorization
+
+### TL-218 Idempotency key repeated by another API key (under check)
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Two `call` keys of different developers in `W1`.
+- Steps: K1 completes a request; K2 repeats its exact body and idempotency key.
+- Expected: K2 never receives K1's stored answer. Reading the code, replay is matched by workspace, not key; a separate failing test is checking this.
+
+### TL-219 Identical first requests at the same instant
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Several workers.
+- Steps: Send 50 identical first requests with one idempotency key together.
+- Expected: One provider call and one charge; the others replay it or get 409 `REQUEST_IN_PROGRESS`.
+
+### TL-220 Retry after uncertain billing
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Stand-in accepts, then loses the reply.
+- Steps: Restart, retry with the same idempotency key.
+- Expected: 409 `OUTCOME_UNKNOWN` with `x-should-retry: false`; no second provider call.
+
+### TL-221 Two calls hit the own-key limit together
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Own-key spending on; two paid connections and two keys; room for one hold.
+- Steps: Send through both at once.
+- Expected: One admitted, one refused; own-key totals right; operator part of the cap unchanged.
+
+### TL-222 Two plans run out together, money for one fallback
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Two used-up plans with paid fallback.
+- Steps: Make both fail at the same moment.
+- Expected: Only one paid fallback goes ahead; no leftover holds.
+
+### TL-223 Key limit across midnight UTC
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Daily key limit; slow call.
+- Steps: Start before midnight, finish after; send another just after midnight.
+- Expected: The open hold still counts; its cost lands once, in the period where the call ends.
+
+### TL-224 Late cost correction after a period reset
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Unknown cost yesterday; daily limit.
+- Steps: Deliver the corrected cost today.
+- Expected: Workspace total corrected once; the key's spending today unchanged.
+
+### TL-225 Two workers look up the same unknown cost
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: OpenRouter or Vercel stand-in.
+- Steps: Both workers get the lookup at once.
+- Expected: Exactly one adjustment to workspace, key and own-key totals.
+
+### TL-226 Developer against another developer's key
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Two developers in `W1`.
+- Steps: Edit, replace and revoke each other's key by id; then as owner and admin.
+- Expected: 404 for developers, on their own keys it works; owner and admin may manage both.
+
+### TL-227 Key made while its maker is removed
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Developer creating or replacing a key.
+- Steps: Race it against removal, in both orders.
+- Expected: No usable key survives the removal.
+
+### TL-228 Key stopped between admission and sending
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Slow task reader.
+- Steps: Pause, revoke or expire the key after admission.
+- Expected: No generation is sent; the reader cost is still recorded.
+
+### TL-229 One workspace's refusals stay its own
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Two workspaces, same provider and model, own connections; several workers.
+- Steps: Give `W1` a model refusal or quota error.
+- Expected: `W2`'s models, plan and connection are unaffected.
+
+### TL-230 Sticky state and a restricted key
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: A broad and a restricted key in `W1`.
+- Steps: Start a named session with the broad key, continue it with the restricted one.
+- Expected: The restricted key's model, connection and privacy limits always hold.
+
+## 17. Overlaps: concurrent changes, failover and streaming
+
+### TL-231 Overlapping turns in one conversation
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Two clients, one key, one session.
+- Steps: Start turns that choose different models and connections; finish the newer first.
+- Expected: The older finish does not overwrite the newer routing state; check the next turn and task log.
+
+### TL-232 Older turn succeeds, newer one fails
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: As above.
+- Steps: Fail or cancel the newer pending turn; repeat with a crash.
+- Expected: The last committed state stays; the failed choice never becomes sticky; no pending writer remains.
+
+### TL-233 Old and new secret at once
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Key replaced with a grace period (up to 168 h); one allowance and running slot left.
+- Steps: Call with both; replace again before the grace ends.
+- Expected: They share one key's limits; only the current and the immediately previous secret work.
+
+### TL-234 Invitations to two workspaces, two sign-ins at once
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: One address invited to `W1` and `W2`.
+- Steps: Complete two sign-ins together; repeat with one invitation cancelled.
+- Expected: One account with the right memberships; a cancelled invitation is not accepted.
+
+### TL-235 Invitation for an existing member
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Member with a pending invitation for another role.
+- Steps: Sign in; repeat after 7 days.
+- Expected: The existing role is not changed; an expired invitation grants nothing.
+
+### TL-236 Rules tightened while a request is failing over
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Slow certain refusal, with backups.
+- Steps: Block the backup, narrow the key or turn on no-training, then release the refusal.
+- Expected: No later attempt goes anywhere newly forbidden.
+
+### TL-237 Late list or plan read after re-adding a connection
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Delayed model-list and plan reads.
+- Steps: Delete the connection, add the provider with another key, release the old read.
+- Expected: Nothing from the old read appears on the new connection.
+
+### TL-238 Pinned model across two connections
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Same model on two connections, pinned.
+- Steps: Refuse the first before billing; repeat naming it in `Heimdall-Connection`.
+- Expected: The other serves the same model; a named connection is never switched.
+
+### TL-239 Idempotency key after release and after expiry
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: No backup.
+- Steps: Get an uncharged refusal, restore, retry the same key. Separately retry a success after 24 h.
+- Expected: The released one runs again; the expired one is 409 `RESPONSE_EXPIRED` with no new charge.
+
+### TL-240 Disconnect during stream opening
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Controllable handshake.
+- Steps: Leave before the request is sent; then after sending, before headers.
+- Expected: Unsent: hold released. Possibly sent: counted as cancelled with the hold spent. Slot freed both times.
+
+### TL-241 Disconnect exactly at the final event
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Stream with usage and end event.
+- Steps: Disconnect around the last event many times.
+- Expected: One final state and one charge; a complete answer is recorded as succeeded and replayable.
+
+### TL-242 Client that stops reading
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Normal clients beside it.
+- Steps: Stop reading without closing; measure the others (p50, p95, p99 time to first byte and completion).
+- Expected: The blocked stream ends within the provider time limit; memory and slot recover; others stay responsive.
+
+### TL-243 Broken or huge provider success
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Stand-in after HTTP 200.
+- Steps: Truncated JSON, bad compression, a stream event over 32 MiB, a reply over 64 MiB.
+- Expected: Bounded memory, clear error, no retry, hold counted as unknown cost.
+
+### TL-244 `try-now` races
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Unknown-renewal plan; several workers and admins.
+- Steps: Press `try-now` while the scheduled check runs and a renewal is observed.
+- Expected: No burst of probes, no old limit coming back, attempts count not reset.
+
+## 18. Deployment, durability and shared load
+
+### TL-245 Old and new server share a sticky conversation
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Mixed versions.
+- Steps: New saves a connection, old moves it, new continues; repeat with overlap.
+- Expected: The new server follows the later choice; no stale connection returns.
+
+### TL-246 Plan runs out again, recorded by an old server
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Mixed versions; plan renewed.
+- Steps: Record a new run-out through the old server; then only update the retry schedule.
+- Expected: The old run-out time is cleared for the new cycle and kept by schedule updates.
+
+### TL-247 Migration 0033 on a busy ledger
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Database before 0033 with transactions holding the ledger tables.
+- Steps: Start the new server; then release the locks and start again.
+- Expected: Gives up after its bounded retries with a clear message, nothing half applied, no call harmed; the later start succeeds.
+
+### TL-248 Old instance restarts with an old `HEIMDALL_API_KEY` (under check)
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Two instances during key rotation.
+- Steps: Start one with the new key, restart the other with the old setting; try both keys and limits.
+- Expected: The revoked key and old limits do not come back. Start-up applies the environment settings, so a separate failing test is checking this.
+
+### TL-249 Evidence report under load
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: One worker, two workspaces, large data.
+- Steps: Ask the same report twice at once, then another period and more workspaces; disconnect one waiter; measure the quiet workspace before, during and after.
+- Expected: Same reports share one read; a second period for the workspace, or a third read, gets 429 `REPORT_BUSY` with `Retry-After`; generation and other waiters continue.
+
+## 19. Features and settings
+
+### TL-250 `GET /v1/usage`
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Spend and a hold; own-key spending on and off.
+- Steps: Call with a key.
+- Expected: `currency`, `cap`, `held`, `spent`, `remaining`, `key`; `own_key` only when own-key spending is on; numbers match the ledger.
+
+### TL-251 Operator list, routing and decision model
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Operator key set.
+- Steps: `GET /v1/operator/workspaces`; read and write `.../{id}/routing` and `/routing/reader`.
+- Expected: Works with the operator key only; changes apply to that workspace only.
+
+### TL-252 Model aliases
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Lists and restrictions using canonical ids.
+- Steps: Call by short name (such as `gpt-5`) and by full id, allowed and not allowed.
+- Expected: Same model and same restrictions either way; receipt records the alias; no fuzzy matching.
+
+### TL-253 `x-api-key` and `Authorization`
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Two keys.
+- Steps: Send each header, both with different keys, `bearer` in any case.
+- Expected: Either header works; `x-api-key` wins when both are sent; a bad key there is 401.
+
+### TL-254 Changing an outcome
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: A finished request; `call`, `full`, `read` keys.
+- Steps: Report `tests` twice and `user` once, also at the same time; try each key.
+- Expected: The later report of a source replaces it, other sources stay; `read` gets 403; a `call` key gets 404 for another key's request.
+
+### TL-255 Evidence calculation (queued)
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Seeded data.
+- Steps: Give both `tests` and `user`; mix signs and reports; use each period; more than 100 caller-named kinds.
+- Expected: `tests` wins over `user`; signs and reports are capped separately; 7, 30 and 90 days; `caller_named_left_out` counts the rest.
+
+### TL-256 Usage groups
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Over 100 groups; keys with no person.
+- Steps: History by each split, with key and person filters together.
+- Expected: 100 groups and `groups_left_out`; unassigned shown with no person; both filters apply; the Usage page says how many are not shown.
+
+### TL-257 Total body deadline
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Client sending small pieces every few seconds.
+- Steps: Keep sending past 600 s.
+- Expected: 408 `REQUEST_TOO_SLOW`; no provider call.
+
+### TL-258 Key expiry, grace and environment key
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Owner.
+- Steps: Make a never-expiring key, expiry 365 and 366 days, grace 168 and 169 h; edit the environment key.
+- Expected: Valid values accepted, over the limit refused; environment key gives 409 `SET_BY_ENVIRONMENT`.
+
+### TL-259 Plan back-off settings
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: `HEIMDALL_PLAN_BACKOFF_START_S`, `_FACTOR`, `_CAP_S` non-default and invalid.
+- Steps: Watch checks, restart mid-schedule.
+- Expected: Waits follow the settings and survive restart; invalid values stop start-up.
+
+### TL-260 Score file cache
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: `HEIMDALL_SCORES_URL` and `HEIMDALL_SCORES_FILE`.
+- Steps: Custom path; relative path or a directory; unwritable file; restart with a cache and the source down.
+- Expected: Custom path used; bad path stops start-up; unwritable does not stop serving; the cached scores are used.
+
+### TL-261 Address and build settings
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: `HEIMDALL_HOST`, `HEIMDALL_PORT`, `HEIMDALL_API_URL`, `HEIMDALL_SITE_URL`, `HEIMDALL_WEB_BUILD_DIR`.
+- Steps: Build and start with non-default values.
+- Expected: Server listens there; web pages and server-side calls reach it; site map and previews use the site address.
+
+### TL-262 "Select all shown"
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: Models page and key form with several pages of models.
+- Steps: Press it; fail a later page; cancel by changing the filter; tick by hand while loading.
+- Expected: All shown get selected or a clear message; a cancelled load changes nothing; hand changes are kept.
+
+### TL-263 Sign-in problem messages
+
+- Status: [ ]
+- Mode: stand-in
+- Setup: `/workspaces`.
+- Steps: Cause a failed sign-out, unavailable identity service, recent sign-up and daily sign-up limit.
+- Expected: Each shows its own message.
