@@ -1,14 +1,17 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useRef, useState } from 'react';
 import type { Model, ModelPage } from '@/lib/workspace-api';
 import { price } from '@/lib/workspace-words';
+import { FormState } from './save-hold';
 
 const CAN = { free: 'Free', tools: 'Uses tools', images: 'Reads images', files: 'Reads files' };
 type Can = keyof typeof CAN;
 const MOST_PICKED = 200;
 /** The most the list gives in one reply. */
 const MOST_A_PAGE = 100;
+/** How long "Select all shown" may take before it gives up, in milliseconds. */
+const PICK_WAIT = 15_000;
 /** How close to the end of the list, in pixels, the next page is fetched. */
 const NEAR_END = 200;
 
@@ -26,11 +29,14 @@ export function ModelList({
   picked,
   onPick,
   onPickAll,
+  label,
   tall = false,
 }: {
   picked?: readonly string[];
   onPick?: (id: string, on: boolean) => void;
   onPickAll?: (ids: readonly string[]) => void;
+  /** Which list this is, to tell two "Select all shown" buttons apart. */
+  label?: string;
   tall?: boolean;
 }) {
   const id = useId();
@@ -45,6 +51,28 @@ export function ModelList({
   const [note, setNote] = useState('');
   const chosen = useRef(picked);
   chosen.current = picked;
+  const running = useRef<AbortController | null>(null);
+  const before = useRef(picked);
+  const { hold } = useContext(FormState);
+
+  /** Drop a "Select all shown" still loading, and whatever it last said. */
+  function cancel() {
+    running.current?.abort();
+    running.current = null;
+    setPicking(false);
+    setNote('');
+  }
+
+  useEffect(() => (picking ? hold() : undefined), [picking, hold]);
+
+  // Something was unticked or removed, so a selection asked for earlier must not arrive.
+  useEffect(() => {
+    if (before.current?.some((each) => !picked?.includes(each))) cancel();
+    before.current = picked;
+  }, [picked]);
+
+  // The search, filters or sort changed, or the list is going away.
+  useEffect(() => cancel, [search, can, sort]);
 
   const query = (offset: number) => {
     const params = new URLSearchParams({ search, sort, offset: String(offset) });
@@ -55,7 +83,6 @@ export function ModelList({
   useEffect(() => {
     const stop = new AbortController();
     setState('loading');
-    setNote('');
     // Wait for a pause in the typing.
     const timer = setTimeout(async () => {
       try {
@@ -98,13 +125,21 @@ export function ModelList({
     const full = `A list holds at most ${MOST_PICKED} models. Narrow the search or filters first.`;
     setNote('');
     if (found.total > MOST_PICKED) return setNote(full);
+    const stop = new AbortController();
+    running.current = stop;
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      stop.abort();
+    }, PICK_WAIT);
     setPicking(true);
     try {
       const ids: string[] = [];
       for (let offset: number | null = 0; offset !== null; ) {
         const params = query(offset);
         params.set('limit', String(MOST_A_PAGE));
-        const page: ModelPage = await readPage(params);
+        const page: ModelPage = await readPage(params, stop.signal);
+        stop.signal.throwIfAborted();
         ids.push(...page.models.map((each) => each.id));
         offset = page.next;
       }
@@ -112,9 +147,15 @@ export function ModelList({
       if (after.size > MOST_PICKED) setNote(full);
       else onPickAll?.(ids);
     } catch {
-      setNote('Not all models could be loaded, so none were ticked. Try again.');
+      if (late || !stop.signal.aborted) {
+        setNote('Not all models could be loaded, so none were ticked. Try again.');
+      }
     } finally {
-      setPicking(false);
+      clearTimeout(timer);
+      if (running.current === stop) {
+        running.current = null;
+        setPicking(false);
+      }
     }
   }
 
@@ -171,6 +212,7 @@ export function ModelList({
           <button
             type="button"
             className="hd-btn hd-btn--quiet"
+            aria-label={label ? `Select all shown: ${label}` : undefined}
             disabled={state !== 'ready' || picking || !found?.total}
             onClick={() => void pickAll()}
           >
@@ -260,11 +302,12 @@ export function ModelPicker({
   initial: readonly string[];
 }) {
   const [picked, setPicked] = useState(initial);
+  const { changed } = useContext(FormState);
   return (
     <div className="grid gap-3">
       <input type="hidden" name={name} value={picked.join('\n')} />
       <div>
-        <p className="mb-2 font-semibold">
+        <p className="mb-2 font-semibold" aria-live="polite" aria-atomic="true">
           {label} <span className="hd-hint">({picked.length} chosen)</span>
         </p>
         {picked.length === 0 ? null : (
@@ -275,7 +318,10 @@ export function ModelPicker({
                 <button
                   type="button"
                   aria-label={`Remove ${id}`}
-                  onClick={() => setPicked(picked.filter((each) => each !== id))}
+                  onClick={() => {
+                    setPicked(picked.filter((each) => each !== id));
+                    changed();
+                  }}
                 >
                   ×
                 </button>
@@ -283,7 +329,13 @@ export function ModelPicker({
             ))}
             {picked.length > 1 ? (
               <li className="hd-picked-clear">
-                <button type="button" onClick={() => setPicked([])}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPicked([]);
+                    changed();
+                  }}
+                >
                   Clear all
                 </button>
               </li>
@@ -293,10 +345,14 @@ export function ModelPicker({
       </div>
       <ModelList
         picked={picked}
+        label={label}
         onPick={(id, on) =>
           setPicked((before) => (on ? [...before, id] : before.filter((each) => each !== id)))
         }
-        onPickAll={(ids) => setPicked((before) => [...new Set([...before, ...ids])])}
+        onPickAll={(ids) => {
+          setPicked((before) => [...new Set([...before, ...ids])]);
+          if (ids.some((id) => !picked.includes(id))) changed();
+        }}
       />
     </div>
   );

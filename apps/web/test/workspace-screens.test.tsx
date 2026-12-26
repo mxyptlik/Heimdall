@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,8 +8,9 @@ import { FormDialog } from '../src/components/workspace/form-dialog';
 import { ModelPicker } from '../src/components/workspace/model-list';
 import { Toaster } from '../src/components/workspace/toast';
 import { UsageChart } from '../src/components/workspace/usage-chart';
+import { RoutingForm } from '../src/components/workspace/routing-form';
 import { DeleteWorkspace } from '../src/components/workspace/delete-dialogs';
-import type { Usage } from '../src/lib/workspace-api';
+import type { Routing, Usage } from '../src/lib/workspace-api';
 import { reasonText, stepName, usageGroupName } from '../src/lib/workspace-words';
 
 const push = vi.hoisted(() => vi.fn());
@@ -30,6 +31,7 @@ const model = (at: number) => ({
   context_tokens: 1000,
   can: ['tools'],
 });
+type User = ReturnType<typeof userEvent.setup>;
 const ALL = Array.from({ length: 120 }, (_, at) => model(at));
 
 describe('the model picker', () => {
@@ -73,7 +75,7 @@ describe('the model picker', () => {
     expect(picked()).toBe('maker/model-3');
   });
 
-  const all = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Select all shown' });
+  const all = () => screen.getByRole<HTMLButtonElement>('button', { name: /^Select all shown/ });
   const ready = () => waitFor(() => expect(all().disabled).toBe(false));
 
   it('ticks everything the search shows, also pages not yet loaded, and keeps the rest', async () => {
@@ -112,6 +114,166 @@ describe('the model picker', () => {
     await user.click(all());
     expect((await screen.findByRole('alert')).textContent).toContain('at most 200');
     expect(picked()).toBe(initial.join('\n'));
+  });
+
+  /** Keeps every "Select all shown" request waiting until `answer` is called. */
+  const slow = () => {
+    const usual = globalThis.fetch;
+    const waiting: (() => void)[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (!url.includes('limit=')) return usual(url, init);
+        return new Promise<Response>((resolve, reject) => {
+          waiting.push(() => void usual(url, init).then(resolve));
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        });
+      }),
+    );
+    return {
+      answer: async () => {
+        // Each page asks for the next, so answer until nothing is waiting.
+        do {
+          await act(async () => {
+            waiting.splice(0).forEach((each) => each());
+            await new Promise((done) => setTimeout(done, 10));
+          });
+        } while (waiting.length);
+      },
+    };
+  };
+  const two = ['old/a', 'old/b'];
+  const chosen = () => screen.getByText(/chosen\)/).closest('p')!;
+
+  it.each([
+    [
+      'Clear all',
+      (user: User) => user.click(screen.getByRole('button', { name: 'Clear all' })),
+      '',
+    ],
+    [
+      '×',
+      (user: User) => user.click(screen.getByRole('button', { name: 'Remove old/a' })),
+      'old/b',
+    ],
+    [
+      'unticking',
+      (user: User) => user.click(screen.getByRole('checkbox', { name: 'Model 1' })),
+      'old/a\nold/b',
+    ],
+    ['search', (user: User) => user.type(screen.getByLabelText('Search models'), 'x'), null],
+    ['a filter', (user: User) => user.click(screen.getByRole('checkbox', { name: 'Free' })), null],
+    ['sort', (user: User) => user.selectOptions(screen.getByLabelText('Show first'), 'name'), null],
+  ])('drops a selection still loading after %s', async (what, act_, left) => {
+    const user = userEvent.setup();
+    const held = slow();
+    render(<ModelPicker name="models" label="Allowed models" initial={two} />);
+    await ready();
+    if (what === 'unticking') await user.click(screen.getByRole('checkbox', { name: 'Model 1' }));
+    await user.click(all());
+    expect(all().textContent).toBe('Selecting…');
+    await act_(user);
+    await held.answer();
+    expect(all().textContent).toBe('Select all shown');
+    expect(picked()).toBe(left ?? two.join('\n'));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('gives up rather than stay at "Selecting…"', async () => {
+    slow();
+    render(<ModelPicker name="models" label="Allowed models" initial={[]} />);
+    await ready();
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(all());
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      expect(all().textContent).toBe('Select all shown');
+      expect(screen.getByRole('alert').textContent).toContain('none were ticked');
+      expect(picked()).toBe('');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('names each button after its list and announces the count', async () => {
+    render(<ModelPicker name="models" label="Never used" initial={[]} />);
+    expect(screen.getByRole('button', { name: 'Select all shown: Never used' })).toBeTruthy();
+    expect(chosen().getAttribute('aria-live')).toBe('polite');
+  });
+
+  it('cannot be saved while selecting, and the window then knows it changed', async () => {
+    const user = userEvent.setup();
+    const held = slow();
+    const action = vi.fn(async () => ({ ok: true, message: 'Saved.' }));
+    render(
+      <Toaster>
+        <FormDialog trigger="Edit" title="Edit key" submit="Save" action={action}>
+          <ModelPicker name="models" label="Chosen models" initial={[]} />
+        </FormDialog>
+      </Toaster>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    await ready();
+    await user.click(all());
+    const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save' });
+    expect(save.disabled).toBe(true);
+    await user.click(save);
+    await user.type(screen.getByLabelText('Search models'), '{Enter}');
+    expect(action).not.toHaveBeenCalled();
+    await held.answer();
+    await waitFor(() => expect(picked().split('\n')).toHaveLength(120));
+    expect(save.disabled).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  });
+
+  it.each(['Select all shown: Chosen models', 'Clear all', 'Remove old/a'])(
+    'asks before closing after %s',
+    async (button) => {
+      const user = userEvent.setup();
+      render(
+        <Toaster>
+          <FormDialog
+            trigger="Edit"
+            title="Edit key"
+            submit="Save"
+            action={async () => ({ ok: true, message: '' })}
+          >
+            <ModelPicker name="models" label="Chosen models" initial={two} />
+          </FormDialog>
+        </Toaster>,
+      );
+      await user.click(screen.getByRole('button', { name: 'Edit' }));
+      await ready();
+      await user.click(screen.getByRole('button', { name: button }));
+      await waitFor(() => expect(picked()).not.toBe(two.join('\n')));
+      await user.click(screen.getByRole('button', { name: 'Close this window' }));
+      expect(screen.getByText('Close without saving?')).toBeTruthy();
+    },
+  );
+
+  it('cannot save the model choices while selecting', async () => {
+    const user = userEvent.setup();
+    const held = slow();
+    const saved = {
+      version: '1',
+      setting: 'balanced',
+      models: ['old/a', 'old/b'],
+      blocked: [],
+      no_training: false,
+    } as unknown as Routing;
+    render(
+      <Toaster>
+        <RoutingForm workspace="w" saved={saved} />
+      </Toaster>,
+    );
+    const button = () =>
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Select all shown: Allowed models' });
+    await waitFor(() => expect(button().disabled).toBe(false));
+    await user.click(button());
+    const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save changes' });
+    expect(save.disabled).toBe(true);
+    await held.answer();
+    await waitFor(() => expect(save.disabled).toBe(false));
   });
 
   it('says so when the list cannot be loaded', async () => {

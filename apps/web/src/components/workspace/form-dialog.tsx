@@ -6,6 +6,7 @@ import { useState, useTransition } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import type { ActionState } from '@/lib/action-state';
 import { CopyButton } from '../copy-button';
+import { FormState, useFormState } from './save-hold';
 import { useToast } from './toast';
 
 export type Action = (before: ActionState | null, form: FormData) => Promise<ActionState>;
@@ -74,6 +75,7 @@ export function FormDialog({
   const [kept, setKept] = useState<ActionState | null>(null);
   const toast = useToast();
   const router = useRouter();
+  const { held, state } = useFormState(() => setTyped(true));
 
   function shut() {
     setOpen(false);
@@ -127,49 +129,51 @@ export function FormDialog({
             </div>
           </div>
         ) : (
-          <form onSubmit={send} onChange={() => setTyped(true)} className="grid gap-5">
-            {children}
-            {error ? (
-              <p role="alert" className="hd-error">
-                {error}
-              </p>
-            ) : null}
-            {leaving ? (
-              <div className="hd-dialog-end" role="alert">
-                <span className="mr-auto">Close without saving?</span>
-                <button
-                  type="button"
-                  className="hd-btn hd-btn--quiet"
-                  onClick={() => setLeaving(false)}
-                >
-                  Keep editing
-                </button>
-                <button type="button" className="hd-btn hd-btn--danger" onClick={shut}>
-                  Close it
-                </button>
-              </div>
-            ) : (
-              <div className="hd-dialog-end">
-                <button
-                  type="button"
-                  className="hd-btn hd-btn--quiet"
-                  disabled={pending}
-                  onClick={shut}
-                  {...(danger ? { 'data-autofocus': true } : {})}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className={`hd-btn hd-btn--${danger ? 'danger' : 'main'}`}
-                  disabled={pending}
-                  aria-busy={pending || undefined}
-                >
-                  {pending ? 'Working…' : submit}
-                </button>
-              </div>
-            )}
-          </form>
+          <FormState.Provider value={state}>
+            <form onSubmit={send} onChange={() => setTyped(true)} className="grid gap-5">
+              {children}
+              {error ? (
+                <p role="alert" className="hd-error">
+                  {error}
+                </p>
+              ) : null}
+              {leaving ? (
+                <div className="hd-dialog-end" role="alert">
+                  <span className="mr-auto">Close without saving?</span>
+                  <button
+                    type="button"
+                    className="hd-btn hd-btn--quiet"
+                    onClick={() => setLeaving(false)}
+                  >
+                    Keep editing
+                  </button>
+                  <button type="button" className="hd-btn hd-btn--danger" onClick={shut}>
+                    Close it
+                  </button>
+                </div>
+              ) : (
+                <div className="hd-dialog-end">
+                  <button
+                    type="button"
+                    className="hd-btn hd-btn--quiet"
+                    disabled={pending}
+                    onClick={shut}
+                    {...(danger ? { 'data-autofocus': true } : {})}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className={`hd-btn hd-btn--${danger ? 'danger' : 'main'}`}
+                    disabled={pending || held}
+                    aria-busy={pending || undefined}
+                  >
+                    {pending ? 'Working…' : submit}
+                  </button>
+                </div>
+              )}
+            </form>
+          </FormState.Provider>
         )}
       </Dialog>
     </>
