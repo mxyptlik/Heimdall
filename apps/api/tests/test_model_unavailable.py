@@ -39,30 +39,31 @@ RETIRED = (
 GOOGLE = [{"error": {"code": 404, "message": RETIRED, "status": "NOT_FOUND"}}]
 
 
+def says(message: str) -> dict[str, object]:
+    return {"error": {"message": message}}
+
+
 def body(value: object) -> bytes:
     return json.dumps(value).encode()
 
 
 @pytest.mark.parametrize(
-    "status, said",
+    "status, sent, said",
     [
-        (404, GOOGLE),
-        (404, GOOGLE[0]),
-        (404, {"error": {"message": "models/gemini-x-1 is not found for API version v1beta"}}),
-        (404, {"error": {"code": "model_not_found", "message": "No access."}}),
-        (403, {"error": {"code": "model_not_found", "message": "No access."}}),
-        (404, {"error": {"message": "The model `gpt-9` does not exist or you do not have it."}}),
-        (
-            404,
-            {"type": "error", "error": {"type": "not_found_error", "message": "model: claude-9"}},
-        ),
-        (404, {"error": {"code": 404, "message": "No endpoints found for maker/model-1."}}),
-        (404, {"error": {"type": "model_not_found", "message": "Model 'a/b-1' not found"}}),
-        (401, {"error": {"type": "ModelError", "message": "Model kimi-k9 is not supported"}}),
+        (404, "gemini-2.5-flash", GOOGLE),
+        (404, "gemini-2.5-flash", GOOGLE[0]),
+        (404, "gemini-x-1", says("models/gemini-x-1 is not found for API version v1beta")),
+        (404, "gpt-9", {"error": {"code": "model_not_found", "message": "No access."}}),
+        (403, "gpt-9", {"error": {"code": "model_not_found", "message": "No access."}}),
+        (404, "gpt-9", says("The model `gpt-9` does not exist or you do not have access to it.")),
+        (404, "claude-9", {"error": {"type": "not_found_error", "message": "model: claude-9"}}),
+        (404, "maker/model-1", says("No endpoints found for maker/model-1.")),
+        (404, "a/b-1", says("Model 'b-1' not found")),
+        (401, "opencode-go/kimi-k9", says("Model kimi-k9 is not supported")),
     ],
 )
-def test_a_clear_refusal_of_one_model_is_recognised(status: int, said: object) -> None:
-    assert model_unavailable(status, body(said))
+def test_a_clear_refusal_of_one_model_is_recognised(status: int, sent: str, said: object) -> None:
+    assert model_unavailable(status, sent, body(said))
 
 
 @pytest.mark.parametrize(
@@ -71,21 +72,45 @@ def test_a_clear_refusal_of_one_model_is_recognised(status: int, said: object) -
         (404, b"<html>404 Not Found</html>"),
         (404, b""),
         (404, body({"detail": "Not Found"})),
-        (404, body({"error": {"code": 404, "message": "Requested entity was not found."}})),
-        (
-            404,
-            body({"type": "error", "error": {"type": "not_found_error", "message": "Not found"}}),
-        ),
+        (404, body(says("Requested entity was not found."))),
+        (404, body({"error": {"type": "not_found_error", "message": "Not found"}})),
         (401, body({"error": {"code": "invalid_api_key", "message": "Incorrect API key."}})),
-        (403, body({"error": {"message": "Your account is suspended."}})),
-        (404, body({"error": {"message": "No endpoints found that support tool use."}})),
-        (400, body({"error": {"message": "Model m-1 is not supported with this format."}})),
+        (403, body(says("Your account is suspended."))),
+        (404, body(says("No endpoints found that support tool use."))),
         (429, body(GOOGLE)),
         (503, body(GOOGLE)),
+        # The wording of a 400 never counts.
+        (400, body(says("Model m-1 does not exist."))),
+        (400, body(says("Invalid value: 'model m-1 does not exist'"))),
+        # Nor does a phrase further into the message.
+        (404, body(says("Invalid value: 'model m-1 does not exist'"))),
+        (403, body(says("Tool failed: model m-1 is not available."))),
+        # Nor one about a model that was not sent.
+        (404, body(says("Model dall-e-3 is not available."))),
+        (404, body(says("model: claude-9"))),
+        (404, body(says("No endpoints found for maker/model-1."))),
+        # Nor an endpoint or feature the model does not fit.
+        (404, body(says("Model m-1 is not supported by the v1/chat/completions endpoint."))),
+        (404, body(says("Model m-1 is not supported with this format."))),
+        (404, body(says("Model m-1 is not available on this endpoint."))),
     ],
 )
 def test_other_refusals_are_not_taken_as_a_missing_model(status: int, said: bytes) -> None:
-    assert not model_unavailable(status, said)
+    assert not model_unavailable(status, "m-1", said)
+
+
+@pytest.mark.parametrize(
+    "status, message",
+    [
+        (400, "Invalid value: 'model m-1 does not exist'"),
+        (404, "Model dall-e-3 is not available"),
+        (404, "Model m-1 is not supported by the v1/chat/completions endpoint."),
+    ],
+)
+async def test_other_wording_never_takes_a_model_away(status: int, message: str) -> None:
+    service = one_google_and_openai()
+    await refuse(service, await refusal("openai", status, says(message)))
+    assert not service._withdrawn
 
 
 class RecordingRouter:
@@ -107,12 +132,12 @@ async def refusal(provider: str, status: int, said: object) -> ProviderRefused:
     return refused.value
 
 
-async def refuse(service: ConnectionService, exc: ProviderRefused) -> list[str]:
+async def refuse(service: ConnectionService, exc: ProviderRefused, sent: str = "m-1") -> list[str]:
     router = RecordingRouter()
     calls = Calls(
         cast(Ledger, None), cast(OpenRouter, None), router, 5.0, spawn, connections=service
     )
-    plan = Plan(MODEL, None, b"{}", 1, {}, None, connection_id=cid(1))
+    plan = Plan(MODEL, None, body({"model": sent}), 1, {}, None, connection_id=cid(1))
     call = Call(Chat(), Hold(uuid.uuid4(), uuid.uuid4()), plan, (), False)
     await calls._fall_back(call, exc)
     return router.rested
@@ -164,7 +189,8 @@ async def test_a_withdrawn_model_is_not_offered_until_it_is_tried_again() -> Non
     now = [NOW]
     service = one_google_and_openai()
     service._clock = lambda: now[0]
-    await refuse(service, await refusal("google-ai-studio", 404, GOOGLE))
+    exc = await refusal("google-ai-studio", 404, GOOGLE)
+    await refuse(service, exc, "gemini-2.5-flash")
 
     async def listed(workspace: str = "ws") -> bool:
         catalog, *_ = await service.catalog_for(workspace, format_name="chat", ask=asking())

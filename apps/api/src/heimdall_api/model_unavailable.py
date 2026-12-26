@@ -6,17 +6,28 @@ from typing import Any
 
 _STATUSES = frozenset({400, 401, 403, 404, 410})
 _CODES = frozenset({"model_not_found"})
-# A model id has at least one digit or separator, so "model field not found" names none.
-_ID = r"[`'\"]?[\w.:/-]*[\d/:-][\w.:/-]*?[`'\"]?"
+# Only a message that starts by naming the model is read. Text further in may be anything,
+# the caller's own words included. What follows the phrase must not narrow it to an endpoint or
+# a feature; Google's "for API version" is how it says that a model id does not exist.
 _NAMED = re.compile(
-    rf"\bmodels?(?:/|:?\s+){_ID}\s+"
+    r"(?:(?:the |this )?(?:requested )?model:?\s+[`'\"]?|[`'\"]?(?=models/))"
+    r"(?P<model>[\w.:/-]+?)[`'\"]?\s+"
     r"(?:is no longer available|(?:is |was )?not found|does not exist|is not available"
-    r"|is not supported(?!\s+(?:with|for|in|on|when)\b)"
-    r"|(?:has been|is|was) (?:retired|decommissioned))",
+    r"|is not supported|(?:has been|is|was) (?:retired|decommissioned))"
+    r"(?=\s*(?:$|[.!](?:\s|$))| to (?:new users|you)\b| for API version\b"
+    r"| or you do not have access\b)",
     re.IGNORECASE,
 )
 # Anthropic names only the model; OpenRouter says that nobody hosts it at all.
-_ONLY_NAMED = re.compile(r"model: [\w.:/-]+|no endpoints found for [\w.:/-]+?\.?", re.IGNORECASE)
+_ONLY_NAMED = re.compile(
+    r"(?:model: |no endpoints found for )(?P<model>[\w.:/-]+?)\.?", re.IGNORECASE
+)
+
+
+def _same(named: str, sent: str) -> bool:
+    """Whether both name one model, allowing a "models/" or maker prefix on either."""
+    one, other = (name.lower().removeprefix("models/") for name in (named, sent))
+    return one == other or one.endswith(f"/{other}") or other.endswith(f"/{one}")
 
 
 def _error(body: object) -> tuple[list[object], str | None]:
@@ -38,15 +49,21 @@ def _error(body: object) -> tuple[list[object], str | None]:
     return [error.get("code"), error.get("type")], message if isinstance(message, str) else None
 
 
-def model_unavailable(status: int | None, body: object = None, reason: str | None = None) -> bool:
-    """Whether the refusal clearly says this one model cannot be used with this key.
+def model_unavailable(
+    status: int | None, sent: str | None, body: object = None, reason: str | None = None
+) -> bool:
+    """Whether the refusal clearly says the model ``sent`` cannot be used with this key.
 
-    A status alone never counts: a wrong base URL answers 404 for every model.
+    A status alone never counts: a wrong base URL answers 404 for every model. Nor does the
+    wording of a 400, which is about the request and often repeats it.
     """
     if status not in _STATUSES:
         return False
     codes, message = _error(body)
     if any(isinstance(code, str) and code in _CODES for code in codes):
         return True
+    if status == 400 or not sent:
+        return False
     said = (message or reason or "").strip()
-    return bool(_NAMED.search(said) or _ONLY_NAMED.fullmatch(said))
+    found = _NAMED.match(said) or _ONLY_NAMED.fullmatch(said)
+    return found is not None and _same(found["model"], sent)

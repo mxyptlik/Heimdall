@@ -231,11 +231,20 @@ def _refused(exc: ProviderRefused, plan: Plan) -> ApiError:
     )
 
 
+def _sent_model(payload: bytes) -> str | None:
+    """The model named in the request as it went to the provider."""
+    try:
+        model = json.loads(payload)["model"]
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return None
+    return model if isinstance(model, str) else None
+
+
 def _model_refused(plan: Plan, exc: ProviderRefused) -> bool:
     """Whether the workspace's connection refused only this model, not its key or account."""
     if plan.connection_id is None or exc.privacy:
         return False
-    return model_unavailable(exc.status, exc.body, exc.reason)
+    return model_unavailable(exc.status, _sent_model(plan.payload), exc.body, exc.reason)
 
 
 def _why(exc: ProviderRefused) -> str:
