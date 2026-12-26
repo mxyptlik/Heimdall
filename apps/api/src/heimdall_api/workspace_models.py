@@ -27,7 +27,7 @@ async def own_cards(request: Request, workspace: str, listed: Iterable[Card]) ->
         return []
     names = {card["model_id"] for card in listed}
     found = await service.own_models(workspace)
-    return [found[name][0][1] for name in sorted(found) if name not in names]
+    return [found[name][0].card() for name in sorted(found) if name not in names]
 
 
 def workspace_model_routes(

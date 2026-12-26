@@ -220,26 +220,38 @@ _LISTS = (
 
 def listed_rows(rows: Sequence[Any]) -> list[Listed]:
     """Reads stored rows without validating an `Offer`."""
+    # Most offers share their doors, limits and so on, and one object is kept for each.
+    kept: dict[str, Any] = {}
+
+    def one(value: Any) -> Any:
+        key = json.dumps(value)
+        if (made := kept.get(key)) is None:
+            made = kept[key] = (
+                tuple(SimpleNamespace(**door) for door in value)
+                if isinstance(value, list)
+                else SimpleNamespace(**value)
+            )
+        return made
+
     found = []
     for row in rows:
         stored = json.loads(row["offer"])
-        limits, can, privacy = stored["limits"], stored["can"], stored["privacy"]
+        reads, writes = stored.get("reads"), stored.get("writes")
         offer = SimpleNamespace(
             connection=row["provider"],
             id=row["offer_id"],
             canonical_id=stored.get("canonical_id"),
             maker=stored.get("maker"),
             alias_of=stored.get("alias_of"),
-            doors=tuple(SimpleNamespace(**door) for door in stored.get("doors") or ()),
-            privacy=SimpleNamespace(**privacy),
-            limits=SimpleNamespace(**limits),
-            can=SimpleNamespace(**can),
-            reads=None if stored.get("reads") is None else frozenset(stored["reads"]),
-            writes=None if stored.get("writes") is None else frozenset(stored["writes"]),
+            doors=one(stored.get("doors") or []),
+            privacy=one(stored["privacy"]),
+            limits=one(stored["limits"]),
+            can=one(stored["can"]),
+            reads=None if reads is None else frozenset(reads),
+            writes=None if writes is None else frozenset(writes),
             prices=(),
         )
-        card = None if row["card"] is None else json.loads(row["card"])
-        found.append(Listed(offer, row["card_name"], card))
+        found.append(Listed(offer, row["card_name"], row["card"]))
     return found
 
 

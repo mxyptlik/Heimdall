@@ -1,5 +1,6 @@
 """The models only one workspace's own lists offer, everywhere a member can choose a model."""
 
+import json
 import uuid
 from collections.abc import AsyncIterator, Mapping
 from typing import Annotated, Any
@@ -21,6 +22,7 @@ from heimdall_api.keys import key_routes
 from heimdall_api.people import Wishes
 from heimdall_api.preferences import Preferences, PreferenceStore, preference_routes
 from heimdall_api.workspace_models import workspace_model_routes
+from heimdall_api.workspace_offers import Own
 
 from .conftest import new_database
 from .test_routing_controls import CARDS, GPT, SEED, SONNET, World, card
@@ -40,8 +42,10 @@ class Lists:
     def __init__(self) -> None:
         self.of: dict[str, list[Mapping[str, Any]]] = {}
 
-    async def own_models(self, workspace: str) -> dict[str, list[tuple[None, Mapping[str, Any]]]]:
-        return {str(c["model_id"]): [(None, c)] for c in self.of.get(workspace, [])}
+    async def own_models(self, workspace: str) -> dict[str, list[Own]]:
+        return {
+            str(c["model_id"]): [Own(None, json.dumps(c), c)] for c in self.of.get(workspace, [])
+        }
 
     async def reachable(self, *asked: object) -> None:
         return None

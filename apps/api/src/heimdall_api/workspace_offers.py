@@ -5,10 +5,11 @@ is returned is for that workspace alone. It must never be given to the shared ro
 model choices or offer store.
 """
 
+import json
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
-from typing import Any
+from typing import Any, NamedTuple
 
 from .catalog import Catalog, Unusable, image_ceiling, make_model
 from .discovery import Card, discover, names_of, own_name
@@ -115,6 +116,8 @@ def _taken(new: Sequence[Card], shared: Iterable[Any]) -> set[str]:
 # Listing builds no `Offer`: what it needs of one is derived when the list is read, and stored.
 
 _IDENTITY = ("model_id", "provider", "family", "variant", "is_router", "released", "retires")
+_NEW = (*_IDENTITY, "name", "open_weight")
+"""What is kept of a new model's card while a list is looked through."""
 
 
 @dataclass(frozen=True)
@@ -129,14 +132,40 @@ class Derived:
     """The filled offer as JSON."""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Listed:
     """One stored row as listing reads it."""
 
     offer: Any
     """The fields of an `Offer` that matching and choosing a connection read, unvalidated."""
     card_name: str | None
-    card: Mapping[str, Any] | None
+    card: str | None
+    """Kept as JSON, and read only while needed: thousands of dicts kept at once make Python's
+    garbage collector stop every request."""
+
+
+class Own(NamedTuple):
+    """One usable offer that only a workspace's own list adds."""
+
+    offer: Any
+    stored: str
+    identity: Card
+    """Whose name, maker, family and dates the model has."""
+
+    def card(self) -> dict[str, Any]:
+        """The model's card: this offer's facts under `identity`."""
+        return _facts(json.loads(self.stored), self.identity)
+
+    def open_weight(self) -> bool:
+        return bool(self.card().get("open_weight"))
+
+
+def _facts(stored: dict[str, Any], identity: Card) -> dict[str, Any]:
+    facts = {**stored, **{key: identity[key] for key in _IDENTITY if key in identity}}
+    facts["name"] = identity.get("name", facts["name"])
+    facts["scores"] = identity.get("scores", [])
+    facts["open_weight"] = identity.get("open_weight", stored.get("open_weight"))
+    return facts
 
 
 def derive(base: Catalog | None, offers: Sequence[Offer], today: date) -> list[Derived]:
@@ -174,7 +203,7 @@ def _unusable(card: Mapping[str, Any], today: date) -> bool:
 
 def evaluate(
     rows: Sequence[Listed], shared: Sequence[Offer], current: Sequence[Card], today: date
-) -> dict[str, list[tuple[Any, Mapping[str, Any]]]]:
+) -> dict[str, list[Own]]:
     """By model name, the offers only these rows add that can be used, each with its card.
 
     The same rules as `merge` and `add_cards`, without building an `Offer`.
@@ -187,12 +216,15 @@ def evaluate(
     existing = {card["model_id"] for card in current}
     new: dict[str, Card] = {}
     for row in rows:
-        if row.card is not None and row.card_name is not None and row.card_name not in existing:
-            new.setdefault(row.card_name, {**row.card, "released": None, "generated": True})
+        name = row.card_name
+        if row.card is not None and name is not None and name not in existing and name not in new:
+            stored = json.loads(row.card)
+            kept = {key: stored[key] for key in _NEW if key in stored}
+            new[name] = {**kept, "released": None, "generated": True}
     dropped_names = _taken(list(new.values()), shared)
     dropped = CardIndex(c for n, c in new.items() if n in dropped_names)
     every = CardIndex((*current, *(c for n, c in new.items() if n not in dropped_names)))
-    found: dict[str, list[tuple[Any, Mapping[str, Any]]]] = {}
+    found: dict[str, list[Own]] = {}
     for row in rows:
         offer = row.offer
         if row.card is None:
@@ -202,11 +234,7 @@ def evaluate(
         card = every.match(offer)
         if card is None or "family" not in card or not _own_name(offer, card["model_id"]):
             continue
-        facts = {**row.card, **{key: card[key] for key in _IDENTITY if key in card}}
-        facts["name"] = card.get("name", facts["name"])
-        facts["scores"] = card.get("scores", [])
-        facts["open_weight"] = card.get("open_weight", row.card.get("open_weight"))
-        if _unusable(facts, today):
+        if _unusable(_facts(json.loads(row.card), card), today):
             continue
-        found.setdefault(str(card["model_id"]), []).append((offer, facts))
+        found.setdefault(str(card["model_id"]), []).append(Own(offer, row.card, card))
     return found

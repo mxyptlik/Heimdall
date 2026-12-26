@@ -64,7 +64,7 @@ from .plan_usage import (
 from .plan_usage import PlanState as UsagePlanState
 from .routing import AUTO, Ask
 from .workspace_lists import WorkspaceLists, listed_rows
-from .workspace_offers import Listed, add_cards, evaluate, merge
+from .workspace_offers import Listed, Own, add_cards, evaluate, merge
 
 NAMED_CONNECTION_HEADER = "Heimdall-Connection"
 """Optional header naming one connection by its UUID. A malformed value is a 400."""
@@ -601,26 +601,26 @@ class ConnectionService:
 
         return await servable(self, workspace, rules, policy)
 
-    async def own_models(
-        self, workspace: str, stored: Sequence[Connection] | None = None
-    ) -> dict[str, list[tuple[Any, Mapping[str, Any]]]]:
-        """By name, what only this workspace's own lists add, from stored rows alone.
+    async def own_models(self, workspace: str) -> dict[str, list[Own]]:
+        """By name, what only this workspace's enabled connections' own lists add.
 
         No `Offer` is built from a row, and nothing is kept: it is for this workspace only.
         """
-        if self._lists is None or self._base is None:
-            return {}
-        if stored is None:
-            stored = [c for c in await self._connections.every(workspace) if c.enabled]
-        if not stored:
-            return {}
-        now = self._now()
+        stored = [c for c in await self._connections.every(workspace) if c.enabled]
         async with self._listing:
-            rows = await self._lists.entries(workspace, [c.id for c in stored], now)
-            if not rows:
-                return {}
-            shared = await self._stored_offers(stored)
-            return await asyncio.to_thread(self._evaluate, rows, shared, self._cards, now.date())
+            return await self._own_models(workspace, stored, self._now())
+
+    async def _own_models(
+        self, workspace: str, stored: Sequence[Connection], now: datetime
+    ) -> dict[str, list[Own]]:
+        """Hold `_listing` while calling."""
+        if self._lists is None or self._base is None or not stored:
+            return {}
+        rows = await self._lists.entries(workspace, [c.id for c in stored], now)
+        if not rows:
+            return {}
+        shared = await self._stored_offers(stored)
+        return await asyncio.to_thread(self._evaluate, rows, shared, self._cards, now.date())
 
     @staticmethod
     def _evaluate(
@@ -628,7 +628,7 @@ class ConnectionService:
         shared: Sequence[Offer],
         cards: Sequence[Mapping[str, Any]],
         today: date,
-    ) -> dict[str, list[tuple[Any, Mapping[str, Any]]]]:
+    ) -> dict[str, list[Own]]:
         listed: list[Listed] = listed_rows(rows)
         return evaluate(listed, shared, cards, today)
 
