@@ -215,8 +215,8 @@ export async function setRouting(_: ActionState | null, form: FormData): Promise
   // Each of these is sent only when the form holds it, so what it does not show is kept.
   const mode = text(form, 'connection_mode');
   const chosen = mode === 'any' ? [] : names(form, 'targets');
-  // Unchanged ones are left out, so saving something else does not rewrite them. The server still
-  // checks the saved ones on every save: one it no longer knows has to be unticked first.
+  // Unchanged ones are left out, so saving something else does not rewrite them. The server keeps
+  // a saved one it no longer knows, and refuses only an unknown one that is newly added.
   const moved =
     mode !== '' &&
     (mode !== text(form, 'mode_before') ||

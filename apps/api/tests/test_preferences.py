@@ -487,3 +487,109 @@ def test_nothing_chosen_means_nothing_to_warn_about() -> None:
 def test_free_models_count_as_the_same_price() -> None:
     free = [card("acme/a", 0), card("bolt/b", 0)]
     assert codes(check(chosen(models={"acme/a", "bolt/b"}), free)) == {"SIMILAR_PRICES"}
+
+
+# --- Saved targets that no longer exist, and versions shared with older servers ---------------
+
+GONE = {"kind": "provider", "id": "retired"}
+LOST_GROUP = {"kind": "provider_group", "id": "lost"}
+OPENAI = {"kind": "provider", "id": "openai"}
+
+
+async def with_targets(world: World, mode: str, *targets: Json) -> str:
+    """A workspace that saved targets this server no longer knows."""
+    workspace = await world.workspace()
+    saved = Preferences(connection_mode=mode, connection_targets=tuple(targets))  # type: ignore[arg-type]
+    await world.store.save(workspace, saved)
+    return workspace
+
+
+@pytest.mark.parametrize("mode", ["only", "prefer"])
+async def test_a_target_that_is_gone_does_not_stop_other_settings(world: World, mode: str) -> None:
+    workspace = await with_targets(world, mode, GONE, LOST_GROUP)
+    for path, headers in (
+        (f"/v1/workspaces/{workspace}/routing", {"who": f"owner-{workspace}"}),
+        (f"/v1/operator/workspaces/{workspace}/routing", OPERATOR),
+    ):
+        reply = await world.client.put(path, json={"setting": "save"}, headers=headers)
+        assert reply.status_code == 200, reply.text
+        assert reply.json()["connection_mode"] == mode
+        assert reply.json()["connection_targets"] == [GONE, LOST_GROUP]
+    kept = (await world.store.get(workspace)).connection_policy
+    # An "only" list whose targets are all gone allows nothing. It never becomes "any".
+    assert kept.allowed_providers == (frozenset() if mode == "only" else None)
+
+
+async def test_a_gone_target_may_stay_in_a_changed_list_or_be_removed(world: World) -> None:
+    workspace = await with_targets(world, "only", GONE)
+    for targets in ([OPENAI, GONE], [GONE, OPENAI], [OPENAI]):
+        reply = await world.put(workspace, {"connection_targets": targets})
+        assert reply.status_code == 200, reply.text
+        assert reply.json()["connection_targets"] == targets
+    # Once removed it is new again.
+    assert (await world.put(workspace, {"connection_targets": [GONE]})).status_code == 400
+
+
+@pytest.mark.parametrize(
+    "added",
+    [
+        {"kind": "provider", "id": "another"},
+        LOST_GROUP,
+        {"kind": "provider_group", "id": "retired"},
+    ],
+)
+async def test_a_new_unknown_target_is_still_refused(world: World, added: Json) -> None:
+    workspace = await with_targets(world, "only", GONE)
+    reply = await world.put(workspace, {"connection_targets": [GONE, added]})
+    assert (reply.status_code, reply.json()["code"]) == (400, "INVALID_REQUEST")
+    assert [t.as_dict() for t in (await world.store.get(workspace)).connection_targets] == [GONE]
+
+
+async def test_clearing_every_target_of_an_only_list_is_refused(world: World) -> None:
+    workspace = await with_targets(world, "only", GONE)
+    assert (await world.put(workspace, {"connection_targets": []})).status_code == 400
+    assert (await world.store.get(workspace)).connection_mode == "only"
+
+
+async def older_server_takes(world: World, workspace: str, version: str | None) -> bool:
+    """The rule of servers from d961f70: a row's version is always its `updated_at`."""
+    when = await world.access._pool.fetchval(
+        "SELECT updated_at FROM core.preferences WHERE workspace_id = $1", workspace
+    )
+    return version == (None if when is None else when.isoformat())
+
+
+async def choose_reader(world: World, workspace: str) -> None:
+    async with world.store.changing(workspace) as conn:
+        await world.store.save_reader(workspace, "off", None, conn)
+
+
+async def test_older_and_newer_servers_agree_after_a_decision_model_save(world: World) -> None:
+    workspace = await world.workspace()
+    await choose_reader(world, workspace)
+    shown = (await world.get(workspace)).json()["version"]
+    # Read here, saved there.
+    assert await older_server_takes(world, workspace, shown)
+    # Read there, saved here.
+    old = "1970-01-01T00:00:00+00:00"
+    reply = await world.put(workspace, {"setting": "save", "version": old})
+    assert reply.status_code == 200, reply.text
+    # That was a real save, so both forms from before it are now stale.
+    for stale in (shown, old, None):
+        lost = await world.put(workspace, {"setting": "best", "version": stale})
+        assert (lost.status_code, lost.json()["code"]) == (409, "CHANGED_MEANWHILE")
+
+
+async def test_a_form_from_before_the_decision_model_row_is_not_stale(world: World) -> None:
+    workspace = await world.workspace()
+    await choose_reader(world, workspace)
+    reply = await world.put(workspace, {"setting": "save", "version": None})
+    assert reply.status_code == 200, reply.text
+
+
+async def test_the_marker_version_does_not_pass_for_a_real_save(world: World) -> None:
+    workspace = await world.workspace()
+    await world.put(workspace, {"setting": "save"})
+    for stale in ("1970-01-01T00:00:00+00:00", None):
+        lost = await world.put(workspace, {"setting": "best", "version": stale})
+        assert lost.status_code == 409

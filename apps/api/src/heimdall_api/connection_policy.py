@@ -256,7 +256,7 @@ class ConnectionPolicy:
 
 
 def validate_workspace_policy(
-    mode: str, targets: Any
+    mode: str, targets: Any, *, known: bool = True
 ) -> tuple[ConnectionMode, tuple[ConnectionTarget, ...]]:
     """Validate a workspace connection_mode and its ordered targets."""
     if mode == "any":
@@ -267,7 +267,7 @@ def validate_workspace_policy(
         checked = "only"
     else:
         raise ConnectionTargetError("connection_mode must be 'any', 'prefer' or 'only'.")
-    parsed = parse_targets(targets)
+    parsed = parse_targets(targets, known=known)
     if checked == "any" and parsed:
         raise ConnectionTargetError(
             "connection_targets must be empty when connection_mode is 'any'."

@@ -240,8 +240,24 @@ describe('the routing form', () => {
     expect(hidden('mode_before')).toBe('only');
     expect(hidden('targets_before')).toBe('provider:retired');
     expect(screen.getByText(/no longer knows retired/i).textContent).toMatch(
-      /Nothing on this page can be saved until you untick it/,
+      /stays saved and serves nothing until you untick it.*no request can be served/,
     );
+  });
+  it('does not say nothing can be served while another connection still can', () => {
+    for (const [mode, ids] of [
+      ['only', ['retired', 'openai']],
+      ['prefer', ['retired']],
+    ] as const) {
+      routingForm({
+        ...ROUTING,
+        connection_mode: mode,
+        connection_targets: ids.map((id) => ({ kind: 'provider' as const, id })),
+      });
+      const notice = screen.getByText(/no longer knows retired/i).textContent;
+      expect(notice).toMatch(/stays saved/);
+      expect(notice).not.toMatch(/no request can be served/);
+      cleanup();
+    }
   });
 });
 

@@ -201,7 +201,9 @@ async def test_a_first_reader_save_does_not_make_other_settings_stale(world: Wor
     seen = (await world.client.get(path, headers=headers)).json()["version"]
     assert seen is None
     await world.put(workspace, who["owner"], "off")
-    assert (await world.client.get(path, headers=headers)).json()["version"] is None
+    # Shown as older servers show it, and the form read before the row still saves.
+    shown = (await world.client.get(path, headers=headers)).json()["version"]
+    assert shown == "1970-01-01T00:00:00+00:00"
     saved = await world.client.put(path, json={"version": seen}, headers=headers)
     assert saved.status_code == 200, saved.text
     version = saved.json()["version"]
@@ -247,7 +249,7 @@ async def test_the_operator_can_see_and_set_the_reader(world: World) -> None:
     assert put.headers["cache-control"] == "no-store"
     assert (await world.client.get(path, headers=key)).json() == put.json()
     assert await world.shown(workspace, who["viewer"]) == put.json()
-    assert (await world.store.get(workspace)).version is None
+    assert (await world.store.get(workspace)).version == "1970-01-01T00:00:00+00:00"
     wrong = await world.client.put(path, json={"choice": "not/allowed"}, headers=key)
     assert wrong.status_code == 400
     nowhere = "/v1/operator/workspaces/ws_none/routing/reader"
