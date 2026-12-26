@@ -360,6 +360,14 @@ table and `core.connections.position`; no schema migration is needed.
 - **Atomicity and concurrency:** validation and update run in one transaction with the workspace
   row locked, followed by locking the workspace's connection rows. A refused request changes no
   positions, and concurrent connection writes for the same workspace are serialized.
+- **Outdated order (2026-12-26):** a client may add the order it was looking at to the query,
+  as `?seen=<id>&seen=<id>`. If that is not the current order, including when a connection was
+  added or removed since, the reply is `409 CONNECTION_ORDER_CHANGED` and nothing changes. The
+  comparison is made under the workspace lock, so two requests made from the same order cannot
+  both succeed. No schema change. Without `seen` the last write wins, as before; the console
+  sends it, rereads the list on a refusal and shows the message. It is in the query rather than
+  the body because an older server ignores an unknown query value but refuses an unknown body
+  field; during a rolling deploy an older server therefore saves without the check.
 - **Ordering semantics:** positions are saved as contiguous `0..n-1` values in the supplied
   order. `GET /v1/workspaces/{workspace}/connections` and `/connections/usage` return that order,
   and serving/plan reads keep using `ORDER BY position, created_at, id`. New connections still

@@ -359,15 +359,16 @@ class ConnectionStore:
         workspace: str,
         connection_ids: Sequence[uuid.UUID],
         *,
+        seen: Sequence[uuid.UUID] | None = None,
         conn: asyncpg.pool.PoolConnectionProxy | None = None,
     ) -> list[Connection]:
         """Put every workspace connection in this exact order, or change nothing."""
         ordered = list(connection_ids)
-        seen: set[uuid.UUID] = set()
+        wanted: set[uuid.UUID] = set()
         for connection_id in ordered:
-            if connection_id in seen:
+            if connection_id in wanted:
                 raise invalid("Each connection can appear only once in the order.")
-            seen.add(connection_id)
+            wanted.add(connection_id)
 
         async def apply(runner: asyncpg.pool.PoolConnectionProxy) -> list[Connection]:
             found = await runner.fetchval(
@@ -376,13 +377,23 @@ class ConnectionStore:
             if found is None:
                 raise missing("workspace")
             rows = await runner.fetch(
-                "SELECT id FROM core.connections WHERE workspace_id = $1 FOR UPDATE",
+                "SELECT id FROM core.connections WHERE workspace_id = $1"
+                " ORDER BY position, created_at, id FOR UPDATE",
                 workspace,
             )
-            existing = {row["id"] for row in rows}
-            if seen - existing:
+            current = [row["id"] for row in rows]
+            # Read after the workspace lock, so a reorder that just finished is included.
+            if seen is not None and list(seen) != current:
+                raise ApiError(
+                    409,
+                    "CONNECTION_ORDER_CHANGED",
+                    "The connections changed while you were looking, so this order was not"
+                    " saved. Check the list and try again.",
+                )
+            existing = set(current)
+            if wanted - existing:
                 raise missing("connection")
-            if existing - seen:
+            if existing - wanted:
                 raise invalid("List every connection in the workspace in the new order.")
             if ordered:
                 await runner.execute(

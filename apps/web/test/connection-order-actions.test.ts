@@ -28,6 +28,13 @@ describe('connection actions', () => {
     });
   });
 
+  it('says which order it saw, where an older server ignores it', async () => {
+    await reorderConnections(null, form({ workspace: 'w1', order: 'b,a', seen: 'a,b' }));
+    expect(api).toHaveBeenCalledWith('/v1/workspaces/w1/connections/order?seen=a&seen=b', 'PUT', {
+      connection_ids: ['b', 'a'],
+    });
+  });
+
   it('reads the list again when an order is refused', async () => {
     api.mockResolvedValue({ ok: false, status: 404, message: 'There is no such connection.' });
     const result = await reorderConnections(null, form({ workspace: 'w1', order: 'b,a' }));

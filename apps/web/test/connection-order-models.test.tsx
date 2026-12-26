@@ -103,7 +103,11 @@ describe('connection order', () => {
     screen.getByRole('button', { name: 'Move Account b up' }).focus();
     await user.keyboard('{Enter}');
     await waitFor(() => expect(actions.reorderConnections).toHaveBeenCalledTimes(1));
-    expect(sent(actions.reorderConnections)).toEqual({ workspace: 'w1', order: 'b,a,c' });
+    expect(sent(actions.reorderConnections)).toEqual({
+      workspace: 'w1',
+      order: 'b,a,c',
+      seen: 'a,b,c',
+    });
   });
 
   it('does nothing at the ends', async () => {

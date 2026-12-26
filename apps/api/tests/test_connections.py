@@ -1,5 +1,6 @@
 """Provider connections: encrypted storage, routes and settings, against real PostgreSQL."""
 
+import asyncio
 import logging
 import uuid
 from collections.abc import AsyncIterator
@@ -109,9 +110,14 @@ class World:
             headers=self.headers(workspace, who),
         )
 
-    async def reorder(self, workspace: str, body: Any, who: str = "owner") -> httpx.Response:
+    async def reorder(
+        self, workspace: str, body: Any, who: str = "owner", seen: list[str] | None = None
+    ) -> httpx.Response:
         return await self.client.put(
-            f"{self.path(workspace)}/order", json=body, headers=self.headers(workspace, who)
+            f"{self.path(workspace)}/order",
+            json=body,
+            params=None if seen is None else {"seen": seen},
+            headers=self.headers(workspace, who),
         )
 
     async def delete(
@@ -756,6 +762,57 @@ async def test_reorder_refuses_malformed_and_extra_payloads_atomically(world: Wo
         assert (refused.status_code, refused.json()["code"]) == (400, "INVALID_REQUEST"), body
         assert refused.json()["message"] == "The request is not in the expected form."
         assert await listed_ids(world, workspace) == ids
+
+
+async def test_reorder_from_an_outdated_order_is_refused_and_changes_nothing(
+    world: World,
+) -> None:
+    workspace = await world.workspace()
+    first, second, third = await add_three(world, workspace)
+    seen = [first, second, third]
+    mine = await world.reorder(workspace, {"connection_ids": [second, first, third]}, seen=seen)
+    assert mine.status_code == 200, mine.text
+
+    theirs = await world.reorder(
+        workspace, {"connection_ids": [first, third, second]}, "admin", seen=seen
+    )
+    assert theirs.status_code == 409, theirs.text
+    assert theirs.json()["code"] == "CONNECTION_ORDER_CHANGED"
+    assert await listed_ids(world, workspace) == [second, first, third]
+
+    # A client that says nothing about what it saw is treated as before.
+    plain = await world.reorder(workspace, {"connection_ids": [third, second, first]})
+    assert plain.status_code == 200, plain.text
+
+
+async def test_reorder_after_a_connection_came_or_went_is_the_same_conflict(
+    world: World,
+) -> None:
+    workspace = await world.workspace()
+    ids = await add_three(world, workspace)
+    for seen, wanted in (
+        (ids[:2], ids[:2]),  # one was added since
+        ([*ids, str(uuid.uuid4())], [*ids, str(uuid.uuid4())]),  # one was removed since
+    ):
+        refused = await world.reorder(workspace, {"connection_ids": wanted}, seen=seen)
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["code"] == "CONNECTION_ORDER_CHANGED"
+    assert await listed_ids(world, workspace) == ids
+
+
+async def test_two_reorders_of_the_same_seen_order_cannot_both_succeed(world: World) -> None:
+    workspace = await world.workspace()
+    first, second, third = await add_three(world, workspace)
+    seen = [first, second, third]
+    replies = await asyncio.gather(
+        world.reorder(workspace, {"connection_ids": [second, first, third]}, seen=seen),
+        world.reorder(workspace, {"connection_ids": [first, third, second]}, "admin", seen=seen),
+    )
+    assert sorted(reply.status_code for reply in replies) == [200, 409]
+    winner = next(reply for reply in replies if reply.status_code == 200)
+    assert await listed_ids(world, workspace) == [
+        each["id"] for each in winner.json()["connections"]
+    ]
 
 
 async def test_reorder_new_connection_still_appends_at_the_end(world: World) -> None:

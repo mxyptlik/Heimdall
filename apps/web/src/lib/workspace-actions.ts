@@ -306,7 +306,15 @@ export async function reorderConnections(
   form: FormData,
 ): Promise<ActionState> {
   const ids = text(form, 'order').split(',').filter(Boolean);
-  const result = await change(form, '/connections/order', 'PUT', { connection_ids: ids }, () => ({
+  // In the query, which an older server ignores; in the body it would refuse the request.
+  const seen = new URLSearchParams(
+    text(form, 'seen')
+      .split(',')
+      .filter(Boolean)
+      .map((id) => ['seen', id]),
+  ).toString();
+  const path = `/connections/order${seen ? `?${seen}` : ''}`;
+  const result = await change(form, path, 'PUT', { connection_ids: ids }, () => ({
     message: 'Order saved.',
   }));
   if (!result.ok) revalidatePath('/workspaces', 'layout');
