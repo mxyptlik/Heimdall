@@ -60,7 +60,7 @@ Optional. Leave unset unless you want what they do. All are described in the [AP
 - `HEIMDALL_SIGN_UP_CAP_USD`: lets anyone with a Google address sign up **and spend your money**.
 - `HEIMDALL_SMTP_HOST`, `HEIMDALL_SMTP_PORT`, `HEIMDALL_SMTP_USERNAME`, `HEIMDALL_SMTP_PASSWORD` (secret), `HEIMDALL_MAIL_FROM`: invitation emails. Railway allows [outbound SMTP only on Pro and above](https://docs.railway.com/reference/outbound-networking). Without email, you pass the link on yourself.
 - `HEIMDALL_TASK_READER`, `HEIMDALL_TASK_READER_USD_PER_MILLION`, `HEIMDALL_TASK_READER_CHOICES`: send request text to a decision model, without removing secrets from it.
-- `HEIMDALL_JUDGE` and `HEIMDALL_JUDGE_*`: off unless all are set.
+- A judge of finished answers: off unless all of `HEIMDALL_JUDGE=on`, `HEIMDALL_JUDGE_MODEL`, `HEIMDALL_JUDGE_USD_PER_MILLION`, `HEIMDALL_JUDGE_HOST`, `HEIMDALL_JUDGE_WORKSPACE_USD` and `HEIMDALL_JUDGE_SERVER_USD` are set. `HEIMDALL_JUDGE_PROVIDER_NAME`, `HEIMDALL_JUDGE_SAMPLE` and `HEIMDALL_JUDGE_CAP` have defaults. None is secret: it uses `OPENROUTER_API_KEY`. Each workspace must also turn it on, on its Settings page. It sends parts of requests and answers to the judge's host.
 - `HEIMDALL_OWN_KEY_SPEND`, `HEIMDALL_WORKERS`, `HEIMDALL_REQUESTS_PER_MINUTE`, `HEIMDALL_CONCURRENT_REQUESTS`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` (or `GOOGLE_API_KEY`), the last three secret.
 
 Each API process opens up to 10 database connections. Start with one worker and one replica.

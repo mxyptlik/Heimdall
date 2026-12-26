@@ -149,3 +149,10 @@ def test_one_ipv6_network_is_one_address() -> None:
     for _ in range(wrong_keys.FREE):
         seen.wrong("::ffff:10.1.1.1")
     assert seen.wrong("::ffff:10.1.1.2") is None  # IPv4 written as IPv6 stays one by one.
+
+
+def test_the_deploy_guide_names_every_judge_setting_the_server_needs() -> None:
+    guide = (Path(__file__).parents[3] / "docs" / "deploy-railway.md").read_text()
+    needed = ("MODEL", "USD_PER_MILLION", "HOST", "WORKSPACE_USD", "SERVER_USD")
+    for name in ("HEIMDALL_JUDGE", *(f"HEIMDALL_JUDGE_{part}" for part in needed)):
+        assert f"`{name}`" in guide or f"`{name}=on`" in guide, name
