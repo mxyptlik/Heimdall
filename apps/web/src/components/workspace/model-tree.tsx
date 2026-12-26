@@ -11,6 +11,7 @@ import {
   summarizeModelPolicy,
   validateModelPolicy,
 } from '@/lib/connection-controls';
+import { ModelLabels } from './model-labels';
 import { TriCheckbox } from './tri-checkbox';
 
 export interface ModelTreeProps {
@@ -184,7 +185,13 @@ export function ModelTree({
                                 <li key={model.id}>
                                   <TriCheckbox
                                     id={`${id}-model-${model.id.replaceAll(/[^a-zA-Z0-9_-]/g, '_')}`}
-                                    label={model.name}
+                                    label={
+                                      <>
+                                        {model.name}
+                                        <ModelLabels model={model} />
+                                      </>
+                                    }
+                                    ariaLabel={model.name}
                                     state={
                                       policy.models.includes(model.id) ? 'checked' : 'unchecked'
                                     }

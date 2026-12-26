@@ -1,7 +1,7 @@
 """Models that providers sell and the scorecard does not have yet."""
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from heimdall_api.catalog import Catalog, load_catalog
 from heimdall_api.choosing import RequestFacts
 from heimdall_api.connections import BY_ID, Connection
-from heimdall_api.discovery import Discovered, discover
+from heimdall_api.discovery import NEW_DAYS, Discovered, discover
 from heimdall_api.errors import ApiError
 from heimdall_api.formats import Turns
 from heimdall_api.gates import find_replaced, line_of
@@ -496,3 +496,47 @@ def test_a_repeat_serves_when_its_plain_model_cannot(
     left = 100_000_000 if why == "too_dear" else None
     assert view.decide(ask("auto"), None, chosen, left_nanos=left).choice.model == repeat
     assert repeat in view.allowed(chosen.rules)
+
+
+def test_new_is_what_was_first_seen_lately_but_not_in_a_first_reading(base: Catalog) -> None:
+    offers = [offer(f"acme/{n}") for n in ("fresh", "old", "baseline", "unseen")]
+    offers.append(offer("acme/old", "vercel"))
+    lately = NOW - timedelta(days=1)
+    seen = {
+        ("openrouter", "acme/fresh"): (lately, False),
+        ("openrouter", "acme/old"): (lately, False),
+        ("vercel", "acme/old"): (NOW - timedelta(days=NEW_DAYS), False),
+        ("openrouter", "acme/baseline"): (lately, True),
+    }
+    result = discover(base, offers, TODAY, seen)
+    for cards in (result.listing, result.public):
+        assert {c["model_id"] for c in cards if c.get("new")} == {"acme/fresh"}
+    assert not any(c.get("new") for c in discover(base, offers, TODAY).listing)
+
+
+def test_a_model_without_a_price_or_limit_is_shown_as_pending_and_never_free(
+    base: Catalog,
+) -> None:
+    result = found(
+        base,
+        offer("acme/no-price", price=None),
+        offer("acme/no-limit", limits=Limits()),
+        offer("acme/rocket-1"),
+    )
+    assert new_ids(base, result) == {"acme/rocket-1"}
+    assert not any(c.get("pending") for c in (*result.listing, *result.routing.cards))
+    app = FastAPI()
+    app.include_router(model_list_route(result.public))
+    client = TestClient(app)
+
+    def listed(**params: str) -> list[dict[str, Any]]:
+        params = {"search": "acme/", **params}
+        return client.get("/v1/catalog", params=params).json()["models"]
+
+    shown = {m["id"]: m for m in listed(sort="cheapest")}
+    assert list(shown)[0] == "acme/rocket-1" and len(shown) == 3
+    assert shown["acme/rocket-1"]["estimated"] and not shown["acme/rocket-1"]["pending"]
+    for name in ("acme/no-price", "acme/no-limit"):
+        assert shown[name]["pending"] and shown[name]["input_usd_per_million"] is None
+        assert shown[name]["can"] == []
+    assert listed(can="free") == []
