@@ -247,9 +247,12 @@ class LiveRouter:
             resolved = resolve_model_id(ask.model)
             if resolved.aliased:
                 ask = replace(ask, model=resolved.resolved)
-            return self._named(
+            named = self._named(
                 ask, chosen.rules, requested=resolved.requested, alias_used=resolved.alias_used
             )
+            if left_nanos is not None:
+                self._wait_if_too_dear(ask, left_nanos + busy_nanos, left_nanos)
+            return named
         if chosen.pinned_model is not None and chosen.pinned_model not in self._catalog.models:
             if chosen.pinned_model in self._catalog.known:
                 if customer_refuses(chosen.pinned_model, chosen.rules) is not None:
@@ -526,20 +529,34 @@ class LiveRouter:
             return None
         found = []
         for name, answer in context.offers.busy.items():
-            offers = replace(context.offers, models={name: context.offers.models[name]})
-            resting = context.request.resting
-            catalog = offer_backed_catalog(
-                self._catalog,
-                offers,
-                request=replace(context.request, resting=frozenset()),
-                connections=context.connections,
-                plans={k: v for k, v in (context.plans or {}).items() if k not in resting},
-                today=context.today,
-            )
-            rested = LiveRouter(catalog, clock=self._clock, today=self._today)
+            rested = self._once_rested(context, name, answer)
             if rested._look(view.ask, view.rules, view.setting, view.money, 0).best is not None:
                 found.append(answer)
         return min(found, key=lambda answer: answer.retry_after or 0, default=None)
+
+    def _once_rested(self, context: _OfferContext, name: str, answer: ApiError) -> "LiveRouter":
+        """A router over one waiting model, as if nothing were resting."""
+        group = getattr(answer, "group", None) or context.offers.models[name]
+        resting = context.request.resting
+        catalog = offer_backed_catalog(
+            self._catalog,
+            replace(context.offers, models={name: group}),
+            request=replace(context.request, resting=frozenset()),
+            connections=context.connections,
+            plans={k: v for k, v in (context.plans or {}).items() if k not in resting},
+            today=context.today,
+        )
+        return LiveRouter(catalog, clock=self._clock, today=self._today)
+
+    def _wait_if_too_dear(self, ask: Ask, money: int, left: int) -> None:
+        """Say "busy", not "over the cap", when only a waiting connection is cheap enough."""
+        context = self._offer_context
+        answer = None if context is None else context.offers.busy.get(ask.model)
+        if context is None or answer is None or self._most(ask.model, ask) <= left:
+            return
+        rested = self._once_rested(context, ask.model, answer)
+        if ask.model in rested._catalog.models and rested._most(ask.model, ask) <= money:
+            raise answer
 
     def _unavailable(self, model: str) -> ApiError:
         diagnosis, problems = self._offer_diagnosis(model)

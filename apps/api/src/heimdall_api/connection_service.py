@@ -352,6 +352,7 @@ class ConnectionService:
         self._rate_limited: set[uuid.UUID] = set()
         """Which of the cooling connections are waiting out a rate limit."""
         self._withdrawn: dict[tuple[uuid.UUID, str], datetime] = {}
+        self._model_resting: dict[tuple[uuid.UUID, str], datetime] = {}
 
     def set_cards(self, cards: Sequence[Mapping[str, Any]]) -> None:
         """Match offers with these cards from the next request on."""
@@ -386,6 +387,11 @@ class ConnectionService:
         until = self._now() + timedelta(seconds=MODEL_RETRY_S)
         self._withdrawn[(connection_id, model)] = until
 
+    def rest_model(self, connection_id: uuid.UUID, model: str) -> None:
+        """Keep one model off one connection for the short cooldown; its others go on."""
+        until = self._now() + timedelta(seconds=self._cooldown_s)
+        self._model_resting[(connection_id, model)] = until
+
     def not_offered(
         self, connections: Sequence[Connection]
     ) -> dict[uuid.UUID, list[tuple[str, datetime]]]:
@@ -402,17 +408,71 @@ class ConnectionService:
         return found
 
     def _without_withdrawn(
-        self, stored: Sequence[Connection], model: str, offers: Sequence[Offer]
+        self,
+        stored: Sequence[Connection],
+        model: str,
+        offers: Sequence[Offer],
+        *,
+        resting: bool = True,
     ) -> tuple[tuple[Offer, ...], str | None]:
         """Drop offers on connections that may not use ``model``, and say which those were."""
         now = self._now()
         self._withdrawn = {key: until for key, until in self._withdrawn.items() if until > now}
         withdrawn = {item.provider for item in stored if (item.id, model) in self._withdrawn}
-        kept = tuple(item for item in offers if item.connection not in withdrawn)
-        dropped = sorted({item.connection for item in offers if item.connection in withdrawn})
-        if not dropped:
-            return kept, None
-        return kept, f"{model} is not available to the key on: {', '.join(dropped)}"
+        self._model_resting = {k: v for k, v in self._model_resting.items() if v > now}
+        waiting = (
+            {item.provider for item in stored if (item.id, model) in self._model_resting}
+            if resting
+            else set()
+        )
+        kept = tuple(item for item in offers if item.connection not in withdrawn | waiting)
+        notes = [
+            f"{model} {said}: {', '.join(dropped)}"
+            for said, out in (
+                ("is not available to the key on", withdrawn),
+                ("is resting after a refusal on", waiting - withdrawn),
+            )
+            if (dropped := sorted({item.connection for item in offers if item.connection in out}))
+        ]
+        return kept, "; ".join(notes) or None
+
+    def _model_wait(
+        self,
+        model: str,
+        facts: RequestFacts,
+        stored: Sequence[Connection],
+        offers: Sequence[Offer],
+        snapshots: Sequence[PlanSnapshot],
+    ) -> ApiError | None:
+        """A 429 when a connection that could take ``model`` is only resting it.
+
+        ``offers`` include those of the connections resting it.
+        """
+        rested = {
+            item.id: until
+            for item in stored
+            if (until := self._model_resting.get((item.id, model))) is not None
+            and until > facts.now
+            and facts.named_connection in (None, item.id)
+            and any(offer.connection == item.provider for offer in offers)
+        }
+        if not rested:
+            return None
+        relaxed, kept, _ = self._without_rate_limits(facts, stored, snapshots)
+        diagnosis = diagnose_connections(
+            relaxed, stored, offers, plan_states(kept, facts.now, backoff=self._backoff)
+        )
+        excluded = {entry.connection_id for entry in diagnosis.excluded}
+        waits = [until for found, until in rested.items() if found not in excluded]
+        if diagnosis.choice is None or not waits:
+            return None
+        return ApiError(
+            429,
+            PROVIDER_BUSY,
+            f"A connection that can serve {model} is resting it after a refusal. Try again"
+            " shortly.",
+            retry_after=max(1, math.ceil((min(waits) - facts.now).total_seconds())),
+        )
 
     def resting_connections(self) -> frozenset[uuid.UUID]:
         """Connection ids currently cooling down after a refusal or transient failure."""
@@ -578,6 +638,7 @@ class ConnectionService:
         matched = _unless_named(matched, view, named)
         allowed = tuple(item for item in matched if policy.allows(item.connection))
         allowed, off = _without_off(stored, model, allowed)
+        every, _ = self._without_withdrawn(stored, model, allowed, resting=False)
         allowed, gone = self._without_withdrawn(stored, model, allowed)
         usable, problems = self._usable_offers(allowed, model, card, today=today)
         plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
@@ -587,7 +648,13 @@ class ConnectionService:
             plans = plan_states(snapshots, now, backoff=self._backoff)
         diagnosis = diagnose_connections(facts, stored, usable, plans)
         if diagnosis.choice is None:
-            busy = self._busy(model, facts, stored, usable, snapshots)
+            busy = self._busy(model, facts, stored, usable, snapshots) or self._model_wait(
+                model,
+                facts,
+                stored,
+                self._usable_offers(every, model, card, today=today)[0],
+                snapshots,
+            )
             if busy is not None:
                 raise busy
             if problems and not usable:
@@ -940,15 +1007,25 @@ class ConnectionService:
                 if not _is_added(item, added) or asked.match(item) is not None
             )
         catalog = self._offer_catalog(stored, policy, offers, cards, known=known, today=now.date())
-        # The router leaves out a model that is only waiting out a rate limit. If its own rules
-        # then leave it nothing, it says "busy" for that model rather than 503.
+        # The router leaves out a model that is only waiting, or finds what is left too dear.
+        # If its own rules then leave it nothing, it says "busy" for that model.
+        busy: dict[str, ApiError] = {}
         if facts.resting:
             busy = {
                 name: answer
                 for name, found in catalog.models.items()
-                if not diagnose_connections(facts, stored, found.offers, plans).choice
-                and (answer := self._busy(name, facts, stored, found.offers, snapshots))
+                if (answer := self._busy(name, facts, stored, found.offers, snapshots))
             }
+        if self._model_resting:
+            whole = self._offer_catalog(
+                stored, policy, offers, cards, known=known, today=now.date(), resting=False
+            )
+            for name, group in whole.models.items():
+                answer = self._model_wait(name, facts, stored, group.offers, snapshots)
+                if answer is not None and name not in busy:
+                    answer.group = group  # type: ignore[attr-defined]
+                    busy[name] = answer
+        if busy:
             catalog = replace(catalog, busy=busy)
         return catalog, stored, plans, facts
 
@@ -961,6 +1038,7 @@ class ConnectionService:
         *,
         known: bool,
         today: date | None = None,
+        resting: bool = True,
     ) -> OfferCatalog:
         """Match and filter stored offers through the same per-model usability check as resolve."""
         allowed = tuple(item for item in raw if policy.allows(item.connection))
@@ -974,7 +1052,7 @@ class ConnectionService:
                 unmatched.append(group)
                 continue
             offers, off = _without_off(stored, group.model_id, group.offers)
-            offers, gone = self._without_withdrawn(stored, group.model_id, offers)
+            offers, gone = self._without_withdrawn(stored, group.model_id, offers, resting=resting)
             noted = tuple(note for note in (off, gone) if note is not None)
             if noted:
                 problems_by_model[group.model_id] = noted
