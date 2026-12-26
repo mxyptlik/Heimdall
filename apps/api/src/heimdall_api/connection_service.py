@@ -20,12 +20,15 @@ The route is ephemeral and never placed on a decision, receipt or log line.
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
 import math
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from typing import Any
 
 import httpx
@@ -51,7 +54,7 @@ from .live import DEFAULT_OUTPUT_TOKENS, LiveRouter
 from .model_unavailable import ModelWaiting
 from .offer import Media, Offer
 from .offer_catalog import ModelOffers, OfferCatalog, offer_problem
-from .offer_matching import group_offers
+from .offer_matching import group_offers, offers_for_card
 from .offer_store import OfferStore
 from .plan_usage import (
     DEFAULT_BACKOFF,
@@ -64,8 +67,19 @@ from .plan_usage import (
 )
 from .plan_usage import PlanState as UsagePlanState
 from .routing import AUTO, Ask
+from .score_file import Entry, ScoreFile
 from .workspace_lists import WorkspaceLists, listed_rows
-from .workspace_offers import Listed, Own, add_cards, evaluate, merge
+from .workspace_offers import (
+    Listed,
+    Merged,
+    Own,
+    Scores,
+    WorkspaceOffers,
+    add_cards,
+    evaluate,
+    merge,
+    scored,
+)
 
 log = logging.getLogger(__name__)
 
@@ -239,6 +253,11 @@ def _cards_from_offers(offers: Sequence[Offer], model: str) -> list[dict[str, An
     return cards
 
 
+KEPT_OWN = 256
+_OFFER_WORK = ThreadPoolExecutor(max_workers=2, thread_name_prefix="offers")
+"""Two: the work holds the interpreter's lock, so more threads would not finish sooner."""
+
+
 def offers_for_model(
     offers: Sequence[Offer],
     model: str,
@@ -250,8 +269,7 @@ def offers_for_model(
     card_list: Sequence[Mapping[str, Any]] = cards or _cards_from_offers(offers, model)
     if not card_list:
         return ()
-    groups = group_offers(offers, card_list)
-    return tuple(offer for group in groups if group.model_id == model for offer in group.offers)
+    return offers_for_card(offers, card_list, model)
 
 
 def _without_off(
@@ -343,6 +361,7 @@ class ConnectionService:
     ) -> None:
         """`base` is the scorecard's own catalog, needed for models only a list shows."""
         self._lists = lists
+        self._scores: Scores | None = None
         # Its shared scores would be applied again for every request; own models have none.
         self._base = None if base is None else replace(base, shared=None)
         self._listing = asyncio.Semaphore(LISTINGS_AT_ONCE)
@@ -358,10 +377,22 @@ class ConnectionService:
         """Which of the cooling connections are waiting out a rate limit."""
         self._withdrawn: dict[tuple[uuid.UUID, str], datetime] = {}
         self._model_resting: dict[tuple[uuid.UUID, str], datetime] = {}
+        self._worked_out: dict[
+            tuple[str, tuple[tuple[str, str], ...]],
+            tuple[Any, Any, tuple[Offer, ...], tuple[Mapping[str, Any], ...]],
+        ] = {}
+        """What a workspace's own offers add, at most `KEPT_OWN` of them."""
 
     def set_cards(self, cards: Sequence[Mapping[str, Any]]) -> None:
         """Match offers with these cards from the next request on."""
         self._cards = tuple(cards)
+
+    def set_scores(self, scores: ScoreFile) -> None:
+        """Give models that only a workspace's lists hold this file's scores."""
+        by_model: dict[str, list[Entry]] = {}
+        for entry in scores.scores:
+            by_model.setdefault(entry.model_id, []).append(entry)
+        self._scores = scores.date, by_model
 
     def rest_connection(
         self,
@@ -610,9 +641,34 @@ class ConnectionService:
         if not own:
             return _View(shared, known=known)
         merged = await merge(shared, own, _as_read)
-        found = add_cards(self._base, self._cards, merged, now.date())
+        found = self._with_own(workspace, merged, now.date())
         added = frozenset((o.connection, o.id) for o in found.added)
-        return _View(found.offers, found.cards, added, known)
+        cards = tuple(scored(card, self._scores) for card in found.cards)
+        return _View(found.offers, cards, added, known)
+
+    def _with_own(self, workspace: str, merged: Merged, today: date) -> WorkspaceOffers:
+        """`add_cards`, worked out again only when something it reads has changed."""
+        if not merged.added:
+            return WorkspaceOffers(merged.shared, (), ())
+        key = (workspace, tuple((o.connection, o.id) for o in merged.added))
+        # All that `add_cards` reads of a shared offer is what names it.
+        read = (
+            today,
+            tuple(o.model_dump_json() for o in merged.added),
+            tuple((o.connection, o.id, o.maker, o.canonical_id, o.alias_of) for o in merged.shared),
+        )
+        cards = self._cards
+        kept = self._worked_out.pop(key, None)
+        if kept is not None and kept[0] is cards and kept[1] == read:
+            _, _, usable, new = kept
+        else:
+            assert self._base is not None  # noqa: S101 - the caller asked
+            found = add_cards(self._base, cards, merged, today)
+            usable, new = found.added, found.cards
+        self._worked_out[key] = (cards, read, usable, new)  # Newest last.
+        while len(self._worked_out) > KEPT_OWN:
+            del self._worked_out[next(iter(self._worked_out))]
+        return WorkspaceOffers((*merged.shared, *usable), usable, new)
 
     async def reachable(
         self, workspace: str, rules: Rules, policy: ConnectionPolicy
@@ -641,7 +697,9 @@ class ConnectionService:
         if not rows:
             return {}
         shared = await self._stored_offers(stored)
-        return await asyncio.to_thread(self._evaluate, rows, shared, self._cards, now.date())
+        return await asyncio.to_thread(
+            self._evaluate, rows, shared, self._cards, now.date(), self._scores
+        )
 
     @staticmethod
     def _evaluate(
@@ -649,9 +707,16 @@ class ConnectionService:
         shared: Sequence[Offer],
         cards: Sequence[Mapping[str, Any]],
         today: date,
+        scores: Scores | None = None,
     ) -> dict[str, list[Own]]:
         listed: list[Listed] = listed_rows(rows)
-        return evaluate(listed, shared, cards, today)
+        found = evaluate(listed, shared, cards, today)
+        if scores is None:
+            return found
+        return {
+            name: [own._replace(identity=scored(own.identity, scores)) for own in offers]
+            for name, offers in found.items()
+        }
 
     def _offer_problem(
         self,
@@ -791,6 +856,14 @@ class ConnectionService:
             named=named,
         )
 
+    async def off_loop[T](self, work: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+        """Run CPU work on the offers in its own few threads.
+
+        The loop's shared pool also does name lookups, which must not wait behind this.
+        """
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(_OFFER_WORK, partial(work, *args, **kwargs))
+
     async def with_offers(
         self,
         live: LiveRouter,
@@ -802,6 +875,7 @@ class ConnectionService:
         named_connection: uuid.UUID | None = None,
         conversation_connection: uuid.UUID | None = None,
         connection_policy: ConnectionPolicy | None = None,
+        pinned: str | None = None,
     ) -> LiveRouter:
         """The router view for this workspace's connections, or ``live`` when it has none.
 
@@ -817,10 +891,17 @@ class ConnectionService:
             named_connection=named_connection,
             conversation_connection=conversation_connection,
             connection_policy=connection_policy,
+            pinned=pinned,
         )
         day = facts.now.astimezone(UTC).date()
-        return live.with_offers(
-            catalog, request=facts, connections=connections, plans=plans, today=day
+        # Building a model for each name is CPU work too, so it also stays off the event loop.
+        return await self.off_loop(
+            live.with_offers,
+            catalog,
+            request=facts,
+            connections=connections,
+            plans=plans,
+            today=day,
         )
 
     async def can_serve(
@@ -1011,9 +1092,30 @@ class ConnectionService:
         # A model only this workspace's lists show is never one that `auto` picks by itself:
         # it is loaded only when the request names it or the workspace has pinned it.
         view = await self._view(workspace, stored, now, (ask.model, pinned))
-        raw = view.offers
+        # A big catalog would stall every other request, so it is built in a thread, on a copy
+        # of what a refusal may change meanwhile.
+        frozen = copy.copy(self)
+        frozen._withdrawn = dict(self._withdrawn)
+        frozen._model_resting = dict(self._model_resting)
+        frozen._cooling = dict(self._cooling)
+        frozen._rate_limited = set(self._rate_limited)
+        catalog = await self.off_loop(
+            frozen._requested_catalog, stored, policy, view, facts, snapshots
+        )
+        return catalog, stored, plans, facts
+
+    def _requested_catalog(
+        self,
+        stored: Sequence[Connection],
+        policy: ConnectionPolicy,
+        view: _View,
+        facts: RequestFacts,
+        snapshots: Sequence[PlanSnapshot],
+    ) -> OfferCatalog:
+        """The catalog for one request, with the models it may only wait for marked busy."""
+        today = facts.now.date()
         catalog = self._offer_catalog(
-            stored, policy, raw, today=now.date(), cards=view.cards, known=view.known
+            stored, policy, view.offers, today=today, cards=view.cards, known=view.known
         )
         # The router leaves out a model that is only waiting, or finds what is left too dear.
         # If its own rules then leave it nothing, it says "busy" for that model.
@@ -1025,17 +1127,23 @@ class ConnectionService:
                 for name, found in catalog.models.items()
                 if (answer := self._busy(name, facts, stored, found.offers, snapshots))
             }
-        if any(connection in mine for connection, _ in self._model_resting):
+        resting = {model for connection, model in self._model_resting if connection in mine}
+        if resting:
+            # Only these can be waiting, so only these are checked again.
             whole = self._offer_catalog(
-                stored, policy, raw, today=now.date(), resting=False, cards=view.cards
+                stored,
+                policy,
+                view.offers,
+                today=today,
+                resting=False,
+                cards=view.cards,
+                only=resting,
             )
             for name, group in whole.models.items():
                 answer = self._model_wait(name, facts, stored, group.offers, snapshots, group)
                 if answer is not None and name not in busy:
                     busy[name] = answer
-        if busy:
-            catalog = replace(catalog, busy=busy)
-        return catalog, stored, plans, facts
+        return replace(catalog, busy=busy) if busy else catalog
 
     def _offer_catalog(
         self,
@@ -1047,6 +1155,7 @@ class ConnectionService:
         resting: bool = True,
         cards: Sequence[Mapping[str, Any]] = (),
         known: bool | None = None,
+        only: Collection[str] | None = None,
     ) -> OfferCatalog:
         """Match and filter stored offers through the same per-model usability check as resolve."""
         allowed = tuple(item for item in raw if policy.allows(item.connection))
@@ -1058,6 +1167,8 @@ class ConnectionService:
         for group in group_offers(allowed, (*self._cards, *cards)):
             if group.card is None or group.model_id is None:
                 unmatched.append(group)
+                continue
+            if only is not None and group.model_id not in only:
                 continue
             offers, off = _without_off(stored, group.model_id, group.offers)
             offers, gone = self._without_withdrawn(stored, group.model_id, offers, resting=resting)

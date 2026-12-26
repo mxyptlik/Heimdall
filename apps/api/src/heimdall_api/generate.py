@@ -258,7 +258,8 @@ class Answers:
             mine = live.for_workspace(workspace_id)
             routing = mine
             if self._connections is not None:
-                catalog, connections, plans, facts = await self._connections.catalog_for(
+                routing = await self._connections.with_offers(
+                    mine,
                     workspace_id,
                     format_name=fmt.name,
                     ask=ask,
@@ -268,11 +269,14 @@ class Answers:
                     connection_policy=connection_policy,
                     pinned=wishes.pinned_model,
                 )
-                routing = mine.with_offers(
-                    catalog, request=facts, connections=connections, plans=plans
-                )
             try:
-                chosen = routing.decide(ask, pin, wishes, setting, left, held)
+                decide = partial(routing.decide, ask, pin, wishes, setting, left, held)
+                # A view over the workspace's offers is this request's own, and big, so it is
+                # looked through off the event loop. The shared router changes on the loop.
+                if self._connections is None or routing is mine:
+                    chosen = decide()
+                else:
+                    chosen = await self._connections.off_loop(decide)
             except ApiError as exc:
                 if balance.of_key and exc.code == "BUDGET_EXCEEDED":
                     raise key_limit_reached() from exc
