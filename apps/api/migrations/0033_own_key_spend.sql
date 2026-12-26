@@ -58,6 +58,8 @@ CREATE TABLE core.plan_gates (
   money_first timestamptz,
   money_last timestamptz,
   money_again boolean NOT NULL DEFAULT false,
+  -- How many calls took it since then, so a late reply can take one back.
+  money_calls integer NOT NULL DEFAULT 0,
   -- When the plan was due to renew, as known at the latest money. Null if unknown.
   resets_at timestamptz,
   PRIMARY KEY (workspace_id, connection_id, model)
@@ -147,20 +149,26 @@ CREATE FUNCTION core.plan_reset(p_connection uuid) RETURNS timestamptz LANGUAGE 
   WHERE p.connection_id = p_connection
 $$;
 
--- Only a covered call that cost something opens a plan, and only a call that took money, or may
--- have, closes it. Free and zero-cost replies say nothing either way.
+-- Whether an attempt took money from a plan, or may have.
+CREATE FUNCTION core.plan_money(a core.attempts) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
+  SELECT (core.own_part(a)).spent > 0
+    AND NOT (a.state = 'settled'
+      AND coalesce(a.billing_source IN ('go', 'go-plus', 'free'), false))
+$$;
+
+-- Only a reply saying the plan covered the call opens it, whatever cost it reports: a real one
+-- reports none. Only a call that took money, or may have, closes it. A free model's reply, or a
+-- zero cost with no word of the plan, says nothing either way.
 CREATE FUNCTION core.note_plan_gate() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   g core.plan_gates%ROWTYPE;
   v_proof boolean := NEW.state = 'settled'
-    AND coalesce(NEW.billing_source IN ('go', 'go-plus'), false)
-    AND coalesce(NEW.cost_nanos, 0) > 0;
-  v_money boolean := (core.own_part(NEW)).spent > 0
-    AND NOT (NEW.state = 'settled'
-      AND coalesce(NEW.billing_source IN ('go', 'go-plus', 'free'), false));
+    AND coalesce(NEW.billing_source IN ('go', 'go-plus'), false);
+  v_money boolean := core.plan_money(NEW);
+  v_was boolean := core.plan_money(OLD);
   v_at timestamptz := coalesce(NEW.finished_at, now());
 BEGIN
-  IF NEW.connection_id IS NULL OR NOT (v_proof OR v_money) THEN
+  IF NEW.connection_id IS NULL OR NOT (v_proof OR v_money OR v_was) THEN
     RETURN NULL;
   END IF;
   -- Always locked before the gate's row.
@@ -171,29 +179,36 @@ BEGIN
     AND connection_id = NEW.connection_id AND model = NEW.model FOR UPDATE;
   IF v_proof THEN
     g.covered_from := greatest(g.covered_from, NEW.created_at);
-    -- A reply to a call started before the money was seen says nothing about now.
-    IF NEW.created_at >= g.money_last THEN
-      g.money_first := NULL;
-      g.money_last := NULL;
-      g.money_again := false;
-      g.resets_at := NULL;
-    END IF;
-  ELSE
-    IF g.covered_from > v_at THEN
-      RETURN NULL;
-    END IF;
+  END IF;
+  -- A call counted as money turns out to have taken none, say one that had no answer in time.
+  IF v_was AND NOT v_money AND OLD.finished_at >= g.money_first THEN
+    g.money_calls := g.money_calls - 1;
+  END IF;
+  -- A reply to a call started before the money was seen says nothing about now.
+  IF (v_proof AND NEW.created_at >= g.money_last) OR g.money_calls <= 0 THEN
+    g.money_first := NULL;
+    g.money_last := NULL;
+    g.money_again := false;
+    g.money_calls := 0;
+    g.resets_at := NULL;
+  END IF;
+  -- Money newly seen, unless a covered call started after it has already answered.
+  IF v_money AND NOT v_was AND NOT coalesce(g.covered_from > v_at, false) THEN
     IF g.money_last IS NULL OR coalesce(g.resets_at <= now(), false) THEN
       g.money_first := v_at;
       g.money_last := v_at;
       g.money_again := false;
+      g.money_calls := 1;
     ELSE
       g.money_again := g.money_again OR NEW.created_at > g.money_first;
       g.money_last := greatest(g.money_last, v_at);
+      g.money_calls := g.money_calls + 1;
     END IF;
     g.resets_at := core.plan_reset(NEW.connection_id);
   END IF;
   UPDATE core.plan_gates SET covered_from = g.covered_from, money_first = g.money_first,
-      money_last = g.money_last, money_again = g.money_again, resets_at = g.resets_at
+      money_last = g.money_last, money_again = g.money_again, money_calls = g.money_calls,
+      resets_at = g.resets_at
     WHERE workspace_id = NEW.workspace_id AND connection_id = NEW.connection_id
       AND model = NEW.model;
   RETURN NULL;

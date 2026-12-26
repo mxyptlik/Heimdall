@@ -711,6 +711,7 @@ async def test_through_the_app_a_covered_plan_call_is_free_and_the_paid_one_coun
                 body = reply_for(request.url.path)
                 if "opencode-go" in request.url.path:
                     body["usage"]["opencode"] = {"billing_source": source[0]}
+                    body["usage"]["cost"] = 0
                 if not json.loads(request.content).get("stream"):
                     return httpx.Response(200, json=body)
                 chunk = {
@@ -823,7 +824,7 @@ async def test_an_older_servers_recount_of_a_key_does_not_add_covered_calls_back
     assert await pool.fetchval("SELECT core.covered_of_key($1)", key) == 0
 
 
-@pytest.mark.parametrize("source", ["free", "go", None])
+@pytest.mark.parametrize("source", ["free", "balance", None])
 async def test_free_and_zero_cost_replies_neither_open_nor_close_a_plan(
     pool: db.Database, source: str | None
 ) -> None:
@@ -910,3 +911,39 @@ async def test_looking_at_the_gate_does_not_read_a_connections_past_calls(
         await pool.fetchval("SELECT core.plan_unchecked($1, $2, 'm')", workspace, connection)
         times.append(time.perf_counter() - start)
     assert min(times) < 0.02
+
+
+@pytest.mark.parametrize("source", ["go", "go-plus"])
+async def test_a_covered_reply_reporting_no_cost_opens_a_closed_plan(
+    pool: db.Database, source: str
+) -> None:
+    workspace, key = await ready(pool, cap=0, own=0)
+    ledger = Ledger(pool, 60, True)
+    connection = await plan_connection(pool, workspace)
+    (first,) = await at_once(ledger, workspace, key, connection, 1)
+    await finish(ledger, first, "balance")
+    (probe,) = await at_once(ledger, workspace, key, connection)
+    await finish(ledger, probe, source, 0)  # What OpenCode Go really sends.
+    assert len(await at_once(ledger, workspace, key, connection)) == 20
+
+
+@pytest.mark.parametrize("by_lookup", [False, True])
+async def test_a_late_reply_showing_an_unanswered_call_was_covered_reopens_the_plan(
+    pool: db.Database, by_lookup: bool
+) -> None:
+    workspace, key = await ready(pool, cap=0, own=100)
+    ledger = Ledger(pool, 60, True)
+    connection = await plan_connection(pool, workspace)
+    one = await reserve(ledger, workspace, key, 40, paid("plan", connection))
+    two = await reserve(ledger, workspace, key, 40, paid("plan", connection))
+    await pool.execute("UPDATE core.workspaces SET own_cap_nanos = 0 WHERE id = $1", workspace)
+    lookup = await unknown_with_lookup(pool, ledger, one)
+    await unknown_with_lookup(pool, ledger, two)
+    if by_lookup:
+        await ledger.correct(lookup, Usage(cost_nanos=6))  # Still money, not counted twice.
+    await finish(ledger, one, "go", 0)
+    # The other may still have taken money, so only one call may try.
+    (probe,) = await at_once(ledger, workspace, key, connection)
+    await ledger.release(probe, "X")
+    await finish(ledger, two, "go", 0)
+    assert len(await at_once(ledger, workspace, key, connection)) == 20
