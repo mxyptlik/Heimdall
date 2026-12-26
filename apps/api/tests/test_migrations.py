@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from heimdall_api import db
+from heimdall_api.ledger import Ledger
 
 from .conftest import new_database
 
@@ -695,5 +696,49 @@ async def test_0030_only_adds_a_column_and_old_readings_prove_nothing() -> None:
 
             [after] = [dict(row) for row in await pool.fetch("SELECT * FROM core.plan_usage")]
             assert after == {**before, "ran_out": False, "ran_out_at": None}
+        finally:
+            await pool.close()
+
+
+async def test_0038_keeps_the_notes_written_before_the_upgrade() -> None:
+    async with new_database() as database:
+        pool = await db.connect(database.url)
+        try:
+            await _apply_through(pool, "0037_connection_refusals.sql")
+            await pool.execute("INSERT INTO core.workspaces (id, cap_nanos) VALUES ('ws', 1)")
+            connection_id = uuid.uuid4()
+            await pool.execute(
+                "INSERT INTO core.connections"
+                " (id, workspace_id, provider, label, credential, ending)"
+                " VALUES ($1, 'ws', 'openai', 'OpenAI', 'ciphertext', '0001')",
+                connection_id,
+            )
+            opening, own, bare, never = (letter * 32 for letter in (b"o", b"n", b"b", b"v"))
+            for key, committed, ticket in (
+                (opening, connection_id, 8),
+                (own, connection_id, 8),
+                (bare, connection_id, 3),
+                (never, None, 0),
+            ):
+                await pool.execute(
+                    "INSERT INTO core.session_connections (workspace_id, key, connection_id,"
+                    " committed_connection_id, written_ticket, committed_ticket)"
+                    " VALUES ('ws', $1, $2, $3, $4, $4)",
+                    key,
+                    connection_id,
+                    committed,
+                    ticket,
+                )
+            query = "SELECT * FROM core.session_connections ORDER BY key"
+            before = [dict(row) for row in await pool.fetch(query)]
+
+            await db.migrate(pool)
+
+            after = [dict(row) for row in await pool.fetch(query)]
+            assert after == [
+                {**row, "noted_ticket": row["committed_ticket"], "old_ticket": None}
+                for row in before
+            ]
+            assert await Ledger(pool, 60).own_connection("ws", own, opening) == connection_id
         finally:
             await pool.close()

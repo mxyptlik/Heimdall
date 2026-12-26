@@ -6,3 +6,6 @@
 ALTER TABLE core.session_connections
   ADD COLUMN noted_ticket bigint,
   ADD COLUMN old_ticket bigint;
+
+-- What is already there counts as noted, so the notes kept before the upgrade stay usable.
+UPDATE core.session_connections SET noted_ticket = committed_ticket;
