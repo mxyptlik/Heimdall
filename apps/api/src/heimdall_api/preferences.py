@@ -61,7 +61,7 @@ _WITH_BALANCE = (
     " p.connection_mode, p.connection_targets, p.updated_at,"
     " k.limit_nanos, k.held_nanos AS key_held,"
     " CASE WHEN k.period_start < core.period_start(k.limit_period)"
-    "  THEN 0 ELSE k.spent_nanos END AS key_spent,"
+    "  THEN 0 ELSE greatest(0, k.spent_nanos - core.covered_of_key(k.id)) END AS key_spent,"
     " s.key AS session_key, s.model AS session_model,"
     " s.effort AS session_effort, s.task AS session_task,"
     " s.task_id AS session_task_id, s.connection_id AS session_connection_id,"

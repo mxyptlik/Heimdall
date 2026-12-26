@@ -166,7 +166,7 @@ _SHOWN = (
     "SELECT k.*, a.email AS created_by_email, coalesce(k.expires_at <= now(), false) AS expired,"
     " k.old_until > now() AS old_works,"
     " CASE WHEN k.period_start < core.period_start(k.limit_period)"
-    " THEN 0 ELSE k.spent_nanos END AS spent_now"
+    " THEN 0 ELSE greatest(0, k.spent_nanos - core.covered_of_key(k.id)) END AS spent_now"
     " FROM core.api_keys k LEFT JOIN core.accounts a ON a.id = k.created_by"
 )
 
@@ -462,9 +462,7 @@ async def _count_again(conn: _Conn, key: uuid.UUID) -> None:
     """What was spent since the new period began. The workspace is locked, so nothing moves."""
     await conn.execute(
         "UPDATE core.api_keys k SET period_start = core.period_start(k.limit_period),"
-        # Calls a flat-fee plan covered cost no money.
-        " spent_nanos = (SELECT coalesce(sum(coalesce(a.cost_nanos, a.held_nanos)"
-        "   - CASE WHEN a.own_key THEN (core.own_part(a)).covered ELSE 0 END), 0)"
+        " spent_nanos = (SELECT coalesce(sum(coalesce(a.cost_nanos, a.held_nanos)), 0)"
         "  FROM core.attempts a WHERE a.api_key_id = k.id AND a.state IN ('settled', 'unknown')"
         "  AND a.finished_at >= core.period_start(k.limit_period)) WHERE k.id = $1",
         key,

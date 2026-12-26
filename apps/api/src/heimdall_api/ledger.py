@@ -1369,7 +1369,8 @@ class Ledger:
                 " period_start = greatest(period_start, core.period_start(limit_period))"
                 " WHERE id = $1 AND revoked_at IS NULL AND paused_at IS NULL"
                 " AND (expires_at IS NULL OR expires_at > now())"
-                " RETURNING coalesce(held_nanos + spent_nanos <= limit_nanos, true)",
+                " RETURNING coalesce(held_nanos"
+                "  + greatest(0, spent_nanos - core.covered_of_key(id)) <= limit_nanos, true)",
                 hold.api_key,
                 nanos,
             )
@@ -1378,9 +1379,10 @@ class Ledger:
         payer = self._own(attribution)
         # An open plan, or the one call that tries it again, passes every money limit.
         unchecked = payer.startswith("plan:") and await conn.fetchval(
-            "SELECT core.plan_unchecked($1, $2)",
+            "SELECT core.plan_unchecked($1, $2, $3)",
             workspace,
             attribution.connection_id if attribution is not None else None,
+            model,
         )
         if not unchecked:
             if not payer:

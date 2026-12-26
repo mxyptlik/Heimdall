@@ -23,6 +23,7 @@ _ERASE = (
     "DELETE FROM core.preferences WHERE workspace_id = $1",
     "DELETE FROM core.invitations WHERE workspace_id = $1",
     "DELETE FROM core.members WHERE workspace_id = $1",
+    "DELETE FROM core.plan_gates WHERE workspace_id = $1",
     "DELETE FROM core.workspaces WHERE id = $1",
 )
 

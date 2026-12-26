@@ -39,12 +39,46 @@ ALTER TABLE core.workspaces
 
 ALTER TABLE core.attempts
   ADD COLUMN own_key boolean NOT NULL DEFAULT false,
-  ADD COLUMN billing_source text,
-  -- For a plan call not shown covered: when the plan was then due to renew. Null if unknown.
-  ADD COLUMN plan_resets_at timestamptz;
+  ADD COLUMN billing_source text;
 
-CREATE INDEX attempts_own_connection ON core.attempts (connection_id, finished_at)
-  WHERE own_key;
+CREATE INDEX attempts_own_held ON core.attempts (connection_id, model)
+  WHERE own_key AND state = 'held';
+
+-- Whether each plan connection has been taking money for each model, kept as calls settle so
+-- that a hold reads one row. No row, or no money_last, means open. Nothing here points at the
+-- connection: a call may settle after its connection was removed.
+CREATE TABLE core.plan_gates (
+  workspace_id text NOT NULL REFERENCES core.workspaces (id) ON DELETE CASCADE,
+  connection_id uuid NOT NULL,
+  model text NOT NULL,
+  -- When the latest call shown covered was started.
+  covered_from timestamptz,
+  -- When money was first and last seen since the plan was last shown to cover or renewed,
+  -- and whether it was seen again by a call started after the first.
+  money_first timestamptz,
+  money_last timestamptz,
+  money_again boolean NOT NULL DEFAULT false,
+  -- When the plan was due to renew, as known at the latest money. Null if unknown.
+  resets_at timestamptz,
+  PRIMARY KEY (workspace_id, connection_id, model)
+);
+
+-- What flat-fee plans covered of an API key's calls, by the day each ended. It cost no money,
+-- so the key's limit leaves it out. spent_nanos still holds it, whichever server writes it.
+CREATE TABLE core.key_covered (
+  api_key_id uuid NOT NULL REFERENCES core.api_keys (id) ON DELETE CASCADE,
+  day date NOT NULL,
+  nanos bigint NOT NULL,
+  PRIMARY KEY (api_key_id, day)
+);
+
+-- What was covered in the key's current period, or ever for a limit that never starts again.
+CREATE FUNCTION core.covered_of_key(p_key uuid) RETURNS bigint LANGUAGE sql STABLE AS $$
+  SELECT coalesce(sum(c.nanos), 0)::bigint
+  FROM core.api_keys k JOIN core.key_covered c ON c.api_key_id = k.id
+  WHERE k.id = p_key
+    AND c.day >= (core.period_start(k.limit_period) AT TIME ZONE 'UTC')::date
+$$;
 
 -- What one attempt adds to its workspace's own_held, own_spent and own_covered.
 CREATE FUNCTION core.own_part(a core.attempts, OUT held bigint, OUT spent bigint,
@@ -81,14 +115,11 @@ BEGIN
           own_covered_nanos = own_covered_nanos + v_covered
       WHERE id = NEW.workspace_id;
   END IF;
-  -- A covered call costs no money, so it leaves the key's limit too. Settling has just added
-  -- it there, in this transaction, unless its period is already over.
   IF v_covered <> 0 AND NEW.api_key_id IS NOT NULL THEN
-    UPDATE core.api_keys
-      SET spent_nanos = greatest(0, spent_nanos - v_covered)
-      WHERE id = NEW.api_key_id
-        AND coalesce(NEW.finished_at, now())
-          >= greatest(period_start, core.period_start(limit_period));
+    INSERT INTO core.key_covered AS c (api_key_id, day, nanos)
+      VALUES (NEW.api_key_id,
+        (coalesce(NEW.finished_at, now()) AT TIME ZONE 'UTC')::date, v_covered)
+      ON CONFLICT (api_key_id, day) DO UPDATE SET nanos = c.nanos + excluded.nanos;
   END IF;
   RETURN NULL;
 END;
@@ -116,19 +147,64 @@ CREATE FUNCTION core.plan_reset(p_connection uuid) RETURNS timestamptz LANGUAGE 
   WHERE p.connection_id = p_connection
 $$;
 
-CREATE FUNCTION core.note_plan_reset() RETURNS trigger LANGUAGE plpgsql AS $$
+-- Only a covered call that cost something opens a plan, and only a call that took money, or may
+-- have, closes it. Free and zero-cost replies say nothing either way.
+CREATE FUNCTION core.note_plan_gate() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  g core.plan_gates%ROWTYPE;
+  v_proof boolean := NEW.state = 'settled'
+    AND coalesce(NEW.billing_source IN ('go', 'go-plus'), false)
+    AND coalesce(NEW.cost_nanos, 0) > 0;
+  v_money boolean := (core.own_part(NEW)).spent > 0
+    AND NOT (NEW.state = 'settled'
+      AND coalesce(NEW.billing_source IN ('go', 'go-plus', 'free'), false));
+  v_at timestamptz := coalesce(NEW.finished_at, now());
 BEGIN
-  IF (core.own_part(NEW)).spent > (core.own_part(NEW)).covered THEN
-    NEW.plan_resets_at := core.plan_reset(NEW.connection_id);
+  IF NEW.connection_id IS NULL OR NOT (v_proof OR v_money) THEN
+    RETURN NULL;
   END IF;
-  RETURN NEW;
+  -- Always locked before the gate's row.
+  PERFORM 1 FROM core.workspaces WHERE id = NEW.workspace_id FOR NO KEY UPDATE;
+  INSERT INTO core.plan_gates (workspace_id, connection_id, model)
+    VALUES (NEW.workspace_id, NEW.connection_id, NEW.model) ON CONFLICT DO NOTHING;
+  SELECT * INTO g FROM core.plan_gates WHERE workspace_id = NEW.workspace_id
+    AND connection_id = NEW.connection_id AND model = NEW.model FOR UPDATE;
+  IF v_proof THEN
+    g.covered_from := greatest(g.covered_from, NEW.created_at);
+    -- A reply to a call started before the money was seen says nothing about now.
+    IF NEW.created_at >= g.money_last THEN
+      g.money_first := NULL;
+      g.money_last := NULL;
+      g.money_again := false;
+      g.resets_at := NULL;
+    END IF;
+  ELSE
+    IF g.covered_from > v_at THEN
+      RETURN NULL;
+    END IF;
+    IF g.money_last IS NULL OR coalesce(g.resets_at <= now(), false) THEN
+      g.money_first := v_at;
+      g.money_last := v_at;
+      g.money_again := false;
+    ELSE
+      g.money_again := g.money_again OR NEW.created_at > g.money_first;
+      g.money_last := greatest(g.money_last, v_at);
+    END IF;
+    g.resets_at := core.plan_reset(NEW.connection_id);
+  END IF;
+  UPDATE core.plan_gates SET covered_from = g.covered_from, money_first = g.money_first,
+      money_last = g.money_last, money_again = g.money_again, resets_at = g.resets_at
+    WHERE workspace_id = NEW.workspace_id AND connection_id = NEW.connection_id
+      AND model = NEW.model;
+  RETURN NULL;
 END;
 $$;
 
-CREATE TRIGGER attempts_note_plan_reset
-  BEFORE UPDATE OF state ON core.attempts FOR EACH ROW
-  WHEN (NEW.own_key AND NEW.connection_paid_by = 'plan' AND NEW.state <> OLD.state)
-  EXECUTE FUNCTION core.note_plan_reset();
+-- After attempts_count_own, by name, which locks the workspace.
+CREATE TRIGGER attempts_plan_gate
+  AFTER UPDATE OF state, cost_nanos, billing_source ON core.attempts FOR EACH ROW
+  WHEN (NEW.own_key AND NEW.connection_paid_by = 'plan' AND NEW.state IN ('settled', 'unknown'))
+  EXECUTE FUNCTION core.note_plan_gate();
 
 -- Whether a hold fits under the workspace's limit for its own keys. The caller has locked the
 -- workspace's row.
@@ -142,48 +218,27 @@ $$;
 -- Whether a call through a plan connection is made whatever the money limits say. The caller
 -- has locked the workspace's row, so no other hold appears while this looks.
 --
--- A plan is open, for any number of calls, while nothing says it takes money: it has no call
--- not shown covered, or a covered call started after the last of them finished, or it has
--- renewed since then. Otherwise only one call at a time may try it, to notice that it covers
--- again: the first at once, and after that no sooner than 15 minutes after the last money seen,
--- or than money has already been seen for, whichever is longer.
-CREATE FUNCTION core.plan_unchecked(p_workspace text, p_plan uuid)
+-- A plan is open for a model, for any number of calls, while nothing says it takes money: no
+-- money was seen, or a covered call started after it, or the plan has renewed since. Otherwise
+-- only one call at a time may try it, to notice that it covers again: the first at once, and
+-- after that no sooner than 15 minutes after the last money seen, or than money has already
+-- been seen for, whichever is longer.
+CREATE FUNCTION core.plan_unchecked(p_workspace text, p_plan uuid, p_model text)
 RETURNS boolean LANGUAGE plpgsql AS $$
 DECLARE
-  v_covered_from timestamptz;
-  v_first timestamptz;
-  v_last timestamptz;
-  v_again boolean;
-  v_renewed timestamptz;
+  g core.plan_gates%ROWTYPE;
 BEGIN
-  SELECT max(c.created_at) INTO v_covered_from FROM core.attempts c
-    WHERE c.own_key AND c.connection_id = p_plan AND c.workspace_id = p_workspace
-      AND c.state = 'settled' AND c.connection_paid_by = 'plan'
-      AND c.billing_source IN ('go', 'go-plus', 'free');
-  SELECT max(a.plan_resets_at) INTO v_renewed FROM core.attempts a
-    WHERE a.own_key AND a.connection_id = p_plan AND a.workspace_id = p_workspace
-      AND a.plan_resets_at <= now();
-  -- The calls not shown covered that neither a covered one nor a renewal has followed.
-  WITH streak AS (
-    SELECT a.created_at, a.finished_at FROM core.attempts a
-    WHERE a.own_key AND a.connection_id = p_plan AND a.workspace_id = p_workspace
-      AND a.state IN ('settled', 'unknown')
-      AND (core.own_part(a)).spent > (core.own_part(a)).covered
-      AND (v_covered_from IS NULL OR a.finished_at >= v_covered_from)
-      AND (v_renewed IS NULL OR a.finished_at >= v_renewed)
-  )
-  SELECT min(finished_at), max(finished_at),
-      bool_or(created_at > (SELECT min(finished_at) FROM streak))
-    INTO v_first, v_last, v_again FROM streak;
-  IF v_last IS NULL THEN
+  SELECT * INTO g FROM core.plan_gates
+    WHERE workspace_id = p_workspace AND connection_id = p_plan AND model = p_model;
+  IF g.money_last IS NULL OR coalesce(g.resets_at <= now(), false) THEN
     RETURN true;
   END IF;
-  IF EXISTS (SELECT 1 FROM core.attempts a WHERE a.own_key AND a.connection_id = p_plan
-      AND a.workspace_id = p_workspace AND a.state = 'held') THEN
+  IF EXISTS (SELECT 1 FROM core.attempts a WHERE a.own_key AND a.state = 'held'
+      AND a.connection_id = p_plan AND a.model = p_model AND a.workspace_id = p_workspace) THEN
     RETURN false;
   END IF;
-  RETURN NOT v_again
-    OR now() >= v_last + greatest(interval '15 minutes', v_last - v_first);
+  RETURN NOT g.money_again
+    OR now() >= g.money_last + greatest(interval '15 minutes', g.money_last - g.money_first);
 END;
 $$;
 
@@ -261,7 +316,8 @@ BEGIN
           period_start = greatest(period_start, core.period_start(limit_period))
       WHERE id = p_api_key AND revoked_at IS NULL AND paused_at IS NULL
         AND (expires_at IS NULL OR expires_at > now())
-      RETURNING coalesce(held_nanos + spent_nanos <= limit_nanos, true)
+      RETURNING coalesce(
+        held_nanos + greatest(0, spent_nanos - core.covered_of_key(id)) <= limit_nanos, true)
         INTO v_within_limit;
     IF NOT FOUND THEN
       RAISE EXCEPTION 'api key revoked' USING ERRCODE = 'HD002';
@@ -269,7 +325,7 @@ BEGIN
   END IF;
   v_plan := nullif(substring(v_payer FROM '^plan:(.*)$'), '')::uuid;
   -- An open plan, or the one call that tries it again, passes every money limit.
-  IF v_plan IS NULL OR NOT core.plan_unchecked(p_workspace, v_plan) THEN
+  IF v_plan IS NULL OR NOT core.plan_unchecked(p_workspace, v_plan, p_model) THEN
     IF v_payer = '' THEN
       IF NOT v_within_cap THEN
         RAISE EXCEPTION 'over cap' USING ERRCODE = 'HD003';
