@@ -10,6 +10,7 @@ import logging
 import os
 import stat
 import tempfile
+import time
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -26,6 +27,8 @@ log = logging.getLogger("heimdall")
 EVERY_S = 24 * 60 * 60.0
 RETRY_S = 60 * 60.0
 """After a failure, such as having no network at the start."""
+LOCK_TRIES = 50
+LOCK_WAIT_S = 0.1
 
 
 def check_url(url: str) -> str:
@@ -72,15 +75,27 @@ def _write(path: Path, data: bytes) -> None:
         Path(name).unlink(missing_ok=True)
 
 
+def _lock(handle: int) -> None:
+    """Raises BlockingIOError rather than wait for ever for another holder."""
+    for _ in range(LOCK_TRIES - 1):
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            time.sleep(LOCK_WAIT_S)
+    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
 def _store(path: Path, data: bytes, scores: ScoreFile, today: date) -> ScoreFile:
     """The file to use: `scores`, now stored, or a better one that another worker stored.
 
     Workers share `path`, so it is compared and replaced under a lock.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    lock = os.open(path.with_name(f"{path.name}.lock"), os.O_RDWR | os.O_CREAT | os.O_NONBLOCK)
+    flags = os.O_RDWR | os.O_CREAT | os.O_NONBLOCK | os.O_NOFOLLOW
+    lock = os.open(path.with_name(f"{path.name}.lock"), flags, 0o600)
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        _lock(lock)
         try:
             kept = _read(path, today)
         except (Refused, OSError):
@@ -113,6 +128,8 @@ async def _download(client: httpx.AsyncClient, url: str) -> bytes:
                     raise Refused("redirect_without_address")
                 current = urljoin(current, where)
                 target = urlsplit(check_url(current))
+                if target.port == 0:
+                    raise Refused("redirect_to_port_0")
                 if target.hostname != origin.hostname or (target.port or 443) != (
                     origin.port or 443
                 ):

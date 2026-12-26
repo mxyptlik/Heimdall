@@ -1,6 +1,7 @@
 """The daily download of the score file, with a stand-in for the publisher."""
 
 import asyncio
+import fcntl
 import gzip
 import json
 import os
@@ -135,6 +136,7 @@ async def test_the_last_good_one_stays(
         "https://169.254.169.254/x",
         "http://scores.example/x",
         "https://scores.example:8443/x",
+        "https://scores.example:0/x",
     ],
 )
 async def test_redirects_elsewhere_are_not_followed(stand: Stand, where: str) -> None:
@@ -243,3 +245,22 @@ async def test_a_bad_name_is_not_logged(
     assert not await stand.fetcher.fetch()
     ours = [r.getMessage() for r in caplog.records if r.name == "heimdall"]
     assert ours and not any("hidden" in m for m in ours)
+
+
+async def test_a_held_lock_is_not_waited_for(stand: Stand, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("heimdall_api.score_fetch.LOCK_WAIT_S", 0.001)
+    stand.path.parent.mkdir()
+    with (stand.path.parent / "scores.json.lock").open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        assert await asyncio.wait_for(stand.fetcher.fetch(), 5)
+    assert len(stand.got) == 1 and not stand.path.exists()
+
+
+async def test_the_lock_is_private_and_not_a_link(stand: Stand, tmp_path: Path) -> None:
+    assert await stand.fetcher.fetch()
+    lock = stand.path.parent / "scores.json.lock"
+    assert lock.stat().st_mode & 0o777 == 0o600
+    lock.unlink()
+    lock.symlink_to(tmp_path / "elsewhere")
+    assert await stand.fetcher.fetch()
+    assert not (tmp_path / "elsewhere").exists()
