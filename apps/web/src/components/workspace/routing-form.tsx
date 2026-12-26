@@ -92,8 +92,8 @@ export function RoutingForm({
             <input type="hidden" name="targets_before" value={before.join('\n')} />
             {unknown.length > 0 ? (
               <p className="hd-notice">
-                Heimdall no longer knows {unknown.map((each) => each.id).join(', ')}. Untick it
-                before changing the connections.
+                Heimdall no longer knows {unknown.map((each) => each.id).join(', ')}. Nothing on
+                this page can be saved until you untick it below.
               </p>
             ) : null}
             <RadioCards
