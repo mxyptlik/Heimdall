@@ -12,8 +12,7 @@ import httpx
 import pytest
 
 from heimdall_api import workspace_lists as wl
-from heimdall_api.access import Access
-from heimdall_api.people import Person
+from heimdall_api.access import Access, Person
 
 from .test_connections import make_app
 from .test_workspace_lists import KEY_A, KEY_B, World, models, world
