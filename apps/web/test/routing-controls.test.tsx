@@ -239,7 +239,9 @@ describe('the routing form', () => {
     });
     expect(hidden('mode_before')).toBe('only');
     expect(hidden('targets_before')).toBe('provider:retired');
-    expect(screen.getByText(/no longer knows retired/i)).toBeTruthy();
+    expect(screen.getByText(/no longer knows retired/i).textContent).toMatch(
+      /Nothing on this page can be saved until you untick it/,
+    );
   });
 });
 
