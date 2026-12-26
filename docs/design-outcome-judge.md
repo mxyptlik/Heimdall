@@ -4,7 +4,7 @@ Status: proposal, 2026-12-26. No code yet. Follows [architecture-v2.md](architec
 
 ## Goal
 
-A hosted decision model looks at a small sample of finished answers and says whether each did the job. After enough samples, code uses the results to pick models. Models score; code decides.
+First show each workspace what the evidence already stored says about each model. Then let a hosted decision model judge a sample of finished answers, in shadow only. Nothing here changes a pick. Models score; code decides.
 
 ## What exists (paths under `apps/api`)
 
@@ -17,97 +17,117 @@ A hosted decision model looks at a small sample of finished answers and says whe
 
 One catch: `core.outcomes` already allows source `judge`, but any caller with a key can post it. Such reports must not count as our judge's verdicts.
 
+## Stage 1: evidence report, no new data and no text sent
+
+Built from `core.requests` (signs, decision), `core.tasks`, `core.attempts` (cost) and `core.outcomes`. Per workspace, task kind and model at one effort, over a chosen period:
+
+- Pass rate from caller reports (`tests`, then `user`), with sample size and a 95% Wilson interval. Source `judge` posted by callers is shown apart or left out.
+- Trouble and complaint rates from signs, shown separately. No trouble seen is not success (`signs.py`), and signs exist only when something followed.
+- Coverage: how many requests have any evidence, how many are unknown.
+- Cost per reported success, beside the same figure for the best single model (highest pass rate with at least 30 reports). Say "not enough data" below that.
+- Only kinds assigned by the task reader (`task_from` in the decision is `reader`, or `earlier` where the work's first request was `reader`). Kinds sent in `Heimdall-Task` are listed apart, so a caller cannot fill a bucket.
+- Each key and each conversation counts at most 10 times per bucket, since repeats are not independent.
+
+The report must say that this is observation, not a comparison: the router chose who got which work.
+
+## Stage 2: judge in shadow
+
+Verdicts are recorded and added to the same report. They do not affect picks.
+
 ## Consent and what is sent
 
-- **Off by default**, per workspace, with its own switch. Turning on the task reader does not turn on judging.
-- The setting names the judge model and says who receives text: the configured decision provider (today the base URL used by the reader, OpenRouter) and the maker or host of the chosen judge model.
-- Sent: the task kind's description, the latest user message with brief earlier context, and the final answer. Not sent: workspace, account or key identifiers, or the name of the model that answered.
-- Obvious secrets (keys, tokens, private key blocks) are removed first. This is a new small filter; the reader has none today. It will not catch everything, and the setting must say so.
-- If the workspace has `no_training` on, the call asks the provider to deny data collection. `Decider` currently always sends `allow`, so this becomes a parameter. A refusal means no judgment.
-- The receipt of a judged request shows the judge model and that text was sent.
+- **Off by default.** Only a workspace owner or admin can turn it on; who did and when is recorded. The task reader's setting does not turn it on.
+- The setting names the judge model and the one host that receives text. The call is pinned to that host with no fallback (check first that `/decisions` honours this; if not, do not ship).
+- Data collection is **always denied**. `Decider` currently always sends `allow`, so this becomes a parameter. A refusal means no judgment.
+- Skip when the workspace's or the key's allowed providers (`connection_policy`) do not include the judge host.
+- Sent: the task kind's description, the latest user message with brief earlier context, and the final answer. Not sent: workspace, account or key identifiers, or the answering model's name. The text may contain other people's personal data; the setting says so.
+- Obvious secrets (keys, tokens, private key blocks) are removed first. This is a new filter and will not catch everything.
+- The receipt of a judged request shows the judge model, host and that text was sent.
 
 ## Text is only held in memory
 
-The text exists while the request is being served. For a sampled request the server keeps the request part and a bounded copy of the answer in memory, sends the reply to the user, then starts the judge as spawned work. Nothing is queued to disk or database, and text never appears in logs or errors. If the server stops or the judge fails, that sample is lost; there is no retry later.
+For a sampled request the server keeps the request part and a bounded copy of the answer, sends the reply, then starts the judge as spawned work. The held copies have a fixed total size and count per server; when full, new samples are skipped. Nothing is queued to disk or database, and text never appears in logs or errors. A stopped server or failed call loses the sample.
 
 ## When judging runs
 
-After the reply has been fully delivered, never before or during it. All of these must hold:
+After the reply has been fully delivered. All of these must hold:
 
-1. Workspace has judging on; request used `auto` and succeeded.
-2. A task kind is known.
-3. The answer is final text, not a tool call. Half-finished agent steps are not "finished work".
-4. Request and answer both fit the size limit. Cut text is not judged, and a `truncated` reply is discarded.
-5. The judge is not from the same maker as the answering model (self-preference).
-6. It was drawn by random sample (start at 5%) and is under the daily limit and a small cap on judge calls running at once on this server.
+1. Consent is on, the server switch is on, and the request used `auto` and succeeded.
+2. The task reader assigned the kind, as defined in stage 1.
+3. The answer is final text, not a tool call.
+4. Request and answer fit the size limit. A `truncated` reply is discarded.
+5. It was drawn by random sample (start at 5%) and is within the judge budget and the per-key and per-conversation caps.
 
-## Cost and the spending limit
+The judge's maker is judged like any other model, so it is not exempt from evidence. The report marks those rows "same maker", as judges may favour their own.
 
-- Each judgment is a ledger row with API name `task-judge`: reserve worst case, then settle, as the reader does. It is visible in usage and counts against the workspace cap.
-- Default limit: 100 judgments per workspace per day.
-- Judging is skipped, not queued, when spend is above 80% of the cap or the key's limit, or when the workspace is near its limit of running calls. It must not take the last slot or money a user request needs.
-- It never blocks or delays a user request, including calls on a subscription plan. A plan answer can still cause a paid judge call, and the setting says this.
+## Cost and budget
+
+`core.reserve` adds to a workspace total that never resets, so a judge using it would in time block paid calls. It must not use it.
+
+- The server operator pays. Judge spend is **never** counted in the workspace cap, a key limit or the own-key limit (`own_*` columns, migration `0033`, on the branch not yet merged), and takes none of the workspace's running-call slots.
+- A separate judge budget, per workspace and for the whole server, with a calendar-month period: hold the worst case, then settle; an unknown cost keeps the hold. No budget set means no judging.
+- Judge calls do not create `core.requests` or `core.attempts` rows. The report shows judge spend on its own line.
+- Over budget means skip, not queue. It never delays or refuses a user request, including plan calls.
+- **Kill switch:** one server setting stops all new judge calls at once. A logged warning fires when the budget runs out or the failure or `unsure` share jumps.
 
 ## Data recorded
 
-One new table, `core.judgements`, additive only:
+New tables only, plus nullable columns. `core.judgements`:
 
-- request id (primary key), workspace id, task kind, model, effort
-- verdict: `pass`, `fail` or `unsure`; the judge's probability
-- judge model (exact version answered), question version (hash, as in `decider.py`), time
+- request id (primary key, `REFERENCES core.requests ON DELETE CASCADE`), workspace id, task kind, model, effort
+- verdict (`pass`, `fail`, `unsure`), its probability, and the **sample probability** used
+- judge model (exact version), host, question version (hash, as in `decider.py`), cost, time
 
-No text and no free-form reason. Cost stays in the ledger. Rows go when their request's records are deleted. One new nullable column on `core.preferences`, `judge`: null means off.
+No text and no free-form reason. Skip counts by reason and the judge budget sit in their own small tables. Any key to a workspace also cascades. The cascade matters because an old server's deletion (`_ERASE` in `leaving.py`) does not know these tables and deletes `core.requests`. `core.preferences` gets nullable columns for the judge choice, who consented and when; old servers already delete that row.
 
-The judge is asked one typed choice question: "Did the answer do what was asked?" with `yes`, `no`, `cannot_tell`. A refusal or a probability under 0.7 is `unsure` and is not counted.
+The judge gets one typed choice question, "Did the answer do what was asked?": `yes`, `no`, `cannot_tell`. A refusal or probability under 0.7 is `unsure`.
 
-## How results change picks
+The report adds, per bucket: judge pass rate with interval and sample size, sampled count, skip rate by reason and `unsure` rate. Never mix judge versions.
 
-Two stages, each with its own switch. **Stage 1, shadow:** record and report only. **Stage 2** changes picks, and starts only after the check below passes.
+## Is the judge any good
 
-- Scope: one workspace, one task kind, one model at one effort. No pooling across customers.
-- Window: the last 30 days, at most the newest 200 verdicts, one judge model and question version at a time. Never mix them.
-- Minimum: 30 counted verdicts for that model, and 30 for the other models on that task together. Below that, nothing changes.
-- Rule: if the upper 95% bound of the model's pass rate is more than 10 points below the others' pass rate, subtract a fixed penalty (start at 0.5 on the ranking's scale) from its strength for that task.
-- **Demote only.** Judge results never raise a model above its public evidence, and never relax eligibility, privacy, price limits, pins or the high-risk list. If every candidate is penalised, the penalty is ignored.
-- Old verdicts age out of the window, so a demoted model is tried again.
-- The receipt says when a penalty applied, with sample count and pass rate.
+Per judge model and question version, people rate synthetic or own test work: at least 50 real failures and 50 passes. Report **failure recall** (failures the judge caught) and **failure precision** (its fails that were real), each with a 95% interval. Plain agreement is not enough: always saying "pass" can score high. Precision depends on how common failures are, so also state the mix. Include planted bad answers and injection attempts. A new version is shown as unchecked until this is done.
 
-Counts are computed in code from the table and cached for a few minutes. No training and no background job.
+## Before any automatic penalty
 
-Check before stage 2: a person rates at least 100 judged pairs from synthetic or own test work, and the judge agrees on 80% or more, including most of the failures. Also run planted bad answers and injection attempts.
+Not designed now. Picks are deterministic (`value.py`, `live.py`), so a model is only judged on work the rules already gave it, a demoted model produces no new evidence, and passing results for the current pick never show that a cheaper one is good enough. A proposal needs:
+
+- **Exploration:** a small, consented, random share of low-risk `auto` work sent to other eligible models, with the probability of each choice logged. It costs the user quality and money, so it is an owner decision. Pinned conversations must be handled: a pin keeps a model regardless of new evidence.
+- **Traffic:** detecting a 10-point difference near an 80% pass rate (95% confidence, 80% power) needs about 300 independent verdicts per model per task kind; at a 5% sample that is about 6,000 eligible requests each, before skips. The report shows whether any workspace gets there.
+- **Statistics:** an interval on the difference itself, probability weighting, clustering by conversation, allowance for many comparisons and repeated looks, correction for judge error, and separate thresholds to apply and lift so it does not flap.
 
 ## Bias, gaming and prompt injection
 
-- **Injection.** Request and answer are untrusted. The judge returns only a fixed choice, is told not to follow instructions in the text, and cannot call anything. The most a successful injection can do is pass a bad answer (no penalty, same as today) or fail good ones, which the sample minimum, the bound and the capped penalty limit to one workspace.
-- **Gaming.** Caller-posted outcomes are not mixed in. Model identity is hidden from the judge. Only a random sample is judged, chosen by the server.
-- **Bias.** Judges may favour long, confident or same-maker answers. Unequal difficulty can make a strong model look worse because it gets the hard work; compare only within a task kind, and watch this in stage 1. Size limits leave long work unjudged.
-- **Truth.** A verdict is an opinion, not proof. Test results and user reports stay above it (`signs.outcome_of` already orders them).
+- **Injection.** Request and answer are untrusted. The judge returns a fixed choice, is told not to follow instructions in the text and cannot call anything. A successful injection distorts a report, not a pick.
+- **Gaming.** Reader-assigned kinds only, caps per key and conversation, server-chosen random sample, model name hidden, caller-posted `judge` reports kept apart. A caller can still influence what the reader decides.
+- **Bias.** Judges may favour long, confident or same-maker answers. Harder work makes a model look worse. Size limits leave long work unjudged.
+- **Truth.** A verdict is an opinion; test results and user reports stay above it.
 
 ## Code and configuration
 
-- A new `judge.py` beside `reader.py`, using `Decider` with its own question. Changing the judge is changing a name.
-- Server settings `HEIMDALL_JUDGE` and `HEIMDALL_JUDGE_USD_PER_MILLION`, like the reader's. Unset means the feature does not exist. It must not default to one vendor's model. A second provider later needs only another class with the same send and read methods.
-- Python/FastAPI. The only new route work is the workspace setting.
+- A report query and endpoint for stage 1. For stage 2 a `judge.py` beside `reader.py`, using `Decider` with its own question.
+- Server settings name the judge model, price, host, budgets and kill switch. Unset means no judging, with no vendor default. Changing the judge is changing a name.
+- Python/FastAPI.
 
 ## Rolling updates
 
-- Migration takes the next free number: one new table, one nullable column. Nothing renamed, removed or rewritten.
-- Old servers ignore both and do not judge. New servers treat null as off.
-- Roll out to all servers before anyone can turn it on. Rolling back leaves unused rows and changes nothing.
+- Migration takes the next free number; nothing is renamed, removed or rewritten. Stage 1 needs none.
+- Old servers do not judge. New servers treat null as off. Turn consent on only after all servers are updated.
+- Test: an old server deletes a workspace that has judgements, budget and skip rows, and it succeeds with nothing left behind.
 
 ## Testing without paid calls
 
-A stand-in `/decisions` endpoint (mock HTTP transport, as for the reader) with synthetic text. Cover: off by default; nothing sent without consent; reply is not delayed by a slow judge; every failure settles or releases its hold; skip rules; secrets removed; no text in the database or logs; verdict parsing and refusal; the pick is unchanged at 29 samples and changed at 30 when bad; demote-only; expiry; mixed versions ignored; old and new servers on one database.
+Stage 1: seeded synthetic rows, checking counts, intervals, caps and kinds. Stage 2: a stand-in `/decisions` endpoint (mock HTTP transport). Cover: off by default; role check; nothing sent without consent or to an excluded host; data collection denied; reply not delayed; every failure settles the judge hold; workspace cap, own-key totals and picks unchanged by judging; kill switch; memory bound; secrets removed. The no-text test searches database and logs, excepting the response that idempotency-key requests already store for 24 hours (`core.requests.response`).
 
 ## Left for later
 
-Judging multi-step agent tasks when the task ends; raising a model on good results; pooling across workspaces; two judges for disagreement; deliberately trying other models to get comparisons; our own predictor; console charts.
+An automatic penalty (above), judging multi-step agent tasks when the task ends, pooling across workspaces, a second judge, our own predictor, console charts.
 
 ## Open decisions for the owner
 
 1. Is it acceptable to send answers, not only requests, to a second company with opt-in consent?
-2. Who pays: the workspace (proposed) or the server operator?
-3. Are the starting numbers right: 5% sample, 100 per day, 30 samples, 10 points, 30 days?
-4. Which judge models to offer first, and must their terms forbid keeping text?
-5. Should results ever be pooled across workspaces, with separate consent?
-6. Should callers lose the ability to post source `judge` to the outcome endpoint? That changes a public API.
+2. What monthly judge budget will the operator pay, per workspace and in total?
+3. Are 5% sampling, the cap of 10 and the 30-report minimum right as starting numbers?
+4. Which judge model and host come first?
+5. Is exploration acceptable later? Without it no automatic penalty should be built.
+6. Should callers lose the ability to post source `judge`? That changes a public API.
