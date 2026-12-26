@@ -4,12 +4,20 @@ Only settings count: connections turned on, models turned off or refused by thei
 connection policy, and offers with known limits and prices. What passes by
 itself (rate limits, used-up plans, resting connections) does not change the list. Nor does a
 request's own size or tools.
+
+The names are kept until something they were worked out from changes, and are worked out on one
+thread of their own: not the default pool, which DNS uses, nor those that serve requests.
 """
 
 import asyncio
 import copy
+import hashlib
 from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import datetime
+from typing import Any, NamedTuple
+from weakref import WeakKeyDictionary
 
 from .choosing import RequestFacts, diagnose_connections
 from .connection_policy import ConnectionPolicy
@@ -42,6 +50,40 @@ _SMALLEST = Ask(
 )
 
 
+KEPT_LISTS = 32
+"""Listings kept for one service: one for each workspace, set of rules and policy."""
+KEPT_NAMES = 20_000
+"""And how many names they may hold between them."""
+
+
+class _Kept(NamedTuple):
+    cards: Sequence[Mapping[str, Any]]  # Compared by identity, as are the scores.
+    scores: object
+    read: bytes
+    """A digest of all else the names were worked out from: the offers and rows themselves are
+    too big to hold. The time of day is not one of them: an offer is usable only with a price
+    for every hour, so hourly prices change no name."""
+    names: frozenset[str]
+
+
+def _digest(*parts: Sequence[object]) -> bytes:
+    """One value for everything in `parts`; each must show all of itself in its `repr`."""
+    found = hashlib.blake2b()
+    for part in parts:
+        found.update(f"{len(part)}:".encode())
+        for item in part:
+            text = item.model_dump_json() if isinstance(item, Offer) else repr(item)
+            found.update(text.encode("utf-8", "surrogatepass"))
+    return found.digest()
+
+
+_WORK = ThreadPoolExecutor(max_workers=1, thread_name_prefix="listing")
+_KEPT: WeakKeyDictionary[ConnectionService, dict[tuple[str, Rules, ConnectionPolicy], _Kept]] = (
+    WeakKeyDictionary()
+)
+"""Only `_WORK`'s one thread reads or writes it."""
+
+
 async def servable(
     service: ConnectionService,
     workspace: str,
@@ -57,22 +99,82 @@ async def servable(
     stored = tuple(await service._connections.every(workspace))
     if not stored:
         return None if policy.allowed_providers is None else set()
-    # A few at a time: the threads share one interpreter, and each holds a list in memory.
+    # A few at a time: each holds a list in memory.
     async with service._listing:
         now = service._now()
-        raw = await service._stored_offers(stored)
-        listed = {}
+        shared = await service._stored_offers(stored)
+        listed: dict[str, set[str]] = {}
+        rows: list[Any] = []
         if service._lists is not None:
-            listed = await service._lists.ids(workspace, [c.id for c in stored], now)
-        raw = tuple(o for o in raw if o.connection not in listed or o.id in listed[o.connection])
-        own = await service._own_models(workspace, stored, now)
-        # Seconds of CPU on a big catalog would stall every other request, so it runs in a
-        # thread, on a copy of what a refusal may change meanwhile.
+            ids = [c.id for c in stored]
+            listed = await service._lists.ids(workspace, ids, now)
+            if service._base is not None:
+                rows = await service._lists.entries(workspace, ids, now)
+        # A copy of what a refusal may change while the thread reads it.
         frozen = copy.copy(service)
         frozen._withdrawn = dict(service._withdrawn)
         frozen._model_resting = dict(service._model_resting)
-        named = await asyncio.to_thread(_named, frozen, stored, raw, now, rules, policy)
-        return named | await asyncio.to_thread(_own, frozen, stored, own, now, rules, policy)
+        # What is left to spend changes no name, and would change with every paid request.
+        rules = replace(rules, left_to_spend_usd=None)
+        return await asyncio.get_running_loop().run_in_executor(
+            _WORK,
+            _listed,
+            service,
+            frozen,
+            (workspace, rules, policy),
+            stored,
+            shared,
+            listed,
+            rows,
+            now,
+        )
+
+
+def _listed(
+    service: ConnectionService,
+    frozen: ConnectionService,
+    key: tuple[str, Rules, ConnectionPolicy],
+    stored: tuple[Connection, ...],
+    shared: tuple[Offer, ...],
+    listed: Mapping[str, set[str]],
+    rows: Sequence[Any],
+    now: datetime,
+) -> set[str]:
+    """The kept names, or new ones when anything they were worked out from has changed."""
+    mine = {c.id for c in stored}
+    read = _digest(
+        (now.date(),),
+        stored,
+        shared,
+        sorted((provider, sorted(ids)) for provider, ids in listed.items()),
+        [tuple(row.values()) for row in rows],
+        # Refusals still in force: saved ones, then what this process has seen.
+        sorted((c.id, model) for c in stored for model, until in c.withdrawn if until > now),
+        sorted(k for k, until in frozen._withdrawn.items() if until > now and k[0] in mine),
+        sorted(k for k, until in frozen._model_resting.items() if until > now and k[0] in mine),
+    )
+    kept_lists = _KEPT.setdefault(service, {})
+    kept = kept_lists.pop(key, None)
+    if (
+        kept is None
+        or kept.cards is not frozen._cards
+        or kept.scores is not frozen._scores
+        or kept.read != read
+    ):
+        _, rules, policy = key
+        raw = tuple(o for o in shared if o.connection not in listed or o.id in listed[o.connection])
+        own: Mapping[str, Sequence[Own]] = {}
+        if rows:
+            assert frozen._base is not None  # noqa: S101 - no rows are read without it
+            own = frozen._evaluate(rows, shared, frozen._cards, now.date(), frozen._scores)
+        names = _named(frozen, stored, raw, now, rules, policy)
+        names |= _own(frozen, stored, own, now, rules, policy)
+        kept = _Kept(frozen._cards, frozen._scores, read, frozenset(names))
+    kept_lists[key] = kept  # Newest last.
+    held = sum(len(each.names) for each in kept_lists.values())
+    while len(kept_lists) > 1 and (len(kept_lists) > KEPT_LISTS or held > KEPT_NAMES):
+        held -= len(kept_lists.pop(next(iter(kept_lists))).names)
+    return set(kept.names)
 
 
 def _asked(now: datetime, rules: Rules, policy: ConnectionPolicy) -> list[RequestFacts]:
