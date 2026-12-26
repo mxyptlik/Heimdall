@@ -73,6 +73,47 @@ describe('the model picker', () => {
     expect(picked()).toBe('maker/model-3');
   });
 
+  const all = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Select all shown' });
+  const ready = () => waitFor(() => expect(all().disabled).toBe(false));
+
+  it('ticks everything the search shows, also pages not yet loaded, and keeps the rest', async () => {
+    const user = userEvent.setup();
+    render(<ModelPicker name="models" label="Allowed models" initial={['old/gone']} />);
+    await user.type(screen.getByLabelText('Search models'), 'model-1');
+    await waitFor(() => expect(screen.getByText(/^31 models/)).toBeTruthy());
+    await ready();
+    await user.click(all());
+    const matches = ALL.map((each) => each.id).filter((id) => id.includes('model-1'));
+    await waitFor(() => expect(picked()).toBe(['old/gone', ...matches].join('\n')));
+  });
+
+  it('follows every page, and a model released later is not ticked', async () => {
+    const user = userEvent.setup();
+    render(<ModelPicker name="models" label="Allowed models" initial={[]} />);
+    await ready();
+    await user.click(all());
+    await waitFor(() => expect(picked().split('\n')).toHaveLength(120));
+    ALL.unshift(model(500));
+    try {
+      await user.selectOptions(screen.getByLabelText('Show first'), 'name');
+      const added = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Model 500' });
+      expect(added.checked).toBe(false);
+      expect(picked()).not.toContain('model-500');
+    } finally {
+      ALL.shift();
+    }
+  });
+
+  it('ticks nothing when the list would pass 200 models', async () => {
+    const user = userEvent.setup();
+    const initial = Array.from({ length: 100 }, (_, at) => `old/${at}`);
+    render(<ModelPicker name="models" label="Allowed models" initial={initial} />);
+    await ready();
+    await user.click(all());
+    expect((await screen.findByRole('alert')).textContent).toContain('at most 200');
+    expect(picked()).toBe(initial.join('\n'));
+  });
+
   it('says so when the list cannot be loaded', async () => {
     vi.stubGlobal(
       'fetch',

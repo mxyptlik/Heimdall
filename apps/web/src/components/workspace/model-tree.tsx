@@ -61,6 +61,9 @@ export function ModelTree({
   const tree = buildModelTree(models);
   const visibleTree = visibleTreeOf(tree, search.trim().toLowerCase());
   const errors = validateModelPolicy(policy, models);
+  const shown = visibleTree.flatMap((maker) =>
+    maker.families.flatMap((family) => family.models.map((model) => model.id)),
+  );
 
   function change(next: ModelPolicy) {
     if (locked) return;
@@ -144,23 +147,23 @@ export function ModelTree({
                 />
               </div>
             ) : null}
+            <div>
+              <button
+                type="button"
+                className="hd-btn hd-btn--quiet"
+                disabled={locked || shown.length === 0}
+                onClick={() => toggleModels(shown, true)}
+              >
+                Select all shown
+              </button>
+            </div>
             <div role="group" aria-label="Model tree" className="grid gap-3">
               {visibleTree.length === 0 ? <p className="hd-hint">No model matches.</p> : null}
               {visibleTree.map((maker) => {
                 const fullMaker = tree.find((each) => each.id === maker.id) ?? maker;
-                const makerIds = fullMaker.families.flatMap((family) =>
-                  family.models.map((model) => model.id),
-                );
                 return (
                   <div key={maker.id} className="grid gap-2">
-                    <TriCheckbox
-                      id={`${id}-maker-${maker.id}`}
-                      label={<strong>{maker.name}</strong>}
-                      ariaLabel={`${maker.name} maker`}
-                      state={checkState(makerIds, policy.models)}
-                      disabled={locked}
-                      onChange={(on) => toggleModels(makerIds, on)}
-                    />
+                    <strong>{maker.name}</strong>
                     <ul className="m-0 grid list-none gap-2 pl-6">
                       {maker.families.map((family) => {
                         const fullFamily =
