@@ -189,9 +189,12 @@ describe('the connections list', () => {
     const planRow = screen.getByText('Go plan').closest('li')!;
     expect(within(planRow).getByText(/Plan usage: Used up/)).toBeTruthy();
     expect(within(planRow).getByText(/5 hours 100% used/)).toBeTruthy();
-    expect(planRow.querySelector('time')?.getAttribute('datetime')).toBe(
-      '2026-12-31T12:00:00+00:00',
-    );
+    expect(
+      within(planRow)
+        .getByText(/^Renews:/)
+        .querySelector('time')
+        ?.getAttribute('datetime'),
+    ).toBe('2026-12-31T12:00:00+00:00');
     expect(within(planRow).queryByRole('button', { name: 'Auto-switch' })).toBeNull();
   });
   it('says which models are not offered and when each is tried again', () => {
@@ -472,5 +475,25 @@ describe('the connections page navigation', () => {
     const nav = screen.getByRole('navigation', { name: 'Workspace' });
     expect(within(nav).getByRole('link', { name: 'API keys' })).toBeTruthy();
     expect(within(nav).getByRole('link', { name: 'Connections' })).toBeTruthy();
+  });
+});
+
+describe('the time of the usage numbers', () => {
+  const read: ConnectionWithUsage = { ...paid, supported: true, usage: snapshot() };
+
+  it('is shown beside the numbers', () => {
+    renderConnections({ connections: [read] });
+    const time = screen.getByText(/^as of/).querySelector('time');
+    expect(time?.getAttribute('dateTime')).toBe('2026-12-25T00:00:00+00:00');
+  });
+
+  it('is left out when the usage is unknown or has no time', () => {
+    renderConnections({
+      connections: [{ ...read, usage: snapshot({ state: 'unknown' }) }],
+    });
+    expect(screen.queryByText(/^as of/)).toBeNull();
+    cleanup();
+    renderConnections({ connections: [{ ...read, usage: snapshot({ observed_at: null }) }] });
+    expect(screen.queryByText(/^as of/)).toBeNull();
   });
 });

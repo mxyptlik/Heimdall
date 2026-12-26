@@ -392,9 +392,12 @@ describe('the connections list: independent verification', () => {
     expect(within(planRow).getByText('Plan')).toBeTruthy();
     expect(within(planRow).getByText('Disabled')).toBeTruthy();
     expect(within(planRow).getByText(/Plan usage: Used up · 5 hours 100% used/)).toBeTruthy();
-    expect(planRow.querySelector('time')?.getAttribute('datetime')).toBe(
-      '2026-12-31T12:00:00+00:00',
-    );
+    expect(
+      within(planRow)
+        .getByText(/^Renews:/)
+        .querySelector('time')
+        ?.getAttribute('datetime'),
+    ).toBe('2026-12-31T12:00:00+00:00');
     expect(within(planRow).queryByText(/Auto-switch:/)).toBeNull();
   });
 
@@ -423,7 +426,12 @@ describe('the connections list: independent verification', () => {
       within(row).getByText('Plan usage: Available · credits $1.50 of $10.00 used'),
     ).toBeTruthy();
     expect(within(row).getByText('Auto-switch: Off')).toBeTruthy();
-    expect(row.querySelector('time')?.getAttribute('datetime')).toBe('2026-12-30T08:15:00+00:00');
+    expect(
+      within(row)
+        .getByText(/^Renews:/)
+        .querySelector('time')
+        ?.getAttribute('datetime'),
+    ).toBe('2026-12-30T08:15:00+00:00');
   });
 
   it('shows unknown usage and renewal for an unsupported connection', () => {
