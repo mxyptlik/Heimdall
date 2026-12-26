@@ -167,7 +167,7 @@ _SHOWN = (
     "SELECT k.*, a.email AS created_by_email, coalesce(k.expires_at <= now(), false) AS expired,"
     " k.old_until > now() AS old_works,"
     " CASE WHEN k.period_start < core.period_start(k.limit_period)"
-    " THEN 0 ELSE k.spent_nanos END AS spent_now"
+    " THEN 0 ELSE greatest(0, k.spent_nanos - core.covered_of_key(k.id)) END AS spent_now"
     " FROM core.api_keys k LEFT JOIN core.accounts a ON a.id = k.created_by"
 )
 

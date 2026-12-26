@@ -875,6 +875,63 @@ class ConnectionService:
         diagnosis = diagnose_connections(facts, stored, usable, plans)
         return diagnosis.choice is not None
 
+    async def plan_wait(
+        self,
+        workspace: str,
+        *,
+        models: Sequence[str],
+        format_name: str,
+        ask: Ask,
+        no_training: bool = False,
+        named_connection: uuid.UUID | None = None,
+        conversation_connection: uuid.UUID | None = None,
+        connection_policy: ConnectionPolicy | None = None,
+    ) -> ApiError | None:
+        """The "busy" answer of the plan that would serve one of ``models`` soonest.
+
+        For a request that could not be paid for. None when no plan is only resting.
+        """
+        policy = connection_policy or ConnectionPolicy()
+        stored = tuple(await self._connections.every(workspace))
+        plans = [
+            item
+            for item in stored
+            if (provider := BY_ID.get(item.provider)) and provider.paid_by == "plan"
+        ]
+        if not plans:
+            return None
+        now = self._now()
+        facts = facts_for_request(
+            request_format=format_name,
+            now=now,
+            ask=ask,
+            no_training=no_training,
+            named_connection=named_connection,
+            conversation_connection=conversation_connection,
+            resting=self.resting_connections(),
+            connection_policy=policy,
+        )
+        snapshots: Sequence[PlanSnapshot] = ()
+        if self._plans is not None:
+            snapshots = await self._plans.for_workspace(workspace, at=now)
+        view = await self._view(workspace, stored, now, models)
+        found = []
+        for model in models:
+            matched = offers_for_model(view.offers, model, (*self._cards, *view.cards))
+            matched = _unless_named(matched, view, ask.model == model)
+            allowed = tuple(item for item in matched if policy.allows(item.connection))
+            allowed, _ = _without_off(stored, model, allowed)
+            allowed, _ = self._without_withdrawn(stored, model, allowed, resting=False)
+            usable, _ = self._usable_offers(
+                allowed, model, self._card_for(model, view.cards), today=now.date()
+            )
+            answer = self._busy(model, facts, plans, usable, snapshots) or self._model_wait(
+                model, facts, plans, usable, snapshots
+            )
+            if answer is not None:
+                found.append(answer)
+        return min(found, key=lambda answer: answer.retry_after or 0, default=None)
+
     async def failover(
         self,
         serving: Serving,
@@ -1036,6 +1093,24 @@ class ConnectionService:
         if busy:
             catalog = replace(catalog, busy=busy)
         return catalog, stored, plans, facts
+
+    def plan_served(
+        self,
+        catalog: OfferCatalog,
+        connections: Sequence[Connection],
+        plans: Mapping[uuid.UUID, ChoosingPlanState],
+        facts: RequestFacts,
+        ask: Ask,
+    ) -> frozenset[str]:
+        """The models that :meth:`resolve` would serve through a plan for this request."""
+        # `resolve` may move a conversation back to a plan, unlike the choice of model.
+        facts = replace(facts, may_move_back=not ask.turns.tool_result_last)
+        return frozenset(
+            name
+            for name, found in catalog.models.items()
+            if (chosen := diagnose_connections(facts, connections, found.offers, plans).choice)
+            and chosen.paid_by == "plan"
+        )
 
     def _offer_catalog(
         self,
