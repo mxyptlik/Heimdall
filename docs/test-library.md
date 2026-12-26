@@ -5,10 +5,25 @@ Numbered cases for the whole system. Tick the box when a case passes; write the 
 ## Modes
 
 - `stand-in`: fake provider, identity service and mail server; no paid calls.
-- `live (Google)`: a real Google model, only through Heimdall, made-up text, the cheapest model, a small cap. Google is the only live provider for now.
+- `live (Google)`, `live (OpenRouter)`, `live (Vercel)`: a small check against the real provider, under the rules in "Live testing budget".
 - `live-OpenCode`: real OpenCode, run last (out of usage for now).
 - `CI`: container tests and the image build, run in the GitHub workflow `api.yml`.
 - `needs owner`: needs something only the owner can give, such as real Google sign-in.
+
+## Live testing budget
+
+- At most $5 in total across all providers. Stop at $4.50.
+- Always through Heimdall, made-up text only, cheapest models, short replies, a small workspace cap.
+- Google AI Studio: as few calls as possible, only what proves the connection works. No load tests, no repeats.
+- Load and concurrency cases always use fake providers, never a real one.
+- The real judge check (TL-185) may use OpenRouter inside the same $5.
+- No live calls until the codespace has been restarted after the final merge. The OpenRouter and Vercel keys being added, like the Google one, are used only after that.
+
+Add a row for every live case run, including failed calls that were charged.
+
+| Date | Case | Provider | Model | Cost | Total |
+| --- | --- | --- | --- | --- | --- |
+| - | start | - | - | $0.00 | $0.00 |
 
 ## Common setup
 
@@ -387,10 +402,10 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 ### TL-046 Reader against a real decision model
 
 - Status: [ ]
-- Mode: stand-in (fake provider; live later if an OpenRouter key is added)
+- Mode: stand-in, then live (OpenRouter)
 - Setup: Stand-in `/decisions`.
 - Steps: Send three made-up tasks of different kinds.
-- Expected: The given kind is used each time; cost matches the stand-in's usage.
+- Expected: The given kind is used each time; cost matches the stand-in's usage. Then one made-up task against the real decision model: a kind is returned and its cost recorded.
 
 ## 4. Connections and many providers
 
@@ -629,23 +644,23 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 ### TL-076 OpenRouter serving and cost
 
 - Status: [ ]
-- Mode: stand-in (fake provider; live later if an OpenRouter key is added)
+- Mode: stand-in, then live (OpenRouter)
 - Setup: Stand-in OpenRouter connection.
 - Steps: One streamed, one not, one tool call.
-- Expected: 200; receipt cost matches the stand-in's reported cost.
+- Expected: 200; receipt cost matches the stand-in's reported cost. Then one short real call: 200 and the receipt cost matches OpenRouter's.
 
 ### TL-077 OpenAI, Anthropic and Vercel serving
 
 - Status: [ ]
-- Mode: stand-in (fake provider; live later if an OpenRouter key is added)
+- Mode: stand-in; live (Vercel) for Vercel only
 - Setup: One stand-in connection each.
 - Steps: One small call in each format the adapter supports.
-- Expected: 200; cost calculated or reported correctly.
+- Expected: 200; cost calculated or reported correctly. Then one short real Vercel call: 200 and the receipt cost recorded.
 
 ### TL-078 Failover between two providers
 
 - Status: [ ]
-- Mode: stand-in (fake provider; live later if an OpenRouter key is added)
+- Mode: stand-in
 - Setup: Two stand-in connections; turn the model off on one.
 - Steps: Send before and after.
 - Expected: The other serves; receipts name each.
@@ -654,8 +669,8 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 - Status: [ ]
 - Mode: live (Google)
-- Setup: Real Google connection, cap $0.50, cheapest model.
-- Steps: One streamed, one not, one tool call.
+- Setup: Real Google connection, cap $0.10, cheapest model.
+- Steps: One short streamed call, once. Other shapes and tool calls are covered by stand-in cases.
 - Expected: 200; receipt cost, source `calculated`, matches Google's token counts and price.
 
 ### TL-080 Live: Google model list
@@ -1519,9 +1534,9 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 ### TL-185 Real judge
 
 - Status: [ ]
-- Mode: stand-in (fake provider; live later if an OpenRouter key is added)
-- Setup: Real calls need the owner's separate yes; until then a fake judge.
-- Steps: Judge five made-up answers.
+- Mode: stand-in, then live (OpenRouter)
+- Setup: Fake judge first; then a real judge on OpenRouter, inside the live budget.
+- Steps: Judge five made-up answers with the fake; with the real judge, as few short made-up answers as prove it works.
 - Expected: Pinned host honoured; cost matches usage.
 
 ## 14. Screens in a real browser
@@ -1752,11 +1767,11 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 - Steps: Start and load.
 - Expected: At most 10 per process; fails clearly if PostgreSQL's limit is passed.
 
-### TL-214 Live latency and small soak
+### TL-214 Latency and small soak
 
 - Status: [ ]
-- Mode: live (Google)
-- Setup: Cheapest Google model, cap $0.50.
+- Mode: stand-in
+- Setup: Fake provider with a fixed delay, cap $0.50.
 - Steps: 100 calls, some parallel.
 - Expected: All accounted; added latency recorded.
 
