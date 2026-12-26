@@ -239,7 +239,11 @@ export async function setRouting(_: ActionState | null, form: FormData): Promise
       // The version this form was filled from, so another person's change is not overwritten.
       version: text(form, 'version') || null,
     },
-    ({ models_left: left }) => ({ message: `Saved. Heimdall can choose from ${left} models.` }),
+    ({ models_left: left, warnings }) => {
+      // An older server does not send this warning, or any warnings in some replies.
+      const alone = warnings?.find((each) => each.code === 'NO_BACKUP_NOW');
+      return { message: `Saved. ${alone?.message ?? `Heimdall can choose from ${left} models.`}` };
+    },
   );
 }
 
