@@ -9,6 +9,7 @@
 - [Cost and the log](/docs/concepts/activity-and-cost): How spending is held and counted, and what the log of requests shows.
 - [Safe retries and streaming](/docs/concepts/idempotency-and-streaming): How a repeated request is charged once, and how to tell a finished stream from a broken one.
 - [Model profiles and evidence](/docs/concepts/model-profiles): What Heimdall knows about each model, where it comes from, and what it cannot tell you.
+- [Your own provider accounts](/docs/concepts/connections): Which accounts a workspace can connect, and how Heimdall chooses between them.
 - [Python quickstart](/docs/guides/quickstart-python): Send a first request with the official OpenAI client, see which model answered, and stream the reply.
 - [TypeScript quickstart](/docs/guides/quickstart-typescript): Send a first request with the official OpenAI client and see which model answered.
 - [Recipes](/docs/guides/recipes): Connect a coding agent, say what kind of work a request is, retry safely, and report how it went.

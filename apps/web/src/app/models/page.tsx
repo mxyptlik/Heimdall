@@ -25,6 +25,10 @@ const SOURCES: readonly { term: string; detail: string }[] = [
     detail: 'What each model can do, how much text it takes and what it costs.',
   },
   {
+    term: 'Your connected providers',
+    detail: 'Which models your own accounts offer, and at what price where the provider says.',
+  },
+  {
     term: 'Public tests and papers',
     detail: 'How each model scored on work like yours. A model without a score gets an estimate.',
   },
@@ -44,7 +48,9 @@ export default function ModelsPage() {
           in public tests. You choose which of them it may use.
         </Lede>
         <div className="mt-6">
-          <Notice>These facts are a snapshot. They do not update themselves yet.</Notice>
+          <Notice>
+            The facts and scores here are a snapshot. They do not update themselves yet.
+          </Notice>
         </div>
       </PageHero>
 

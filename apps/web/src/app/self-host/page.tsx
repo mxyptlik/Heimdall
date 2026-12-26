@@ -11,12 +11,14 @@ export const metadata = {
 const NEEDS: readonly string[] = [
   'Python 3.12 with uv.',
   'PostgreSQL 16. Heimdall creates and updates its own tables.',
-  'An OpenRouter key, which pays for the models.',
+  'Node 24 and pnpm, for the website.',
+  'An OpenRouter key, which pays for the models of workspaces that connect no account of their own. The server will not start without one.',
   'A spending cap. Heimdall will not start without one.',
 ];
 
 const OPTIONAL: readonly string[] = [
   'A Google sign-in client, for the workspace pages. Without it, use the one key in the settings.',
+  'A secret in HEIMDALL_CONNECTION_SECRET, so that workspaces can connect their own OpenRouter, OpenCode Go, OpenCode Zen, OpenAI, Anthropic, Google AI Studio or Vercel AI Gateway keys. Keep a copy: if it is lost or changed, saved keys cannot be read.',
   'A mail service, to email invitations.',
   'A small model that reads what kind of task each request is. Each reading is a paid call.',
 ];
@@ -35,8 +37,8 @@ export default function SelfHostPage() {
       <PageHero>
         <PageTitle>Your gateway. Your environment.</PageTitle>
         <Lede>
-          Run Heimdall on your own computer or server. It is one Python program and one PostgreSQL
-          database.
+          Run Heimdall on your own computer or server. It is a Python server, a website and one
+          PostgreSQL database.
         </Lede>
       </PageHero>
 

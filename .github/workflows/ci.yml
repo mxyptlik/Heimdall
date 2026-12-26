@@ -38,3 +38,22 @@ jobs:
       - run: pnpm docs:check
       - run: pnpm test:web
       - run: pnpm bundle:budget
+
+  # The website's container: built from the whole repository, then asked for a page.
+  web-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: >-
+          docker build --file apps/web/Dockerfile
+          --build-arg HEIMDALL_API_URL=http://127.0.0.1:9
+          --tag heimdall-web:ci .
+      - run: docker run --detach --name web --env PORT=4123 --publish 4123:4123 heimdall-web:ci
+      - name: A page that reads content/ answers on PORT
+        run: |
+          curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-all-errors \
+            http://127.0.0.1:4123/docs/getting-started > /dev/null \
+            || { docker logs web; exit 1; }

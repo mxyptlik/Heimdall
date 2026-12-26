@@ -32,6 +32,8 @@ If none reaches the pass mark, the strongest model allowed is used. A request is
 
 You can also name a model yourself. A model you name is never swapped for another.
 
+If your workspace has [connected its own accounts](/docs/concepts/connections), only models they can serve are considered.
+
 ## Staying on one model
 
 A conversation keeps its model, so nothing is lost between messages. It moves only for a reason: the model is failing or no longer allowed, it is clearly too weak for a new task, or moving would save a lot.

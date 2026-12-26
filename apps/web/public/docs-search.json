@@ -101,6 +101,21 @@
       "excerpt": "Model profiles and evidence Heimdall compares about 300 models. For each one it keeps what the model can do, what it costs and how it scored in public tests. Read a model profile Fact What it tells you What it does not tell you Abilities Wh"
     },
     {
+      "slug": "concepts/connections",
+      "title": "Your own provider accounts",
+      "description": "Which accounts a workspace can connect, and how Heimdall chooses between them.",
+      "tags": [
+        "concepts",
+        "connections"
+      ],
+      "headings": [
+        "your-own-provider-accounts",
+        "who-pays",
+        "which-connection-is-used"
+      ],
+      "excerpt": "Your own provider accounts Owners and admins can connect an account on the Connections page: OpenRouter, OpenCode Go, OpenCode Zen, OpenAI, Anthropic, Google AI Studio or Vercel AI Gateway. Each needs an API key from that provider. Signing "
+    },
+    {
       "slug": "guides/quickstart-python",
       "title": "Python quickstart",
       "description": "Send a first request with the official OpenAI client, see which model answered, and stream the reply.",

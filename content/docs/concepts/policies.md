@@ -21,7 +21,8 @@ Owners and admins set these on the **Models** page.
 - **What matters most:** best quality, balanced or save money.
 - **Only models I choose:** tick them in a list. Otherwise Heimdall may use any.
 - **Models to never use:** always left out.
-- **Keep my data out of training:** use only computers that neither keep nor train on what you send.
+- **Keep my data out of training:** use only computers, your own connections included, that say they neither keep nor train on what you send. It does not cover the task reader or the judge.
+- **Connections:** use any of your [connected accounts](/docs/concepts/connections), prefer some, or use only some.
 - **Spending cap:** set by the person who runs the server. A request that could pass it is refused before it is sent.
 
 Rules are about models, never whole companies.
