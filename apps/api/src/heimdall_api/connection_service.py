@@ -65,8 +65,19 @@ from .plan_usage import (
 )
 from .plan_usage import PlanState as UsagePlanState
 from .routing import AUTO, Ask
+from .score_file import Entry, ScoreFile
 from .workspace_lists import WorkspaceLists, listed_rows
-from .workspace_offers import Listed, Merged, Own, WorkspaceOffers, add_cards, evaluate, merge
+from .workspace_offers import (
+    Listed,
+    Merged,
+    Own,
+    Scores,
+    WorkspaceOffers,
+    add_cards,
+    evaluate,
+    merge,
+    scored,
+)
 
 log = logging.getLogger(__name__)
 
@@ -346,6 +357,7 @@ class ConnectionService:
     ) -> None:
         """`base` is the scorecard's own catalog, needed for models only a list shows."""
         self._lists = lists
+        self._scores: Scores | None = None
         # Its shared scores would be applied again for every request; own models have none.
         self._base = None if base is None else replace(base, shared=None)
         self._listing = asyncio.Semaphore(LISTINGS_AT_ONCE)
@@ -370,6 +382,13 @@ class ConnectionService:
     def set_cards(self, cards: Sequence[Mapping[str, Any]]) -> None:
         """Match offers with these cards from the next request on."""
         self._cards = tuple(cards)
+
+    def set_scores(self, scores: ScoreFile) -> None:
+        """Give models that only a workspace's lists hold this file's scores."""
+        by_model: dict[str, list[Entry]] = {}
+        for entry in scores.scores:
+            by_model.setdefault(entry.model_id, []).append(entry)
+        self._scores = scores.date, by_model
 
     def rest_connection(
         self,
@@ -620,7 +639,8 @@ class ConnectionService:
         merged = await merge(shared, own, _as_read)
         found = self._with_own(workspace, merged, now.date())
         added = frozenset((o.connection, o.id) for o in found.added)
-        return _View(found.offers, found.cards, added, known)
+        cards = tuple(scored(card, self._scores) for card in found.cards)
+        return _View(found.offers, cards, added, known)
 
     def _with_own(self, workspace: str, merged: Merged, today: date) -> WorkspaceOffers:
         """`add_cards`, worked out again only when something it reads has changed."""
@@ -673,7 +693,11 @@ class ConnectionService:
         if not rows:
             return {}
         shared = await self._stored_offers(stored)
-        return await asyncio.to_thread(self._evaluate, rows, shared, self._cards, now.date())
+        found = await asyncio.to_thread(self._evaluate, rows, shared, self._cards, now.date())
+        return {
+            name: [own._replace(identity=scored(own.identity, self._scores)) for own in offers]
+            for name, offers in found.items()
+        }
 
     @staticmethod
     def _evaluate(

@@ -18,6 +18,7 @@ from .offer import Offer
 from .offer_card import as_card
 from .offer_catalog import NOT_CHAT_KINDS, offer_problem
 from .offer_matching import CardIndex, match_card
+from .score_file import Entry, _merged
 
 type FillGaps = Callable[[str, Sequence[Offer]], Awaitable[list[Offer]]]
 """`OfferStore.fill_gaps`."""
@@ -56,6 +57,18 @@ async def merge(shared: Iterable[Offer], own: Iterable[Offer], fill_gaps: FillGa
     for connection, offers in fresh.items():
         added.extend(await fill_gaps(connection, offers))
     return Merged(shared, tuple(added))
+
+
+type Scores = tuple[date, Mapping[str, Sequence[Entry]]]
+"""The score file's date, and its scores by model id."""
+
+
+def scored(card: Card, scores: Scores | None) -> Card:
+    """A card made from a list's offer, with the score file's scores for its exact id."""
+    if scores is None or not card.get("generated") or card.get("scores"):
+        return card
+    day, by_model = scores
+    return _merged({**card, "scores": []}, by_model.get(card["model_id"], ()), day)
 
 
 def _own_name(offer: Offer, model: str) -> bool:

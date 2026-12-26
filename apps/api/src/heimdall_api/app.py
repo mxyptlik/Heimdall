@@ -54,6 +54,7 @@ from .rediscovery import Priced, Rediscovery
 from .refresh import DEFAULT_INTERVAL, Refresher
 from .routing import AUTO, Router
 from .score_fetch import ScoreFetch
+from .score_file import ScoreFile
 from .signin import SignIn
 from .sources import SOURCES
 from .usage import key_usage_route
@@ -264,9 +265,14 @@ def create_app(settings: Settings) -> FastAPI:
                     take,
                     cards=read_cards(SCORECARD) if scored else (),
                 )
+
+                def take_scores(file: ScoreFile) -> None:
+                    rediscovery.set_scores(file)
+                    connection_service.set_scores(file)
+
                 if settings.scores_url is not None and settings.scores_file is not None:
                     scores = ScoreFetch(
-                        settings.scores_url, settings.scores_file, client, rediscovery.set_scores
+                        settings.scores_url, settings.scores_file, client, take_scores
                     )
                 await rediscovery.first_check()  # So that a restart loses no model.
                 if scored:  # It loads the kept file, without holding up the start.
