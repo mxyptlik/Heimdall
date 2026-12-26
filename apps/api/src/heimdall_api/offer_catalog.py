@@ -29,7 +29,7 @@ database, network, clock or randomness.
 """
 
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -252,6 +252,21 @@ class ModelOffers:
         return self.facts_for(offer).as_model(today=today)
 
 
+class Built:
+    """What has been worked out from one catalog's offers, so that it is done only once.
+
+    It belongs to that `OfferCatalog` (and the copies `replace` makes of it) and goes with it, so
+    nothing here outlives a change of its offers or reaches another workspace's catalog.
+    """
+
+    def __init__(self) -> None:
+        self.models: dict[tuple[str, int, date], tuple[Offer, Card, dict[str, Any], Model] | None]
+        self.models = {}
+        """By model, offer and date: the offer's card and model, or None when it has none."""
+        self.views: dict[Any, Any] = {}
+        """Router views over the offers last chosen; see `LiveRouter.with_offers`."""
+
+
 @dataclass(frozen=True)
 class OfferCatalog:
     """Matched models by card model id, and unmatched offer groups kept apart.
@@ -272,6 +287,7 @@ class OfferCatalog:
     stored: bool = False
     busy: Mapping[str, ApiError] = field(default_factory=dict)
     """Models left out only by a rate limit, with the answer to give if one is asked for."""
+    built: Built = field(default_factory=Built, compare=False, repr=False)
 
     @property
     def model_ids(self) -> tuple[str, ...]:
@@ -503,23 +519,64 @@ def select_offer(
     if group is None:
         return None
     day = today if today is not None else request.now.astimezone(UTC).date()
+    found = _usable_choice(catalog.built, group, request, connections, plans, day)
+    if found is None:
+        return None
+    choice = found[0]
+    price = price_for_offer(
+        choice.offer,
+        request.input_tokens,
+        effective_output_tokens(request, choice.offer),
+        request.now,
+    )
+    standard = nanos_for_offer(choice.offer, request.input_tokens)
+    return OfferSelection(group, choice, price, standard)
+
+
+def _built_model(
+    built: Built, group: ModelOffers, offer: Offer, day: date
+) -> tuple[Offer, Card, dict[str, Any], Model] | None:
+    """The offer's card and model under `group`, or None when it cannot be built.
+
+    Neither depends on the request, so each is built once for a catalog.
+    """
+    key = (group.model_id, id(offer), day)
+    if key in built.models:
+        kept = built.models[key]
+        if kept is None or (kept[0] is offer and kept[1] is group.card):
+            return kept
+    found = None
+    if offer.kind not in NOT_CHAT_KINDS:
+        try:
+            card = as_card(offer, {**group.card, "model_id": group.model_id})
+            model = make_model(card, day, image_ceiling(group.model_id))
+            found = (offer, group.card, card, model)
+        except (Unusable, KeyError, TypeError, ValueError, ArithmeticError, AttributeError):
+            pass
+    built.models[key] = found
+    return found
+
+
+def _usable_choice(
+    built: Built,
+    group: ModelOffers,
+    request: RequestFacts,
+    connections: Sequence[Connection],
+    plans: Mapping[uuid.UUID, PlanState] | None,
+    day: date,
+) -> tuple[ConnectionChoice, Offer, dict[str, Any], Model] | None:
+    """The best eligible offer that can be built, with its card and model."""
     remaining = group.offers
     while remaining:
         candidate_group = ModelOffers(group.model_id, group.card, remaining)
         choice = _diagnose(candidate_group, request, connections, plans).choice
         if choice is None:
             return None
-        if offer_problem(choice.offer, group.card, model_id=group.model_id, today=day) is not None:
+        found = _built_model(built, group, choice.offer, day)
+        if found is None:
             remaining = tuple(item for item in remaining if item is not choice.offer)
             continue
-        price = price_for_offer(
-            choice.offer,
-            request.input_tokens,
-            effective_output_tokens(request, choice.offer),
-            request.now,
-        )
-        standard = nanos_for_offer(choice.offer, request.input_tokens)
-        return OfferSelection(group, choice, price, standard)
+        return choice, choice.offer, found[2], found[3]
     return None
 
 
@@ -626,6 +683,37 @@ def best_cost(
     return None if price is None else price.cost_usd
 
 
+KEPT_VIEWS = 4
+
+
+def kept_view[T](
+    base: Catalog,
+    offers: OfferCatalog,
+    *,
+    request: RequestFacts,
+    connections: Sequence[Connection],
+    plans: Mapping[uuid.UUID, PlanState] | None,
+    today: date,
+    make: Callable[[Catalog], T],
+) -> T:
+    """`make(offer_backed_catalog(...))`, made again only when other offers are chosen.
+
+    Which offer serves each model is worked out for every request.
+    """
+    chosen = _chosen(offers, request, connections, plans, today)
+    key = (id(base), today, tuple((model_id, id(offer)) for model_id, offer, _, _ in chosen))
+    views = offers.built.views
+    kept = views.get(key)
+    if kept is not None and kept[0] is base:
+        found: T = kept[1]
+        return found
+    made = make(_catalog_of(base, chosen))
+    if len(views) >= KEPT_VIEWS:
+        views.clear()
+    views[key] = (base, made)
+    return made
+
+
 def offer_backed_catalog(
     base: Catalog,
     offers: OfferCatalog,
@@ -649,20 +737,33 @@ def offer_backed_catalog(
     first (as :meth:`heimdall_api.live.LiveRouter.with_offers` does).
     """
     day = today if today is not None else request.now.astimezone(UTC).date()
-    cards: list[Card] = []
-    models: dict[str, Model] = {}
+    chosen = _chosen(offers, request, connections, plans, day)
+    return _catalog_of(base, chosen)
+
+
+type Chosen = list[tuple[str, Offer, dict[str, Any], Model]]
+
+
+def _chosen(
+    offers: OfferCatalog,
+    request: RequestFacts,
+    connections: Sequence[Connection],
+    plans: Mapping[uuid.UUID, PlanState] | None,
+    day: date,
+) -> Chosen:
+    """For each model that can serve this request, the offer it uses, with its card and model."""
+    chosen: Chosen = []
     for model_id in sorted(offers.models):
         group = offers.models[model_id]
-        selection = select_offer(offers, model_id, request, connections, plans, today=day)
-        if selection is None:
-            continue
-        built = as_card(selection.offer, group.card)
-        try:
-            model = make_model(built, day, image_ceiling(model_id))
-        except Unusable:
-            continue
-        cards.append(built)
-        models[model_id] = model
+        found = _usable_choice(offers.built, group, request, connections, plans, day)
+        if found is not None:
+            chosen.append((model_id, found[1], found[2], found[3]))
+    return chosen
+
+
+def _catalog_of(base: Catalog, chosen: Chosen) -> Catalog:
+    cards: list[Card] = [card for _, _, card, _ in chosen]
+    models = {model_id: model for model_id, _, _, model in chosen}
     return Catalog(
         version=base.version,
         cards=tuple(cards),

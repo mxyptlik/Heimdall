@@ -23,6 +23,7 @@ import asyncio
 import copy
 import logging
 import math
+import threading
 import uuid
 from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -254,8 +255,22 @@ def _cards_from_offers(offers: Sequence[Offer], model: str) -> list[dict[str, An
 
 
 KEPT_OWN = 256
+KEPT_CATALOGS = 64
+"""How many workspaces' matched offers are kept, so that the next request need not match them."""
+KEPT_OFFERS = 20_000
+"""And how many offers they may hold between them, which is what takes the memory."""
+SMALL_OFFERS = 200
+"""Work on no more offers than this does not queue behind bigger work."""
 _OFFER_WORK = ThreadPoolExecutor(max_workers=2, thread_name_prefix="offers")
 """Two: the work holds the interpreter's lock, so more threads would not finish sooner."""
+_SMALL_WORK = ThreadPoolExecutor(max_workers=1, thread_name_prefix="offers-small")
+"""Its own thread, so that a small workspace takes turns with the big ones."""
+
+
+async def _run[T](size: int | None, work: Callable[[], T]) -> T:
+    """Run offer work in the thread for its size."""
+    pool = _SMALL_WORK if size is not None and size <= SMALL_OFFERS else _OFFER_WORK
+    return await asyncio.get_running_loop().run_in_executor(pool, work)
 
 
 def offers_for_model(
@@ -382,6 +397,12 @@ class ConnectionService:
             tuple[Any, Any, tuple[Offer, ...], tuple[Mapping[str, Any], ...]],
         ] = {}
         """What a workspace's own offers add, at most `KEPT_OWN` of them."""
+        self._catalogs: dict[
+            tuple[str, ConnectionPolicy, frozenset[tuple[str, str]]],
+            tuple[Any, tuple[Any, ...], OfferCatalog],
+        ] = {}
+        """By workspace, matched offers with all they were matched from; see `_kept_catalog`."""
+        self._catalogs_lock = threading.Lock()
 
     def set_cards(self, cards: Sequence[Mapping[str, Any]]) -> None:
         """Match offers with these cards from the next request on."""
@@ -861,8 +882,10 @@ class ConnectionService:
 
         The loop's shared pool also does name lookups, which must not wait behind this.
         """
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(_OFFER_WORK, partial(work, *args, **kwargs))
+        # A router's view says how big it is; see `LiveRouter.offer_count`.
+        owner = getattr(getattr(work, "func", None), "__self__", None)
+        size = getattr(owner, "offer_count", None)
+        return await _run(size, partial(work, *args, **kwargs))
 
     async def with_offers(
         self,
@@ -895,13 +918,16 @@ class ConnectionService:
         )
         day = facts.now.astimezone(UTC).date()
         # Building a model for each name is CPU work too, so it also stays off the event loop.
-        return await self.off_loop(
-            live.with_offers,
-            catalog,
-            request=facts,
-            connections=connections,
-            plans=plans,
-            today=day,
+        return await _run(
+            len(catalog.matched),
+            partial(
+                live.with_offers,
+                catalog,
+                request=facts,
+                connections=connections,
+                plans=plans,
+                today=day,
+            ),
         )
 
     async def can_serve(
@@ -1099,13 +1125,50 @@ class ConnectionService:
         frozen._model_resting = dict(self._model_resting)
         frozen._cooling = dict(self._cooling)
         frozen._rate_limited = set(self._rate_limited)
-        catalog = await self.off_loop(
-            frozen._requested_catalog, stored, policy, view, facts, snapshots
+        catalog = await _run(
+            len(view.offers),
+            partial(frozen._requested_catalog, workspace, stored, policy, view, facts, snapshots),
         )
         return catalog, stored, plans, facts
 
+    def _kept_catalog(
+        self,
+        workspace: str,
+        stored: Sequence[Connection],
+        policy: ConnectionPolicy,
+        view: _View,
+        today: date,
+    ) -> OfferCatalog:
+        """`_offer_catalog`, worked out again only when something it reads has changed."""
+        now = self._now()
+        mine = {item.id for item in stored}
+        out = (
+            {k for k, until in self._withdrawn.items() if until > now and k[0] in mine},
+            {k for k, until in self._model_resting.items() if until > now and k[0] in mine},
+            {(c.id, name) for c in stored for name, until in c.withdrawn if until > now},
+        )
+        cards = self._cards
+        read = (today, view.known, tuple(stored), out, view.cards, view.offers)
+        key = (workspace, policy, view.added)
+        with self._catalogs_lock:
+            kept = self._catalogs.pop(key, None)
+        if kept is None or kept[0] is not cards or kept[1] != read:
+            catalog = self._offer_catalog(
+                stored, policy, view.offers, today=today, cards=view.cards, known=view.known
+            )
+            kept = (cards, read, catalog)
+        with self._catalogs_lock:
+            self._catalogs[key] = kept  # Newest last.
+            held = sum(len(read[-1]) for _, read, _ in self._catalogs.values())
+            while len(self._catalogs) > 1 and (
+                len(self._catalogs) > KEPT_CATALOGS or held > KEPT_OFFERS
+            ):
+                held -= len(self._catalogs.pop(next(iter(self._catalogs)))[1][-1])
+        return kept[2]
+
     def _requested_catalog(
         self,
+        workspace: str,
         stored: Sequence[Connection],
         policy: ConnectionPolicy,
         view: _View,
@@ -1114,9 +1177,7 @@ class ConnectionService:
     ) -> OfferCatalog:
         """The catalog for one request, with the models it may only wait for marked busy."""
         today = facts.now.date()
-        catalog = self._offer_catalog(
-            stored, policy, view.offers, today=today, cards=view.cards, known=view.known
-        )
+        catalog = self._kept_catalog(workspace, stored, policy, view, today)
         # The router leaves out a model that is only waiting, or finds what is left too dear.
         # If its own rules then leave it nothing, it says "busy" for that model.
         busy: dict[str, ApiError] = {}
