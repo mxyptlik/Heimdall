@@ -623,10 +623,17 @@ class Calls:
     async def _fall_back(self, call: Call, exc: ProviderRefused) -> Call | None:
         """After a certain refusal, try another connection first, then a backup model."""
         self._rest_connection(call.plan, exc)
-        moved = await self._fail_over_connection(call)
+        unpaid: list[str] = []
+        moved = await self._fail_over_connection(call, unpaid)
         if moved is not None:
             return moved
-        if _only_this_model(call.plan, exc):
+        if (
+            unpaid
+            and self._ledger.own_key_spend
+            and (exc.status in _UNAVAILABLE or exc.status == 402)
+        ):
+            pass  # A connection that sells the model was never tried, only for money.
+        elif _only_this_model(call.plan, exc):
             pass  # Only this connection refused the model, so nothing wider rests.
         # No money on the workspace's own account: its other connections may still pay.
         elif exc.status in _UNAVAILABLE or (
@@ -714,7 +721,9 @@ class Calls:
             return replace(call, hold=fresh, plan=plan, backups=call.backups[tried:])
         return None
 
-    async def _fail_over_connection(self, call: Call) -> Call | None:
+    async def _fail_over_connection(
+        self, call: Call, unpaid: list[str] | None = None
+    ) -> Call | None:
         """Move to the next eligible connection for the same model after a certain refusal."""
         if (
             self._connections is None
@@ -788,6 +797,8 @@ class Calls:
                         memory=new_plan.connection_memory,
                     )
             except OverCap:
+                if unpaid is not None:
+                    unpaid.append(new_plan.model)
                 serving = next_serving
                 continue
             except (Suspended, KeyRevoked, TooManyRunning, LookupError):

@@ -429,7 +429,9 @@ async def test_with_balance_without_a_conversation_does_not_scan_the_sessions(
     assert got == Preferences() and balance.cap_nanos == 1 and saved is None
     _, _, empty = await world.store.with_balance(key, [])
     assert empty is None
-    plan = await pool.fetch("EXPLAIN (ANALYZE, COSTS OFF) " + _WITH_BALANCE, workspace, key_id, [])
+    plan = await pool.fetch(
+        "EXPLAIN (ANALYZE, COSTS OFF) " + _WITH_BALANCE, workspace, key_id, [], False
+    )
     lines = [row[0] for row in plan]
     assert not [line for line in lines if "sessions" in line and "never executed" not in line]
 

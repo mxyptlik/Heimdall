@@ -100,6 +100,8 @@ class _View:
     best: Pick | None
     money: int | None
     """What the workspace could spend if nothing else were running."""
+    free: frozenset[str] | None = None
+    """Models no money rules out, as a plan serves them. None unless own keys are counted."""
 
 
 class LiveRouter:
@@ -253,12 +255,14 @@ class LiveRouter:
         setting: Setting | None = None,
         left_nanos: int | None = None,
         busy_nanos: int = 0,
+        free: frozenset[str] | None = None,
     ) -> Decision:
         """`left_nanos` is what the workspace may still spend, if that should count, and
-        `busy_nanos` what its other running requests hold for the moment."""
+        `busy_nanos` what its other running requests hold for the moment. No money rules out a
+        model in `free`."""
         target = ask.model if ask.model != AUTO else chosen.pinned_model
         if left_nanos is not None and target is not None:
-            self._refuse_if_never_fits(ask, chosen.rules, target, left_nanos + busy_nanos)
+            self._refuse_if_never_fits(ask, chosen.rules, target, left_nanos + busy_nanos, free)
         if ask.model != AUTO:
             resolved = resolve_model_id(ask.model)
             if resolved.aliased:
@@ -267,7 +271,7 @@ class LiveRouter:
                 ask, chosen.rules, requested=resolved.requested, alias_used=resolved.alias_used
             )
             if left_nanos is not None:
-                self._wait_if_too_dear(ask, left_nanos + busy_nanos, left_nanos)
+                self._wait_if_too_dear(ask, left_nanos + busy_nanos, left_nanos, free)
             return named
         if chosen.pinned_model is not None and chosen.pinned_model not in self._catalog.models:
             if chosen.pinned_model in self._catalog.known:
@@ -288,7 +292,9 @@ class LiveRouter:
         said = ask.task
         if pin is not None and said is None:
             ask = replace(ask, task=pin.task)  # Nothing new was said about the work.
-        view = self._look(ask, chosen.rules, setting or chosen.setting, left_nanos, busy_nanos)
+        view = self._look(
+            ask, chosen.rules, setting or chosen.setting, left_nanos, busy_nanos, free
+        )
         if pin is not None:
             found = self._go_on(view, pin, seen_twice=said is not None and said == pin.task)
             if said is None and pin.task is not None:
@@ -305,6 +311,7 @@ class LiveRouter:
         setting: Setting,
         left_nanos: int | None,
         busy_nanos: int,
+        free: frozenset[str] | None = None,
     ) -> _View:
         task = self._catalog.tasks.get(ask.task or "")
         basis = "task" if task else "unknown_task" if ask.task else "no_task_given"
@@ -320,14 +327,16 @@ class LiveRouter:
             today=self._today(),
         )
         resting = self._resting_now(rules.no_training)
-        too_dear = self._too_dear(ask, left_nanos)
+        too_dear = self._too_dear(ask, left_nanos) - (free or frozenset())
         lineup = self._lineups.get(kind, ask.input_tokens, resting, too_dear)
         # The same price as on the receipt, so that the receipt explains the choice.
         backups = MOST_PRIVATE_BACKUPS if rules.no_training else MOST_BACKUPS
         tokens = ask.input_tokens
         best = pick_from(lineup.fields(setting), lambda p: lineup.cost(p.who, tokens), backups)
         money = None if left_nanos is None else left_nanos + busy_nanos
-        return _View(ask, task or GENERAL, basis, setting, rules, resting, lineup, best, money)
+        return _View(
+            ask, task or GENERAL, basis, setting, rules, resting, lineup, best, money, free
+        )
 
     def _too_dear(self, ask: Ask, left_nanos: int | None) -> frozenset[str]:
         """The models whose hold would not fit in what is left."""
@@ -555,9 +564,32 @@ class LiveRouter:
         found = []
         for name, answer in context.offers.busy.items():
             rested = self._once_rested(context, name, answer)
-            if rested._look(view.ask, view.rules, view.setting, view.money, 0).best is not None:
+            free = view.free
+            if free is not None and self._plan_once_rested(context, view.ask, name, answer):
+                free = free | {name}
+            if rested._look(view.ask, view.rules, view.setting, view.money, 0, free).best:
                 found.append(answer)
         return min(found, key=lambda answer: answer.retry_after or 0, default=None)
+
+    def _plan_once_rested(
+        self, context: _OfferContext, ask: Ask, name: str, answer: ApiError
+    ) -> bool:
+        """Whether a plan would serve this waiting model, so that no money rules it out."""
+        group = answer.group if isinstance(answer, ModelWaiting) else None
+        group = group or context.offers.models[name]
+        resting = context.request.resting
+        chosen = diagnose_connections(
+            # As in `plan_served`: a conversation may move back to a plan.
+            replace(
+                context.request,
+                resting=frozenset(),
+                may_move_back=not ask.turns.tool_result_last,
+            ),
+            context.connections,
+            group.offers,
+            {k: v for k, v in (context.plans or {}).items() if k not in resting},
+        ).choice
+        return chosen is not None and chosen.paid_by == "plan"
 
     def _once_rested(self, context: _OfferContext, name: str, answer: ApiError) -> "LiveRouter":
         """A router over one waiting model, as if nothing were resting."""
@@ -574,24 +606,35 @@ class LiveRouter:
         )
         return LiveRouter(catalog, clock=self._clock, today=self._today)
 
-    def _refuse_if_never_fits(self, ask: Ask, rules: Rules, model: str, money: int) -> None:
+    def _refuse_if_never_fits(
+        self, ask: Ask, rules: Rules, model: str, money: int, free: frozenset[str] | None
+    ) -> None:
         """A waiting model dearer than the whole cap is over the cap, not "busy"."""
         context = self._offer_context
         model = resolve_model_id(model).resolved
         answer = None if context is None else context.offers.busy.get(model)
         if context is None or answer is None or customer_refuses(model, rules) is not None:
             return
+        if free is not None and self._plan_once_rested(context, ask, model, answer):
+            return
         rested = self._once_rested(context, model, answer)
         if model in rested._catalog.models and rested._most(model, ask) > money:
             message = "What is left under the spending cap is too little for this request."
             raise ApiError(402, "BUDGET_EXCEEDED", message)
 
-    def _wait_if_too_dear(self, ask: Ask, money: int, left: int) -> None:
+    def _wait_if_too_dear(
+        self, ask: Ask, money: int, left: int, free: frozenset[str] | None
+    ) -> None:
         """Say "busy", not "over the cap", when only a waiting connection is cheap enough."""
         context = self._offer_context
         answer = None if context is None else context.offers.busy.get(ask.model)
         if context is None or answer is None or self._most(ask.model, ask) <= left:
             return
+        if free is not None:
+            if ask.model in free:
+                return  # A plan serves it now.
+            if self._plan_once_rested(context, ask, ask.model, answer):
+                raise answer
         rested = self._once_rested(context, ask.model, answer)
         if ask.model in rested._catalog.models and rested._most(ask.model, ask) <= money:
             raise answer

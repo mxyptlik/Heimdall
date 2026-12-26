@@ -14,7 +14,13 @@ from fastapi import Request, Response
 
 from . import caller
 from .access import Access, Key
-from .books import DB_ERRORS, book, key_limit_reached, ledger_errors
+from .books import (
+    DB_ERRORS,
+    book,
+    key_limit_reached,
+    ledger_errors,
+    own_limit_reached,
+)
 from .calls import Call, Calls, Plan
 from .connection_policy import ConnectionPolicy
 from .connection_service import (
@@ -254,11 +260,13 @@ class Answers:
                 connection_policy = connection_policy_for(wishes, api_key)
                 if memory is not None:
                     memory.allowed_providers = connection_policy.allowed_providers
-            left, held = balance.left_nanos, balance.held_nanos
+            left = None if balance.unlimited else balance.left_nanos
+            held = balance.held_nanos
             mine = live.for_workspace(workspace_id)
             routing = mine
+            through_plan: frozenset[str] | None = None
             if self._connections is not None:
-                routing = await self._connections.with_offers(
+                routing, through_plan = await self._connections.view_for(
                     mine,
                     workspace_id,
                     format_name=fmt.name,
@@ -268,9 +276,13 @@ class Answers:
                     conversation_connection=sticky_connection,
                     connection_policy=connection_policy,
                     pinned=wishes.pinned_model,
+                    # No money limit refuses a plan, so it rules out no model a plan serves.
+                    find_plan_served=self._ledger.own_key_spend and left is not None,
                 )
             try:
-                decide = partial(routing.decide, ask, pin, wishes, setting, left, held)
+                decide = partial(
+                    routing.decide, ask, pin, wishes, setting, left, held, through_plan
+                )
                 # A view over the workspace's offers is this request's own, and big, so it is
                 # looked through off the event loop. The shared router changes on the loop.
                 if self._connections is None or routing is mine:
@@ -280,6 +292,8 @@ class Answers:
             except ApiError as exc:
                 if balance.of_key and exc.code == "BUDGET_EXCEEDED":
                     raise key_limit_reached() from exc
+                if balance.own_key and exc.code == "BUDGET_EXCEEDED":
+                    raise own_limit_reached() from exc
                 raise
         else:
             assert table is not None  # noqa: S101 - load_settings makes one of them
@@ -293,11 +307,23 @@ class Answers:
             "caller": caller.describe(request.headers),
             "ignored_fields": _shorter(ignored),
         }
-        serving: Serving | None = None
-        if self._connections is not None:
-            serving = await self._connections.resolve(
+
+        async def or_wait_for_plan(refused: ApiError) -> ApiError:
+            """A table ignores money and plans, so a refusal may only mean a plan is resting.
+
+            With published scores the router has already said so.
+            """
+            if (
+                table is None
+                or self._connections is None
+                or not self._ledger.own_key_spend
+                or balance.unlimited
+                or not (refused.status == 402 or refused.code == NO_SUITABLE_CONNECTION)
+            ):
+                return refused
+            waiting = await self._connections.plan_wait(
                 workspace_id,
-                model=chosen.choice.model,
+                models=list(models) if ask.model == AUTO else [ask.model],
                 format_name=fmt.name,
                 ask=ask,
                 no_training=wishes.no_training,
@@ -305,6 +331,23 @@ class Answers:
                 conversation_connection=sticky_connection,
                 connection_policy=connection_policy,
             )
+            return waiting or refused
+
+        serving: Serving | None = None
+        if self._connections is not None:
+            try:
+                serving = await self._connections.resolve(
+                    workspace_id,
+                    model=chosen.choice.model,
+                    format_name=fmt.name,
+                    ask=ask,
+                    no_training=wishes.no_training,
+                    named_connection=named_connection,
+                    conversation_connection=sticky_connection,
+                    connection_policy=connection_policy,
+                )
+            except ApiError as exc:
+                raise await or_wait_for_plan(exc) from exc
         if serving is None:
             memory = None
         snapshot = policy_snapshot(
@@ -436,28 +479,31 @@ class Answers:
 
         await _still_there(request)
         hold = Hold(uuid.uuid4(), uuid.uuid4(), api_key.id)
-        async with ledger_errors():
-            try:
-                claim = await ledger.reserve(
-                    workspace_id,
-                    plan.model,
-                    plan.held_nanos,
-                    digest,
-                    key,
-                    fmt.name,
-                    body["model"],
-                    plan.decision,
-                    plan.session,
-                    hold=hold,
-                    attribution=plan.attribution,
-                    memory=memory,
-                )
-            except DB_ERRORS:
-                # It may have been saved all the same, and nothing will be sent for it.
-                if memory is not None and plan.connection_id is not None:
-                    memory.attempted.discard(plan.connection_id)
-                self._spawn(book(lambda: ledger.undo(hold, plan.session, memory=memory)))
-                raise
+        try:
+            async with ledger_errors():
+                try:
+                    claim = await ledger.reserve(
+                        workspace_id,
+                        plan.model,
+                        plan.held_nanos,
+                        digest,
+                        key,
+                        fmt.name,
+                        body["model"],
+                        plan.decision,
+                        plan.session,
+                        hold=hold,
+                        attribution=plan.attribution,
+                        memory=memory,
+                    )
+                except DB_ERRORS:
+                    # It may have been saved all the same, and nothing will be sent for it.
+                    if memory is not None and plan.connection_id is not None:
+                        memory.attempted.discard(plan.connection_id)
+                    self._spawn(book(lambda: ledger.undo(hold, plan.session, memory=memory)))
+                    raise
+        except ApiError as exc:
+            raise await or_wait_for_plan(exc) from exc
         if isinstance(claim, Replay):
             return replayed(claim, stream)
         call = Call(

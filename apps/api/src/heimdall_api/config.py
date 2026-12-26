@@ -76,6 +76,8 @@ class Settings:
     """Where the shared score file is downloaded from. None turns it off; there is no default."""
     scores_file: Path | None = None
     """Where the last good score file is kept. Set whenever `scores_url` is."""
+    own_key_spend: bool = False
+    """Whether calls on a workspace's own key count against its own limit, not the cap."""
 
     @property
     def models(self) -> Mapping[str, Model]:
@@ -226,6 +228,13 @@ def _scores(env: Mapping[str, str]) -> tuple[str | None, Path | None]:
     return url, path
 
 
+def _switch(env: Mapping[str, str], name: str) -> bool:
+    given = env.get(name, "").strip().lower()
+    if given not in ("", "off", "on"):
+        raise ConfigError(f"{name} must be on or off")
+    return given == "on"
+
+
 def _plan_backoff(env: Mapping[str, str]) -> tuple[float, int, float]:
     """Unknown-renewal waits: start seconds, growth factor and cap seconds.
 
@@ -351,4 +360,5 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         google_api_key=google_api_key,
         scores_url=scores_url,
         scores_file=scores_file,
+        own_key_spend=_switch(env, "HEIMDALL_OWN_KEY_SPEND"),
     )
