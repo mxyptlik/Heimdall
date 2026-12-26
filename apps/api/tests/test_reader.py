@@ -12,11 +12,11 @@ import asyncpg
 import httpx
 import pytest
 
-from heimdall_api import db
+from heimdall_api import db, reader
 from heimdall_api.access import Access, Limits
 from heimdall_api.adapters import LOOKUP_PROVIDERS
 from heimdall_api.formats import FORMATS, Format
-from heimdall_api.ledger import Balance, Ledger
+from heimdall_api.ledger import Balance, Ending, Hold, Ledger
 from heimdall_api.ranking import load_tasks
 from heimdall_api.reader import (
     CUT_MARK,
@@ -336,15 +336,28 @@ async def test_no_call_is_made_past_a_limit_and_the_reader_is_not_blamed(bench: 
     assert await bench.read() is not None
 
 
-async def test_a_single_slot_is_free_again_when_the_reading_returns(bench: Bench) -> None:
+async def test_a_single_slot_is_free_again_when_the_reading_returns(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
     await bench.limit(running=1)
     assert await bench.read() is not None
     assert await bench.read() is not None
     bench.maker.delay = 30
-    # The last fifth of the time is for settling: long enough here for a busy database.
-    bench.reader = bench.make(timeout_s=5)
+    # The model is still given up on after 4 s. Everything left is for settling, so that how
+    # busy the machine is cannot decide whether `read` returns before the hold is settled.
+    monkeypatch.setattr(reader, "_ASKING_PART", 4 / 60)
+    bench.reader = bench.make(timeout_s=60)
+    settle = bench.ledger.settle_unknown
+
+    async def slow_settle(hold: Hold, ending: Ending) -> None:
+        await asyncio.sleep(1.5)  # `read` has to wait for this, not leave it running.
+        await settle(hold, ending)
+
+    monkeypatch.setattr(bench.ledger, "settle_unknown", slow_settle)
     assert await bench.read() is None
     assert (await bench.balance()).held_nanos == 0
+    bench.maker.delay = 0
+    assert await bench.read() is not None
 
 
 @pytest.mark.own_database
