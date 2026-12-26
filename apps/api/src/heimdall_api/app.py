@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import uuid
-from collections.abc import AsyncIterator, Coroutine
+from collections.abc import AsyncIterator, Coroutine, Mapping
 from contextlib import asynccontextmanager, suppress
 from datetime import timedelta
 from typing import Annotated, Any, Literal
@@ -41,6 +41,7 @@ from .plan_routes import (
     keep_plan_usage,
     record_call_refusal,
     record_call_success,
+    record_serving_usage,
 )
 from .plan_usage import PlanUsageStore, refusal_proves_used_up
 from .preferences import PreferenceStore
@@ -162,11 +163,20 @@ def create_app(settings: Settings) -> FastAPI:
                     plan.connection_provider, exc.status, exc.reason, exc.body
                 )
 
-            async def observe_success(plan: Plan) -> None:
+            async def observe_success(
+                plan: Plan, usage: Mapping[str, Any], workspace: str | None
+            ) -> None:
                 await record_call_success(
                     plan_usage,
                     connection_id=plan.connection_id,
                     provider=plan.connection_provider,
+                )
+                await record_serving_usage(
+                    plan_usage,
+                    connection_id=plan.connection_id,
+                    provider=plan.connection_provider,
+                    workspace=workspace,
+                    usage=usage,
                 )
 
             calls = Calls(

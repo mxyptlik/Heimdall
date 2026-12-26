@@ -44,6 +44,7 @@ from .plan_usage import (
     classify_error,
     fetch_opencode_go_usage,
     fetch_openrouter_credits,
+    parse_opencode_serving_usage,
     proves_used_up,
     refusal_proves_used_up,
     safe_code,
@@ -205,6 +206,14 @@ class PlanUsageRefresher:
     def _due(self, snapshot: PlanSnapshot, moment: datetime) -> bool:
         if snapshot.next_check_at is not None and snapshot.next_check_at > moment:
             return False
+        if (
+            # Only ``mark_due`` puts a time on a healthy row with no failed check.
+            snapshot.next_check_at is not None
+            and snapshot.state is PlanState.OK
+            and not snapshot.limit_reached
+            and snapshot.attempts == 0
+        ):
+            return True
         if snapshot.renews_at is not None and snapshot.renews_at <= moment:
             return True
         if snapshot.limit_reached or snapshot.state in {
@@ -555,6 +564,23 @@ async def record_call_refusal(
         at=at,
         backoff=backoff,
     )
+
+
+async def record_serving_usage(
+    store: PlanUsageStore,
+    *,
+    connection_id: uuid.UUID | str | None,
+    provider: str | None,
+    workspace: str | None,
+    usage: Mapping[str, object],
+    at: datetime | None = None,
+) -> bool:
+    """Check an OpenCode Go plan's usage soon when a reply was billed to the paid balance."""
+    if connection_id is None or provider != "opencode-go" or workspace is None:
+        return False
+    if parse_opencode_serving_usage(usage).billing_source != "balance":
+        return False
+    return await store.mark_due(connection_id, workspace=workspace, at=at)
 
 
 async def record_call_success(

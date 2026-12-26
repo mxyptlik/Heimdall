@@ -12,7 +12,7 @@ import logging
 import math
 import re
 import uuid
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -271,7 +271,8 @@ async def _caller_gone(request: Request) -> None:
 
 # Answers True when the refusal shows the connection's plan ran out.
 RefusalObserver = Callable[[Plan, ProviderRefused], Awaitable[bool | None]]
-SuccessObserver = Callable[[Plan], Awaitable[None]]
+# Given the reply's raw usage and who asked.
+SuccessObserver = Callable[[Plan, Mapping[str, Any], str | None], Awaitable[None]]
 
 
 class Calls:
@@ -316,12 +317,12 @@ class Calls:
         except Exception as error:
             log.warning("plan usage observation failed: %s", type(error).__name__)
 
-    async def _succeed(self, call: Call) -> None:
+    async def _succeed(self, call: Call, outcome: Outcome) -> None:
         """Tell the plan usage recorder about a successful call, without failing it."""
         if self._observe_success is None:
             return
         try:
-            await self._observe_success(call.plan)
+            await self._observe_success(call.plan, outcome.usage, call.workspace)
         except asyncio.CancelledError:
             raise
         except Exception as error:
@@ -424,7 +425,7 @@ class Calls:
             await self._finish(call, outcome, "unknown", "PROVIDER_FAILED", None)
             raise ApiError(502, "PROVIDER_FAILED", _FAILED, billed="maybe")
         await self._finish(call, outcome, "succeeded", None, content)
-        await self._succeed(call)
+        await self._succeed(call, outcome)
         return Response(content, media_type="application/json", headers=call.headers)
 
     async def stream(self, call: Call, request: Request) -> Response:
@@ -538,7 +539,7 @@ class Calls:
         if outcome.finished and not outcome.failed:
             reply = bytes(kept) if call.keep_reply else None
             await self._finish(call, outcome, "succeeded", None, reply)
-            await self._succeed(call)
+            await self._succeed(call, outcome)
         elif left:
             await self._finish(call, outcome, "cancelled", "CANCELLED", None)
         else:

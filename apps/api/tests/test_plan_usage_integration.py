@@ -5,7 +5,7 @@ import json
 import logging
 import uuid
 from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -35,6 +35,7 @@ from heimdall_api.plan_routes import (
     record_call_success,
     record_limit_observation,
     record_provider_refusal,
+    record_serving_usage,
     show_plan_snapshot,
     supports_plan_usage,
 )
@@ -47,6 +48,7 @@ from heimdall_api.plan_usage import (
     PlanState,
     PlanUsageStore,
     PlanWindow,
+    is_available_at,
 )
 from heimdall_api.provider import OpenRouter, ProviderRefused
 
@@ -1672,3 +1674,164 @@ async def test_plan_usage_renewal_is_due_at_renews_at_even_if_effective_view_cle
         )
         await refresher.run_due()
     assert any((url, auth) == (OPENCODE_GO_USAGE_URL, f"Bearer {key}") for url, auth in calls)
+
+
+async def test_balance_billing_marks_only_this_workspaces_connection_due_once(
+    world: World,
+) -> None:
+    world.now[0] = NOW
+    workspace = await world.workspace()
+    other = await world.workspace()
+    go = await world.create(workspace, "opencode-go", "Go", "sk-balance-due-unique-key-0001")
+    await world.plans.record(
+        PlanSnapshot(
+            connection_id=go.id,
+            provider="opencode-go",
+            observed_at=NOW,
+            source="opencode-go-usage",
+            state=PlanState.OK,
+            windows=(PlanWindow(name="weekly", remaining=Decimal(5), limit=Decimal(100)),),
+        )
+    )
+
+    async def age() -> None:
+        await world.pool.execute(
+            "UPDATE core.plan_usage SET updated_at = now() - interval '6 minutes'"
+            " WHERE connection_id = $1",
+            go.id,
+        )
+
+    async def billed(source: str, asker: str | None, provider: str = "opencode-go") -> bool:
+        return await record_serving_usage(
+            world.plans,
+            connection_id=go.id,
+            provider=provider,
+            workspace=asker,
+            usage={"opencode": {"billing_source": source}},
+            at=NOW,
+        )
+
+    before = await world.plans.get(go.id, raw=True)
+    assert before is not None
+    assert not await billed("balance", workspace)  # written too recently
+    await age()
+    assert not await billed("go", workspace)
+    assert not await billed("balance", other)
+    assert not await billed("balance", None)
+    assert not await billed("balance", workspace, provider="openrouter")
+    assert await world.plans.get(go.id, raw=True) == before
+
+    assert await billed("balance", workspace)
+    marked = await world.plans.get(go.id, raw=True)
+    assert marked == replace(before, next_check_at=NOW)
+
+    calls: list[tuple[str, str]] = []
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(usage_handler(calls, opencode=OPENCODE_OK))
+    ) as client:
+        refresher = PlanUsageRefresher(
+            world.store, world.plans, client, interval=timedelta(hours=1), clock=lambda: NOW
+        )
+        written = await refresher.run_due()
+    assert go.id in {snapshot.connection_id for snapshot in written}
+    # The check that just ran holds the next one back.
+    assert not await billed("balance", workspace)
+
+
+async def test_balance_billing_leaves_a_limit_with_unknown_renewal_alone(world: World) -> None:
+    workspace = await world.workspace()
+    go = await world.create(workspace, "opencode-go", "Go", "sk-balance-limited-unique-key-01")
+    await record_limit_observation(
+        world.plans,
+        connection_id=go.id,
+        provider="opencode-go",
+        status=429,
+        body={"error": {"type": "rate_limit_error"}},
+        at=NOW,
+    )
+    await world.pool.execute(
+        "UPDATE core.plan_usage SET updated_at = now() - interval '6 minutes'"
+        " WHERE connection_id = $1",
+        go.id,
+    )
+    before = await world.plans.get(go.id, raw=True)
+    assert not await world.plans.mark_due(go.id, workspace=workspace, at=NOW)
+    assert await world.plans.get(go.id, raw=True) == before
+
+
+async def test_balance_billing_does_not_lift_a_limit_with_a_known_reset(world: World) -> None:
+    workspace = await world.workspace()
+    go = await world.create(workspace, "opencode-go", "Go", "sk-balance-reset-unique-key-0001")
+    reset = NOW + timedelta(hours=3)
+    await world.plans.record(
+        PlanSnapshot(
+            connection_id=go.id,
+            provider="opencode-go",
+            observed_at=NOW,
+            source="error",
+            state=PlanState.LIMITED,
+            limit_reached=True,
+            renews_at=reset,
+            next_check_at=reset,
+        )
+    )
+    await world.pool.execute(
+        "UPDATE core.plan_usage SET updated_at = now() - interval '6 minutes'"
+        " WHERE connection_id = $1",
+        go.id,
+    )
+    before = await world.plans.get(go.id, raw=True)
+    assert not await world.plans.mark_due(go.id, workspace=workspace, at=NOW)
+    assert await world.plans.get(go.id, raw=True) == before
+    shown = await world.plans.get(go.id, at=NOW)
+    assert shown is not None
+    assert not is_available_at(shown, NOW)
+
+
+async def test_a_failed_early_check_backs_off_and_is_not_marked_again(world: World) -> None:
+    workspace = await world.workspace()
+    go = await world.create(workspace, "opencode-go", "Go", "sk-balance-backoff-unique-key-01")
+    await world.plans.record(
+        PlanSnapshot(
+            connection_id=go.id,
+            provider="opencode-go",
+            observed_at=NOW,
+            source="opencode-go-usage",
+            state=PlanState.OK,
+        )
+    )
+    stored = await world.plans.get(go.id, raw=True)
+    assert stored is not None
+    deferred = await world.plans.defer_refresh(go.id, previous=stored, at=NOW)
+    assert deferred is not None and deferred.next_check_at is not None
+    later = deferred.next_check_at + timedelta(seconds=1)
+    async with httpx.AsyncClient() as client:
+        refresher = PlanUsageRefresher(
+            world.store, world.plans, client, interval=timedelta(hours=1)
+        )
+        assert not refresher._due(deferred, later)
+    await world.pool.execute(
+        "UPDATE core.plan_usage SET updated_at = now() - interval '6 minutes'"
+        " WHERE connection_id = $1",
+        go.id,
+    )
+    assert not await world.plans.mark_due(go.id, workspace=workspace, at=NOW)
+
+
+async def test_a_passed_check_time_on_a_limited_row_does_not_bring_its_poll_forward(
+    world: World,
+) -> None:
+    # One window used up with no reset time beside one with a known future reset.
+    snapshot = PlanSnapshot(
+        connection_id=uuid.uuid4(),
+        provider="opencode-go",
+        observed_at=NOW,
+        source="opencode-go-usage",
+        state=PlanState.UNKNOWN,
+        limit_reached=True,
+        renews_at=NOW + timedelta(days=2),
+        next_check_at=NOW + BACKOFF_START,
+    )
+    async with httpx.AsyncClient() as client:
+        refresher = PlanUsageRefresher(world.store, world.plans, client)
+        assert not refresher._due(snapshot, NOW + BACKOFF_START + timedelta(hours=1))
