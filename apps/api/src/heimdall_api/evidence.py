@@ -5,8 +5,10 @@ never what was asked or answered, and changes no pick. The router chose who got 
 this is observation and not a comparison.
 """
 
+import asyncio
 import math
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
@@ -14,6 +16,7 @@ from fastapi import APIRouter, Depends
 
 from .access import Access, Person
 from .db import Database
+from .errors import ApiError
 from .ledger import Ledger
 from .money import nanos_to_usd
 from .reader import API as READER
@@ -27,6 +30,10 @@ MOST_COUNTED = 10
 """Repeats are not independent: one key, and one conversation, counts this often in a bucket."""
 MINIMUM = 30
 """Under this many counted samples, no rate is shown."""
+MOST_AT_ONCE = 2
+"""Reads running on one server. The pool is shared with model requests, which must get through."""
+MOST_NAMED = 100
+"""Rows of kinds that callers named. A caller can name any number of kinds."""
 NOTE = (
     "This is observation, not a comparison: the router chose which model got which work."
     " Results are the ones callers reported."
@@ -120,6 +127,40 @@ GROUP BY origin, task, model, effort
 """
 
 
+class Limit:
+    """Few heavy reads at once, decided before any of them takes a database connection."""
+
+    def __init__(self) -> None:
+        self._running: dict[tuple[str, str], asyncio.Task[Any]] = {}
+        self._waiting: Counter[tuple[str, str]] = Counter()
+
+    async def run(
+        self, key: tuple[str, str], read: Callable[[], Awaitable[dict[str, Any]]]
+    ) -> dict[str, Any]:
+        """`key` is the workspace and the period. Callers asking the same share one read."""
+        task = self._running.get(key)
+        if task is None or task.cancelling():  # One being stopped is not joined.
+            if len(self._running) >= MOST_AT_ONCE or any(w == key[0] for w, _ in self._running):
+                raise ApiError(
+                    429,
+                    "REPORT_BUSY",
+                    "Reports are being worked out. Please try again in a few seconds.",
+                    retry_after=5,
+                )
+            task = self._running[key] = asyncio.ensure_future(read())
+            task.add_done_callback(lambda _: self._running.pop(key, None))
+        self._waiting[key] += 1
+        try:
+            return dict(await asyncio.shield(task))
+        finally:
+            self._waiting[key] -= 1
+            if not self._waiting[key]:
+                del self._waiting[key]
+                if not task.done():  # Nobody wants it any more: stop it and free its place.
+                    task.cancel()
+                    await asyncio.wait([task])
+
+
 def wilson(successes: int, n: int) -> tuple[float, float]:
     """The 95% Wilson score interval for a share. `n` must not be zero."""
     z = 1.959964
@@ -164,6 +205,19 @@ def _best(models: list[dict[str, Any]]) -> dict[str, Any] | None:
     return {k: found[k] for k in ("model", "effort", "pass_rate", "interval", "cost_per_success")}
 
 
+def named(rows: Iterable[Any]) -> tuple[list[dict[str, Any]], int]:
+    """The most used rows of kinds that callers named, and how many rows were left out."""
+    found = sorted(
+        (r for r in rows if r["origin"] == "caller"),
+        key=lambda r: (-r["requests"], r["task"], r["model"] or "", r["effort"] or ""),
+    )
+    kinds: dict[str, list[dict[str, Any]]] = {}
+    for r in found[:MOST_NAMED]:
+        kinds.setdefault(r["task"], []).append(_model(r))
+    shown = [{"task": task, "models": models} for task, models in sorted(kinds.items())]
+    return shown, max(0, len(found) - MOST_NAMED)
+
+
 async def read_evidence(
     pool: Database, workspace: str, period: Period, most: int = MOST_REQUESTS
 ) -> dict[str, Any]:
@@ -181,10 +235,11 @@ async def read_evidence(
             COMPLAINT,
             MOST_COUNTED,
         )
-    parts: dict[str, dict[str, list[dict[str, Any]]]] = {"reader": {}, "caller": {}}
+    kinds: dict[str, list[dict[str, Any]]] = {}
     for r in sorted(rows, key=lambda r: (-r["requests"], r["model"] or "", r["effort"] or "")):
-        if r["origin"] is not None:
-            parts[r["origin"]].setdefault(r["task"], []).append(_model(r))
+        if r["origin"] == "reader":
+            kinds.setdefault(r["task"], []).append(_model(r))
+    caller_named, left_out = named(rows)
     total = sum(r["requests"] for r in rows)
     return {
         "currency": "USD",
@@ -198,11 +253,10 @@ async def read_evidence(
         "without_a_kind": sum(r["requests"] for r in rows if r["origin"] is None),
         "kinds": [
             {"task": task, "best": _best(models), "models": models}
-            for task, models in sorted(parts["reader"].items())
+            for task, models in sorted(kinds.items())
         ],
-        "caller_named": [
-            {"task": task, "models": models} for task, models in sorted(parts["caller"].items())
-        ],
+        "caller_named": caller_named,
+        "caller_named_left_out": left_out,
     }
 
 
@@ -213,6 +267,7 @@ def evidence_routes(
     from .people import _private, database  # here, so that people.py may import this file
 
     routes = APIRouter(dependencies=[Depends(_private)])
+    limit = Limit()
 
     @routes.get("/v1/workspaces/{workspace}/evidence")
     async def evidence(
@@ -220,6 +275,8 @@ def evidence_routes(
     ) -> dict[str, Any]:
         async with database():
             await access().workspace(me, workspace)
-            return await read_evidence(ledger().pool, workspace, period)
+            return await limit.run(
+                (workspace, period), lambda: read_evidence(ledger().pool, workspace, period)
+            )
 
     return routes
