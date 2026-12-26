@@ -74,6 +74,14 @@ refusal is visible to the next request in the same process. A multi-worker deplo
 worker its own cooldown, which recovery simply waits out.
 """
 
+MODEL_RETRY_S = 6 * 60 * 60
+"""How long a model its provider refused as unavailable is not offered on that connection.
+
+Held in memory like the cooldown, under the connection's id, so it never reaches another
+workspace. After it the model is offered again, and one more refusal takes it away again. A new
+key is a new connection, so it starts with every model; a restart also forgets.
+"""
+
 _NOT_CANDIDATES = frozenset({"no_offer", "disabled", "connection_policy", "auto_switch_off"})
 """Exclusions that mean a connection could never have served this request."""
 
@@ -295,7 +303,7 @@ class ConnectionService:
         self._cooling: dict[uuid.UUID, datetime] = {}
         self._rate_limited: set[uuid.UUID] = set()
         """Which of the cooling connections are waiting out a rate limit."""
-        self._resting_models: dict[tuple[uuid.UUID, str], datetime] = {}
+        self._withdrawn: dict[tuple[uuid.UUID, str], datetime] = {}
 
     def set_cards(self, cards: Sequence[Mapping[str, Any]]) -> None:
         """Match offers with these cards from the next request on."""
@@ -324,27 +332,23 @@ class ConnectionService:
         else:
             self._rate_limited.discard(connection_id)
 
-    def rest_model(self, connection_id: uuid.UUID, model: str, *, for_s: int | None = None) -> None:
-        """Keep one model out of one connection; the connection goes on serving the others."""
-        wait = self._cooldown_s if for_s is None else for_s
-        until = self._now() + timedelta(seconds=wait)
-        key = (connection_id, model)
-        self._resting_models[key] = max(until, self._resting_models.get(key, until))
+    def withdraw_model(self, connection_id: uuid.UUID, model: str) -> None:
+        """Stop offering one model on one connection; the connection goes on serving others."""
+        until = self._now() + timedelta(seconds=MODEL_RETRY_S)
+        self._withdrawn[(connection_id, model)] = until
 
-    def _without_resting(
+    def _without_withdrawn(
         self, stored: Sequence[Connection], model: str, offers: Sequence[Offer]
     ) -> tuple[tuple[Offer, ...], str | None]:
-        """Drop offers on connections that just refused ``model``, and say which those were."""
+        """Drop offers on connections that may not use ``model``, and say which those were."""
         now = self._now()
-        self._resting_models = {
-            key: until for key, until in self._resting_models.items() if until > now
-        }
-        resting = {item.provider for item in stored if (item.id, model) in self._resting_models}
-        kept = tuple(item for item in offers if item.connection not in resting)
-        dropped = sorted({item.connection for item in offers if item.connection in resting})
+        self._withdrawn = {key: until for key, until in self._withdrawn.items() if until > now}
+        withdrawn = {item.provider for item in stored if (item.id, model) in self._withdrawn}
+        kept = tuple(item for item in offers if item.connection not in withdrawn)
+        dropped = sorted({item.connection for item in offers if item.connection in withdrawn})
         if not dropped:
             return kept, None
-        return kept, f"{model} was just refused as unavailable on: {', '.join(dropped)}"
+        return kept, f"{model} is not available to the key on: {', '.join(dropped)}"
 
     def resting_connections(self) -> frozenset[uuid.UUID]:
         """Connection ids currently cooling down after a refusal or transient failure."""
@@ -490,7 +494,7 @@ class ConnectionService:
         matched = offers_for_model(await self._stored_offers(stored), model, self._cards)
         allowed = tuple(item for item in matched if policy.allows(item.connection))
         allowed, off = _without_off(stored, model, allowed)
-        allowed, gone = self._without_resting(stored, model, allowed)
+        allowed, gone = self._without_withdrawn(stored, model, allowed)
         usable, problems = self._usable_offers(allowed, model, card, today=today)
         plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
         snapshots: Sequence[PlanSnapshot] = ()
@@ -617,7 +621,7 @@ class ConnectionService:
         matched = offers_for_model(await self._stored_offers(stored), model, self._cards)
         allowed = tuple(item for item in matched if policy.allows(item.connection))
         allowed, _ = _without_off(stored, model, allowed)
-        allowed, _ = self._without_resting(stored, model, allowed)
+        allowed, _ = self._without_withdrawn(stored, model, allowed)
         usable, _ = self._usable_offers(allowed, model, card, today=now.date())
         plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
         if stored and self._plans is not None:
@@ -660,7 +664,7 @@ class ConnectionService:
         matched = offers_for_model(await self._stored_offers(stored), serving.model, self._cards)
         allowed = tuple(item for item in matched if policy.allows(item.connection))
         allowed, _ = _without_off(stored, serving.model, allowed)
-        allowed, _ = self._without_resting(stored, serving.model, allowed)
+        allowed, _ = self._without_withdrawn(stored, serving.model, allowed)
         usable, _ = self._usable_offers(allowed, serving.model, card, today=now.date())
         plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
         if stored and self._plans is not None:
@@ -789,7 +793,7 @@ class ConnectionService:
                 unmatched.append(group)
                 continue
             offers, off = _without_off(stored, group.model_id, group.offers)
-            offers, gone = self._without_resting(stored, group.model_id, offers)
+            offers, gone = self._without_withdrawn(stored, group.model_id, offers)
             noted = tuple(note for note in (off, gone) if note is not None)
             if noted:
                 problems_by_model[group.model_id] = noted

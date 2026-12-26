@@ -1,4 +1,4 @@
-"""One refused model rests on one connection; the connection and other workspaces go on."""
+"""One refused model leaves one connection; the connection and other workspaces go on."""
 
 import json
 import uuid
@@ -10,7 +10,7 @@ import pytest
 
 from heimdall_api.adapters import adapter_for, route_for
 from heimdall_api.calls import Call, Calls, Plan
-from heimdall_api.connection_service import ConnectionService
+from heimdall_api.connection_service import MODEL_RETRY_S, ConnectionService
 from heimdall_api.errors import ApiError
 from heimdall_api.formats.chat import Chat
 from heimdall_api.formats.messages import Messages
@@ -141,7 +141,7 @@ async def resolve(service: ConnectionService, workspace: str = "ws") -> uuid.UUI
 @pytest.mark.parametrize(
     "provider", ["google-ai-studio", "openai", "anthropic", "openrouter", "vercel"]
 )
-async def test_a_refused_model_rests_only_itself_on_that_connection(provider: str) -> None:
+async def test_a_refused_model_leaves_only_itself_on_that_connection(provider: str) -> None:
     said = {"error": {"code": "model_not_found", "message": "Model m-1 not found"}}
     exc = await refusal(provider, 404, said)
     service = one_google_and_openai()
@@ -149,7 +149,7 @@ async def test_a_refused_model_rests_only_itself_on_that_connection(provider: st
     assert service.resting_connections() == frozenset()
     with pytest.raises(ApiError) as refused:
         await resolve(service)
-    assert "refused as unavailable" in refused.value.message
+    assert "not available to the key" in refused.value.message
     assert await resolve(service, "other") == cid(3)
 
 
@@ -160,10 +160,20 @@ async def test_an_unclear_404_still_rests_the_connection() -> None:
     assert service.resting_connections() == frozenset({cid(1)})
 
 
-async def test_the_short_rest_of_a_model_ends() -> None:
+async def test_a_withdrawn_model_is_not_offered_until_it_is_tried_again() -> None:
     now = [NOW]
     service = one_google_and_openai()
     service._clock = lambda: now[0]
-    service.rest_model(cid(1), MODEL, for_s=30)
-    now[0] = NOW + timedelta(seconds=31)
+    await refuse(service, await refusal("google-ai-studio", 404, GOOGLE))
+
+    async def listed(workspace: str = "ws") -> bool:
+        catalog, *_ = await service.catalog_for(workspace, format_name="chat", ask=asking())
+        return MODEL in catalog.models
+
+    now[0] = NOW + timedelta(seconds=MODEL_RETRY_S - 1)
+    assert not await listed()
+    assert await listed("other")
+    assert not await service.can_serve("ws", model=MODEL, format_name="chat", ask=asking())
+    now[0] = NOW + timedelta(seconds=MODEL_RETRY_S + 1)
+    assert await listed()
     assert await resolve(service) == cid(1)

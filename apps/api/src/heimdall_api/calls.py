@@ -338,9 +338,7 @@ class Calls:
         """
         if _model_refused(plan, exc):
             if self._connections is not None and plan.connection_id is not None:
-                self._connections.rest_model(
-                    plan.connection_id, plan.model, for_s=retry_after_s(exc)
-                )
+                self._connections.withdraw_model(plan.connection_id, plan.model)
             return
         if exc.status not in _UNAVAILABLE:
             return
