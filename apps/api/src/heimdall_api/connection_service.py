@@ -65,11 +65,11 @@ NO_SUITABLE_CONNECTION = "NO_SUITABLE_CONNECTION"
 CONNECTION_NOT_ALLOWED = "CONNECTION_NOT_ALLOWED"
 MOST_EXPLANATION = 1000
 CONNECTION_COOLDOWN_S = 30
-"""How long a refused or failed connection stays out of the chooser.
+"""How long a refused or failed connection stays out of the chooser, unless it said how long.
 
 The cooldown is held in memory on the shared ``ConnectionService`` instance so one request's
 refusal is visible to the next request in the same process. A multi-worker deployment gives each
-worker its own short cooldown; successful recovery simply waits these 30 seconds.
+worker its own cooldown, which recovery simply waits out.
 """
 
 _FORMATS: Mapping[str, FormatName] = {
@@ -293,11 +293,18 @@ class ConnectionService:
         """Match offers with these cards from the next request on."""
         self._cards = tuple(cards)
 
-    def rest_connection(self, connection_id: uuid.UUID | None) -> None:
-        """Keep one connection out of the chooser for the short shared cooldown."""
+    def rest_connection(self, connection_id: uuid.UUID | None, *, for_s: int | None = None) -> None:
+        """Keep one connection out of the chooser.
+
+        ``for_s`` is how long the provider asked to wait; without it the short shared cooldown
+        applies. A rest already running is never cut short.
+        """
         if connection_id is None:
             return
-        self._cooling[connection_id] = self._now() + timedelta(seconds=self._cooldown_s)
+        wait = self._cooldown_s if for_s is None else for_s
+        until = self._now() + timedelta(seconds=wait)
+        running = self._cooling.get(connection_id)
+        self._cooling[connection_id] = until if running is None else max(until, running)
 
     def resting_connections(self) -> frozenset[uuid.UUID]:
         """Connection ids currently cooling down after a refusal or transient failure."""

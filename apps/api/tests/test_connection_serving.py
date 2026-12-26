@@ -2303,3 +2303,29 @@ async def test_cancel_before_send_restores_the_prior_connection() -> None:
             assert await memory_row(pool, workspace, key) == (prior, None, 4)
         finally:
             await pool.close()
+
+
+@pytest.mark.parametrize(
+    "status, said, wait",
+    [(429, "120", 120), (503, "5", 5), (429, "86400", 600), (429, None, 30), (500, "120", 30)],
+)
+async def test_a_refused_connection_rests_as_long_as_its_retry_after(
+    status: int, said: str | None, wait: int
+) -> None:
+    now = [NOW]
+    service = ConnectionService(
+        cast(ConnectionStore, FakeConnectionStore([], {})),
+        clock=lambda: now[0],
+        cooldown_s=30,
+    )
+    calls = Calls(
+        cast(Ledger, None), cast(OpenRouter, None), NoRest(), 5.0, spawn, connections=service
+    )
+    plan = Plan(MODEL, None, b"{}", 1, {}, None, connection_id=cid(1))
+    headers = {} if said is None else {"retry-after": said}
+    calls._rest_connection(plan, ProviderRefused(status, headers=headers))
+    service.rest_connection(cid(1), for_s=1)  # A shorter rest does not cut it short.
+    now[0] = NOW + timedelta(seconds=wait - 1)
+    assert service.resting_connections() == frozenset({cid(1)})
+    now[0] = NOW + timedelta(seconds=wait + 1)
+    assert service.resting_connections() == frozenset()

@@ -115,7 +115,8 @@ migrations for this state are `0022_routing_policy.sql`, `0023_session_connectio
   success or connection removal), so a new failing connection is not retried every 60 seconds.
   That first-failure schedule is per process and per refresher instance, so each worker takes
   its own first retry before its entry exists; persisted snapshots still use database CAS.
-  The connection cooldown is likewise per process. `try-now` evaluates the snapshot at the
+  The connection cooldown is likewise per process: 30 seconds, or the refusal's `Retry-After`
+  (429, 503 or 529; at most 600 seconds). `try-now` evaluates the snapshot at the
   current time, so an expired stored renewal is treated as not limited (`NOT_LIMITED`) rather than
   `KNOWN_RESET_TIME`. `Retry-After` is only a retry hint (`next_check_at`, `renews_at = None`);
   only explicit provider reset fields/headers set `renews_at`. Live refusal observations now

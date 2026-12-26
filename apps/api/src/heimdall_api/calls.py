@@ -320,19 +320,21 @@ class Calls:
         if plan.connection_memory is not None and plan.connection_id is not None:
             plan.connection_memory.attempted.discard(plan.connection_id)
 
-    def _rest_connection(self, plan: Plan, status: int | None) -> None:
+    def _rest_connection(self, plan: Plan, exc: ProviderRefused) -> None:
         """Cool the connection down after a transient/auth refusal, never a request fault.
+
+        It waits as long as the provider's Retry-After says, when it says one.
 
         A process-shared in-memory cooldown on the shared ConnectionService is used so one
         request's refusal is respected by the next request without a database round trip.
         """
-        if status not in _UNAVAILABLE:
+        if exc.status not in _UNAVAILABLE:
             return
-        self._rest_transient_connection(plan)
+        self._rest_transient_connection(plan, retry_after_s(exc))
 
-    def _rest_transient_connection(self, plan: Plan) -> None:
+    def _rest_transient_connection(self, plan: Plan, for_s: int | None = None) -> None:
         if self._connections is not None and plan.connection_id is not None:
-            self._connections.rest_connection(plan.connection_id)
+            self._connections.rest_connection(plan.connection_id, for_s=for_s)
 
     def _sender(self, plan: Plan) -> Sender:
         """The adapter for this plan: its route's own adapter, or the legacy provider."""
@@ -457,7 +459,7 @@ class Calls:
             upstream = opening.result()
         except ProviderRefused as exc:
             self._mark_attempted(call.plan)
-            self._rest_connection(call.plan, exc.status)
+            self._rest_connection(call.plan, exc)
             await self._observe(call, exc)
             try:
                 backup = None if gone.done() else await self._fall_back(call, exc)
@@ -568,7 +570,7 @@ class Calls:
 
     async def _fall_back(self, call: Call, exc: ProviderRefused) -> Call | None:
         """After a certain refusal, try another connection first, then a backup model."""
-        self._rest_connection(call.plan, exc.status)
+        self._rest_connection(call.plan, exc)
         moved = await self._fail_over_connection(call)
         if moved is not None:
             return moved
