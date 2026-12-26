@@ -156,3 +156,9 @@ def test_the_deploy_guide_names_every_judge_setting_the_server_needs() -> None:
     needed = ("MODEL", "USD_PER_MILLION", "HOST", "WORKSPACE_USD", "SERVER_USD")
     for name in ("HEIMDALL_JUDGE", *(f"HEIMDALL_JUDGE_{part}" for part in needed)):
         assert f"`{name}`" in guide or f"`{name}=on`" in guide, name
+
+
+def test_a_long_forwarded_address_is_not_stored_whole() -> None:
+    counted = wrong_keys.WrongKeys()
+    counted.wrong("x" * 15_000)
+    assert max(len(who) for who in counted._seen) <= 64

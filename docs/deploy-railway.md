@@ -39,7 +39,7 @@ Mark every secret as a [sealed variable](https://docs.railway.com/variables). A 
 
 The server does not start without the first five. `DATABASE_URL` is read when `HEIMDALL_DATABASE_URL` is unset, and `PORT` when `HEIMDALL_PORT` is unset; our own names win.
 
-**Wrong keys.** After 30 wrong keys in a minute from one address, further wrong keys are answered late with 429. Valid keys are never held back. Behind Railway's proxy every caller looks like one address, so they share one count. `FORWARDED_ALLOW_IPS=*` makes the server take the address from the `X-Forwarded-For` header instead. A caller may be able to forge that header and so escape the slowing: this has not been checked on Railway. Leave it unset if you prefer one shared count. Set a limit on the OpenRouter key at OpenRouter too.
+**Wrong keys.** After 30 wrong keys in a minute from one address, further wrong keys are answered late with 429. Valid keys are never held back. Behind Railway's proxy every caller looks like one address, so they share one count. `FORWARDED_ALLOW_IPS=*` makes the server take the address from the `X-Forwarded-For` header instead. [Railway staff say](https://station.railway.com/questions/need-authoritative-client-ip-proxy-tru-090eac86) the public edge replaces a caller-sent `X-Forwarded-For`. This is not a contractual guarantee, and `*.railway.internal` callers can forge it, so use `*` only when every service in the environment is yours and nothing else exposes the API. Set a limit on the OpenRouter key at OpenRouter too.
 
 For sign-in and the workspace pages:
 

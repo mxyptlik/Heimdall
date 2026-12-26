@@ -43,7 +43,8 @@ class WrongKeys:
 
     def wrong(self, address: str) -> int | None:
         """Count one wrong key. The seconds to wait if this address has sent too many."""
-        who, now = _who(address), self._clock()
+        # A forwarded header can be very long, and this is kept in memory.
+        who, now = _who(address[:64]), self._clock()
         since, count = self._seen.pop(who, (now, 0))
         if now - since >= WINDOW_S:
             since, count = now, 0
