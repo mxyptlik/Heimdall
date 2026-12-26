@@ -1,6 +1,7 @@
 """Ask a hosted decision model which task a request is. Optional: routing works without it.
 
-It is Heimdall's own tool, chosen by whoever runs the server. Customers' model lists are about
+It is Heimdall's own tool. Whoever runs the server chooses it, and may allow others that a
+workspace can choose instead; a workspace can also turn it off. Customers' model lists are about
 which models answer them, so they do not apply to it.
 
 It only describes the request. Ordinary code still chooses the model, so the worst that text
@@ -34,6 +35,7 @@ from .ranking import Task
 
 if TYPE_CHECKING:
     from .calls import Spawn  # Only for its type: calls imports the router, which may use this.
+    from .config import ReaderSettings
 
 log = logging.getLogger("heimdall")
 
@@ -222,6 +224,7 @@ class TaskReader:
             "questions": hashlib.sha256(json.dumps(questions).encode()).hexdigest()[:12],
         }
         self.model = model
+        self.input_usd_per_million = input_usd_per_million
         self._ledger = ledger
         self._tasks = frozenset(tasks)
         self._spawn = spawn
@@ -390,6 +393,43 @@ class TaskReader:
             uses_earlier=_either(data["answers"].get("uses"), "yes", "no"),
             complaint=_either(data["answers"].get("wrong"), "yes", "no"),
         )
+
+
+class Readers:
+    """The server's own decision model and those a workspace may choose instead."""
+
+    def __init__(
+        self, default: TaskReader | None = None, others: Sequence[TaskReader] = ()
+    ) -> None:
+        self.default = default
+        self.offered = {reader.model: reader for reader in others}
+        if default is not None and default.model in self.offered:
+            self.offered[default.model] = default  # One model, so one record of its faults.
+
+    def chosen(self, choice: str | None) -> TaskReader | None:
+        """`choice` is what the workspace saved; None is the server's own setting.
+
+        None is returned for "off", and for a model the server no longer allows: another model
+        would get the workspace's text, and cost money, without anyone having chosen it.
+        """
+        return self.default if choice is None else self.offered.get(choice)
+
+
+def make_readers(
+    client: httpx.AsyncClient,
+    base_url: str,
+    key: str,
+    default: "ReaderSettings | None",
+    choices: Sequence["ReaderSettings"],
+    ledger: Ledger,
+    tasks: Mapping[str, Task],
+    spawn: "Spawn",
+) -> Readers:
+    def make(settings: "ReaderSettings") -> TaskReader:
+        model, price = settings.model, settings.input_usd_per_million
+        return TaskReader(client, base_url, key, model, price, ledger, tasks, spawn)
+
+    return Readers(None if default is None else make(default), [make(c) for c in choices])
 
 
 def _either(answer: Any, yes: str, no: str) -> bool | None:
