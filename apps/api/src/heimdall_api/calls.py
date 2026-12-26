@@ -27,6 +27,7 @@ from starlette.types import Receive, Scope, Send
 
 from .adapters import Route, adapter_for
 from .books import DB_ERRORS, book
+from .bounded import decoded
 from .connection_policy import ConnectionPolicy
 from .connection_service import PROVIDER_BUSY, ConnectionService
 from .costs import cost_of
@@ -49,7 +50,14 @@ from .ledger import (
 from .model_unavailable import model_unavailable
 from .offer import Offer
 from .pool import Model
-from .provider import OpenRouter, ProviderRefused, ProviderUncertain, Upstream, read_all
+from .provider import (
+    MAX_REPLY_BYTES,
+    OpenRouter,
+    ProviderRefused,
+    ProviderUncertain,
+    Upstream,
+    read_all,
+)
 from .signs import CUT_OFF, EMPTY
 from .sse import EventTooLarge, Splitter, data_of
 
@@ -563,7 +571,7 @@ class Calls:
 
         try:
             async with asyncio.timeout(self._timeout):
-                async for chunk in upstream.reply.aiter_bytes():
+                async for chunk in decoded(upstream.reply, None, compressed_max=MAX_REPLY_BYTES):
                     for event in splitter.feed(chunk):
                         await relay(event)
                 for event in splitter.rest():
