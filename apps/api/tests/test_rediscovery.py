@@ -180,7 +180,10 @@ async def test_without_a_price_a_released_model_is_not_used(
 
         await until(known)
         found = await world.client.get("/v1/catalog", params={"search": name})
-        assert name not in [m["id"] for m in found.json()["models"]]
+        shown = [m for m in found.json()["models"] if m["id"] == name]
+        assert [(m["pending"], m["input_usd_per_million"], m["can"]) for m in shown] == [
+            (True, None, [])
+        ]
         assert not world.upstream.requests
 
 
@@ -354,3 +357,28 @@ async def test_a_slow_first_check_does_not_hold_up_the_start(
 def test_an_untested_model_alone_can_be_chosen() -> None:
     best = pick_from(make_field([place("new/model", 1.5, unproven=True)], "balanced"), lambda _: 1)
     assert best is not None and best.reason == "best_value"
+
+
+async def test_only_what_appears_after_a_first_reading_is_marked_new(
+    database_url: str, tmp_path: Path
+) -> None:
+    def sold(name: str) -> dict[str, Any]:
+        price = {"input": 1.0, "output": 2.0}
+        limits = {"context_window": 100_000, "max_output": 8_000}
+        card = {"model_id": name, "name": name, "price_usd_per_million": price, "limits": limits}
+        return listed(card)
+
+    async with running_app(database_url, tmp_path, pool_file=False) as world:
+        applied: list[Discovered] = []
+        store = world.app.state.offers
+        finder = rediscovery.Rediscovery(load_catalog(), store, applied.append)
+        await release(world, sold("acme/rocket-1"))
+        await finder.check()
+        # A source is read at most once a minute, so age the first reading.
+        await world.app.state.offers._pool.execute(
+            "UPDATE core.offer_readings SET last_try = last_try - interval '2 minutes',"
+            " last_success = last_success - interval '2 minutes'"
+        )
+        await release(world, sold("acme/rocket-1"), sold("acme/rocket-2"))
+        await finder.check()
+        assert [c["model_id"] for c in applied[-1].public if c.get("new")] == ["acme/rocket-2"]

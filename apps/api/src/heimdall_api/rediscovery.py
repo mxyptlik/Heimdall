@@ -12,7 +12,7 @@ from datetime import UTC, date, datetime
 from .books import DB_ERRORS
 from .catalog import Catalog
 from .connection_service import NO_SUITABLE_CONNECTION
-from .discovery import Discovered, discover
+from .discovery import Discovered, Sightings, discover
 from .errors import ApiError
 from .offer import Offer
 from .offer_store import OfferStore
@@ -66,12 +66,24 @@ class Rediscovery:
                 offers[source.connection] = found
         every = [offer for found in offers.values() for offer in found]
         if every:
-            result = await asyncio.to_thread(discover, self._base, every, today)
+            sightings = await self._sightings()
+            result = await asyncio.to_thread(discover, self._base, every, today, sightings)
             # Lists are read every hour and seldom differ. Applying clears what was worked out.
             if self._applied is None or _what(result) != _what(self._applied):
                 self._apply(result)
                 self._applied = result
         self._offers, self._seen = offers, seen
+
+    async def _sightings(self) -> Sightings:
+        """When each offer was first seen. A source's first reading is told apart."""
+        if (pool := getattr(self._store, "_pool", None)) is None:
+            return {}  # A store without a database, as some tests use.
+        rows = await pool.fetch(
+            "SELECT connection, id, first_seen,"
+            " first_seen = min(first_seen) OVER (PARTITION BY connection) AS first_reading"
+            " FROM core.offers"
+        )
+        return {(r["connection"], r["id"]): (r["first_seen"], r["first_reading"]) for r in rows}
 
     async def try_check(self) -> None:
         """`check`, keeping the models as they are if it cannot be done."""

@@ -8,12 +8,34 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query, Response
 
+from .ranking import NOT_ABILITY
+
 MOST_SHOWN = 100
 Sort = Literal["newest", "cheapest", "name"]
 Can = Literal["tools", "images", "files", "free"]
 
 
+def is_estimated(card: Mapping[str, Any]) -> bool:
+    """Whether no test of ability is behind its standing, only its family or a guess."""
+    return all(s.get("area") in NOT_ABILITY for s in card.get("scores") or ())
+
+
 def _show(card: Mapping[str, Any]) -> dict[str, Any]:
+    if card.get("pending"):
+        # Nothing about price, limits or abilities, so it cannot pass for free or usable.
+        return {
+            "id": card["model_id"],
+            "name": card["name"],
+            "maker": card["provider"],
+            "released": None,
+            "input_usd_per_million": None,
+            "output_usd_per_million": None,
+            "context_tokens": None,
+            "can": [],
+            "new": card.get("new", False),
+            "estimated": False,
+            "pending": True,
+        }
     price = card["price_usd_per_million"]
     reads = card["modality"]["input"]
     can = {
@@ -31,6 +53,9 @@ def _show(card: Mapping[str, Any]) -> dict[str, Any]:
         "output_usd_per_million": price["output"],
         "context_tokens": card["limits"]["context_window"],
         "can": [name for name, able in can.items() if able],
+        "new": card.get("new", False),
+        "estimated": is_estimated(card),
+        "pending": False,
     }
 
 
@@ -40,7 +65,12 @@ def _orders(cards: Sequence[Mapping[str, Any]]) -> dict[Sort, list[dict[str, Any
         "name": by_name,
         "newest": sorted(by_name, key=lambda m: m["released"] or "", reverse=True),
         "cheapest": sorted(
-            by_name, key=lambda m: m["input_usd_per_million"] + m["output_usd_per_million"]
+            by_name,
+            key=lambda m: (
+                (True, 0)
+                if m["pending"]
+                else (False, m["input_usd_per_million"] + m["output_usd_per_million"])
+            ),
         ),
     }
 

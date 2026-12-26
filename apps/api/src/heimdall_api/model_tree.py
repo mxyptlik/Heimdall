@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends
 
 from .access import Person
 from .model_identity import canonical_model_id
+from .model_list import is_estimated
 
 type Card = Mapping[str, Any]
 MOST_SELECTION_LEAVES = 200
@@ -43,6 +44,9 @@ def tree_leaf(card: Card) -> dict[str, Any]:
         "maker": maker_of(card),
         "family": family_of(card),
         "variant": card.get("variant"),
+        # Only when true, and only for a card that says what its scores are.
+        **({"new": True} if card.get("new") else {}),
+        **({"estimated": True} if "scores" in card and is_estimated(card) else {}),
     }
 
 

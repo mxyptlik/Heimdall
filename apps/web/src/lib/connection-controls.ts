@@ -21,6 +21,8 @@ export interface ModelTreeEntry {
   readonly name: string;
   readonly maker: string;
   readonly family: string;
+  readonly new?: boolean;
+  readonly estimated?: boolean;
 }
 
 export interface ModelFamily {

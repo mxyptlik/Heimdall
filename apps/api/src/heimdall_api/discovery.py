@@ -10,7 +10,7 @@ wins, and a new card takes its price, limits and sent name only from offers of t
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from .catalog import Catalog, Unusable, image_ceiling, make_model
@@ -62,7 +62,13 @@ _MAKERS = {
 }
 """Other names that provider lists give the scorecard's makers."""
 
+NEW_DAYS = 14
+"""A model is "New" for this many days after any source first had it."""
+
 type Card = Mapping[str, Any]
+type Sightings = Mapping[tuple[str, str], tuple[datetime, bool]]
+"""By source and offer id: when it was first seen, and whether that was the source's first
+reading, which says nothing about how old the model is."""
 
 
 @dataclass(frozen=True)
@@ -76,7 +82,8 @@ class Discovered:
     marks a proven model as replaced."""
     public: tuple[Card, ...] = ()
     """`listing` for the public model list, without the repeats of models that are on it. Nothing
-    else leaves them out: they are chosen and served like any other model."""
+    else leaves them out: they are chosen and served like any other model. It also ends with
+    the models whose details are pending, marked "pending". Those are for showing only."""
 
 
 def _names(offer: Offer) -> set[str]:
@@ -325,8 +332,55 @@ def _set_apart(offers: list[Offer], built: dict[str, Any], scored: set[str]) -> 
     return list(blockers.values())
 
 
-def discover(base: Catalog, offers: Iterable[Offer], today: date) -> Discovered:
-    """`offers` are what is sold now, as `OfferStore.present` gives them.
+def _incomplete(offer: Offer) -> bool:
+    """Whether a price or a limit that a model needs is unknown."""
+    priced = {
+        p.what
+        for p in _priced(offer).prices
+        if not (p.when.tier or p.when.batch or p.when.region or p.when.detail)
+    }
+    return (
+        not {"input", "output"} <= priced
+        or offer.limits.context is None
+        or offer.limits.output is None
+    )
+
+
+def _pending_card(name: str, offer: Offer) -> Card:
+    """What is shown of a model that cannot be used yet. No price, so it never looks free."""
+    return {
+        "model_id": name,
+        "name": offer.name if offer.name.isprintable() else name,
+        "provider": name.partition("/")[0],
+        "pending": True,
+    }
+
+
+def _new(offers: Iterable[Offer], seen: Sightings, today: date) -> set[str]:
+    """The names first seen lately. The earliest sighting of a name decides, and one from a
+    source's first reading never makes it new."""
+    earliest: dict[str, tuple[datetime, bool]] = {}
+    for offer in offers:
+        if (sighting := seen.get((offer.connection, offer.id))) is None:
+            continue
+        for name in _names(offer):
+            # At the same moment, a first reading wins.
+            old = earliest.get(name)
+            if old is None or (sighting[0], not sighting[1]) < (old[0], not old[1]):
+                earliest[name] = sighting
+    since = today - timedelta(days=NEW_DAYS)
+    return {name for name, (at, first) in earliest.items() if not first and at.date() > since}
+
+
+def _marked(cards: Iterable[Card], new: set[str]) -> tuple[Card, ...]:
+    return tuple({**c, "new": True} if c["model_id"] in new else c for c in cards)
+
+
+def discover(
+    base: Catalog, offers: Iterable[Offer], today: date, seen: Sightings | None = None
+) -> Discovered:
+    """`offers` are what is sold now, as `OfferStore.present` gives them. Without `seen`,
+    nothing is marked new.
 
     Always start from the scorecard's own catalog, not from an earlier result.
     """
@@ -336,14 +390,18 @@ def discover(base: Catalog, offers: Iterable[Offer], today: date) -> Discovered:
     known = set(base.known)
     built: dict[str, tuple[dict[str, Any], Model | None, dict[str, Any]]] = {}
     family: dict[str, str] = {}
+    pending: dict[str, Card] = {}
     for name, group in sorted(_groups(base, offers).items()):
         known.add(name)
         maker, _, rest = name.partition("/")
         variant = rest.partition(":")[2] or None
         # One offer of nothing or of nonsense could be the one chosen, so the model waits.
-        if any(_absurd(offer, variant == "free") for offer in group):
-            continue
         best = group[0]
+        shown = best.writes is None or "text" in best.writes
+        if any(_absurd(offer, variant == "free") for offer in group):
+            if shown:
+                pending[name] = _pending_card(name, best)
+            continue
         kin = lines.get(line_of(name)) or best.family
         identity: dict[str, Any] = {
             "model_id": name,
@@ -357,6 +415,8 @@ def discover(base: Catalog, offers: Iterable[Offer], today: date) -> Discovered:
         routed = _build((o for o in group if o.connection == ROUTED), identity, today)
         usable = routed or _build(group, identity, today)
         if usable is None:
+            if shown and all(map(_incomplete, group)):
+                pending[name] = _pending_card(name, best)
             continue
         built[name] = usable[0], None if routed is None else routed[1], identity
         # Without a family it stays unplaced: its maker's name is not evidence.
@@ -384,6 +444,12 @@ def discover(base: Catalog, offers: Iterable[Offer], today: date) -> Discovered:
             public.append(card)
         cards.append(unreleased)
         models[name] = model
+    # A pending model that repeats one already known is not shown twice.
+    repeats = _repeats(pending, [*scored, *built])
+    public += (
+        card for name, card in pending.items() if name not in repeats and _like(name) not in alike
+    )
+    new = _new(offers, seen or {}, today)
     routing = replace(
         base,
         cards=tuple(cards),
@@ -391,4 +457,4 @@ def discover(base: Catalog, offers: Iterable[Offer], today: date) -> Discovered:
         ranker=base.ranker.with_family(family),
         known=frozenset(known),
     )
-    return Discovered(routing, tuple(listing), (*matching, *blockers), tuple(public))
+    return Discovered(routing, _marked(listing, new), (*matching, *blockers), _marked(public, new))
