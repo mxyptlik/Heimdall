@@ -34,7 +34,7 @@ const autoConnections: ConnectionPolicy = {
 };
 
 describe('model tree', () => {
-  it('tri-states maker and family checkboxes and requires at least one model', async () => {
+  it('tri-states family checkboxes, never ticks a whole company, and requires at least one model', async () => {
     const user = userEvent.setup();
     render(<ModelTree models={FIXTURE_MODELS} defaultValue={onlyModels} />);
 
@@ -43,7 +43,7 @@ describe('model tree', () => {
     expect(screen.getByRole('alert').textContent).toBe(MODEL_ERRORS.needModels);
     expect(screen.getByRole('alert').textContent).toBe('Choose at least one model, or use Auto.');
 
-    const anthropic = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Anthropic maker' });
+    expect(screen.queryByRole('checkbox', { name: /maker|^Anthropic$/ })).toBeNull();
     const claude4 = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Claude 4 family' });
     const sonnet = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Claude Sonnet 4' });
     const opus = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Claude Opus 4' });
@@ -52,8 +52,6 @@ describe('model tree', () => {
     expect(sonnet.checked).toBe(true);
     expect(claude4.indeterminate).toBe(true);
     expect(claude4.getAttribute('aria-checked')).toBe('mixed');
-    expect(anthropic.indeterminate).toBe(true);
-    expect(anthropic.getAttribute('aria-checked')).toBe('mixed');
     expect(screen.queryByRole('alert')).toBeNull();
 
     await user.click(claude4);
@@ -61,23 +59,20 @@ describe('model tree', () => {
     expect(opus.checked).toBe(true);
     expect(claude4.checked).toBe(true);
     expect(claude4.indeterminate).toBe(false);
-    expect(anthropic.getAttribute('aria-checked')).toBe('mixed');
 
-    await user.click(anthropic);
+    await user.click(screen.getByRole('button', { name: 'Select all shown' }));
     expect(
       screen.getByRole<HTMLInputElement>('checkbox', { name: 'Claude 3.7 Sonnet' }).checked,
     ).toBe(true);
-    expect(anthropic.checked).toBe(true);
-    expect(anthropic.indeterminate).toBe(false);
-    expect(screen.getByRole('status').textContent).toBe(
-      'Only these models (3): Claude Sonnet 4, Claude Opus 4, Claude 3.7 Sonnet.',
+    expect(screen.getByRole('status').textContent).toContain(
+      `Only these models (${FIXTURE_MODELS.length}):`,
     );
 
-    await user.click(anthropic);
+    for (const family of screen.getAllByRole('checkbox', { name: / family$/ })) {
+      await user.click(family);
+    }
     expect(sonnet.checked).toBe(false);
     expect(opus.checked).toBe(false);
-    expect(anthropic.checked).toBe(false);
-    expect(anthropic.indeterminate).toBe(false);
     expect(screen.getByRole('alert').textContent).toBe(MODEL_ERRORS.needModels);
   });
 
@@ -91,13 +86,13 @@ describe('model tree', () => {
     };
     render(<ModelTree models={FIXTURE_MODELS} defaultValue={start} onChange={changes} />);
 
-    expect(screen.queryByRole('checkbox', { name: 'Anthropic maker' })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: 'Claude Sonnet 4' })).toBeNull();
     expect(screen.getByRole('status').textContent).toBe('Auto: any allowed model may be used.');
     expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Auto' }).checked).toBe(true);
     expect(screen.queryByRole('alert')).toBeNull();
 
     await user.click(screen.getByRole('radio', { name: 'Only these models' }));
-    expect(screen.getByRole('checkbox', { name: 'Anthropic maker' })).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: 'Claude Sonnet 4' })).toBeTruthy();
     expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'GPT-5' }).checked).toBe(true);
     expect(screen.getByRole('status').textContent).toBe('Only these models (1): GPT-5.');
     expect(changes).toHaveBeenLastCalledWith({
@@ -117,14 +112,14 @@ describe('model tree', () => {
     );
 
     await user.click(screen.getByRole('radio', { name: 'Stick to one model' }));
-    expect(screen.queryByRole('checkbox', { name: 'Anthropic maker' })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: 'Claude Sonnet 4' })).toBeNull();
     expect(
       screen.getByRole<HTMLSelectElement>('combobox', { name: 'Model to stick to' }).value,
     ).toBe('anthropic/claude-sonnet-4');
     expect(screen.getByRole('status').textContent).toBe('Stuck to Claude Sonnet 4.');
 
     await user.click(screen.getByRole('radio', { name: 'Auto' }));
-    expect(screen.queryByRole('checkbox', { name: 'Anthropic maker' })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: 'Claude Sonnet 4' })).toBeNull();
     expect(screen.getByRole('status').textContent).toBe('Auto: any allowed model may be used.');
   });
 
@@ -167,16 +162,14 @@ describe('model tree', () => {
     );
 
     await user.type(screen.getByRole('searchbox', { name: 'Search models' }), 'gemini');
-    expect(screen.queryByRole('checkbox', { name: 'Anthropic maker' })).toBeNull();
-    expect(screen.getByRole('checkbox', { name: 'Google maker' })).toBeTruthy();
+    expect(screen.queryByRole('checkbox', { name: 'Claude Sonnet 4' })).toBeNull();
     expect(screen.getByRole('checkbox', { name: 'Gemini 2.5 Pro' })).toBeTruthy();
     expect(screen.getByRole('checkbox', { name: 'Gemini 2.5 Flash' })).toBeTruthy();
 
-    const google = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Google maker' });
-    google.focus();
-    expect(document.activeElement).toBe(google);
+    const all = screen.getByRole('button', { name: 'Select all shown' });
+    all.focus();
+    expect(document.activeElement).toBe(all);
     await user.keyboard(' ');
-    expect(google.checked).toBe(true);
     expect(changes.at(-1)?.models).toEqual(['google/gemini-2.5-pro', 'google/gemini-2.5-flash']);
 
     const search = screen.getByRole('searchbox', { name: 'Search models' });
