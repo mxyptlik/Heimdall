@@ -295,7 +295,7 @@ To email invitations, use any SMTP service:
 
 The web app finds this server through its own setting, `HEIMDALL_API_URL`, which is `http://127.0.0.1:8080` unless set. Set it both when building the web app and when running it. Set `HEIMDALL_AGENT_URL` there too, to the address agents should use, so the web app can show ready-made settings.
 
-The workspace named in the settings takes its key, cap and limits from them at every start. Changing `HEIMDALL_API_KEY` revokes the old one. A suspension survives a restart.
+The workspace named in the settings takes its key, cap and limits from them at every start. Changing `HEIMDALL_API_KEY` revokes the old one for good: a server started with a replaced value refuses to start. A stored answer is replayed only to the API key that asked for it. A suspension survives a restart.
 
 `HEIMDALL_POOL_FILE` replaces the choice from published scores with a table written by hand, in the form of `pool.json`. The evaluation lab uses it. The server will not start with one while any workspace has its own model list, because the table would ignore it.
 
