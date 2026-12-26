@@ -20,7 +20,7 @@ from heimdall_api.offer import Abilities, Door, Limits, Offer, Price, When
 from heimdall_api.offer_catalog import build_offer_catalog
 from heimdall_api.offer_matching import match_card
 from heimdall_api.people import Wishes, _CurrentCards, _CurrentNames
-from heimdall_api.preferences import Preferences, policy_options
+from heimdall_api.preferences import Preferences, _cards_for, check, policy_options
 from heimdall_api.ranking import Candidate
 from heimdall_api.routing import Ask
 
@@ -358,8 +358,6 @@ def listed(base: Catalog, result: Discovered) -> set[str]:
 def test_another_spelling_of_a_scored_model_is_not_listed(base: Catalog, name: str) -> None:
     result = found(base, offer(name, maker=name.split("/")[0]))
     assert not listed(base, result)
-    assert name not in result.routing.models
-    # Still its own card, reached by its own name.
     assert new_ids(base, result) == {name}
 
 
@@ -399,4 +397,48 @@ def test_newcomers_are_listed_once(base: Catalog, names: list[str], kept: str) -
     for order in (offers, offers[::-1]):
         result = found(base, *order)
         assert listed(base, result) == {f"acme/{kept}"}
+        assert {f"acme/{n}" for n in names} <= set(result.routing.models)
         assert new_ids(base, result) == {f"acme/{n}" for n in names}
+
+
+@pytest.mark.parametrize(
+    "names, kept",
+    [
+        (["x-preview-05-20", "x-preview-06-05", "x-preview-03-01"], {"x-preview-06-05"}),
+        (["x-thinking", "x-preview", "x-fast"], {"x-thinking", "x-preview", "x-fast"}),
+        (["x-thinking", "x-preview", "x-fast", "x"], {"x"}),
+        (["x-fast", "x-fast-20250101"], {"x-fast"}),
+    ],
+)
+def test_which_newcomers_are_offered(base: Catalog, names: list[str], kept: set[str]) -> None:
+    result = found(base, *(offer(f"acme/{n}") for n in names))
+    assert listed(base, result) == {f"acme/{n}" for n in kept}
+
+
+def test_an_unlisted_repeat_still_works_for_whoever_chose_it(base: Catalog) -> None:
+    # Cheaper than its plain name, so that automatic choice would take it if it could.
+    name = "acme/rocket-1-20250101"
+    result = found(base, offer(), offer(name, price="0.0000001"))
+    router = LiveRouter(result.routing)
+    assert name not in router.allowed(Preferences().rules)
+    assert router.decide(ask(name), None, Preferences()).choice.model == name
+    pinned = Preferences(pinned_model=name)
+    assert router.decide(ask("auto"), None, pinned).choice.model == name
+    saved = Preferences(models=frozenset({name, "acme/rocket-1"}))
+    assert name in router.allowed(saved.rules)
+    assert router.decide(ask("auto"), None, saved).choice.model == name
+    only = Preferences(models=frozenset({"acme/rocket-1"}))
+    assert router.decide(ask("auto"), None, only).choice.model == "acme/rocket-1"
+    everything = frozenset(result.routing.models) - {name, "acme/rocket-1"}
+    anything = Preferences(blocked=everything)
+    assert router.decide(ask("auto"), None, anything).choice.model == "acme/rocket-1"
+
+    wishes = Wishes(lambda: None, base.cards, base.known)  # type: ignore[arg-type, return-value]
+    wishes.reload(result.listing, result.routing.known, result.quiet)
+    assert name in _CurrentNames(wishes) and name not in {c["model_id"] for c in wishes.cards}
+    for chosen in (saved, pinned):
+        cards = _cards_for(wishes, chosen)
+        check(chosen, cards, wishes.others)
+        assert name in policy_options(chosen, cards)["allowed_models"]
+        assert not policy_options(chosen, cards)["no_longer_available"]
+    assert name not in policy_options(Preferences(), _cards_for(wishes, Preferences()))["leaf_ids"]

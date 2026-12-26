@@ -662,6 +662,12 @@ def policy_options(
     }
 
 
+def _cards_for(wishes: "Wishes", *chosen: "Preferences | Choice") -> Sequence[Card]:
+    """The listed cards, and the unlisted ones that these choices name."""
+    names = ([*c.models, *c.blocked, c.pinned_model] for c in chosen)
+    return wishes.cards_for(*names)
+
+
 def preference_routes(
     me: Callable[..., Any],
     access: Callable[[], Access],
@@ -679,26 +685,28 @@ def preference_routes(
 
     @routes.get("")
     async def show(workspace: str, me: Me) -> dict[str, Any]:
-        cards, others = wishes.cards, wishes.others  # as they are now
+        others = wishes.others  # as they are now
         async with database():
             await access().workspace(me, workspace)
             chosen = await store().get(workspace)
-        return _show(chosen, cards, others)
+        return _show(chosen, _cards_for(wishes, chosen), others)
 
     @routes.get("/options")
     async def options(workspace: str, me: Me) -> dict[str, Any]:
-        cards, others = wishes.cards, wishes.others  # as they are now
+        others = wishes.others  # as they are now
         async with database():
             await access().workspace(me, workspace)
             chosen = await store().get(workspace)
+        cards = _cards_for(wishes, chosen)
         return {"workspace": workspace, **policy_options(chosen, cards, others)}
 
     @routes.put("")
     async def save(workspace: str, body: Choice, me: Me) -> dict[str, Any]:
-        cards, others = wishes.cards, wishes.others  # as they are now
+        others = wishes.others  # as they are now
         async with database(), access().as_member(me, workspace, MANAGES_PEOPLE) as (conn, _):
             saved = await store().get(workspace, conn)
             body.refuse_if_stale(saved)
+            cards = _cards_for(wishes, saved, body)
             chosen = body.resolve(saved, cards)
             check(chosen, cards, others, saved)
             version = await store().save(workspace, chosen, me.account_id, conn)
@@ -727,18 +735,19 @@ def operator_preference_routes(
 
     @routes.get("")
     async def show(workspace: str) -> dict[str, Any]:
-        cards, others = wishes.cards, wishes.others  # as they are now
+        others = wishes.others  # as they are now
         async with database():
             await must_exist(workspace)
             chosen = await store().get(workspace)
-        return _show(chosen, cards, others)
+        return _show(chosen, _cards_for(wishes, chosen), others)
 
     @routes.put("")
     async def save(workspace: str, body: Choice) -> dict[str, Any]:
-        cards, others = wishes.cards, wishes.others  # as they are now
+        others = wishes.others  # as they are now
         async with database(), store().changing(workspace) as conn:
             saved = await store().get(workspace, conn)
             body.refuse_if_stale(saved)
+            cards = _cards_for(wishes, saved, body)
             chosen = body.resolve(saved, cards)
             check(chosen, cards, others, saved)
             version = await store().save(workspace, chosen, None, conn)

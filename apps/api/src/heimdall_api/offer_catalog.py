@@ -662,4 +662,5 @@ def offer_backed_catalog(
         tasks=base.tasks,
         replaced=find_replaced(cards),
         known=base.known | frozenset(models),
+        quiet=base.quiet,
     )

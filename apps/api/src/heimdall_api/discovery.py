@@ -39,6 +39,10 @@ _SUFFIX = re.compile(
     r"|(?<=-preview)-\d\d-\d\d)$"
 )
 """Endings, after normalising, that sell or name a model again."""
+_KINDS = re.compile(r"[-:](thinking|preview|highspeed|ultrafast|fast)(?=$|[-:])")
+"""Endings that tell newcomers apart from each other when none has the plain name."""
+_PREVIEW_DAY = re.compile(r"-preview-(\d\d)-(\d\d)(?=$|[-:])")
+_SOLD_OTHERWISE = re.compile(r"([-:](batch|fast|thinking))+$")
 _CLAUDE_VERSION_FIRST = re.compile(
     r"^claude-(\d{1,2}(?:-\d{1,2})?)-(fable|haiku|opus|sonnet)(?=-|$)"
 )
@@ -67,6 +71,8 @@ class Discovered:
     matching: tuple[Card, ...]
     """The cards to match offers with. New ones have no release date, so that a newcomer never
     marks a proven model as replaced."""
+    quiet: tuple[Card, ...] = ()
+    """Models left off `listing` as repeats. They work for whoever names them."""
 
 
 def _names(offer: Offer) -> set[str]:
@@ -89,9 +95,16 @@ def _well_formed(name: str) -> bool:
     return _ID.fullmatch(name) is not None and ".." not in name
 
 
-def _spellings(name: str) -> tuple[list[str], bool]:
+def _like(name: str) -> str:
+    """Equal for a newcomer and the scored model that it is never offered beside."""
+    maker, _, rest = name.lower().partition("/")
+    rest = _SOLD_OTHERWISE.sub("", rest.replace(".", "-").replace("_", "-"))
+    return f"{_MAKERS.get(maker, maker)}/{rest}"
+
+
+def _spellings(name: str) -> tuple[list[str], bool, frozenset[str]]:
     """The name normalised, then with one more ending taken off each time, and whether a Claude
-    name had its version before its family.
+    name had its version before its family, and which `_KINDS` of ending were taken off.
 
     Equal spellings are likely one model. Only for hiding, never for joining them.
     """
@@ -109,28 +122,47 @@ def _spellings(name: str) -> tuple[list[str], bool]:
     found = [f"{prefix}{stem}{tail}" for stem in ordered]
     if variant in _SAME_MODEL_VARIANTS:
         found.insert(0, f"{prefix}{ordered[0]}:{variant}")
-    return found, ordered != stems
+    kinds = _KINDS.findall(stems[0][len(stems[-1]) :] + (f":{variant}" if variant else ""))
+    return found, ordered != stems, frozenset(kinds)
+
+
+def _day(name: str) -> tuple[int, int]:
+    """The year, if it says one, and the month and day of a dated name."""
+    if date := _DATE.search(name):
+        digits = date[1].replace("-", "")
+        return int(digits[:4]), int(digits[4:])
+    if short := _PREVIEW_DAY.search(name.lower()):
+        return 0, int(short[1] + short[2])
+    return 0, 0
 
 
 def _repeats(names: Iterable[str], scored: Iterable[str]) -> set[str]:
-    """The names not to list: another spelling of a scored model, or of a newcomer that is.
+    """The names not to offer unasked: another spelling of a scored model, or of a newcomer.
 
     A scored name is never shortened, so that "x" still shows when only "x-preview" is scored.
+    Without a plain name, thinking, preview and fast ones are each offered.
     """
     taken = {_spellings(name)[0][0] for name in scored}
-    groups: dict[str, list[tuple[int, bool, int, str]]] = {}
+    groups: dict[str, list[tuple[int, bool, int, int, str, frozenset[str]]]] = {}
     hidden: set[str] = set()
     for name in names:
-        found, reordered = _spellings(name)
+        found, reordered, kinds = _spellings(name)
         if taken.intersection(found):
             hidden.add(name)
             continue
-        date = _DATE.search(name)
-        day = 0 if date is None else int(date[1].replace("-", ""))
-        # The plainest spelling stays, then the latest date.
-        groups.setdefault(found[-1], []).append((len(found), reordered, -day, name))
+        year, day = _day(name)
+        entry = len(found), reordered, -year, -day, name, kinds
+        groups.setdefault(found[-1], []).append(entry)
     for group in groups.values():
-        hidden.update(entry[-1] for entry in sorted(group)[1:])
+        plain = any(not entry[-1] for entry in group)
+        kept: set[frozenset[str]] = set()
+        # The plainest spelling stays, then the latest date.
+        for *_, name, kinds in sorted(group, key=lambda entry: entry[:5]):
+            kind = frozenset[str]() if plain else kinds
+            if kind in kept or (plain and kinds):
+                hidden.add(name)
+            else:
+                kept.add(kind)
     return hidden
 
 
@@ -318,20 +350,24 @@ def discover(base: Catalog, offers: Iterable[Offer], today: date) -> Discovered:
     matching: list[Card] = list(base.cards)
     models = dict(base.models)
     hidden = _repeats((n for n, (_, model, _) in built.items() if model is not None), scored)
+    alike = {_like(name) for name in scored}
+    quiet: list[Card] = []
     for name, (card, model, _) in built.items():
         unreleased = {**card, "released": None}
         matching.append(unreleased)
-        # One that only a connection reaches, or that looks like a model we have or another
-        # newcomer, is only reached by its name.
-        if model is not None and name not in hidden:
-            listing.append(card)
-            cards.append(unreleased)
-            models[name] = model
+        # One that only a connection reaches, or that is a model we have sold otherwise, is
+        # only reached through a connection. Other repeats are not offered unasked.
+        if model is None or (name in hidden and _like(name) in alike):
+            continue
+        (quiet if name in hidden else listing).append(card)
+        cards.append(unreleased)
+        models[name] = model
     routing = replace(
         base,
         cards=tuple(cards),
         models=models,
         ranker=base.ranker.with_family(family),
         known=frozenset(known),
+        quiet=frozenset(hidden),
     )
-    return Discovered(routing, tuple(listing), (*matching, *blockers))
+    return Discovered(routing, tuple(listing), (*matching, *blockers), tuple(quiet))

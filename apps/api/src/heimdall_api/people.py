@@ -25,6 +25,7 @@ from .leaving import delete_account, delete_workspace
 from .ledger import Ledger
 from .logs import log_routes
 from .mail import Mailer
+from .model_identity import canonical_model_id
 from .model_tree import catalog_tree_route
 from .money import MAX_CAP_NANOS, nanos_to_usd, usd_to_nanos
 from .plan_usage import PlanUsageStore
@@ -73,7 +74,8 @@ class _CurrentNames(Set[str]):
 
     def _now(self) -> frozenset[str]:
         if (cards := self._wishes.cards) is not self._cards:
-            self._cards, self._found = cards, frozenset(str(c["model_id"]) for c in cards)
+            every = (*cards, *self._wishes.quiet)
+            self._cards, self._found = cards, frozenset(str(c["model_id"]) for c in every)
         return self._found
 
     @classmethod
@@ -98,10 +100,24 @@ class Wishes:
     cards: Sequence[Mapping[str, Any]]
     others: frozenset[str] = frozenset()
     """Further models that can be blocked."""
+    quiet: Sequence[Mapping[str, Any]] = ()
+    """Models not listed, which whoever names one can still choose."""
 
-    def reload(self, cards: Sequence[Mapping[str, Any]], others: frozenset[str]) -> None:
+    def reload(
+        self,
+        cards: Sequence[Mapping[str, Any]],
+        others: frozenset[str],
+        quiet: Sequence[Mapping[str, Any]] = (),
+    ) -> None:
         """Every route made from this reads the new cards from its next request on."""
+        self.quiet = quiet
         self.cards, self.others = cards, others
+
+    def cards_for(self, *named: Iterable[str | None]) -> Sequence[Mapping[str, Any]]:
+        """The listed cards, and the unlisted ones among these names."""
+        wanted = {canonical_model_id(name) for names in named for name in names if name}
+        extra = [c for c in self.quiet if c["model_id"] in wanted]
+        return (*self.cards, *extra) if extra else self.cards
 
 
 class Body(BaseModel):
@@ -338,6 +354,7 @@ def sign_in_routes(
             known,
             preferences=None if wishes is None else wishes.store,
             cards=cards,
+            cards_for=None if wishes is None else wishes.cards_for,
         )
     )
     routes.include_router(log_routes(signed_in, access, ledger))

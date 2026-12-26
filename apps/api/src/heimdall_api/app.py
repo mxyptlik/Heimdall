@@ -230,7 +230,7 @@ def create_app(settings: Settings) -> FastAPI:
                 def take(found: Discovered) -> None:
                     priced.update(found.routing.models)
                     router.reload(found.routing)
-                    choosing.reload(found.listing, found.routing.known)
+                    choosing.reload(found.listing, found.routing.known, found.quiet)
                     connection_service.set_cards(found.matching)
 
                 rediscovery = Rediscovery(settings.catalog, app.state.offers, take)

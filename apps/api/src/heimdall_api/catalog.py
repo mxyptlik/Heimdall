@@ -59,6 +59,8 @@ class Catalog:
     replaced: Mapping[str, str]
     known: frozenset[str] = frozenset()
     """Every model in the file, usable or not. All of them can be blocked."""
+    quiet: frozenset[str] = frozenset()
+    """Repeats of another model: not listed or chosen unless a customer names them."""
 
 
 def _nanos(usd: Any) -> int:

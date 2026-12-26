@@ -503,6 +503,7 @@ def key_routes(
     *,
     preferences: Callable[[], PreferenceStore] | None = None,
     cards: Sequence[Mapping[str, Any]] = (),
+    cards_for: Callable[..., Sequence[Mapping[str, Any]]] | None = None,
 ) -> APIRouter:
     """`me` is the dependency that finds the signed-in person. `models` are those a key may be
     kept to, or None when this server cannot do that."""
@@ -533,10 +534,13 @@ def key_routes(
                     else Preferences()
                 )
         allowed = allowed_workspace_providers(chosen)
+        shown = cards
+        if cards_for is not None:
+            shown = cards_for(chosen.models, chosen.blocked, [chosen.pinned_model])
         return {
             "workspace": workspace,
             "workspace_version": chosen.version,
-            **policy_options(chosen, cards, allowed_connection_providers=allowed),
+            **policy_options(chosen, shown, allowed_connection_providers=allowed),
             "allowed_connection_providers": sorted(allowed),
         }
 
