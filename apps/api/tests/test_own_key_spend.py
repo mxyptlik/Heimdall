@@ -958,6 +958,71 @@ async def test_a_conversation_that_would_move_back_to_a_resting_plan_is_told_to_
             assert answer.status_code == 429, answer.text
 
 
+@pytest.mark.parametrize("turns", [1, 2])
+@pytest.mark.parametrize("asked", ["auto", "named", "pinned"])
+@pytest.mark.parametrize("rest", ["rate", "refusal", "provider"])
+async def test_a_resting_plan_is_waited_for_when_paying_would_pass_the_limit(
+    tmp_path: Path, rest: str, asked: str, turns: int
+) -> None:
+    async with new_database() as database:
+        env = {"HEIMDALL_OWN_KEY_SPEND": "on"}
+        async with running_app(
+            database.url, tmp_path, env=env, pool_file=False, catalog=priced_catalog()
+        ) as world:
+            plan = await world.connect(
+                "opencode-go", KEYS["opencode-go"], offers=selling("opencode-go", DEAR)
+            )
+            await world.connect("openai", KEYS["openai"], offers=selling("openai", DEAR))
+            if asked == "pinned":
+                await world.app.state.preferences.save(
+                    world.workspace, Preferences(pinned_model=DEAR)
+                )
+            service = world.app.state.connection_service
+            headers = {"Heimdall-Session": "waits"} if turns == 2 else {}
+            if rest == "rate":
+                service.rest_connection(plan.id, for_s=20, rate_limited=True)
+            elif rest == "refusal":
+                service.rest_model(plan.id, DEAR)
+            else:  # The provider itself answers 429 to a first call.
+
+                def respond(request: httpx.Request) -> httpx.Response:
+                    if "opencode-go" in request.url.path:
+                        return httpx.Response(429, headers={"retry-after": "20"}, json={})
+                    return httpx.Response(200, json=reply_for(request.url.path))
+
+                world.upstream.respond = respond
+                await world.pool.execute(
+                    "UPDATE core.workspaces SET own_cap_nanos = 0 WHERE id = $1", world.workspace
+                )
+                first = await world.client.post(
+                    "/v1/chat/completions", json={**CHAT, "model": DEAR}
+                )
+                assert first.status_code == 429, first.text
+                world.upstream.requests.clear()
+            hi = {"role": "user", "content": "hi"}
+            messages = [hi] if turns == 1 else [hi, {"role": "assistant", "content": "x"}, hi]
+            body = {**CHAT, "model": DEAR if asked == "named" else "auto", "messages": messages}
+
+            for own in (0, 10_000):
+                await world.pool.execute(
+                    "UPDATE core.workspaces SET own_cap_nanos = $2 WHERE id = $1",
+                    world.workspace,
+                    own,
+                )
+                answer = await world.client.post("/v1/chat/completions", json=body, headers=headers)
+                assert answer.status_code == 429, answer.text
+                assert 0 < int(answer.headers["retry-after"]) <= 60
+                assert not world.upstream.requests
+
+            # Within the limit, the paid connection serves as before.
+            await world.pool.execute(
+                "UPDATE core.workspaces SET own_cap_nanos = NULL WHERE id = $1", world.workspace
+            )
+            answer = await world.client.post("/v1/chat/completions", json=body, headers=headers)
+            assert answer.status_code == 200, answer.text
+            assert len(world.upstream.requests) == 1
+
+
 async def test_0033_applies_after_the_migrations_already_on_a_database(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
