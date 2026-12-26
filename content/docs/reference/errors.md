@@ -41,6 +41,7 @@ Every error has a code and a message, in the shape your client expects.
 | `BUDGET_BUSY`            | 429    | Other running requests are holding the rest of the budget.               | Yes, shortly                              |
 | `TOO_MANY_REQUESTS`      | 429    | Too many requests this minute.                                           | Yes, after `Retry-After`                  |
 | `TOO_MANY_RUNNING`       | 429    | Too many requests are running at once.                                   | Yes, after `Retry-After`                  |
+| `TOO_MANY_WRONG_KEYS`    | 429    | Too many wrong keys came from this address.                              | With the right key, at once               |
 | `PROVIDER_BUSY`          | 429    | The model's provider is busy.                                            | Yes, shortly                              |
 | `PROVIDER_REFUSED`       | 502    | The provider did not accept the request.                                 | Yes                                       |
 | `PROVIDER_FAILED`        | 502    | The call broke off. It may have been charged.                            | Your choice: it could be charged twice    |
