@@ -8,6 +8,7 @@ import {
   leave,
   removePerson,
   rename,
+  setOwnKeyLimit,
 } from '@/lib/workspace-actions';
 import { ROLE_TEXT } from '@/lib/workspace-words';
 import { RadioCards } from './choices';
@@ -116,6 +117,29 @@ export function CancelInvitation({ workspace, email }: { workspace: string; emai
       submit="Take back"
     >
       <p>{email} will not be able to join. You can invite them again later.</p>
+    </FormDialog>
+  );
+}
+
+export function OwnKeyLimit({ workspace, limit }: { workspace: string; limit: string | null }) {
+  return (
+    <FormDialog
+      trigger="Change limit"
+      title="Limit for your own provider keys"
+      action={setOwnKeyLimit}
+      fields={{ workspace }}
+      submit="Save"
+    >
+      <div className="hd-field">
+        <label htmlFor="own-key-limit">Most they may cost in all, in US dollars</label>
+        <input
+          id="own-key-limit"
+          name="limit"
+          inputMode="decimal"
+          defaultValue={limit === null ? '' : String(Number(limit))}
+        />
+        <p className="hd-hint">Leave empty for no limit. It does not start again each month.</p>
+      </div>
     </FormDialog>
   );
 }

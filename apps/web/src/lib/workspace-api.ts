@@ -32,6 +32,13 @@ export interface Workspace {
   readonly cap: string;
   readonly held: string;
   readonly spent: string;
+  /** Only sent by a server that counts the workspace's own provider keys apart. */
+  readonly own_key?: {
+    readonly limit: string | null;
+    readonly held: string;
+    readonly spent: string;
+    readonly remaining: string | null;
+  };
   readonly requests_per_minute: number;
   readonly concurrent_requests: number;
 }

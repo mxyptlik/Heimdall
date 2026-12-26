@@ -275,6 +275,7 @@ Optional, for people and limits:
 | `HEIMDALL_PLAN_BACKOFF_FACTOR`                                                | Growth multiplier for each further unknown-renewal check. 2 unless set (whole number from 1 to 100)                    |
 | `HEIMDALL_PLAN_BACKOFF_CAP_S`                                                 | Largest wait between unknown-renewal checks. 28800 (8 hours) unless set                                                |
 | `HEIMDALL_CONNECTION_SECRET`                                                  | Encrypts workspace provider keys. At least 32 characters; unset disables saving connections                            |
+| `HEIMDALL_OWN_KEY_SPEND`                                                      | `on` counts calls on a workspace's own keys against its own limit instead of the cap. `off` unless set                 |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) | Optional server keys for keyed model-list refresh only                                                                 |
 
 To email invitations, use any SMTP service:

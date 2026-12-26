@@ -117,6 +117,11 @@ class Rename(Body):
     name: Name
 
 
+class OwnLimit(Body):
+    limit_usd: Annotated[str, Field(max_length=32)] | None
+    """What the workspace's own provider keys may cost in all. Null takes the limit away."""
+
+
 class Confirm(Body):
     typed: Annotated[str, Field(max_length=300)]
     """The name or address of what is deleted, so that it is not done by accident."""
@@ -159,14 +164,48 @@ def _cap(given: str) -> int:
     return nanos
 
 
-def _show(row: dict[str, Any]) -> dict[str, Any]:
+def _own_limit(given: str) -> int:
+    try:
+        nanos = usd_to_nanos(given)
+    except ValueError as exc:
+        raise invalid("limit_usd must be an amount such as '25.00'.") from exc
+    if not 0 <= nanos <= MAX_CAP_NANOS:
+        raise invalid("limit_usd must be between 0 and 1000000.")
+    return nanos
+
+
+def show_own_key(limit: int | None, held: int, counted: int) -> dict[str, str | None]:
+    """What the workspace's own provider keys have cost, apart from the operator's cap."""
+    left = None if limit is None else max(0, limit - held - counted)
     return {
+        "limit": None if limit is None else nanos_to_usd(limit),
+        "held": nanos_to_usd(held),
+        "spent": nanos_to_usd(counted),
+        "remaining": None if left is None else nanos_to_usd(left),
+    }
+
+
+def _show(row: dict[str, Any], own_key_spend: bool = False) -> dict[str, Any]:
+    own = (
+        {
+            "own_key": show_own_key(
+                row["own_cap_nanos"],
+                row["own_held_nanos"],
+                row["own_spent_nanos"] - row["own_covered_nanos"],
+            )
+        }
+        if own_key_spend
+        else {}
+    )
+    return {
+        **own,
         "id": row["id"],
         "name": row["name"],
         "status": row["status"],
         "cap": nanos_to_usd(row["cap_nanos"]),
-        "held": nanos_to_usd(row["held_nanos"]),
-        "spent": nanos_to_usd(row["spent_nanos"]),
+        # The cap's own totals: what the workspace's keys paid is not the operator's.
+        "held": nanos_to_usd(row["held_nanos"] - row["own_held_nanos"]),
+        "spent": nanos_to_usd(row["spent_nanos"] - row["own_spent_nanos"]),
         "requests_per_minute": row["requests_per_minute"],
         "concurrent_requests": row["concurrent_requests"],
         **({"role": row["role"]} if "role" in row else {}),
@@ -197,6 +236,7 @@ def sign_in_routes(
     sign_up: Limits | None = None,
     connections: Callable[[], ConnectionStore] | None = None,
     plans: Callable[[], PlanUsageStore] | None = None,
+    own_key_spend: bool = False,
 ) -> APIRouter:
     """`sign_up` is what the workspace of someone nobody invited may use, if they may join."""
     routes = APIRouter(dependencies=[Depends(_private)])
@@ -281,12 +321,20 @@ def sign_in_routes(
     @routes.get("/v1/workspaces/{workspace}")
     async def show(workspace: str, me: Me) -> dict[str, Any]:
         async with database():
-            return _show(await access().workspace(me, workspace))
+            return _show(await access().workspace(me, workspace), own_key_spend)
 
     @routes.patch("/v1/workspaces/{workspace}", status_code=204)
     async def rename(workspace: str, body: Rename, me: Me) -> None:
         async with database():
             await access().rename(me, workspace, body.name)
+
+    if own_key_spend:
+
+        @routes.put("/v1/workspaces/{workspace}/own-key-limit", status_code=204)
+        async def own_key_limit(workspace: str, body: OwnLimit, me: Me) -> None:
+            limit = None if body.limit_usd is None else _own_limit(body.limit_usd)
+            async with database():
+                await access().set_own_limit(me, workspace, limit)
 
     @routes.post("/v1/workspaces/{workspace}/delete", status_code=204)
     async def delete(workspace: str, body: Confirm, me: Me) -> None:
@@ -369,7 +417,8 @@ def operator_routes(
     @routes.get("")
     async def every() -> dict[str, Any]:
         async with database():
-            return {"workspaces": [_show(w) for w in await access().all_workspaces()]}
+            every_one = await access().all_workspaces()
+            return {"workspaces": [_show(w, settings.own_key_spend) for w in every_one]}
 
     @routes.post("", status_code=201)
     async def create(body: NewWorkspace) -> dict[str, str | bool]:

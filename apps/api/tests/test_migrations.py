@@ -653,8 +653,18 @@ async def test_0029_only_adds_a_column_and_leaves_existing_data_unchanged() -> N
             assert shape_after - shape_before == {
                 ("connections", "models_off", "ARRAY", "NO", "'{}'::text[]"),
                 ("plan_usage", "ran_out", "boolean", "NO", "false"),  # 0030
+                ("workspaces", "own_cap_nanos", "bigint", "YES", None),  # 0033
+                ("workspaces", "own_held_nanos", "bigint", "NO", "0"),
+                ("workspaces", "own_spent_nanos", "bigint", "NO", "0"),
+                ("workspaces", "own_covered_nanos", "bigint", "NO", "0"),
+                ("attempts", "own_key", "boolean", "NO", "false"),
+                ("attempts", "billing_source", "text", "YES", None),
             }
             assert rows_after["connections"][0].pop("models_off") == []
+            [workspace] = rows_after["workspaces"]
+            assert workspace.pop("own_cap_nanos") is None
+            for column in ("own_held_nanos", "own_spent_nanos", "own_covered_nanos"):
+                assert workspace.pop(column) == 0
             assert rows_after == rows_before
         finally:
             await pool.close()

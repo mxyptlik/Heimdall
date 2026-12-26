@@ -5,6 +5,7 @@ anything outside it is reported as missing, so one workspace cannot probe anothe
 """
 
 import hashlib
+import logging
 import secrets
 import uuid
 from collections.abc import AsyncIterator
@@ -19,6 +20,7 @@ from .db import Database
 from .errors import ApiError
 from .secret import mistyped
 
+log = logging.getLogger(__name__)
 Role = Literal["owner", "admin", "developer", "viewer"]
 MANAGES_KEYS = ("owner", "admin", "developer")
 MANAGES_PEOPLE = ("owner", "admin")
@@ -422,6 +424,14 @@ class Access:
             await conn.execute(
                 "UPDATE core.workspaces SET name = $2 WHERE id = $1", workspace, name
             )
+
+    async def set_own_limit(self, person: Person, workspace: str, nanos: int | None) -> None:
+        """The workspace's limit for its own provider keys. It never touches the cap."""
+        async with self.as_member(person, workspace, MANAGES_PEOPLE) as (conn, _):
+            await conn.execute(
+                "UPDATE core.workspaces SET own_cap_nanos = $2 WHERE id = $1", workspace, nanos
+            )
+        log.info("own-key limit changed for workspace %s by %s", workspace, person.account_id)
 
     # --- Members and invitations -------------------------------------------------------------
 

@@ -8,7 +8,7 @@ converted exactly with Decimal and rounded up, so a calculated cost is never too
 from dataclasses import dataclass
 from decimal import Decimal
 
-from .formats.base import Format, Outcome
+from .formats.base import Format, Outcome, billing_source
 from .ledger import Usage
 from .money import token_cost_ceiling, usd_to_nanos
 from .offer import Offer, Price, shortest_long_prompt
@@ -259,4 +259,5 @@ def cost_of(
         output_tokens=output,
         cache_read_tokens=cache_read,
         cache_write_tokens=cache_write,
+        billing_source=billing_source(outcome.usage),
     )

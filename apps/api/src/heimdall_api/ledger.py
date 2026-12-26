@@ -26,6 +26,10 @@ class OverKeyLimit(OverCap):
     """The workspace has money left, but this key may not spend more of it."""
 
 
+class OverOwnLimit(OverCap):
+    """The call would pass the workspace's limit for spending on its own provider keys."""
+
+
 class Suspended(Exception):
     """The workspace was suspended after the call was let in."""
 
@@ -63,6 +67,7 @@ _REFUSALS: dict[str, type[Exception]] = {
     "HD004": OverKeyLimit,
     "HD005": TooManyRunning,
     "HD006": LookupError,
+    "HD007": OverOwnLimit,
 }
 
 
@@ -108,6 +113,8 @@ class Usage:
     output_tokens: int | None = None
     cache_read_tokens: int | None = None
     cache_write_tokens: int | None = None
+    billing_source: str | None = None
+    """Who the provider says paid, such as "go" for a plan's allowance. None if it did not."""
 
 
 type FinalState = Literal["succeeded", "cancelled", "unknown"]
@@ -220,26 +227,62 @@ class Balance:
     spent_nanos: int
     of_key: bool = False
     """Whether this is one API key's own limit rather than the workspace's cap."""
+    own_key: bool = False
+    """Whether this is the workspace's limit on spending with its own provider keys."""
+    unlimited: bool = False
 
     @property
     def left_nanos(self) -> int:
         return self.cap_nanos - self.held_nanos - self.spent_nanos
 
 
+@dataclass(frozen=True)
+class OwnBalance:
+    """What the workspace's own provider keys have cost, apart from the operator's cap."""
+
+    limit_nanos: int | None
+    held_nanos: int
+    spent_nanos: int
+
+
+def _payer(attribution: Attribution) -> str:
+    plan = attribution.paid_by == "plan"
+    return f"plan:{attribution.connection_id}" if plan else "use"
+
+
 class Ledger:
-    def __init__(self, pool: Database, lease_seconds: float) -> None:
+    def __init__(self, pool: Database, lease_seconds: float, own_key_spend: bool = False) -> None:
         self.pool = self._pool = pool
+        self.own_key_spend = own_key_spend
         self._lease = lease_seconds
         self._memories: dict[uuid.UUID, ConnectionMemory] = {}
 
     async def balance(self, workspace: str) -> Balance:
         row = await self._pool.fetchrow(
-            "SELECT cap_nanos, held_nanos, spent_nanos FROM core.workspaces WHERE id = $1",
+            "SELECT cap_nanos, held_nanos - own_held_nanos AS held_nanos,"
+            " spent_nanos - own_spent_nanos AS spent_nanos FROM core.workspaces WHERE id = $1",
             workspace,
         )
         if row is None:
             raise LookupError("unknown workspace")
         return Balance(row["cap_nanos"], row["held_nanos"], row["spent_nanos"])
+
+    async def own_balance(self, workspace: str) -> OwnBalance:
+        row = await self._pool.fetchrow(
+            "SELECT own_cap_nanos, own_held_nanos,"
+            " own_spent_nanos - own_covered_nanos AS counted"
+            " FROM core.workspaces WHERE id = $1",
+            workspace,
+        )
+        if row is None:
+            raise LookupError("unknown workspace")
+        return OwnBalance(row["own_cap_nanos"], row["own_held_nanos"], row["counted"])
+
+    def _own(self, attribution: Attribution | None) -> str:
+        """How the database is to count a hold: "" for the operator's cap."""
+        if not self.own_key_spend or attribution is None or attribution.connection_id is None:
+            return ""
+        return _payer(attribution)
 
     @staticmethod
     def _refusal(exc: asyncpg.PostgresError) -> Exception | None:
@@ -334,6 +377,8 @@ class Ledger:
         else:
             try:
                 async with self._pool.acquire(timeout=10) as conn, conn.transaction():
+                    if payer := self._own(attribution):
+                        await conn.execute("SELECT set_config('heimdall.own_key', $1, true)", payer)
                     row = await conn.fetchrow(sql, *args)
                     if row is not None and row["claimed"]:
                         if has_attribution:
@@ -1306,7 +1351,8 @@ class Ledger:
         limits = await conn.fetchrow(
             "UPDATE core.workspaces SET held_nanos = held_nanos + $2 WHERE id = $1"
             " RETURNING status, concurrent_requests,"
-            " held_nanos + spent_nanos <= cap_nanos AS within_cap",
+            " (held_nanos - own_held_nanos) + (spent_nanos - own_spent_nanos) <= cap_nanos"
+            "  AS within_cap",
             workspace,
             nanos,
         )
@@ -1329,8 +1375,19 @@ class Ledger:
             )
             if within_limit is None:
                 raise KeyRevoked
-        if not limits["within_cap"]:
-            raise OverCap
+        payer = self._own(attribution)
+        if not payer:
+            if not limits["within_cap"]:
+                raise OverCap
+        elif not await conn.fetchval(
+            "SELECT core.own_within_limit($1, $2, $3)",
+            workspace,
+            nanos,
+            attribution.connection_id
+            if attribution is not None and attribution.paid_by == "plan"
+            else None,
+        ):
+            raise OverOwnLimit
         if not within_limit:
             raise OverKeyLimit
         running = await conn.fetchval(
@@ -1343,9 +1400,9 @@ class Ledger:
             "INSERT INTO core.attempts"
             " (id, request_id, workspace_id, model, state, held_nanos, lease_expires_at,"
             "  api_key_id, connection_id, connection_provider, connection_reason,"
-            "  connection_paid_by, connection_fallback)"
+            "  connection_paid_by, connection_fallback, own_key)"
             " VALUES ($1, $2, $3, $4, 'held', $5, now() + make_interval(secs => $6), $7,"
-            "  $8, $9, $10, $11, $12)",
+            "  $8, $9, $10, $11, $12, $13)",
             hold.attempt_id,
             hold.request_id,
             workspace,
@@ -1358,6 +1415,7 @@ class Ledger:
             attribution.reason if attribution is not None else None,
             attribution.paid_by if attribution is not None else None,
             attribution.fallback if attribution is not None else False,
+            bool(payer),
         )
 
     async def tasks(
@@ -1623,27 +1681,37 @@ class Ledger:
             RESPONSE_TTL_HOURS,
             cost_source,
         )
-        if stored is None:
+        if stored is None and usage.billing_source is None:
             await self._call(sql, *args)
             return
         confirmed_success = ending.state == "succeeded"
         try:
             async with self._pool.acquire(timeout=10) as conn, conn.transaction():
+                if usage.billing_source is not None:
+                    # Before settling, so that the cost is counted as covered or not at once.
+                    await conn.execute(
+                        "UPDATE core.attempts SET billing_source = $2 WHERE id = $1"
+                        " AND (state IN ('held', 'unknown')"
+                        "  OR (state = 'settled' AND cost_source = 'lookup'))",
+                        hold.attempt_id,
+                        usage.billing_source,
+                    )
                 await conn.fetchrow(sql, *args)
-                await self._finalize_pending_safe(
-                    conn,
-                    stored.workspace,
-                    hold.request_id,
-                    stored,
-                    allow_fallback=confirmed_success,
-                )
-                await self._commit_session_pin(
-                    conn,
-                    stored.workspace,
-                    hold.request_id,
-                    stored,
-                    allow_fallback=confirmed_success,
-                )
+                if stored is not None:
+                    await self._finalize_pending_safe(
+                        conn,
+                        stored.workspace,
+                        hold.request_id,
+                        stored,
+                        allow_fallback=confirmed_success,
+                    )
+                    await self._commit_session_pin(
+                        conn,
+                        stored.workspace,
+                        hold.request_id,
+                        stored,
+                        allow_fallback=confirmed_success,
+                    )
         except asyncpg.PostgresError as exc:
             known = self._refusal(exc)
             if known is None:

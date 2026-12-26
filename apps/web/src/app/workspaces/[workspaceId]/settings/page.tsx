@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { DeleteWorkspace } from '@/components/workspace/delete-dialogs';
-import { Rename } from '@/components/workspace/people-dialogs';
+import { OwnKeyLimit, Rename } from '@/components/workspace/people-dialogs';
 import { PageHead, Shell } from '@/components/workspace/shell';
 import { load } from '@/lib/workspace-page';
 import { count, dollars } from '@/lib/workspace-words';
@@ -42,6 +42,20 @@ export default async function SettingsPage({ params }: Params) {
           <Link href={`/workspaces/${encodeURIComponent(workspace.id)}/keys`}>each key</Link>.
         </p>
       </section>
+      {workspace.own_key ? (
+        <section aria-labelledby="own-keys" className="grid justify-items-start gap-3">
+          <h2 id="own-keys">Your own provider keys</h2>
+          <p>
+            {workspace.own_key.limit === null
+              ? 'No limit is set.'
+              : `Limit: ${dollars(workspace.own_key.limit)} in all.`}{' '}
+            Calls that a flat-fee plan covers are not counted.
+          </p>
+          {manages ? (
+            <OwnKeyLimit workspace={workspace.id} limit={workspace.own_key.limit} />
+          ) : null}
+        </section>
+      ) : null}
       <section aria-labelledby="delete" className="grid justify-items-start gap-3">
         <h2 id="delete">Delete this workspace</h2>
         {workspace.role === 'owner' ? (
