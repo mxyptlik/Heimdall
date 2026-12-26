@@ -23,7 +23,8 @@ from pathlib import Path
 from typing import Any
 
 from .catalog import EFFORTS, Catalog
-from .ranking import NOT_ABILITY, Ranker, Score, read_scores
+from .gates import line_of
+from .ranking import NOT_ABILITY, Candidate, Estimate, Ranker, Score, Task, read_scores
 
 VERSION = 1
 MAX_BYTES = 5_000_000
@@ -229,13 +230,68 @@ def _merged(card: Mapping[str, Any], found: Sequence[Entry], day: date) -> Mappi
     return {**card, "scores": [*kept, *added]}
 
 
+class _WithUnplaced(Ranker):
+    """A ranking that also places the file's models that have no card here.
+
+    Only a workspace's own list may hold such a model. It is ranked apart, so that it moves no
+    other model's standing, and from the file and the scorecard alone, never from any list.
+    """
+
+    def __init__(
+        self,
+        scores: Sequence[Score],
+        family: Mapping[str, str],
+        apart: Ranker,
+        unplaced: Collection[str],
+    ) -> None:
+        super().__init__(scores, family)
+        self._apart, self._unplaced = apart, frozenset(unplaced)
+
+    def _of(self, model: str) -> Ranker | None:
+        return self._apart if model.split(":")[0] in self._unplaced else None
+
+    def candidates(self, model: str) -> list[Candidate]:
+        apart = self._of(model)
+        return super().candidates(model) if apart is None else apart.candidates(model)
+
+    def estimate(self, who: Candidate, task: Task) -> Estimate:
+        apart = self._of(who.model)
+        return super().estimate(who, task) if apart is None else apart.estimate(who, task)
+
+
+def _ranker(
+    ranked: list[Score],
+    family: Mapping[str, str],
+    by_model: Mapping[str, Sequence[Entry]],
+    day: date,
+) -> Ranker:
+    # As `discovery` does for a shared newcomer: a model of a known line joins that family.
+    lines = {line_of(name): kin.partition("/")[2] for name, kin in family.items()}
+    stubs = []
+    for name, found in by_model.items():
+        if ":" in name or name in family:
+            continue
+        maker = name.partition("/")[0]
+        kin = lines.get(line_of(name))
+        stub = _merged({"model_id": name, "variant": None, "scores": []}, found, day)
+        stubs.append((stub, name if kin is None else f"{maker}/{kin}"))
+    if not stubs:
+        return Ranker(ranked, family)
+    apart = Ranker(
+        [*ranked, *read_scores(stub for stub, _ in stubs)],
+        {**family, **{stub["model_id"]: kin for stub, kin in stubs}},
+    )
+    return _WithUnplaced(ranked, family, apart, [stub["model_id"] for stub, _ in stubs])
+
+
 def apply(base: Catalog, scores: ScoreFile, cards: Sequence[Mapping[str, Any]]) -> Catalog:
     """A new catalog ranked with the file's scores. The same models at the same prices.
 
     `cards` are all of the scorecard's (`catalog.read_cards`): models that cannot be used still
     help to place the ones that can, and the base catalog does not keep them. For a model and a
     source that the file names, its scores replace the card's. Everything else stays. Scores for
-    a model without a card, or for a variant, are ignored.
+    a model without a card change no card, but the ranking can still place it under that exact
+    id. Scores for a variant are ignored.
     """
     by_model: dict[str, list[Entry]] = {}
     for e in scores.scores:
@@ -263,6 +319,6 @@ def apply(base: Catalog, scores: ScoreFile, cards: Sequence[Mapping[str, Any]]) 
         base,
         version=f"{base.version}+scores-{scores.date.isoformat()}-{digest}",
         cards=tuple(merged.get(c["model_id"], c) for c in base.cards),
-        ranker=Ranker(ranked, family),
+        ranker=_ranker(ranked, family, by_model, scores.date),
         shared=(scores, cards),
     )
