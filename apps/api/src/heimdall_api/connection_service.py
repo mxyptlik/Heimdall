@@ -295,6 +295,7 @@ class ConnectionService:
         self._cooling: dict[uuid.UUID, datetime] = {}
         self._rate_limited: set[uuid.UUID] = set()
         """Which of the cooling connections are waiting out a rate limit."""
+        self._resting_models: dict[tuple[uuid.UUID, str], datetime] = {}
 
     def set_cards(self, cards: Sequence[Mapping[str, Any]]) -> None:
         """Match offers with these cards from the next request on."""
@@ -322,6 +323,28 @@ class ConnectionService:
             self._rate_limited.add(connection_id)
         else:
             self._rate_limited.discard(connection_id)
+
+    def rest_model(self, connection_id: uuid.UUID, model: str, *, for_s: int | None = None) -> None:
+        """Keep one model out of one connection; the connection goes on serving the others."""
+        wait = self._cooldown_s if for_s is None else for_s
+        until = self._now() + timedelta(seconds=wait)
+        key = (connection_id, model)
+        self._resting_models[key] = max(until, self._resting_models.get(key, until))
+
+    def _without_resting(
+        self, stored: Sequence[Connection], model: str, offers: Sequence[Offer]
+    ) -> tuple[tuple[Offer, ...], str | None]:
+        """Drop offers on connections that just refused ``model``, and say which those were."""
+        now = self._now()
+        self._resting_models = {
+            key: until for key, until in self._resting_models.items() if until > now
+        }
+        resting = {item.provider for item in stored if (item.id, model) in self._resting_models}
+        kept = tuple(item for item in offers if item.connection not in resting)
+        dropped = sorted({item.connection for item in offers if item.connection in resting})
+        if not dropped:
+            return kept, None
+        return kept, f"{model} was just refused as unavailable on: {', '.join(dropped)}"
 
     def resting_connections(self) -> frozenset[uuid.UUID]:
         """Connection ids currently cooling down after a refusal or transient failure."""
@@ -466,6 +489,7 @@ class ConnectionService:
         matched = offers_for_model(await self._stored_offers(stored), model, self._cards)
         allowed = tuple(item for item in matched if policy.allows(item.connection))
         allowed, off = _without_off(stored, model, allowed)
+        allowed, gone = self._without_resting(stored, model, allowed)
         usable, problems = self._usable_offers(allowed, model, card, today=today)
         plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
         snapshots: Sequence[PlanSnapshot] = ()
@@ -480,7 +504,8 @@ class ConnectionService:
             if problems and not usable:
                 raise _unusable_offers(model, problems)
             shown = problems if named_connection is not None else ()
-            raise _no_connection(model, diagnosis, shown if off is None else (off, *shown))
+            notes = tuple(note for note in (off, gone) if note is not None)
+            raise _no_connection(model, diagnosis, (*notes, *shown))
         chosen = diagnosis.choice
         chosen_facts = replace(facts, output_tokens=effective_output_tokens(facts, chosen.offer))
         route = await self._route(workspace, chosen)
@@ -494,11 +519,16 @@ class ConnectionService:
         }
         # Every plan passed over must be proven used up: one resting after a failure, or used
         # up without proof, may be why a paid connection was tried.
-        plan_ran_out = fallback and all(
-            str(entry.connection_id) in used_up
-            for entry in diagnosis.excluded
-            if entry.reason in {"plan_used_up", "resting"}
-            and BY_ID[entry.provider_id].paid_by == "plan"
+        # A plan passed over because it refused the model did not run out either.
+        plan_ran_out = (
+            fallback
+            and gone is None
+            and all(
+                str(entry.connection_id) in used_up
+                for entry in diagnosis.excluded
+                if entry.reason in {"plan_used_up", "resting"}
+                and BY_ID[entry.provider_id].paid_by == "plan"
+            )
         )
         return Serving(
             workspace=workspace,
@@ -586,6 +616,7 @@ class ConnectionService:
         matched = offers_for_model(await self._stored_offers(stored), model, self._cards)
         allowed = tuple(item for item in matched if policy.allows(item.connection))
         allowed, _ = _without_off(stored, model, allowed)
+        allowed, _ = self._without_resting(stored, model, allowed)
         usable, _ = self._usable_offers(allowed, model, card, today=now.date())
         plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
         if stored and self._plans is not None:
@@ -628,6 +659,7 @@ class ConnectionService:
         matched = offers_for_model(await self._stored_offers(stored), serving.model, self._cards)
         allowed = tuple(item for item in matched if policy.allows(item.connection))
         allowed, _ = _without_off(stored, serving.model, allowed)
+        allowed, _ = self._without_resting(stored, serving.model, allowed)
         usable, _ = self._usable_offers(allowed, serving.model, card, today=now.date())
         plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
         if stored and self._plans is not None:
@@ -756,8 +788,9 @@ class ConnectionService:
                 unmatched.append(group)
                 continue
             offers, off = _without_off(stored, group.model_id, group.offers)
-            noted = () if off is None else (off,)
-            if off is not None:
+            offers, gone = self._without_resting(stored, group.model_id, offers)
+            noted = tuple(note for note in (off, gone) if note is not None)
+            if noted:
                 problems_by_model[group.model_id] = noted
             if not offers:
                 continue

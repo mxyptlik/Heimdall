@@ -46,6 +46,7 @@ from .ledger import (
     Suspended,
     TooManyRunning,
 )
+from .model_unavailable import model_unavailable
 from .offer import Offer
 from .pool import Model
 from .provider import OpenRouter, ProviderRefused, ProviderUncertain, Upstream, read_all
@@ -230,6 +231,13 @@ def _refused(exc: ProviderRefused, plan: Plan) -> ApiError:
     )
 
 
+def _model_refused(plan: Plan, exc: ProviderRefused) -> bool:
+    """Whether the workspace's connection refused only this model, not its key or account."""
+    if plan.connection_id is None or exc.privacy:
+        return False
+    return model_unavailable(exc.status, exc.body, exc.reason)
+
+
 def _why(exc: ProviderRefused) -> str:
     return "privacy rule" if exc.privacy else f"status {exc.status}"
 
@@ -328,6 +336,12 @@ class Calls:
         A process-shared in-memory cooldown on the shared ConnectionService is used so one
         request's refusal is respected by the next request without a database round trip.
         """
+        if _model_refused(plan, exc):
+            if self._connections is not None and plan.connection_id is not None:
+                self._connections.rest_model(
+                    plan.connection_id, plan.model, for_s=retry_after_s(exc)
+                )
+            return
         if exc.status not in _UNAVAILABLE:
             return
         self._rest_transient_connection(plan, retry_after_s(exc), rate_limited=exc.status == 429)
@@ -578,7 +592,9 @@ class Calls:
         moved = await self._fail_over_connection(call)
         if moved is not None:
             return moved
-        if exc.status in _UNAVAILABLE:
+        if _model_refused(call.plan, exc):
+            pass  # Only this connection lacks the model, so nothing wider rests.
+        elif exc.status in _UNAVAILABLE:
             theirs = exc.privacy and call.plan.no_training
             # A refusal of the workspace's own account says nothing about anyone else's.
             own = None if call.plan.connection_id is None else call.workspace
