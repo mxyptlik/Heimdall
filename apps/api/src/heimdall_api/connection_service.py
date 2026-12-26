@@ -19,6 +19,7 @@ The route is ephemeral and never placed on a decision, receipt or log line.
 
 from __future__ import annotations
 
+import logging
 import math
 import uuid
 from collections.abc import Callable, Mapping, Sequence
@@ -61,6 +62,8 @@ from .plan_usage import (
 from .plan_usage import PlanState as UsagePlanState
 from .routing import Ask
 
+log = logging.getLogger(__name__)
+
 NAMED_CONNECTION_HEADER = "Heimdall-Connection"
 """Optional header naming one connection by its UUID. A malformed value is a 400."""
 NO_SUITABLE_CONNECTION = "NO_SUITABLE_CONNECTION"
@@ -78,9 +81,9 @@ worker its own cooldown, which recovery simply waits out.
 MODEL_RETRY_S = 6 * 60 * 60
 """How long a model its provider refused as unavailable is not offered on that connection.
 
-Held in memory like the cooldown, under the connection's id, so it never reaches another
-workspace. After it the model is offered again, and one more refusal takes it away again. A new
-key is a new connection, so it starts with every model; a restart also forgets.
+Saved under the connection's id, so it survives a restart, reaches every server and never
+reaches another workspace. After it the model is offered again, and one more refusal takes it away
+again. A new key is a new connection, so it starts with every model.
 """
 
 _NOT_CANDIDATES = frozenset({"no_offer", "disabled", "connection_policy", "auto_switch_off"})
@@ -339,6 +342,15 @@ class ConnectionService:
         until = self._now() + timedelta(seconds=MODEL_RETRY_S)
         self._withdrawn[(connection_id, model)] = until
 
+    async def keep_withdrawn(self, connection_id: uuid.UUID, model: str) -> None:
+        """Save what `withdraw_model` noted. If it cannot be saved, this server still knows."""
+        if (until := self._withdrawn.get((connection_id, model))) is None:
+            return
+        try:
+            await self._connections.withdraw(connection_id, model, until)
+        except Exception as error:
+            log.warning("saving a model refusal failed: %s", type(error).__name__)
+
     def rest_model(self, connection_id: uuid.UUID, model: str) -> None:
         """Keep one model off one connection for the short cooldown; its others go on."""
         until = self._now() + timedelta(seconds=self._cooldown_s)
@@ -349,13 +361,17 @@ class ConnectionService:
     ) -> dict[uuid.UUID, list[tuple[str, datetime]]]:
         """For these connections only, the models not offered now and when each is tried again.
 
-        It is what this process has seen: another worker may differ, and a restart forgets.
+        What was saved with them, and what this process has seen.
         """
         now = self._now()
         ids = {each.id for each in connections}
+        known = {(each.id, model): until for each in connections for model, until in each.withdrawn}
+        for key, until in self._withdrawn.items():
+            if key[0] in ids:
+                known[key] = max(until, known.get(key, until))
         found: dict[uuid.UUID, list[tuple[str, datetime]]] = {}
-        for (connection_id, model), until in sorted(self._withdrawn.items()):
-            if connection_id in ids and until > now:
+        for (connection_id, model), until in sorted(known.items()):
+            if until > now:
                 found.setdefault(connection_id, []).append((model, until))
         return found
 
@@ -370,7 +386,12 @@ class ConnectionService:
         """Drop offers on connections that may not use ``model``, and say which those were."""
         now = self._now()
         self._withdrawn = {key: until for key, until in self._withdrawn.items() if until > now}
-        withdrawn = {item.provider for item in stored if (item.id, model) in self._withdrawn}
+        withdrawn = {
+            item.provider
+            for item in stored
+            if (item.id, model) in self._withdrawn
+            or any(name == model and until > now for name, until in item.withdrawn)
+        }
         self._model_resting = {k: v for k, v in self._model_resting.items() if v > now}
         waiting = (
             {item.provider for item in stored if (item.id, model) in self._model_resting}

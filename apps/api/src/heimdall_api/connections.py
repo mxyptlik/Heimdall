@@ -138,6 +138,9 @@ class Connection:
     created_at: datetime
     models_off: frozenset[str] = frozenset()
     """Canonical model ids this connection must never serve."""
+    withdrawn: tuple[tuple[str, datetime], ...] = ()
+    """Models its provider refused to this key, and when each is tried again. Only `every` reads
+    them."""
 
 
 def show_connection(connection: Connection) -> dict[str, Any]:
@@ -175,6 +178,7 @@ def _row(row: asyncpg.Record) -> Connection:
         position=row["position"],
         created_at=row["created_at"],
         models_off=frozenset(row["models_off"]),
+        withdrawn=tuple((model, until) for model, until in row.get("withdrawn") or ()),
     )
 
 
@@ -221,11 +225,25 @@ class ConnectionStore:
 
     async def every(self, workspace: str) -> list[Connection]:
         rows = await self._pool.fetch(
-            f"SELECT {_COLUMNS} FROM core.connections WHERE workspace_id = $1"  # noqa: S608
+            f"SELECT {_COLUMNS}, ARRAY(SELECT (r.model, r.until)"  # noqa: S608
+            "  FROM core.connection_refusals r WHERE r.connection_id = c.id) AS withdrawn"
+            " FROM core.connections c WHERE workspace_id = $1"
             " ORDER BY position, created_at, id",
             workspace,
         )
         return [_row(row) for row in rows]
+
+    async def withdraw(self, connection_id: uuid.UUID, model: str, until: datetime) -> None:
+        """Keep a refusal of one model for every server. A removed connection keeps none."""
+        await self._pool.execute(
+            "INSERT INTO core.connection_refusals AS r (connection_id, model, until)"
+            " SELECT id, $2, $3 FROM core.connections WHERE id = $1"
+            " ON CONFLICT (connection_id, model)"
+            " DO UPDATE SET until = greatest(r.until, EXCLUDED.until)",
+            connection_id,
+            model,
+            until,
+        )
 
     async def enabled(self) -> list[Connection]:
         """Every enabled connection of an active workspace, for background refreshes."""
