@@ -12,7 +12,7 @@ A score may also have a "test" and a "framework".
 
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
@@ -99,8 +99,21 @@ def _entry(item: Any) -> Entry:
     )
 
 
-def parse(data: bytes, today: date, current: ScoreFile | None = None) -> ScoreFile:
-    """Raises Refused. `current` is the last good file, if there is one."""
+def _counted(entries: Sequence[Entry], known: Collection[str] | None) -> int:
+    return sum(known is None or e.model_id in known for e in entries)
+
+
+def parse(
+    data: bytes,
+    today: date,
+    current: ScoreFile | None = None,
+    known: Collection[str] | None = None,
+) -> ScoreFile:
+    """Raises Refused. `current` is the last good file, if there is one.
+
+    `known` are the models that exist. If given, only their scores count towards how many
+    the new file may drop, so that scores for other models cannot make up for lost ones.
+    """
     if len(data) > MAX_BYTES:
         raise Refused("too_large")
     try:
@@ -109,8 +122,8 @@ def parse(data: bytes, today: date, current: ScoreFile | None = None) -> ScoreFi
         )
     except Refused:
         raise
-    except (ValueError, RecursionError) as exc:
-        raise Refused("wrong_shape") from exc
+    except (ValueError, RecursionError):
+        raise Refused("wrong_shape") from None
     if not isinstance(raw, dict) or raw.keys() != {"version", "date", "scores"}:
         raise Refused("wrong_shape")
     if type(raw["version"]) is not int or raw["version"] != VERSION:
@@ -119,8 +132,8 @@ def parse(data: bytes, today: date, current: ScoreFile | None = None) -> ScoreFi
         raise Refused("wrong_shape")
     try:
         day = date.fromisoformat(raw["date"])
-    except (TypeError, ValueError) as exc:
-        raise Refused("wrong_shape") from exc
+    except (TypeError, ValueError):
+        raise Refused("wrong_shape") from None
     if day.isoformat() != raw["date"]:
         raise Refused("wrong_shape")
     if day > today:
@@ -136,19 +149,26 @@ def parse(data: bytes, today: date, current: ScoreFile | None = None) -> ScoreFi
             raise Refused("duplicate")
         seen.add(key)
         entries.append(e)
-    if current is not None and len(entries) < len(current.scores) * (1 - MOST_DROP):
+    if current is not None and _counted(entries, known) < _counted(current.scores, known) * (
+        1 - MOST_DROP
+    ):
         raise Refused("too_few_scores")
     return ScoreFile(day, tuple(entries))
 
 
-def read(path: Path, today: date, current: ScoreFile | None = None) -> ScoreFile:
+def read(
+    path: Path,
+    today: date,
+    current: ScoreFile | None = None,
+    known: Collection[str] | None = None,
+) -> ScoreFile:
     """Raises Refused. Never reads more than a little over the limit."""
     try:
         with path.open("rb") as file:
             data = file.read(MAX_BYTES + 1)
-    except OSError as exc:
-        raise Refused("unreadable") from exc
-    return parse(data, today, current)
+    except (OSError, ValueError):  # ValueError: a path that holds a NUL byte.
+        raise Refused("unreadable") from None
+    return parse(data, today, current, known)
 
 
 def _merged(card: Mapping[str, Any], found: Sequence[Entry], day: date) -> Mapping[str, Any]:

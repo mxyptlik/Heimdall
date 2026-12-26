@@ -100,6 +100,34 @@ def test_it_is_compared_with_the_current_file() -> None:
     assert parse(body(several(20), date="2026-12-25"), TODAY, current) == current
 
 
+def test_only_models_that_exist_count_towards_the_drop(tmp_path: Path) -> None:
+    current = parse(body(several(20)), TODAY)
+    known = {f"maker/{n}" for n in range(20)}
+    padded = body(several(17) + [score("maker/unheard-of")])
+    with pytest.raises(Refused, match="^too_few_scores$"):
+        parse(padded, TODAY, current, known)
+    path = tmp_path / "scores.json"
+    path.write_bytes(padded)
+    with pytest.raises(Refused, match="^too_few_scores$"):
+        read(path, TODAY, current, known)
+    assert len(parse(body(several(18)), TODAY, current, known).scores) == 18
+    # Scores that the current file had for other models are not missed.
+    assert parse(body(several(10)), TODAY, current, {"maker/1"})
+
+
+def test_a_path_with_a_nul_byte_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(Refused, match="^unreadable$"):
+        read(tmp_path / "a\0b", TODAY)
+
+
+@pytest.mark.parametrize("data", [b'{"secret": ', body(date="secret")])
+def test_a_refusal_carries_nothing_from_the_file(data: bytes) -> None:
+    with pytest.raises(Refused) as caught:
+        parse(data, TODAY)
+    assert caught.value.__cause__ is None
+    assert caught.value.__suppress_context__
+
+
 def test_reading_a_path(tmp_path: Path) -> None:
     path = tmp_path / "scores.json"
     with pytest.raises(Refused, match="unreadable"):
