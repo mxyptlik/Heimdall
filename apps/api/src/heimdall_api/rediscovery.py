@@ -49,7 +49,7 @@ def _what(found: Discovered) -> tuple[object, ...]:
         found.listing,
         found.matching,
         found.public,
-        found.tree,
+        found.choosable,
     )
 
 

@@ -77,7 +77,7 @@ class Discovered:
     routing: Catalog
     """The base catalog and the new models that can be reached without a connection."""
     listing: tuple[Card, ...]
-    """What people can pick: every model that is usable without a connection."""
+    """Every model that is usable without a connection."""
     matching: tuple[Card, ...]
     """The cards to match offers with. New ones have no release date, so that a newcomer never
     marks a proven model as replaced."""
@@ -85,8 +85,9 @@ class Discovered:
     """`listing` for the public model list, without the repeats of models that are on it. Nothing
     else leaves them out: they are chosen and served like any other model. It also ends with
     the models whose details are pending, marked "pending". Those are for showing only."""
-    tree: tuple[Card, ...] = ()
-    """`listing` and the models that only a connection reaches, for the catalog tree."""
+    choosable: tuple[Card, ...] = ()
+    """What keys and routing settings can name, and the catalog tree shows: `listing` and the
+    models that only a connection reaches."""
 
 
 def _names(offer: Offer) -> set[str]:
@@ -489,11 +490,11 @@ def discover(
         known=frozenset(known),
     )
     listed = {c["model_id"] for c in listing}
-    tree = [*listing, *(card for name, (card, _, _) in built.items() if name not in listed)]
+    choosable = [*listing, *(card for name, (card, _, _) in built.items() if name not in listed)]
     return Discovered(
         routing,
         _marked(listing, new),
         (*matching, *blockers),
         _marked(public, new),
-        _marked(tree, new),
+        _marked(choosable, new),
     )

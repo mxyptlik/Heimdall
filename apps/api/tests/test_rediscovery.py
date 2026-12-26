@@ -298,7 +298,7 @@ def test_a_batch_model_is_not_found_at_all(id: str) -> None:
         assert len(result.matching) == len(base.cards)
 
 
-async def test_a_connection_only_model_is_named_but_not_listed_or_saved(
+async def test_a_connection_only_model_is_named_and_saved_but_not_listed(
     database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(rediscovery, "CHECK_SECONDS", 0.05)
@@ -322,7 +322,8 @@ async def test_a_connection_only_model_is_named_but_not_listed_or_saved(
         routing = f"/v1/operator/workspaces/{world.workspace}/routing"
         others = sorted(load_catalog().models)[:2]
         saved = await world.client.put(routing, json={"models": [name, *others]}, headers=operator)
-        assert saved.status_code == 400, saved.text
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["no_longer_available"] == []
 
 
 def test_pricing_a_model_that_only_a_gone_connection_had_is_refused() -> None:

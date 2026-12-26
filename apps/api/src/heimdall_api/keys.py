@@ -245,6 +245,7 @@ class Keys:
         conn: asyncpg.pool.PoolConnectionProxy,
         workspace: str,
         asked: _Limits,
+        saved: Set[str] = frozenset(),
     ) -> None:
         """Keep a key's narrowing inside what its workspace currently allows at save time."""
         if self._preferences is None:
@@ -253,7 +254,7 @@ class Keys:
             return
         chosen = await self._preferences.get(workspace, conn)
         if "models" in asked.model_fields_set and asked.models:
-            allowed = allowed_workspace_models(chosen, self._known)
+            allowed = allowed_workspace_models(chosen, self._known) | saved
             outside = sorted({canonical_model_id(model) for model in asked.models} - allowed)
             if outside:
                 raise invalid(
@@ -335,8 +336,16 @@ class Keys:
                         "KEY_TARGETS_INVALID",
                         "This key's saved connection targets are not valid.",
                     ) from exc
+            saved: frozenset[str] = frozenset()
+            if asked.models:
+                # What the key already holds stays savable, even if it has since left the catalog
+                # or the workspace's list. Serving still applies both.
+                stored = await conn.fetchval("SELECT models FROM core.api_keys WHERE id = $1", key)
+                saved = frozenset(canonical_model_id(model) for model in stored)
+            if known is not None:
+                known = known | saved
             columns = _columns(asked, known, stored_has_targets=stored_has_targets)
-            await self._check_workspace(conn, workspace, asked)
+            await self._check_workspace(conn, workspace, asked, saved)
             await _set(conn, key, columns)
             if "expires_in_days" in asked.model_fields_set:
                 await conn.execute(

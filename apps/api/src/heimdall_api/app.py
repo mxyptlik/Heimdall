@@ -244,7 +244,7 @@ def create_app(settings: Settings) -> FastAPI:
                 def take(found: Discovered) -> None:
                     priced.update(found.routing.models)
                     router.reload(found.routing)
-                    choosing.reload(found.listing, found.routing.known, found.public, found.tree)
+                    choosing.reload(found.choosable, found.routing.known, found.public)
                     connection_service.set_cards(found.matching)
 
                 scored = settings.scores_url is not None and settings.scores_file is not None
