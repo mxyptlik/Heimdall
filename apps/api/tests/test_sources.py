@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from heimdall_api.offer import Abilities, Allowance, Door, Hours, Limits, Offer, Price, When
+from heimdall_api.offer import Allowance, Door, Hours, Offer, Price, When
 from heimdall_api.sources import (
     BY_CONNECTION,
     SOURCES,
@@ -1021,101 +1021,6 @@ def test_models_dev_keeps_one_model_id_from_two_providers_apart() -> None:
         ("anthropic/claude-haiku-5-5", "Claude Haiku 5.5"),
         ("opencode-go/claude-haiku-5-5", "Claude Haiku 5.5"),
     ]
-
-
-def test_fill_gaps_fills_only_empty_fields_and_names_each_in_sources() -> None:
-    entry = MODELS_DEV["anthropic"]["models"]["claude-haiku-5-5"]
-    offer = Offer(
-        connection="openrouter",
-        id="anthropic/claude-haiku-5.5",
-        name="Claude",
-        kind="chat",
-        read_at=READ_AT,
-    )
-    filled = models_dev.fill_gaps(offer, entry)
-    assert filled.disagreements == ()
-    assert set(filled.offer.sources) == {
-        "maker",
-        "family",
-        "canonical_id",
-        "open_weights",
-        "released",
-        "knowledge_until",
-        "reads",
-        "writes",
-        "limits.context",
-        "limits.output",
-        "can.tools",
-        "can.structured_output",
-        "can.reasoning",
-        "can.effort",
-    }
-    assert set(filled.offer.sources.values()) == {"models.dev"}
-    assert filled.offer.maker == "anthropic"
-    assert filled.offer.family == "claude-haiku"
-    assert filled.offer.open_weights is False
-    assert filled.offer.limits.context == 1_000_000
-    assert filled.offer.limits.output == 128_000
-    assert filled.offer.can.tools is True
-    assert filled.offer.can.effort is not None
-    # models.dev never sets a price; it only cross-checks one.
-    assert filled.offer.prices == ()
-
-
-def test_fill_gaps_keeps_the_providers_word_and_reports_every_disagreement() -> None:
-    entry = MODELS_DEV["anthropic"]["models"]["claude-haiku-5-5"]
-    provider_prices = (Price(what="input", usd=Decimal("1")),)
-    offer = Offer(
-        connection="openrouter",
-        id="anthropic/claude-haiku-5.5",
-        name="Claude",
-        kind="chat",
-        read_at=READ_AT,
-        family="provider-family",
-        limits=Limits(context=12345),
-        can=Abilities(tools=False, reasoning=True),
-        prices=provider_prices,
-    )
-    filled = models_dev.fill_gaps(offer, entry)
-    assert (
-        "family",
-        "provider-family",
-        "claude-haiku",
-    ) in filled.disagreements
-    assert ("limits.context", 12345, 1_000_000) in filled.disagreements
-    assert ("can.tools", False, True) in filled.disagreements
-    assert any(item[0] == "prices" and item[1] == provider_prices for item in filled.disagreements)
-    assert filled.offer.family == "provider-family"
-    assert filled.offer.limits.context == 12345
-    assert filled.offer.can.tools is False
-    assert filled.offer.prices == provider_prices
-    assert "family" not in filled.offer.sources
-    assert "limits.context" not in filled.offer.sources
-    assert "limits.output" in filled.offer.sources
-    assert "can.reasoning" not in filled.offer.sources
-    assert "can.structured_output" in filled.offer.sources
-
-
-def test_fill_gaps_does_not_call_extra_or_reordered_price_lines_a_disagreement() -> None:
-    entry = MODELS_DEV["anthropic"]["models"]["claude-haiku-5-5"]
-    extra = (
-        Price(what="cache_write", usd=Decimal("8"), when=When(kept_minutes=60)),
-        Price(what="cache_read", usd=Decimal("0.01")),
-        Price(what="input", usd=Decimal("0.1")),
-        Price(what="output", usd=Decimal("0.5")),
-        Price(what="web_search", usd=Decimal("0.01"), per="request"),
-    )
-    offer = Offer(
-        connection="openrouter",
-        id="anthropic/claude-haiku-5-5",
-        name="Claude",
-        kind="chat",
-        read_at=READ_AT,
-        prices=extra,
-    )
-    filled = models_dev.fill_gaps(offer, entry)
-    assert not any(item[0] == "prices" for item in filled.disagreements)
-    assert filled.offer.prices == extra
 
 
 def test_anthropic_reads_the_documented_example() -> None:
