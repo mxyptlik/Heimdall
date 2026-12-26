@@ -693,11 +693,9 @@ class ConnectionService:
         if not rows:
             return {}
         shared = await self._stored_offers(stored)
-        found = await asyncio.to_thread(self._evaluate, rows, shared, self._cards, now.date())
-        return {
-            name: [own._replace(identity=scored(own.identity, self._scores)) for own in offers]
-            for name, offers in found.items()
-        }
+        return await asyncio.to_thread(
+            self._evaluate, rows, shared, self._cards, now.date(), self._scores
+        )
 
     @staticmethod
     def _evaluate(
@@ -705,9 +703,16 @@ class ConnectionService:
         shared: Sequence[Offer],
         cards: Sequence[Mapping[str, Any]],
         today: date,
+        scores: Scores | None = None,
     ) -> dict[str, list[Own]]:
         listed: list[Listed] = listed_rows(rows)
-        return evaluate(listed, shared, cards, today)
+        found = evaluate(listed, shared, cards, today)
+        if scores is None:
+            return found
+        return {
+            name: [own._replace(identity=scored(own.identity, scores)) for own in offers]
+            for name, offers in found.items()
+        }
 
     def _offer_problem(
         self,
@@ -875,8 +880,14 @@ class ConnectionService:
             connection_policy=connection_policy,
         )
         day = facts.now.astimezone(UTC).date()
-        return live.with_offers(
-            catalog, request=facts, connections=connections, plans=plans, today=day
+        # Building a model for each name is CPU work too, so it also stays off the event loop.
+        return await asyncio.to_thread(
+            live.with_offers,
+            catalog,
+            request=facts,
+            connections=connections,
+            plans=plans,
+            today=day,
         )
 
     async def can_serve(

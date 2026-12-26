@@ -78,3 +78,16 @@ def test_one_models_offers_are_found_without_matching_the_rest(
     monkeypatch.setattr(offer_matching, "match_card", lambda o, c: matched.append(o) or real(o, c))
     assert offers_for_model([*others, wanted], MODEL, CARDS) == (wanted,)
     assert matched == [wanted]
+
+
+async def test_the_router_view_is_built_off_the_event_loop() -> None:
+    on_loop: list[bool] = []
+
+    class Live:
+        def with_offers(self, *args: Any, **kwargs: Any) -> "Live":
+            on_loop.append(threading.current_thread() is threading.main_thread())
+            return self
+
+    live: Any = Live()
+    assert await serving().with_offers(live, "ws", format_name="chat", ask=asking()) is live
+    assert on_loop == [False]
