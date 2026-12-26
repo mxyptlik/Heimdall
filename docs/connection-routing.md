@@ -118,7 +118,8 @@ migrations for this state are `0022_routing_policy.sql`, `0023_session_connectio
   The connection cooldown is likewise per process: 30 seconds, or the refusal's `Retry-After`
   (429, 503 or 529; at most 600 seconds). When every connection that could serve a request is out
   only because of a 429, the answer is 429 `PROVIDER_BUSY` with the remaining wait as
-  `Retry-After`; any other or mixed cause stays 503 `NO_SUITABLE_CONNECTION`. `try-now` evaluates the snapshot at the
+  `Retry-After`. A model resting after an unclear 403 or 404 can get the same answer (see "Models
+  a provider refused"); otherwise the answer is 503 `NO_SUITABLE_CONNECTION`. `try-now` evaluates the snapshot at the
   current time, so an expired stored renewal is treated as not limited (`NOT_LIMITED`) rather than
   `KNOWN_RESET_TIME`. `Retry-After` is only a retry hint (`next_check_at`, `renews_at = None`);
   only explicit provider reset fields/headers set `renews_at`. Live refusal observations now
@@ -178,27 +179,23 @@ state.
 
 ### Remaining gaps and deferred work
 
-- **Offer-fact enrichment:** some direct-provider readers still omit facts the chooser requires
-  for every request. OpenAI offers have no context/output limits, Anthropic offers have
-  input/output limits but no combined context window, and Anthropic/OpenAI offers have no prices
-  (Google offers also have no prices, but do provide context/output limits). Current serving
-  excludes unknown-price offers fail-closed (`ConnectionService._usable_offers`,
-  `offer_problem`, and `select_offer`), as well as OpenAI/Anthropic offers with
-  `context_window_unknown`; direct `choosing` calls rank an unknown-price paid-by-use
-  connection after known-price paid connections only when called directly, never in serving.
-  These providers need live-verified list data before they can serve normally.
-- **Workspace-keyed refresh:** keyed model-list refresh still uses the server environment keys
+- **Direct-provider offers:** OpenAI, Anthropic and Google AI Studio lists are read only when the
+  matching server key is configured. What their own lists leave out (prices; limits and abilities)
+  is filled from model-prices.com and models.dev (`sources/fill.py`). A price is used only when
+  both lists have it and roughly agree. An offer still without known limits and prices is not
+  served. An OpenAI offer priced this way is served for Responses requests only.
+- **Workspace-keyed refresh:** keyed model-list refresh uses the server environment keys
   (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`/`GOOGLE_API_KEY`), not the workspace's
-  stored encrypted connections.
-- **Reorder and per-model disable:** both have API routes (see "Connection reorder" and
-  "Turning a model off on a connection" below) and controls on the web console's connections page.
+  stored encrypted connections. Code to read a connection's own list exists
+  (`workspace_lists.py`), but nothing starts it and serving does not use it.
 - `/v1/models` lists, for a workspace with connections (or a connection policy), only the models
-  its connections could serve: connections and models turned on, the connection policy, the model
-  lists, and offers with known limits and prices. Rate limits, used-up plans, rests and a
+  its connections could serve: connections and models turned on, models their provider has not
+  refused as unavailable, the connection policy, the workspace's and key's model rules, and offers
+  with known limits and prices. Rate limits, used-up plans, rests and a
   request's size or tools do not change it. The list is format-agnostic: a model reachable in only
   one of the three request formats is listed.
-- The web console has the connections and usage pages, but not all of the newer routing policy
-  controls and key narrowing fields.
+- The web console sets the pinned model, the connection policy and a key's model and connection
+  narrowing. It has no control for `try-now`.
 - Live provider verification of direct adapters and plan usage endpoints still needs the
   provider keys listed in the earlier report below.
 
@@ -304,29 +301,6 @@ plan-usage pages.
   repricing, plan backoff in the chooser, migration 0021 cleanup, per-connection cost lookups
   and offer-backed model choice. The direct provider adapters and usage endpoints have
   mock-transport tests only; no live serving or usage check has been run for them.
-
-### Not yet wired or verified
-
-- Some web console controls for the newer routing policy and key narrowing are not built yet;
-  the connections and plan-usage pages exist.
-- Live verification of the direct provider adapters and plan usage endpoints. Keys/access still
-  needed: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, a Google AI Studio key
-  (`GEMINI_API_KEY`/`GOOGLE_API_KEY`), a Vercel AI Gateway key, OpenCode Zen credit/access, and
-  OpenRouter credits for paid model tests. An OpenCode Go live key is available. A deployment
-  needs `HEIMDALL_CONNECTION_SECRET` (at least 32 characters) to use encrypted connections.
-- Keyed refresh from stored encrypted connections (it currently uses the server environment keys
-  above).
-- Connection ordering and per-model disabling are no longer missing: both have API routes since
-  Tasks 5a and 5b (below) and controls on the web console's connections page.
-- Some direct-provider readers still omit facts the chooser requires for every request:
-  OpenAI offers have no context/output limits, Anthropic offers have input/output limits but no
-  combined context window, and Anthropic/OpenAI offers have no prices (Google offers also have
-  no prices but do provide context/output limits). The chooser therefore conservatively excludes
-  OpenAI/Anthropic offers with `context_window_unknown`; at the time of this historical report,
-  direct `choosing` calls ranked a known-limit offer with an unknown price after known-price
-  paid connections. Current serving instead filters unknown-price offers fail-closed (see
-  Remaining gaps above), and these providers need live-verified list data before they can serve
-  normally.
 - Cost lookups now go to the connection's own adapter: OpenRouter and Vercel implement
   `look_up`; OpenAI, Anthropic, Google AI Studio, OpenCode Go and OpenCode Zen have no lookup
   endpoint and return nothing. `Calls` gives `Route.session` a hash of the workspace, API key,
@@ -337,6 +311,20 @@ plan-usage pages.
   `Calls.observe_refusal` forwards them so automatic serving-path limit records use the full
   classifiers. Those values are never logged or stored raw; only the safe codes, kinds and
   computed renewal/backoff times are kept.
+
+### Not yet wired or verified
+
+- The web console has no control for `try-now`; routing policy and key narrowing controls are
+  built.
+- Live verification of the direct provider adapters and plan usage endpoints. Keys/access still
+  needed: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, a Google AI Studio key
+  (`GEMINI_API_KEY`/`GOOGLE_API_KEY`), a Vercel AI Gateway key, OpenCode Zen credit/access, and
+  OpenRouter credits for paid model tests. An OpenCode Go live key is available. A deployment
+  needs `HEIMDALL_CONNECTION_SECRET` (at least 32 characters) to use encrypted connections.
+- Keyed refresh from stored encrypted connections (it currently uses the server environment keys
+  above).
+- Direct-provider gaps are filled from reference lists (see "Remaining gaps and deferred work"
+  above); this has not been checked against a live provider.
 
 ## Connection reorder — 2026-12-25 (Task 5a)
 
@@ -386,6 +374,10 @@ connection for six hours, then tried again. The workspace's connection list
 (`GET /v1/workspaces/{workspace}/connections`) shows these as `not_offered`, each with `model`
 and `retry_at`, and the Connections page says the same in words. The provider's error text is
 never shown.
+
+A 403 or 404 that does not clearly say this rests only that model on that connection, for the
+short cooldown (30 seconds). It is not listed in `not_offered`. When only such a rest stands in
+the way, the request can get `429 PROVIDER_BUSY` with the wait in `Retry-After`.
 
 This is held in memory in each server process. The list shows only what the process that
 answered has seen: with several workers another may show something different, and a restart
