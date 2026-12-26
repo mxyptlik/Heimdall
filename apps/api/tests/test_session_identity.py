@@ -1,6 +1,7 @@
 """Conversations that open alike part as soon as their first answers differ."""
 
 import asyncio
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -134,3 +135,50 @@ async def test_a_conversation_keeps_its_provider_session_after_parting(
         assert not await world.pool.fetchval(
             "SELECT count(*) FROM core.session_connections WHERE key = $1", answered
         )
+
+
+async def opening_row(world: Any) -> bytes:
+    """The one row there is after a first request."""
+    key: bytes = await world.pool.fetchval("SELECT key FROM core.session_connections")
+    return key
+
+
+async def old_server_moves(world: Any, key: bytes, to: str) -> None:
+    """What the previous version writes when a request succeeds: the opening's row only."""
+    await world.pool.execute(
+        "UPDATE core.session_connections SET connection_id = $2, committed_connection_id = $2,"
+        " written_ticket = t, committed_ticket = t, revision = revision + 1"
+        " FROM (SELECT nextval('core.session_connection_ticket') AS t) n WHERE key = $1",
+        key,
+        uuid.UUID(to),
+    )
+
+
+async def test_a_later_move_by_an_older_server_outlasts_the_note(
+    database_url: str,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    async with two_connections(database_url, tmp_path) as (world, served, dear, cheap):
+        await served(OPENING)
+        key = await opening_row(world)
+        assert await served(turns("hello"), cheap) == cheap
+        await old_server_moves(world, key, dear)
+        assert await served(turns("hello", tool=True)) == dear
+        # This server's own later success is the newest again.
+        assert await served(turns("hello"), cheap) == cheap
+        assert await served(turns("other"), dear) == dear
+        assert await served(turns("hello", tool=True)) == cheap
+
+
+async def test_an_older_servers_move_is_remembered_after_this_server_writes_over_it(
+    database_url: str,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    async with two_connections(database_url, tmp_path) as (world, served, dear, cheap):
+        await served(OPENING)
+        key = await opening_row(world)
+        assert await served(turns("hello"), cheap) == cheap
+        await old_server_moves(world, key, cheap)
+        assert await served(turns("other"), dear) == dear
+        # As the previous version would: what the opening's row says.
+        assert await served(turns("hello", tool=True)) == dear

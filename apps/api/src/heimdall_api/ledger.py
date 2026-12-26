@@ -263,15 +263,57 @@ class Ledger:
             return LookupError("unknown attempt")
         return kind()
 
-    async def own_connection(self, workspace: str, own: bytes) -> uuid.UUID | None:
-        """The connection that last served exactly this conversation, if noted."""
+    async def own_connection(self, workspace: str, own: bytes, opening: bytes) -> uuid.UUID | None:
+        """The connection that last served exactly this conversation, if noted.
+
+        A note older than a previous version's last move of the opening's row is out of date.
+        """
         found: uuid.UUID | None = await self._pool.fetchval(
-            "SELECT committed_connection_id FROM core.session_connections"
-            " WHERE workspace_id = $1 AND key = $2",
+            "SELECT n.committed_connection_id FROM core.session_connections n"
+            " LEFT JOIN core.session_connections o"
+            "  ON o.workspace_id = n.workspace_id AND o.key = $3"
+            " WHERE n.workspace_id = $1 AND n.key = $2 AND n.committed_ticket > coalesce("
+            "  greatest(o.old_ticket, CASE WHEN o.committed_ticket IS DISTINCT FROM"
+            "   o.noted_ticket THEN o.committed_ticket END), -1)",
             workspace,
             own,
+            opening,
         )
         return found
+
+    async def _unnoted_ticket(
+        self, conn: asyncpg.pool.PoolConnectionProxy, memory: ConnectionMemory
+    ) -> int | None:
+        """The ticket on the opening's row, if a previous version left it there.
+
+        Read before this transaction writes the row. The key's claim keeps others out until it
+        ends, and no row lock is taken ahead of the connections'.
+        """
+        await self._claim_key(conn, memory.workspace, memory.key)
+        found: int | None = await conn.fetchval(
+            "SELECT CASE WHEN committed_ticket IS DISTINCT FROM noted_ticket"
+            "  THEN committed_ticket END"
+            " FROM core.session_connections WHERE workspace_id = $1 AND key = $2",
+            memory.workspace,
+            memory.key,
+        )
+        return found
+
+    async def _note_ticket(
+        self,
+        conn: asyncpg.pool.PoolConnectionProxy,
+        memory: ConnectionMemory,
+        unnoted: int | None,
+    ) -> None:
+        """Keep a previous version's ticket, and mark what the row now says as this one's."""
+        await conn.execute(
+            "UPDATE core.session_connections"
+            " SET old_ticket = greatest(old_ticket, $3::bigint), noted_ticket = committed_ticket"
+            " WHERE workspace_id = $1 AND key = $2",
+            memory.workspace,
+            memory.key,
+            unnoted,
+        )
 
     async def _note_own(
         self, conn: asyncpg.pool.PoolConnectionProxy, memory: ConnectionMemory
@@ -1679,6 +1721,7 @@ class Ledger:
         try:
             async with self._pool.acquire(timeout=10) as conn, conn.transaction():
                 await conn.fetchrow(sql, *args)
+                unnoted = await self._unnoted_ticket(conn, stored)
                 await self._finalize_pending_safe(
                     conn,
                     stored.workspace,
@@ -1686,6 +1729,7 @@ class Ledger:
                     stored,
                     allow_fallback=confirmed_success,
                 )
+                await self._note_ticket(conn, stored, unnoted)
                 if confirmed_success:
                     await self._note_own(conn, stored)
                 await self._commit_session_pin(
@@ -1727,6 +1771,7 @@ class Ledger:
         try:
             async with self._pool.acquire(timeout=10) as conn, conn.transaction():
                 await conn.fetchrow(sql, *args)
+                unnoted = await self._unnoted_ticket(conn, stored)
                 await self._finalize_pending_safe(
                     conn,
                     stored.workspace,
@@ -1734,6 +1779,7 @@ class Ledger:
                     stored,
                     allow_fallback=confirmed_success,
                 )
+                await self._note_ticket(conn, stored, unnoted)
                 if confirmed_success:
                     await self._note_own(conn, stored)
                 await self._commit_session_pin(
@@ -1822,6 +1868,9 @@ class Ledger:
                 hold.request_id,
                 error_code,
             )
+            unnoted = None
+            if stored is not None and stored.revision is not None:
+                unnoted = await self._unnoted_ticket(conn, stored)
             owned, restored = await self._roll_back_pending(
                 conn,
                 attempt["workspace_id"],
@@ -1830,6 +1879,8 @@ class Ledger:
                 ignore_attempted=error_code == "NOT_SENT",
                 api_key=hold.api_key,
             )
+            if owned and stored is not None:
+                await self._note_ticket(conn, stored, unnoted)
             if session is not None:
                 pin_owned = stored is not None and stored.pin_written
                 if stored is None or owned or pin_owned:
