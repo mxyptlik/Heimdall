@@ -2,12 +2,14 @@
 without matching all the others."""
 
 import threading
+from collections.abc import Iterable
 from typing import Any
 
 import pytest
 
 from heimdall_api import offer_matching
 from heimdall_api.connection_service import ConnectionService, offers_for_model
+from heimdall_api.offer import Offer
 
 from .test_connection_serving import (
     CARDS,
@@ -75,7 +77,12 @@ def test_one_models_offers_are_found_without_matching_the_rest(
     others = [offer("openrouter", model=f"nobody/model-{n}") for n in range(50)]
     matched: list[Any] = []
     real = offer_matching.match_card
-    monkeypatch.setattr(offer_matching, "match_card", lambda o, c: matched.append(o) or real(o, c))
+
+    def noting(offer: Offer, cards: Iterable[offer_matching.Card]) -> offer_matching.Card | None:
+        matched.append(offer)
+        return real(offer, cards)
+
+    monkeypatch.setattr(offer_matching, "match_card", noting)
     assert offers_for_model([*others, wanted], MODEL, CARDS) == (wanted,)
     assert matched == [wanted]
 

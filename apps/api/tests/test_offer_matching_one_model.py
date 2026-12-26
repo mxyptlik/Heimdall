@@ -1,6 +1,7 @@
 """`offers_for_card` answers for one model exactly as grouping every offer does, but matches
 only the offers that name it."""
 
+from collections.abc import Iterable
 from datetime import timedelta
 from itertools import product
 
@@ -46,7 +47,7 @@ def every_shape() -> list[Offer]:
     return [*later, *reversed(offers), *offers[::5]]
 
 
-def grouped(offers, cards, model):
+def grouped(offers: list[Offer], cards: list[offer_matching.Card], model: str) -> tuple[Offer, ...]:
     return tuple(o for g in group_offers(offers, cards) if g.model_id == model for o in g.offers)
 
 
@@ -74,6 +75,11 @@ def test_only_offers_naming_the_model_are_matched(monkeypatch: pytest.MonkeyPatc
     wanted = make_offer()
     seen: list[Offer] = []
     real = offer_matching.match_card
-    monkeypatch.setattr(offer_matching, "match_card", lambda o, c: seen.append(o) or real(o, c))
+
+    def noting(offer: Offer, cards: Iterable[offer_matching.Card]) -> offer_matching.Card | None:
+        seen.append(offer)
+        return real(offer, cards)
+
+    monkeypatch.setattr(offer_matching, "match_card", noting)
     assert offers_for_card([*others, wanted], cards.values(), wanted.id) == (wanted,)
     assert seen == [wanted]
