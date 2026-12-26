@@ -20,10 +20,11 @@ The route is ephemeral and never placed on a decision, receipt or log line.
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
 import math
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -51,7 +52,7 @@ from .live import DEFAULT_OUTPUT_TOKENS, LiveRouter
 from .model_unavailable import ModelWaiting
 from .offer import Media, Offer
 from .offer_catalog import ModelOffers, OfferCatalog, offer_problem
-from .offer_matching import group_offers
+from .offer_matching import group_offers, offers_for_card
 from .offer_store import OfferStore
 from .plan_usage import (
     DEFAULT_BACKOFF,
@@ -250,8 +251,7 @@ def offers_for_model(
     card_list: Sequence[Mapping[str, Any]] = cards or _cards_from_offers(offers, model)
     if not card_list:
         return ()
-    groups = group_offers(offers, card_list)
-    return tuple(offer for group in groups if group.model_id == model for offer in group.offers)
+    return offers_for_card(offers, card_list, model)
 
 
 def _without_off(
@@ -1011,9 +1011,30 @@ class ConnectionService:
         # A model only this workspace's lists show is never one that `auto` picks by itself:
         # it is loaded only when the request names it or the workspace has pinned it.
         view = await self._view(workspace, stored, now, (ask.model, pinned))
-        raw = view.offers
+        # A big catalog would stall every other request, so it is built in a thread, on a copy
+        # of what a refusal may change meanwhile.
+        frozen = copy.copy(self)
+        frozen._withdrawn = dict(self._withdrawn)
+        frozen._model_resting = dict(self._model_resting)
+        frozen._cooling = dict(self._cooling)
+        frozen._rate_limited = set(self._rate_limited)
+        catalog = await asyncio.to_thread(
+            frozen._requested_catalog, stored, policy, view, facts, snapshots
+        )
+        return catalog, stored, plans, facts
+
+    def _requested_catalog(
+        self,
+        stored: Sequence[Connection],
+        policy: ConnectionPolicy,
+        view: _View,
+        facts: RequestFacts,
+        snapshots: Sequence[PlanSnapshot],
+    ) -> OfferCatalog:
+        """The catalog for one request, with the models it may only wait for marked busy."""
+        today = facts.now.date()
         catalog = self._offer_catalog(
-            stored, policy, raw, today=now.date(), cards=view.cards, known=view.known
+            stored, policy, view.offers, today=today, cards=view.cards, known=view.known
         )
         # The router leaves out a model that is only waiting, or finds what is left too dear.
         # If its own rules then leave it nothing, it says "busy" for that model.
@@ -1025,17 +1046,23 @@ class ConnectionService:
                 for name, found in catalog.models.items()
                 if (answer := self._busy(name, facts, stored, found.offers, snapshots))
             }
-        if any(connection in mine for connection, _ in self._model_resting):
+        resting = {model for connection, model in self._model_resting if connection in mine}
+        if resting:
+            # Only these can be waiting, so only these are checked again.
             whole = self._offer_catalog(
-                stored, policy, raw, today=now.date(), resting=False, cards=view.cards
+                stored,
+                policy,
+                view.offers,
+                today=today,
+                resting=False,
+                cards=view.cards,
+                only=resting,
             )
             for name, group in whole.models.items():
                 answer = self._model_wait(name, facts, stored, group.offers, snapshots, group)
                 if answer is not None and name not in busy:
                     busy[name] = answer
-        if busy:
-            catalog = replace(catalog, busy=busy)
-        return catalog, stored, plans, facts
+        return replace(catalog, busy=busy) if busy else catalog
 
     def _offer_catalog(
         self,
@@ -1047,6 +1074,7 @@ class ConnectionService:
         resting: bool = True,
         cards: Sequence[Mapping[str, Any]] = (),
         known: bool | None = None,
+        only: Collection[str] | None = None,
     ) -> OfferCatalog:
         """Match and filter stored offers through the same per-model usability check as resolve."""
         allowed = tuple(item for item in raw if policy.allows(item.connection))
@@ -1058,6 +1086,8 @@ class ConnectionService:
         for group in group_offers(allowed, (*self._cards, *cards)):
             if group.card is None or group.model_id is None:
                 unmatched.append(group)
+                continue
+            if only is not None and group.model_id not in only:
                 continue
             offers, off = _without_off(stored, group.model_id, group.offers)
             offers, gone = self._without_withdrawn(stored, group.model_id, offers, resting=resting)
