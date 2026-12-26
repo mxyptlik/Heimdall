@@ -54,6 +54,7 @@ from .plan_usage import (
     PlanUsageStore,
     availability_at,
     effective_at,
+    proves_used_up,
 )
 from .plan_usage import PlanState as UsagePlanState
 from .routing import Ask
@@ -257,6 +258,8 @@ class Serving:
     route: Route
     tried: frozenset[uuid.UUID] = frozenset()
     fallback: bool = False
+    plan_ran_out: bool = False
+    """A plan was skipped because it was proven to be used up."""
     """Whether the chosen paid connection serves because a plan connection was used up."""
     card: Mapping[str, Any] | None = None
     """The matched scorecard card for this model, when one exists."""
@@ -377,10 +380,10 @@ class ConnectionService:
         allowed, off = _without_off(stored, model, allowed)
         usable, problems = self._usable_offers(allowed, model, card, today=today)
         plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
+        snapshots: Sequence[PlanSnapshot] = ()
         if stored and self._plans is not None:
-            plans = plan_states(
-                await self._plans.for_workspace(workspace, at=now), now, backoff=self._backoff
-            )
+            snapshots = await self._plans.for_workspace(workspace, at=now)
+            plans = plan_states(snapshots, now, backoff=self._backoff)
         diagnosis = diagnose_connections(facts, stored, usable, plans)
         if diagnosis.choice is None:
             if problems and not usable:
@@ -393,6 +396,19 @@ class ConnectionService:
         fallback = chosen.paid_by == "use" and any(
             entry.reason == "plan_used_up" for entry in diagnosis.excluded
         )
+        used_up = {
+            str(s.connection_id)
+            for s in snapshots
+            if proves_used_up(effective_at(s, now, backoff=self._backoff))
+        }
+        # Every plan passed over must be proven used up: one resting after a failure, or used
+        # up without proof, may be why a paid connection was tried.
+        plan_ran_out = fallback and all(
+            str(entry.connection_id) in used_up
+            for entry in diagnosis.excluded
+            if entry.reason in {"plan_used_up", "resting"}
+            and BY_ID[entry.provider_id].paid_by == "plan"
+        )
         return Serving(
             workspace=workspace,
             model=model,
@@ -403,6 +419,7 @@ class ConnectionService:
             choice=chosen,
             route=route,
             fallback=fallback,
+            plan_ran_out=plan_ran_out,
             card=card,
         )
 

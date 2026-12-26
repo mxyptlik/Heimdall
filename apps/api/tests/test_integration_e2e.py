@@ -4,6 +4,7 @@ import json
 import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -2011,3 +2012,179 @@ async def test_deleting_a_connection_nulls_memory_and_rollback_does_not_recreate
             "SELECT 1 FROM core.session_connections WHERE connection_id = $1", prior.id
         )
         assert not await world.pool.fetch("SELECT 1 FROM core.connections WHERE id = $1", prior.id)
+
+
+@pytest.mark.parametrize(
+    ("status", "message", "ran_out"),
+    [
+        (402, "no balance", True),
+        (429, "usage limit reached", True),
+        (429, "too many requests", False),
+        (401, "Invalid API key. Check your credits dashboard", False),
+        (429, "upstream load balancer is busy", False),
+        (429, "Request suspended, rate limit", False),
+        (401, "bad key", False),
+        (402, "Subscription required", False),
+        (402, "You have no entitlement for this model", False),
+        (429, "tokens-per-minute quota exceeded", False),
+    ],
+)
+async def test_a_switch_says_a_plan_ran_out_only_when_the_refusal_shows_it(
+    database_url: str, tmp_path: Path, status: int, message: str, ran_out: bool
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        await world.connect(
+            "opencode-go",
+            KEYS["opencode-go"],
+            label="Plan",
+            offers=[offer("opencode-go", usd_in="1", usd_out="2")],
+        )
+        paid = await world.connect(
+            "openai",
+            KEYS["openai"],
+            label="Paid",
+            offers=[offer("openai", usd_in="5", usd_out="10")],
+        )
+
+        def refuse_plan(request: httpx.Request) -> httpx.Response:
+            if request.url.path.startswith("/opencode-go/"):
+                return httpx.Response(status, json={"error": {"message": message}})
+            return httpx.Response(200, json=reply_for(request.url.path))
+
+        world.upstream.respond = refuse_plan
+        said = "plan ran out" if ran_out else "could not serve"
+        # The next request, which only has what was stored, must say the same as the first.
+        for _ in range(2):
+            world.app.state.connection_service._cooling.clear()
+            sent = await world.client.post(
+                "/v1/chat/completions",
+                json={
+                    "model": MODEL,
+                    "max_tokens": 10,
+                    "messages": [{"role": "user", "content": "hi"}],
+                },
+            )
+            found, _ = await receipt_for(world, sent)
+            attempt = found["attempts"][-1]
+            assert attempt["connection_id"] == str(paid.id)
+            if attempt["fallback_why"] is not None:
+                assert said in attempt["fallback_why"].lower()
+        usage = await world.client.get("/v1/usage/history", params={"by": "connection"})
+        groups = {group["id"]: group for group in usage.json()["groups"]}
+        assert said in groups[str(paid.id)]["fallback_why"].lower()
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "ran_out"),
+    [
+        ((402, "no balance"), (503, "outage"), False),
+        ((402, "no balance"), (401, "bad key"), False),
+        ((401, "bad key"), (402, "no balance"), False),
+        ((402, "no balance"), (402, "no balance"), True),
+    ],
+)
+async def test_every_plan_passed_over_must_be_proven_used_up(
+    database_url: str,
+    tmp_path: Path,
+    first: tuple[int, str],
+    second: tuple[int, str],
+    ran_out: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Only one real provider is paid by plan, so a second one is made of another here.
+    monkeypatch.setitem(BY_ID, "openai", replace(BY_ID["openai"], paid_by="plan"))
+    async with running_app(database_url, tmp_path) as world:
+        await world.connect(
+            "opencode-go",
+            KEYS["opencode-go"],
+            label="One",
+            offers=[offer("opencode-go", usd_in="1", usd_out="2")],
+        )
+        await world.connect(
+            "openai",
+            KEYS["openai"],
+            label="Two",
+            offers=[offer("openai", usd_in="3", usd_out="6")],
+        )
+        paid = await world.connect(
+            "openrouter",
+            KEYS["openrouter"],
+            label="Paid",
+            offers=[offer("openrouter", usd_in="5", usd_out="10")],
+        )
+        refusals = iter([first, second])
+
+        def refuse_plans(request: httpx.Request) -> httpx.Response:
+            if request.url.path.startswith(("/opencode-go/", "/openai/")):
+                status, message = next(refusals)
+                return httpx.Response(status, json={"error": {"message": message}})
+            return httpx.Response(200, json=reply_for(request.url.path))
+
+        world.upstream.respond = refuse_plans
+        sent = await world.client.post(
+            "/v1/chat/completions",
+            json={
+                "model": MODEL,
+                "max_tokens": 10,
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
+        found, _ = await receipt_for(world, sent)
+        attempt = found["attempts"][-1]
+        assert attempt["connection_id"] == str(paid.id)
+        said = "plan ran out" if ran_out else "could not serve"
+        assert said in attempt["fallback_why"].lower()
+
+
+async def test_a_later_paid_to_paid_switch_is_not_the_plan_running_out(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        plan = await world.connect(
+            "opencode-go",
+            KEYS["opencode-go"],
+            label="Plan",
+            offers=[offer("opencode-go", usd_in="1", usd_out="2")],
+        )
+        cheap = await world.connect(
+            "openai",
+            KEYS["openai"],
+            label="Cheap",
+            offers=[offer("openai", usd_in="3", usd_out="6")],
+        )
+        dear = await world.connect(
+            "openrouter",
+            KEYS["openrouter"],
+            label="Dear",
+            offers=[offer("openrouter", usd_in="5", usd_out="10")],
+        )
+        await world.plan(
+            plan.id,
+            provider="opencode-go",
+            state=PlanState.EXHAUSTED,
+            remaining=Decimal(0),
+            renews_at=datetime.now(UTC) + timedelta(hours=2),
+        )
+
+        def refuse_cheap(request: httpx.Request) -> httpx.Response:
+            if request.url.path.startswith("/openai/"):
+                return httpx.Response(401, json={"error": {"message": "bad key"}})
+            return httpx.Response(200, json=reply_for(request.url.path))
+
+        world.upstream.respond = refuse_cheap
+        sent = await world.client.post(
+            "/v1/chat/completions",
+            json={
+                "model": MODEL,
+                "max_tokens": 10,
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
+        found, _ = await receipt_for(world, sent)
+        attempts = {a["connection_id"]: a for a in found["attempts"]}
+        assert set(attempts) == {str(cheap.id), str(dear.id)}
+        assert "plan ran out" in attempts[str(cheap.id)]["fallback_why"].lower()
+        assert "could not serve" in attempts[str(dear.id)]["fallback_why"]
+        usage = await world.client.get("/v1/usage/history", params={"by": "connection"})
+        groups = {group["id"]: group for group in usage.json()["groups"]}
+        assert "could not serve" in groups[str(dear.id)]["fallback_why"]

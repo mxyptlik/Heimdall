@@ -68,14 +68,14 @@ _KINDS = frozenset(
 )
 _PLAN_COLUMNS = (
     "connection_id, provider, state, limit_reached, observed_at, renews_at, next_check_at,"
-    " attempts, plan, source, windows, error, detail, code, kind, revision"
+    " attempts, plan, source, windows, error, detail, code, kind, revision, ran_out"
 )
 _PLAN_COLUMNS_P = ", ".join(f"p.{name.strip()}" for name in _PLAN_COLUMNS.split(","))
 _RECORD_SQL = """
 INSERT INTO core.plan_usage
  (connection_id, provider, state, limit_reached, observed_at, renews_at, next_check_at,
-  attempts, plan, source, windows, error, detail, code, kind)
- VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15)
+  attempts, plan, source, windows, error, detail, code, kind, ran_out)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $16)
  ON CONFLICT (connection_id) DO UPDATE SET
   provider = EXCLUDED.provider,
   state = EXCLUDED.state,
@@ -91,19 +91,21 @@ INSERT INTO core.plan_usage
   detail = EXCLUDED.detail,
   code = EXCLUDED.code,
   kind = EXCLUDED.kind,
+  ran_out = EXCLUDED.ran_out,
   revision = core.plan_usage.revision + 1,
   updated_at = now()
  WHERE EXCLUDED.observed_at IS NULL
   OR core.plan_usage.observed_at IS NULL
   OR EXCLUDED.observed_at >= core.plan_usage.observed_at
  RETURNING connection_id, provider, state, limit_reached, observed_at, renews_at,
-  next_check_at, attempts, plan, source, windows, error, detail, code, kind, revision
+  next_check_at, attempts, plan, source, windows, error, detail, code, kind, revision,
+  ran_out
 """
 _REFRESH_NEW_SQL = """
 INSERT INTO core.plan_usage
  (connection_id, provider, state, limit_reached, observed_at, renews_at, next_check_at,
-  attempts, plan, source, windows, error, detail, code, kind)
- VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15)
+  attempts, plan, source, windows, error, detail, code, kind, ran_out)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $16)
  ON CONFLICT (connection_id) DO UPDATE SET
   provider = EXCLUDED.provider,
   state = EXCLUDED.state,
@@ -119,19 +121,21 @@ INSERT INTO core.plan_usage
   detail = EXCLUDED.detail,
   code = EXCLUDED.code,
   kind = EXCLUDED.kind,
+  ran_out = EXCLUDED.ran_out,
   revision = core.plan_usage.revision + 1,
   updated_at = now()
  WHERE core.plan_usage.observed_at IS NULL
   OR (EXCLUDED.observed_at IS NOT NULL
       AND EXCLUDED.observed_at > core.plan_usage.observed_at)
  RETURNING connection_id, provider, state, limit_reached, observed_at, renews_at,
-  next_check_at, attempts, plan, source, windows, error, detail, code, kind, revision
+  next_check_at, attempts, plan, source, windows, error, detail, code, kind, revision,
+  ran_out
 """
 _REFRESH_PREVIOUS_SQL = """
 INSERT INTO core.plan_usage
  (connection_id, provider, state, limit_reached, observed_at, renews_at, next_check_at,
-  attempts, plan, source, windows, error, detail, code, kind)
- VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15)
+  attempts, plan, source, windows, error, detail, code, kind, ran_out)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $16)
  ON CONFLICT (connection_id) DO UPDATE SET
   provider = EXCLUDED.provider,
   state = EXCLUDED.state,
@@ -147,21 +151,24 @@ INSERT INTO core.plan_usage
   detail = EXCLUDED.detail,
   code = EXCLUDED.code,
   kind = EXCLUDED.kind,
+  ran_out = EXCLUDED.ran_out,
   revision = core.plan_usage.revision + 1,
   updated_at = now()
- WHERE core.plan_usage.revision = $16
+ WHERE core.plan_usage.revision = $17
   AND (EXCLUDED.observed_at IS NULL
        OR core.plan_usage.observed_at IS NULL
        OR EXCLUDED.observed_at >= core.plan_usage.observed_at)
  RETURNING connection_id, provider, state, limit_reached, observed_at, renews_at,
-  next_check_at, attempts, plan, source, windows, error, detail, code, kind, revision
+  next_check_at, attempts, plan, source, windows, error, detail, code, kind, revision,
+  ran_out
 """
 _PROBE_SQL = """
 UPDATE core.plan_usage
  SET next_check_at = $2, revision = revision + 1, updated_at = now()
  WHERE connection_id = $1
  RETURNING connection_id, provider, state, limit_reached, observed_at, renews_at,
-  next_check_at, attempts, plan, source, windows, error, detail, code, kind, revision
+  next_check_at, attempts, plan, source, windows, error, detail, code, kind, revision,
+  ran_out
 """
 _DEFER_SQL = """
 UPDATE core.plan_usage
@@ -171,7 +178,8 @@ UPDATE core.plan_usage
   updated_at = now()
  WHERE connection_id = $1 AND revision = $4
  RETURNING connection_id, provider, state, limit_reached, observed_at, renews_at,
-  next_check_at, attempts, plan, source, windows, error, detail, code, kind, revision
+  next_check_at, attempts, plan, source, windows, error, detail, code, kind, revision,
+  ran_out
 """
 
 USED_UP_STATUSES = frozenset(
@@ -327,6 +335,8 @@ class PlanSnapshot:
     code: str | None = None
     kind: str | None = None
     revision: int = 0
+    ran_out: bool = False
+    """Whether the refusal behind this reading proved that the plan ran out."""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "windows", tuple(self.windows))
@@ -672,6 +682,76 @@ def is_available_at(
 
 available_at = is_available_at
 effective_availability = availability_at
+
+
+# What counts as proof, for what a receipt says, that a plan ran out. It is stricter than the
+# classification above, which routing uses and which matches parts of words. A refusal must say
+# that money or a spending limit is gone; a status, or a limit of unstated sort, is not enough.
+# When in doubt the answer is no, and the neutral sentence is shown.
+_RAN_OUT_CODES = frozenset(
+    {
+        "api_key_spend_limit_exceeded",
+        "billing_hard_limit_reached",
+        "budget_exceeded",
+        "credit_balance_exhausted",
+        "credits_exhausted",
+        "enforced_spend_limit_reached",
+        "insufficient_balance",
+        "insufficient_credits",
+        "insufficient_funds",
+        "insufficient_quota",
+        "organization_spend_limit_exceeded",
+    }
+)
+_RAN_OUT_WORDS = re.compile(
+    r"\b(insufficient (account )?(quota|balance|credits?|funds)|exceeded your current quota"
+    r"|out of credits|no (balance|credits|funds)|credit balance is too low|billing hard limit"
+    r"|(spend|usage) limit (has been )?(reached|exceeded))\b"
+)
+# A limit that passes by itself. Any of these outweighs the wording above.
+_PASSING_WORDS = re.compile(
+    r"rate[ _-]?limit|too[ _-]many[ _-]requests|per[ _-]?(second|minute|hour)"
+    r"|\b(tpm|rpm|tph|rph|tps|rps)\b|concurren|in[ _-]flight|throughput"
+)
+# Window statuses that say the allowance is spent; "rate-limited" and "blocked" do not.
+_SPENT_STATUSES = frozenset({"exhausted", "used_up", "used-up"})
+
+
+def refusal_proves_used_up(
+    provider: str | None, status: int | None, reason: str | None = None, body: object = None
+) -> bool:
+    """Whether this refusal of a call shows that the plan behind it ran out."""
+    if body is None and reason:
+        body = {"error": {"message": reason}}
+    source = _limit_source(body)
+    if status == 403:
+        return (
+            provider == "openrouter"
+            and source in _BUDGET_SOURCES
+            and source != "openrouter_in_flight_budget"
+        )
+    if status not in {402, 429} or source == "openrouter_in_flight_budget":
+        return False
+    tokens = _error_tokens(body)
+    message = _message(body)
+    if _PASSING_WORDS.search(" ".join([message, *sorted(tokens)])):
+        return False
+    return bool(tokens & _RAN_OUT_CODES) or _RAN_OUT_WORDS.search(message) is not None
+
+
+def proves_used_up(snapshot: PlanSnapshot | None) -> bool:
+    """Whether a stored snapshot shows that a plan ran out."""
+    if snapshot is None or not snapshot.limit_reached:
+        return False
+    if snapshot.source == "error":
+        # Judged when the refusal arrived: its wording is not kept.
+        return snapshot.ran_out
+    # Otherwise the provider's own usage figures.
+    return any(
+        window.status.strip().lower() in _SPENT_STATUSES
+        or (window.remaining is not None and window.remaining <= 0)
+        for window in snapshot.windows
+    )
 
 
 def effective_state(snapshot: PlanSnapshot, at: datetime) -> PlanState:
@@ -1689,6 +1769,7 @@ def _snapshot_of_row(row: asyncpg.Record) -> PlanSnapshot:
         attempts=int(row["attempts"]),
         error=row["error"],
         detail=row["detail"],
+        ran_out=bool(row["ran_out"]),
         code=row["code"],
         kind=row["kind"],
         revision=int(revision) if revision is not None else 0,
@@ -1752,6 +1833,7 @@ class PlanUsageStore:
             None,
             safe_code(snapshot.code),
             safe_kind(snapshot.kind),
+            snapshot.ran_out,
         )
 
     @staticmethod

@@ -10,6 +10,7 @@ import pytest
 
 from heimdall_api import db
 from heimdall_api.errors import ApiError
+from heimdall_api.plan_routes import record_call_refusal
 from heimdall_api.plan_usage import (
     BACKOFF_CAP,
     BACKOFF_START,
@@ -37,6 +38,8 @@ from heimdall_api.plan_usage import (
     parse_opencode_go_usage,
     parse_opencode_serving_usage,
     parse_openrouter_credits,
+    proves_used_up,
+    refusal_proves_used_up,
     unknown_snapshot,
 )
 from heimdall_api.refresh import FetchError
@@ -997,3 +1000,93 @@ async def test_store_get_clears_status_once_renews_at_has_passed(pool: db.Databa
     assert renewed.is_available_at(renews) is True
     listed = await store.for_workspace(workspace)
     assert [s.state for s in listed] == [PlanState.OK]
+
+
+@pytest.mark.parametrize(
+    ("provider", "status", "message", "proven"),
+    [
+        ("opencode-go", 402, "no balance", True),
+        ("openai", 429, "You exceeded your current quota", True),
+        ("opencode-go", 429, "usage limit reached", True),
+        ("opencode-go", 429, "upstream load balancer is busy", False),
+        ("opencode-go", 429, "Request suspended, rate limit", False),
+        ("opencode-go", 429, "request suspended", False),
+        ("opencode-go", 429, "an unbalanced queue; misspend limit reachedness", False),
+        ("opencode-go", 429, "see your accredits", False),
+        ("opencode-go", 401, "Invalid API key. Check your credits dashboard", False),
+        ("opencode-go", 401, "insufficient balance", False),
+        ("opencode-go", 402, "subscription required", False),
+        ("openrouter", 403, "forbidden", False),
+        ("openai", 402, "Subscription required", False),
+        ("openai", 402, "You have no entitlement for this model", False),
+        ("openai", 402, "payment required", False),
+        ("openai", 402, "rate limit exceeded", False),
+        ("openai", 402, "Insufficient balance", True),
+        ("openai", 429, "tokens-per-minute quota exceeded", False),
+        ("openai", 429, "quota exceeded", False),
+        ("openai", 429, "TPM usage limit reached", False),
+        ("openai", 429, "RPM usage limit reached", False),
+        ("openai", 429, "per-minute usage limit reached", False),
+        ("openai", 429, "per hour usage limit reached", False),
+        ("openai", 429, "concurrency usage limit reached", False),
+        ("openai", 429, "You exceeded your current quota: RequestsPerMinute", False),
+    ],
+)
+def test_only_a_strict_refusal_proves_a_plan_ran_out(
+    provider: str, status: int, message: str, proven: bool
+) -> None:
+    assert refusal_proves_used_up(provider, status, message) is proven
+
+
+def test_an_openrouter_budget_403_proves_it() -> None:
+    body = {"error": {"metadata": {"limit_source": "openrouter_key_limit"}}}
+    assert refusal_proves_used_up("openrouter", 403, None, body)
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "proven"),
+    [
+        (402, {"error": {"message": "no balance"}}, True),
+        (402, {"error": {"type": "insufficient_balance"}}, True),
+        (429, {"error": {"code": "insufficient_quota"}}, True),
+        (402, {"error": {"message": "Subscription required"}}, False),
+        (402, {"error": {"type": "subscription_required"}}, False),
+        (402, {"error": {"message": "You have no entitlement for this model"}}, False),
+        (429, {"error": {"message": "tokens-per-minute quota exceeded"}}, False),
+    ],
+)
+async def test_a_stored_refusal_proves_what_the_live_one_did(
+    pool: db.Database, status: int, body: dict[str, object], proven: bool
+) -> None:
+    connection_id = await make_connection(pool, f"ws_{uuid.uuid4().hex[:8]}")
+    store = PlanUsageStore(pool)
+    await record_call_refusal(
+        store, connection_id=connection_id, provider="opencode-go", status=status, body=body
+    )
+    stored = await store.get(connection_id)
+    assert refusal_proves_used_up("opencode-go", status, body=body) is proven
+    assert proves_used_up(stored) is proven
+
+
+@pytest.mark.parametrize(
+    ("status", "remaining", "proven"),
+    [
+        ("rate-limited", None, False),
+        ("blocked", None, False),
+        ("rate-limited", Decimal(20), False),
+        ("rate-limited", Decimal(0), True),
+        ("exhausted", None, True),
+    ],
+)
+def test_a_usage_window_proves_it_only_when_it_is_spent(
+    status: str, remaining: Decimal | None, proven: bool
+) -> None:
+    snapshot = PlanSnapshot(
+        connection_id=uuid.uuid4(),
+        provider="opencode-go",
+        source="opencode-go-usage",
+        windows=(PlanWindow(name="weekly", status=status, remaining=remaining),),
+        state=PlanState.UNKNOWN,
+        limit_reached=True,
+    )
+    assert proves_used_up(snapshot) is proven

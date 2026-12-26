@@ -38,13 +38,15 @@ _REASONS: dict[str, str] = {
     "named": "Chose this connection because you named it.",
     "named_by_user": "Chose this connection because you named it.",
     "ordered": "Chose this connection because it is first in your saved order.",
-    "backup": "The first connection could not serve this request, so this backup was used.",
-    "fallback": "The first connection could not serve this request, so this backup was used.",
-    "plan_exhausted": "The plan ran out, so this request was sent through a paid connection.",
-    "plan_ran_out": "The plan ran out, so this request was sent through a paid connection.",
+    "backup": "The first connection could not serve this request, so this backup was tried.",
+    "fallback": "The first connection could not serve this request, so this backup was tried.",
+    "plan_exhausted": "The plan ran out, so a paid connection was tried.",
+    "plan_ran_out": "The plan ran out, so a paid connection was tried.",
 }
-_PLAN_RAN_OUT = "A plan ran out, so this request was sent through a paid connection."
-_BACKUP_USED = "The first connection could not serve this request, so this backup was used."
+_PLAN_RAN_OUT = "A plan ran out, so a paid connection was tried."
+# A plan may refuse for other causes (an outage, say), and the refusal is not stored.
+_PAID_TRIED = "The first connection could not serve this request, so a paid one was tried."
+_BACKUP_TRIED = "The first connection could not serve this request, so this backup was tried."
 _PLAN_REASONS = frozenset({"plan_exhausted", "plan_ran_out"})
 _BACKUP_REASONS = frozenset({"backup", "fallback"})
 
@@ -55,6 +57,7 @@ def explain_connection(
     fallback: bool,
     *,
     present: bool = False,
+    ran_out: bool = False,
 ) -> tuple[str | None, str | None]:
     """Plain-English reasons for a connection's selection and any fallback.
 
@@ -71,19 +74,19 @@ def explain_connection(
         why = "Chose this connection to serve this request."
     fallback_why: str | None = None
     if fallback:
-        if reason in _BACKUP_REASONS and reason not in _PLAN_REASONS:
-            fallback_why = _BACKUP_USED
-        elif reason in _PLAN_REASONS or paid_by == "use":
+        if reason in _PLAN_REASONS or (ran_out and paid_by == "use"):
             fallback_why = _PLAN_RAN_OUT
+        elif reason not in _BACKUP_REASONS and paid_by == "use":
+            fallback_why = _PAID_TRIED
         else:
-            fallback_why = _BACKUP_USED
+            fallback_why = _BACKUP_TRIED
     return why, fallback_why
 
 
 _explain_connection = explain_connection
 
 
-def _attempt(row: Any) -> dict[str, Any]:
+def _attempt(row: Any, ran_out: bool = False) -> dict[str, Any]:
     connection_id = _field(row, "connection_id")
     provider = _field(row, "connection_provider")
     reason = _field(row, "connection_reason")
@@ -102,7 +105,7 @@ def _attempt(row: Any) -> dict[str, Any]:
         else None
     )
     why, fallback_why = explain_connection(
-        reason, paid_by, fallback, present=connection is not None
+        reason, paid_by, fallback, present=connection is not None, ran_out=ran_out
     )
     return {
         "model": row["model"],
@@ -134,7 +137,14 @@ def _attempt(row: Any) -> dict[str, Any]:
 
 def show_receipt(found: dict[str, Any]) -> dict[str, Any]:
     request = found["request"]
-    attempts = [_attempt(a) for a in found["attempts"]]
+    decision = None if request["decision"] is None else json.loads(request["decision"])
+    ran_out = bool((decision or {}).get("plan_ran_out"))
+    # A move from one paid connection to another is not the plan running out.
+    paid_before = [None, *(_field(a, "connection_paid_by") for a in found["attempts"])]
+    attempts = [
+        _attempt(a, ran_out and before != "use")
+        for a, before in zip(found["attempts"], paid_before, strict=False)
+    ]
     known = [_field(a, "cost_nanos") for a in found["attempts"]]
     finished = request["finished_at"]
     return {
@@ -146,7 +156,7 @@ def show_receipt(found: dict[str, Any]) -> dict[str, Any]:
         "error": request["error_code"],
         "created_at": request["created_at"].isoformat(),
         "finished_at": None if finished is None else finished.isoformat(),
-        "decision": None if request["decision"] is None else json.loads(request["decision"]),
+        "decision": decision,
         "attempts": attempts,
         "currency": "USD",
         "cost": None if None in known else _money(sum(known)),
