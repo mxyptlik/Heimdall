@@ -122,6 +122,12 @@ def _reader_choices(env: Mapping[str, str]) -> tuple[ReaderSettings, ...]:
         if not usd.is_finite() or not 0 <= usd <= 100:
             raise ConfigError(wrong)
         found[model] = ReaderSettings(model, usd)
+    own = _reader(env)
+    if own is not None and own.model in found and found[own.model] != own:
+        raise ConfigError(
+            f"{own.model} has two different prices, in HEIMDALL_TASK_READER_USD_PER_MILLION"
+            f" and in {name}. Give one price, or leave it out of {name}."
+        )
     return tuple(found.values())
 
 
