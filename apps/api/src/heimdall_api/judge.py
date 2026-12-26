@@ -136,9 +136,9 @@ _KEY_START = re.compile(
     r"(?<![A-Za-z0-9])(?:[srp]k[-_]|gh[pousr]_|github_pat_|xox[baprs]-|glpat-|hf_|npm_"
     r"|AKIA|ASIA|AIza|SG\.|ya29\.|eyJ)"
 )
+# Those searched through a text. `_GIVEN` is only tried once, at the end of a name.
 PATTERNS = (
     _NAMED,
-    _GIVEN,
     _CALLED,
     _SIGN_IN,
     _URL_LOGIN,
