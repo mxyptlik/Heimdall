@@ -55,7 +55,7 @@ from .offer import Offer
 
 type Card = Mapping[str, Any]
 
-__all__ = ["OfferGroup", "group_offers", "join_offers", "match_card", "match_offer"]
+__all__ = ["CardIndex", "OfferGroup", "group_offers", "join_offers", "match_card", "match_offer"]
 
 
 @dataclass(frozen=True)
@@ -169,6 +169,28 @@ def match_card(offer: Offer, cards: Iterable[Card]) -> Card | None:
     return matches[0] if len(matches) == 1 else None
 
 
+class CardIndex:
+    """Cards by model id, so that matching many offers does not compare each with every card."""
+
+    def __init__(self, cards: Iterable[Card]) -> None:
+        self._by_id: dict[str, list[Card]] = {}
+        for card in cards:
+            if (model_id := _card_model_id(card)) is not None:
+                self._by_id.setdefault(model_id, []).append(card)
+
+    def near(self, offer: Offer) -> list[Card]:
+        """Every card `match_card` could tie this offer to: each proof names the model id."""
+        override = offer_card_model(offer.connection, offer.id)
+        if override is not None:
+            return self._by_id.get(override, [])
+        names = {offer.id, offer.canonical_id, f"{offer.maker}/{offer.id}"}
+        return [card for name in names if name for card in self._by_id.get(name, ())]
+
+    def match(self, offer: Offer) -> Card | None:
+        """The same answer as `match_card` with all the cards."""
+        return match_card(offer, self.near(offer))
+
+
 def _ordered(items: list[tuple[int, Offer]]) -> tuple[Offer, ...]:
     return tuple(
         offer
@@ -186,11 +208,11 @@ def _ordered(items: list[tuple[int, Offer]]) -> tuple[Offer, ...]:
 
 def group_offers(offers: Iterable[Offer], cards: Iterable[Card]) -> tuple[OfferGroup, ...]:
     """Group offers by matched card model id, or by connection and id when unmatched."""
-    card_list = list(cards)
+    index_of = CardIndex(cards)
     matched: dict[str, tuple[Card, list[tuple[int, Offer]]]] = {}
     unmatched: dict[tuple[str, str], list[tuple[int, Offer]]] = {}
     for index, offer in enumerate(offers):
-        card = match_card(offer, card_list)
+        card = index_of.match(offer)
         if card is None:
             unmatched.setdefault((offer.connection, offer.id), []).append((index, offer))
             continue

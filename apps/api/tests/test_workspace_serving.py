@@ -138,6 +138,61 @@ async def test_the_router_serves_an_own_model(
     assert mine not in shared.allowed(Preferences().rules)
 
 
+async def test_auto_never_uses_a_list_only_model_that_has_a_scorecard_card(
+    world: World, service: ConnectionService
+) -> None:
+    carded = [
+        str(card["model_id"])
+        for card in load_catalog().cards
+        if str(card["model_id"]).startswith("openai/") and ":" not in str(card["model_id"])
+    ][:4]
+    await world.connect("ws-a")
+    ids = [name.partition("/")[2] for name in carded]
+    world.handler = lambda request: models(BOTH, *ids)
+    await world.tick()
+    assert set(carded) <= {
+        f"openai/{offer.id}" for offer in (await service.own_view("ws-a")).added
+    }, "the list-only models have cards and could be served"
+    assert await catalog(service, "ws-a") == {f"openai/{BOTH}"}
+    for name in carded:
+        assert name in await catalog(service, "ws-a", model=name)
+        assert name in await catalog(service, "ws-a", pinned=name)
+        served = await service.resolve(
+            "ws-a", model=name, format_name="chat", ask=replace(asking(), model=name)
+        )
+        assert served is not None and served.choice.offer.id == name.partition("/")[2]
+    wishes = Preferences(models=frozenset(carded))
+    found, connections, plans, facts = await service.catalog_for(
+        "ws-a", format_name="chat", ask=asking()
+    )
+    view = LiveRouter(load_catalog()).with_offers(
+        found, request=facts, connections=connections, plans=plans
+    )
+    with pytest.raises(ApiError):
+        view.decide(asking(), None, wishes)
+
+
+async def test_a_view_is_made_once_and_again_when_the_list_or_cards_change(
+    world: World, service: ConnectionService
+) -> None:
+    await world.connect("ws-a")
+    await world.connect("ws-b", key=KEY_B)
+    mine = [BOTH, OWN]
+    world.handler = lambda request: models(
+        *([BOTH] if KEY_B in request.headers["authorization"] else mine)
+    )
+    await world.tick()
+    first = await service.own_view("ws-a")
+    assert await service.own_view("ws-a") is first
+    assert not (await service.own_view("ws-b")).added
+    mine.append("gpt-zz-8")
+    await world.tick()
+    second = await service.own_view("ws-a")
+    assert {offer.id for offer in second.added} == {OWN, "gpt-zz-8"}
+    service.set_cards(service._cards)
+    assert await service.own_view("ws-a") is not second
+
+
 def test_the_off_switch() -> None:
     assert load_settings(GOOD_ENV).workspace_lists
     assert not load_settings(GOOD_ENV | {"HEIMDALL_WORKSPACE_LISTS": "0"}).workspace_lists

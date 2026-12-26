@@ -14,7 +14,7 @@ from .discovery import Card, discover
 from .model_identity import offer_card_model
 from .offer import Offer
 from .offer_catalog import offer_problem
-from .offer_matching import match_card
+from .offer_matching import CardIndex, match_card
 
 type FillGaps = Callable[[str, Sequence[Offer]], Awaitable[list[Offer]]]
 """`OfferStore.fill_gaps`."""
@@ -77,18 +77,22 @@ def add_cards(
 
     # A shared offer with a card would be left with two, and one without is held back for a
     # reason, such as an absurd price, that a workspace's own model must not lift.
-    dropped = [
-        card
-        for card in new
-        if any(match_card(offer, [card]) is not None for offer in merged.shared)
-    ]
-    cards = tuple(card for card in new if card not in dropped)
+    newer = CardIndex(new)
+    taken = {
+        card["model_id"]
+        for offer in merged.shared
+        for card in newer.near(offer)
+        if match_card(offer, [card]) is not None
+    }
+    dropped = CardIndex(card for card in new if card["model_id"] in taken)
+    cards = tuple(card for card in new if card["model_id"] not in taken)
 
     usable: list[Offer] = []
+    every = CardIndex((*current, *cards))
     for offer in merged.added:
-        if any(match_card(offer, [card]) is not None for card in dropped):
+        if any(match_card(offer, [card]) is not None for card in dropped.near(offer)):
             continue
-        card = match_card(offer, (*current, *cards))
+        card = every.match(offer)
         if card is None or "family" not in card:
             continue
         # A generated card is one exact name: no other name borrows its identity.
