@@ -36,7 +36,7 @@ from .refresh import (
     download_pages,
 )
 from .sources import anthropic, google, openai
-from .sources._common import Paging, Reading
+from .sources._common import Paging, Reading, word
 
 log = logging.getLogger("heimdall")
 
@@ -50,6 +50,8 @@ LOW_LIMIT = 3
 PER_TICK = 20
 TICK_S = 60.0
 MAX_CURSOR = 1000
+_LEFT_OUT = "embedding and reranking models are not supported"
+"""Why a reader skips an entry it understood. Every other skip means it could not read one."""
 
 ErrorCode = Literal["key_refused", "unreachable", "bad_reply", "too_large", "key_unreadable"]
 
@@ -275,15 +277,22 @@ class WorkspaceListRefresher:
             raise _Failed(_code(exc, source)) from exc
         except READ_ERRORS as exc:
             raise _Failed("bad_reply") from exc
-        # An entry that repeats the key back is dropped, so the key is never stored.
-        escaped = json.dumps(key)[1:-1]
-        offers = [
-            offer
-            for offer in reading.offers
-            if key not in offer.id
-            and key not in offer.name
-            and escaped not in offer.model_dump_json()
-        ]
+        # An entry that repeats the key back is dropped, so the key is never stored. Readers
+        # lowercase, rewrite and cut some fields, so the key is also looked for in that form.
+        needles = [key.casefold(), json.dumps(key)[1:-1].casefold()]
+        if len(rewritten := word(key) or "") >= 8:
+            needles.append(rewritten)
+        offers = []
+        for offer in reading.offers:
+            stored = offer.model_dump_json().casefold()
+            if not any(needle in stored for needle in needles):
+                offers.append(offer)
+        # A reply that has entries but gives few or no offers was not understood. It must not
+        # pass for a list that the provider cut.
+        unread = sum(reason != _LEFT_OUT for _, reason in reading.skipped)
+        unread += len(reading.offers) - len(offers)
+        if entries and (not offers or unread * 2 > len(entries)):
+            raise _Failed("bad_reply")
         if len({offer.id for offer in offers}) != len(offers):
             raise _Failed("bad_reply")
         return offers

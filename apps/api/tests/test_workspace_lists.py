@@ -228,6 +228,56 @@ async def test_an_entry_echoing_the_key_is_dropped(world: World) -> None:
     assert KEY_A not in (await world.row(a))["offers"]
 
 
+@pytest.mark.parametrize(
+    ("provider", "body"),
+    [
+        ("anthropic", {"data": [{"id": "claude-x"}, {"id": "claude-y"}]}),
+        ("openai", {"data": [1, 2, 3]}),
+        ("openai", {"data": [{"id": "gpt-a"}, 2, 3]}),
+        ("openai", {"data": [{"id": "text-embedding-3-small"}]}),
+        ("google-ai-studio", {"models": [{"displayName": "no name"}]}),
+    ],
+)
+async def test_an_unreadable_reply_never_replaces_the_list(
+    world: World, provider: str, body: dict[str, Any]
+) -> None:
+    a = await world.connect("ws-a", provider)
+    good: dict[str, Any] = {
+        "anthropic": {"data": [{"id": "m1", "display_name": "M1"}]},
+        "openai": {"data": [{"id": "m1"}]},
+        "google-ai-studio": {"models": [{"name": "models/m1"}]},
+    }[provider]
+    world.handler = lambda r: httpx.Response(200, json=good)
+    await world.tick()
+    world.handler = lambda r: httpx.Response(200, json=body)
+    for _ in range(4):
+        await world.tick()
+    row = await world.row(a)
+    assert (row["error_code"], row["short_streak"], row["failures"]) == ("bad_reply", 0, 4)
+    assert await world.ids(a) == ["m1"]
+
+
+async def test_embeddings_left_out_do_not_make_a_list_unreadable(world: World) -> None:
+    a = await world.connect("ws-a")
+    world.handler = lambda r: models("gpt-a", "text-embedding-1", "text-embedding-2")
+    await world.tick()
+    assert await world.ids(a) == ["gpt-a"]
+
+
+@pytest.mark.parametrize(("provider", "field"), [("openai", "owned_by"), ("anthropic", "line")])
+@pytest.mark.parametrize("key", ["SK-Test-MixedCase-000001", "sk-Ant+Long/" + "AbCd" * 30])
+async def test_a_key_echoed_in_another_case_is_not_stored(
+    world: World, provider: str, field: str, key: str
+) -> None:
+    a = await world.connect("ws-a", provider, key)
+    clean = [{"id": name, "display_name": name} for name in ("m1", "m2")]
+    leak = {"id": "leak", "display_name": "leak", field: key}
+    world.handler = lambda r: httpx.Response(200, json={"data": [*clean, leak]})
+    await world.tick()
+    assert await world.ids(a) == ["m1", "m2"]
+    assert key[:12].lower() not in (await world.row(a))["offers"].lower()
+
+
 async def test_one_bad_key_does_not_stop_the_others(world: World) -> None:
     a = await world.connect("ws-a")
     b = await world.connect("ws-b", key=KEY_B)
