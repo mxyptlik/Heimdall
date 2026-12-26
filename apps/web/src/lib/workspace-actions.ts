@@ -256,6 +256,27 @@ export async function removeConnection(
   }));
 }
 
+/** The whole list, in its new order. A refusal reads the list again: it has likely changed. */
+export async function reorderConnections(
+  _: ActionState | null,
+  form: FormData,
+): Promise<ActionState> {
+  const ids = text(form, 'order').split(',').filter(Boolean);
+  const result = await change(form, '/connections/order', 'PUT', { connection_ids: ids }, () => ({
+    message: 'Order saved.',
+  }));
+  if (!result.ok) revalidatePath('/workspaces', 'layout');
+  return result;
+}
+
+export async function setModelOff(_: ActionState | null, form: FormData): Promise<ActionState> {
+  const off = text(form, 'off') === 'true';
+  const body = { model: text(form, 'model'), off };
+  return change(form, `${connectionPath(form)}/models-off`, 'PUT', body, () => ({
+    message: off ? 'Model turned off.' : 'Model turned on.',
+  }));
+}
+
 export async function signOut(form: FormData): Promise<void> {
   const everywhere = form.get('everywhere') === 'true';
   const result = await api(`/auth/sign-out${everywhere ? '?everywhere=true' : ''}`, 'POST');

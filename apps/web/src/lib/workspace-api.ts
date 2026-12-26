@@ -248,6 +248,8 @@ export type PaidBy = 'plan' | 'use';
 export interface Connection {
   /** Models the provider refused for this key, not offered until `retry_at`. */
   readonly not_offered?: readonly { readonly model: string; readonly retry_at: string }[];
+  /** Models turned off on this connection. */
+  readonly models_off?: readonly string[];
   readonly id: string;
   readonly provider: string;
   readonly provider_name: string;

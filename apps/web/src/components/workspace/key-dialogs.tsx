@@ -12,7 +12,7 @@ import { ModelPicker } from './model-list';
 /** `5.000000000` as `5`, so it matches the amounts on offer. */
 const plain = (amount: string | null | undefined) => (amount ? String(Number(amount)) : '');
 
-function KeyFields({ current }: { current?: Key }) {
+function KeyFields({ current, gone = [] }: { current?: Key; gone?: readonly string[] | undefined }) {
   const [scope, setScope] = useState(current?.models.length ? 'some' : 'any');
   const soon = current?.expires_at ? current.expires_at.slice(0, 10) : 'never';
   return (
@@ -100,7 +100,12 @@ function KeyFields({ current }: { current?: Key }) {
             ]}
           />
           {scope === 'some' ? (
-            <ModelPicker name="models" label="Chosen models" initial={current?.models ?? []} />
+            <ModelPicker
+              name="models"
+              label="Chosen models"
+              initial={current?.models ?? []}
+              gone={gone}
+            />
           ) : null}
         </div>
       </details>
@@ -131,7 +136,16 @@ export function CreateKey({ workspace, address }: { workspace: string; address: 
   );
 }
 
-export function KeyActions({ workspace, current }: { workspace: string; current: Key }) {
+export function KeyActions({
+  workspace,
+  current,
+  gone,
+}: {
+  workspace: string;
+  current: Key;
+  /** Models this key names that can no longer be served. */
+  gone?: readonly string[];
+}) {
   const fields = { workspace, key: current.id };
   return (
     <>
@@ -142,7 +156,7 @@ export function KeyActions({ workspace, current }: { workspace: string; current:
         fields={fields}
         submit="Save"
       >
-        <KeyFields current={current} />
+        <KeyFields current={current} gone={gone} />
         <p className="hd-hint">
           What a key is for cannot be changed. If you need something else, make a new key.
         </p>

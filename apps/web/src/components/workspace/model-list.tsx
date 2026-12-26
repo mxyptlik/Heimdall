@@ -303,10 +303,13 @@ export function ModelPicker({
   name,
   label,
   initial,
+  gone = [],
 }: {
   name: string;
   label: string;
   initial: readonly string[];
+  /** Saved names that can no longer be served. They stay until removed. */
+  gone?: readonly string[];
 }) {
   const [picked, setPicked] = useState(initial);
   const { changed } = useContext(FormState);
@@ -322,6 +325,7 @@ export function ModelPicker({
             {picked.map((id) => (
               <li key={id}>
                 {id}
+                {gone.includes(id) ? <small> No longer available</small> : null}
                 <button
                   type="button"
                   aria-label={`Remove ${id}`}
