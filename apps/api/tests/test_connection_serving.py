@@ -4,7 +4,7 @@ import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator, Coroutine, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -806,12 +806,22 @@ async def test_sticky_conversation_prefers_saved_connection_but_new_one_uses_pla
         "ws",
         model=MODEL,
         format_name="chat",
-        ask=asking(),
+        ask=replace(asking(), turns=replace(asking().turns, tool_result_last=True)),
         conversation_connection=cid(2),
     )
     assert ongoing is not None
     assert ongoing.choice.connection_id == cid(2)
     assert ongoing.choice.reason == "same_conversation"
+    back = await service.resolve(
+        "ws", model=MODEL, format_name="chat", ask=asking(), conversation_connection=cid(2)
+    )
+    assert back is not None
+    assert (back.choice.connection_id, back.choice.reason) == (cid(1), "back_to_plan")
+    # The view that picks the model never moves, so a plan cannot change the model.
+    _, _, _, view = await service.catalog_for(
+        "ws", format_name="chat", ask=asking(), conversation_connection=cid(2)
+    )
+    assert view.may_move_back is False
     fresh = await service.resolve("ws", model=MODEL, format_name="chat", ask=asking())
     assert fresh is not None
     assert fresh.choice.connection_id == cid(1)

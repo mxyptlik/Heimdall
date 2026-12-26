@@ -148,6 +148,7 @@ def facts_for_request(
         no_training=no_training,
         named_connection=named_connection,
         conversation_connection=conversation_connection,
+        may_move_back=not ask.turns.tool_result_last,
         refused=refused,
         resting=resting,
         output_default=ask.output_limit is None,
@@ -629,6 +630,9 @@ class ConnectionService:
             resting=self.resting_connections(),
             connection_policy=policy,
         )
+        # This view picks the model. A plan must never change that, so only the connection
+        # for the chosen model (`resolve`) may move back to one.
+        facts = replace(facts, may_move_back=False)
         plans: Mapping[uuid.UUID, ChoosingPlanState] = {}
         if stored and self._plans is not None:
             plans = plan_states(

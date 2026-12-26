@@ -712,11 +712,8 @@ async def test_sticky_conversation_connection_persists_and_is_shared_with_named_
         assert first_found["attempts"][0]["connection_id"] == str(paid_connection.id)
         assert first_found["attempts"][0]["connection_reason"] == "named_connection"
 
-        next_messages = [
-            {"role": "user", "content": "hi"},
-            {"role": "assistant", "content": "hello"},
-            {"role": "user", "content": "again"},
-        ]
+        # Mid tool loop, so the remembered paid connection is kept though a plan could serve.
+        next_messages = TOOL_TURN
         second = await world.client.post(
             "/v1/chat/completions",
             json={**body, "messages": next_messages},
@@ -2188,3 +2185,84 @@ async def test_a_later_paid_to_paid_switch_is_not_the_plan_running_out(
         usage = await world.client.get("/v1/usage/history", params={"by": "connection"})
         groups = {group["id"]: group for group in usage.json()["groups"]}
         assert "could not serve" in groups[str(dear.id)]["fallback_why"]
+
+
+TOOL_TURN = [
+    {"role": "user", "content": "hi"},
+    {"role": "assistant", "content": "hello"},
+    {"role": "user", "content": "look"},
+    {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+            {"id": "c1", "type": "function", "function": {"name": "f", "arguments": "{}"}}
+        ],
+    },
+    {"role": "tool", "tool_call_id": "c1", "content": "found"},
+]
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_a_conversation_moves_back_to_a_renewed_plan_only_between_tool_calls(
+    stream: bool, database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        plan = await world.connect(
+            "opencode-go", KEYS["opencode-go"], offers=[offer("opencode-go")]
+        )
+        paid = await world.connect(
+            "openai", KEYS["openai"], offers=[offer("openai", usd_in="5", usd_out="10")]
+        )
+        refusing = False
+
+        def upstream(request: httpx.Request) -> httpx.Response:
+            if refusing and request.url.path.startswith("/opencode-go/"):
+                return httpx.Response(402, json={"error": {"message": "plan limit"}})
+            if stream:
+                return httpx.Response(
+                    200, content=CHAT_STREAM, headers={"content-type": "text/event-stream"}
+                )
+            return httpx.Response(200, json=reply_for(request.url.path))
+
+        world.upstream.respond = upstream
+
+        async def renew(remaining: int) -> None:
+            await world.plan(
+                plan.id,
+                remaining=Decimal(remaining),
+                renews_at=datetime.now(UTC) + timedelta(hours=2),
+            )
+
+        async def served(messages: list[Any]) -> dict[str, Any]:
+            body = {**chat_body(messages=messages), "stream": stream}
+            response = await world.client.post("/v1/chat/completions", json=body)
+            assert response.status_code == 200, response.text
+            found, _ = await receipt_for(world, response)
+            return dict(found["attempts"][-1])
+
+        await renew(0)
+        assert (await served([{"role": "user", "content": "hi"}]))["connection_id"] == str(paid.id)
+
+        await renew(50)
+        mid_tool = await served(TOOL_TURN)
+        assert mid_tool["connection_id"] == str(paid.id)
+
+        # A refused move back returns to the paid connection, which stays remembered.
+        refusing = True
+        world.upstream.requests.clear()
+        refused = await served(FOLLOW_UP)
+        assert refused["connection_id"] == str(paid.id)
+        assert [r.url.path.split("/")[1] for r in world.upstream.requests] == [
+            "opencode-go",
+            "openai",
+        ]
+
+        refusing = False
+        world.app.state.connection_service._cooling.clear()
+        await renew(50)
+        moved = await served(FOLLOW_UP)
+        assert (moved["connection_id"], moved["connection_reason"]) == (
+            str(plan.id),
+            "back_to_plan",
+        )
+        assert (await served(TOOL_TURN))["connection_id"] == str(plan.id)

@@ -11,7 +11,7 @@ Each model once. Behind it, the connections that can serve it. Nobody has to cho
 1. Rule out connections that cannot serve this request: refused, resting, used up, too small a window, a missing ability, or against the customer's privacy rule.
 2. A model's cost is what it costs through its best remaining connection. The usual best-value rule then picks the model.
 3. Among that model's connections, take the first that applies:
-   - the one this conversation is on, because its cache is there;
+   - the one this conversation is on, because its cache is there. But a conversation on a paid one moves back to an eligible plan at the next request that does not answer a tool call;
    - a plan with allowance left, and of several the one that renews soonest, since what is unused is lost;
    - the cheapest one that is paid by use.
 4. If it turns out to be used up, mark it until it renews and send the same request, for the same model, through the next one. Only before any of the answer has arrived, and only when the first call certainly cost nothing.
@@ -43,7 +43,7 @@ Decided by the user on 2026-12-24: **switching to a paid connection is on by def
 - The switch belongs to each paid connection. When it is off, that connection is used only if the user names it.
 - The spending cap always holds, switched on or not.
 - The usage page and the receipt show when a request went to a paid connection, and which connection it was. They say "A plan ran out" only with proof: the plan's usage figures show a limit used up, or its refusal said that money, credit or a spending limit was gone. A rate limit, an outage or a bare status is not proof, and every plan passed over as used up or resting must be proven. Otherwise they say only that the first connection could not serve the request. A move from one paid connection to another is never called a plan running out.
-- When the plan renews, new conversations use it again. One already under way moves back only if that is worth losing its cache.
+- When the plan renews, new conversations use it again, and one already on a paid connection moves back to it at its next safe point, even though the first request there reads the history uncached. It never moves back while a tool call is open, when a connection was named, or by changing the model. Where the renewal time is unknown, that request is also the probe: a refusal before any answer sends it on the paid connection again. A forced move (the connection is refused or used up) can still happen inside a tool loop. Parallel tool loops sharing one conversation may see a later step move.
 
 ## Subscriptions and provider accounts
 
@@ -134,7 +134,7 @@ migrations for this state are `0022_routing_policy.sql`, `0023_session_connectio
   named-model requests do not touch the auto model/effort/task pin in `core.sessions`.
   A conversation on another workspace's connection id never reaches that workspace's
   connection. A renewed plan is preferred for a new conversation; an ongoing conversation stays
-  on its sticky connection. Migration `0028_session_task_ticket.sql` backfills `committed_task_id`
+  on its sticky connection, except that a paid one moves back to a plan at a safe point. Migration `0028_session_task_ticket.sql` backfills `committed_task_id`
   only for rows with `written_by_request IS NULL`; on an upgrade while a request is pending over
   a committed pin, that pending row's older committed task id was not stored elsewhere, so its
   `committed_task_id` stays NULL (the pending `task_id` is kept) and the old committed task
@@ -189,9 +189,6 @@ state.
   stored encrypted connections.
 - **Reorder and per-model disable:** both now have API routes (see "Connection reorder" and
   "Turning a model off on a connection" below); the web console has no controls for them yet.
-- **Plan-renewal move-back:** a renewed plan is used by new conversations; an ongoing
-  conversation moves back only if that is worth losing its cache, and that move-back is not
-  implemented.
 - `ConnectionService._route` leaves `Route.session` unset, so OpenCode Go/Zen generate a fresh
   `x-opencode-session` for each call rather than reusing one per conversation.
 - `/v1/models` still lists the full router catalog, not the offer-backed view.
@@ -229,7 +226,7 @@ plan-usage pages.
   `ConnectionService.catalog_for` supplies an `OfferCatalog` to `LiveRouter.with_offers`, so
   model choice only considers offers matched to cards and eligible for the request. Same-model
   connection failover keeps the model, updates the provider payload and offer pricing, and marks
-  plan-to-paid fallback. An ongoing conversation stays on its sticky connection; a new
+  plan-to-paid fallback. An ongoing conversation stays on its sticky connection (a paid one returns to a plan at a safe point); a new
   conversation prefers a plan that has renewed.
 - **Encrypted workspace connections:** `connections.py`, migration `0016_connections.sql` and
   `connection_routes.py`. Seven providers are supported. Keys are encrypted at rest with Fernet
