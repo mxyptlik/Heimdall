@@ -27,6 +27,7 @@ from .errors import ApiError
 from .gates import Needs, Rules, customer_refuses
 from .lineup import OVER_CAP, Kind, Lineup, Lineups
 from .model_identity import resolve_model_id
+from .model_unavailable import ModelWaiting
 from .money import nanos_to_usd
 from .offer_catalog import OfferCatalog, diagnose_offer, offer_backed_catalog, offer_problem
 from .pool import Choice, Model
@@ -153,6 +154,7 @@ class LiveRouter:
         With a `workspace`, only that workspace is affected. `for_s` is how long the provider
         asked to wait: it can make the rest longer than usual, never shorter.
         """
+        self._forget_old_rests()
         resting = self._not_private if not_private else self._resting
         if workspace is not None:
             own = self._own_not_private if not_private else self._own
@@ -160,6 +162,17 @@ class LiveRouter:
         usual = NOT_PRIVATE_S if not_private else COOLDOWN_S
         until = self._clock() + max(usual, for_s or 0)
         resting[model] = max(resting.get(model, 0), until)
+
+    def _forget_old_rests(self) -> None:
+        """Drop the workspaces' rests that are over, so they do not pile up."""
+        now = self._clock()
+        for own in (self._own, self._own_not_private):
+            for workspace, rests in list(own.items()):
+                for model, until in list(rests.items()):
+                    if until <= now:
+                        del rests[model]
+                if not rests:
+                    del own[workspace]
 
     def for_workspace(self, workspace: str) -> "LiveRouter":
         """This router, also putting last what rests for this workspace alone."""
@@ -195,7 +208,7 @@ class LiveRouter:
         copied from this router. The view is for one request because its limits and cost come
         from the eligible offer for that request.
         """
-        if offers is None or not offers.has_offers or not connections:
+        if offers is None or not (offers.has_offers or offers.busy) or not connections:
             return self
         now = request.now
         day = (
@@ -489,8 +502,10 @@ class LiveRouter:
 
     def _no_best(self, view: _View) -> ApiError:
         """Explain a missing choice, preferring offer/connection reasons over the model list."""
+        if waiting := self._busy_within_cap(view):
+            return waiting
         if _only_over_cap(view):
-            return self._busy_within_cap(view) or _nothing(view)
+            return _nothing(view)
         context = self._offer_context
         if context is not None:
             offered = (
@@ -536,7 +551,8 @@ class LiveRouter:
 
     def _once_rested(self, context: _OfferContext, name: str, answer: ApiError) -> "LiveRouter":
         """A router over one waiting model, as if nothing were resting."""
-        group = getattr(answer, "group", None) or context.offers.models[name]
+        group = answer.group if isinstance(answer, ModelWaiting) else None
+        group = group or context.offers.models[name]
         resting = context.request.resting
         catalog = offer_backed_catalog(
             self._catalog,
@@ -559,6 +575,9 @@ class LiveRouter:
             raise answer
 
     def _unavailable(self, model: str) -> ApiError:
+        context = self._offer_context
+        if context is not None and (waiting := context.offers.busy.get(model)):
+            return waiting
         diagnosis, problems = self._offer_diagnosis(model)
         parts: list[str] = []
         if diagnosis.choice is None:

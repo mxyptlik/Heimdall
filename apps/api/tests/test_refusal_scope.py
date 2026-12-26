@@ -10,10 +10,11 @@ import pytest
 from heimdall_api.calls import Call, Calls, Plan
 from heimdall_api.formats.chat import Chat
 from heimdall_api.ledger import Hold, Ledger
+from heimdall_api.live import LiveRouter
 from heimdall_api.provider import OpenRouter, ProviderRefused
 from heimdall_api.routing import AUTO
 
-from .test_connection_serving import spawn
+from .test_connection_serving import MODEL, asking, cid, spawn
 from .test_integration_e2e import (
     KEYS,
     chat_body,
@@ -23,6 +24,7 @@ from .test_integration_e2e import (
     running_app,
 )
 from .test_integration_e2e import offer as e2e_offer
+from .test_model_unavailable import one_google_and_openai
 from .test_offer_catalog import make_card
 from .test_workspace_cooldown import Recorded
 
@@ -151,3 +153,53 @@ async def test_a_model_resting_on_one_connection_is_served_on_another(
         found = await world.client.post("/v1/chat/completions", json=chat_body(FIRST))
         assert found.status_code == 200, found.text
         assert [r.url.path.split("/")[1] for r in world.upstream.requests] == ["opencode-zen"]
+
+
+@pytest.mark.parametrize("status", [403, 404])
+@pytest.mark.parametrize("asked", [AUTO, FIRST])
+async def test_a_model_resting_on_its_only_connection_means_wait(
+    status: int, asked: str, database_url: str, tmp_path: Path
+) -> None:
+    catalog = custom_catalog(make_card(FIRST, provider="maker", input_price=1, output_price=2))
+    async with running_app(database_url, tmp_path, pool_file=False, catalog=catalog) as world:
+        await world.connect(
+            "openai",
+            KEYS["openai"],
+            label="OpenAI",
+            offers=[e2e_offer("openai", model=FIRST, maker="maker")],
+        )
+        world.upstream.respond = lambda r: httpx.Response(status, json={"detail": "No"})
+        await world.client.post("/v1/chat/completions", json=chat_body(asked))
+        assert len(world.upstream.requests) == 1
+        found = await world.client.post("/v1/chat/completions", json=chat_body(asked))
+        assert found.status_code == 429, found.text
+        assert found.json()["error"]["code"] == "PROVIDER_BUSY"
+        assert 1 <= int(found.headers["retry-after"]) <= 30
+        assert len(world.upstream.requests) == 1
+
+
+async def test_another_workspaces_rest_does_not_build_the_catalog_twice() -> None:
+    service = one_google_and_openai()
+    built: list[bool] = []
+    real = service._offer_catalog
+
+    def counting(*args: Any, **kwargs: Any) -> Any:
+        built.append(True)
+        return real(*args, **kwargs)
+
+    service._offer_catalog = counting  # type: ignore[method-assign]
+    service.rest_model(cid(3), MODEL)
+    await service.catalog_for("ws", format_name="chat", ask=asking())
+    assert len(built) == 1
+
+
+def test_rests_that_are_over_are_forgotten() -> None:
+    now = [0.0]
+    router = LiveRouter(cards(), clock=lambda: now[0])
+    for number in range(5):
+        router.rest(FIRST, workspace=f"ws-{number}")
+        router.rest(FIRST, workspace=f"ws-{number}", not_private=True)
+    now[0] = 10**6
+    router.rest(SECOND, workspace="last")
+    assert list(router._own) == ["last"]
+    assert not router._own_not_private

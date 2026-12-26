@@ -50,6 +50,7 @@ from .connection_policy import ConnectionPolicy
 from .connections import BY_ID, Connection, ConnectionStore, FormatName
 from .errors import ApiError, invalid
 from .live import DEFAULT_OUTPUT_TOKENS, LiveRouter
+from .model_unavailable import ModelWaiting
 from .offer import Media, Offer
 from .offer_catalog import ModelOffers, OfferCatalog, offer_problem
 from .offer_matching import CardIndex, group_offers
@@ -443,6 +444,7 @@ class ConnectionService:
         stored: Sequence[Connection],
         offers: Sequence[Offer],
         snapshots: Sequence[PlanSnapshot],
+        group: ModelOffers | None = None,
     ) -> ApiError | None:
         """A 429 when a connection that could take ``model`` is only resting it.
 
@@ -466,12 +468,11 @@ class ConnectionService:
         waits = [until for found, until in rested.items() if found not in excluded]
         if diagnosis.choice is None or not waits:
             return None
-        return ApiError(
-            429,
-            PROVIDER_BUSY,
+        return ModelWaiting(
             f"A connection that can serve {model} is resting it after a refusal. Try again"
             " shortly.",
             retry_after=max(1, math.ceil((min(waits) - facts.now).total_seconds())),
+            group=group,
         )
 
     def resting_connections(self) -> frozenset[uuid.UUID]:
@@ -1010,20 +1011,20 @@ class ConnectionService:
         # The router leaves out a model that is only waiting, or finds what is left too dear.
         # If its own rules then leave it nothing, it says "busy" for that model.
         busy: dict[str, ApiError] = {}
-        if facts.resting:
+        mine = {item.id for item in stored}
+        if facts.resting & mine:
             busy = {
                 name: answer
                 for name, found in catalog.models.items()
                 if (answer := self._busy(name, facts, stored, found.offers, snapshots))
             }
-        if self._model_resting:
+        if any(connection in mine for connection, _ in self._model_resting):
             whole = self._offer_catalog(
                 stored, policy, offers, cards, known=known, today=now.date(), resting=False
             )
             for name, group in whole.models.items():
-                answer = self._model_wait(name, facts, stored, group.offers, snapshots)
+                answer = self._model_wait(name, facts, stored, group.offers, snapshots, group)
                 if answer is not None and name not in busy:
-                    answer.group = group  # type: ignore[attr-defined]
                     busy[name] = answer
         if busy:
             catalog = replace(catalog, busy=busy)

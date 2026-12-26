@@ -4,6 +4,9 @@ import json
 import re
 from typing import Any
 
+from .errors import ApiError
+from .offer_catalog import ModelOffers
+
 _STATUSES = frozenset({400, 401, 403, 404, 410})
 _CODES = frozenset({"model_not_found"})
 # Only a message that starts by naming the model is read. Text further in may be anything,
@@ -67,3 +70,12 @@ def model_unavailable(
     said = (message or reason or "").strip()
     found = _NAMED.match(said) or _ONLY_NAMED.fullmatch(said)
     return found is not None and _same(found["model"], sent)
+
+
+class ModelWaiting(ApiError):
+    """The "busy" answer for a model that a connection is only resting."""
+
+    def __init__(self, message: str, *, retry_after: int, group: ModelOffers | None) -> None:
+        super().__init__(429, "PROVIDER_BUSY", message, retry_after=retry_after)
+        self.group = group
+        """Every offer of the model, those on the resting connections included."""
