@@ -79,3 +79,8 @@ async def test_fetch_gives_no_body_when_too_large(coding: str | None) -> None:
     ) as client:
         assert (await fetch(client, "GET", "https://x.test/", 100))[1] is None
         assert (await fetch(client, "GET", "https://x.test/", 10_000))[1] == body
+
+
+@pytest.mark.parametrize("coding", ["none", "utf-8", "UTF-8", "identity, none", "binary"])
+async def test_a_plain_body_with_an_odd_encoding_name_is_read_as_it_is(coding: str) -> None:
+    assert await read_all(reply(TEXT, coding)) == TEXT
