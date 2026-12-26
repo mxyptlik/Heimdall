@@ -8,7 +8,7 @@ import { FormState } from './save-hold';
 
 const CAN = { free: 'Free', tools: 'Uses tools', images: 'Reads images', files: 'Reads files' };
 type Can = keyof typeof CAN;
-const MOST_PICKED = 200;
+export const MOST_PICKED = 200;
 /** The most the list gives in one reply. */
 const MOST_A_PAGE = 100;
 /** How long "Select all shown" may take before it gives up, in milliseconds. */
@@ -304,12 +304,14 @@ export function ModelPicker({
   label,
   initial,
   gone = [],
+  goneText = 'No longer available',
 }: {
   name: string;
   label: string;
   initial: readonly string[];
   /** Saved names that can no longer be served. They stay until removed. */
   gone?: readonly string[];
+  goneText?: string;
 }) {
   const [picked, setPicked] = useState(initial);
   const { changed } = useContext(FormState);
@@ -325,7 +327,7 @@ export function ModelPicker({
             {picked.map((id) => (
               <li key={id}>
                 {id}
-                {gone.includes(id) ? <small> No longer available</small> : null}
+                {gone.includes(id) ? <small> {goneText}</small> : null}
                 <button
                   type="button"
                   aria-label={`Remove ${id}`}

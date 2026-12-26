@@ -152,7 +152,7 @@ export function eventText(event: KeyEvent): string {
 
 /** Saved model names the public catalog does not have. */
 export function goneFrom(saved: readonly string[], listed: readonly string[]): string[] {
-  // With no catalog to compare against, nothing can be called gone.
+  // With no catalog to compare against, nothing can be called missing.
   if (listed.length === 0) return [];
   const known = new Set(listed);
   return saved.filter((each) => !known.has(each));

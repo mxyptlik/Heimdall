@@ -272,9 +272,11 @@ export async function reorderConnections(
 export async function setModelOff(_: ActionState | null, form: FormData): Promise<ActionState> {
   const off = text(form, 'off') === 'true';
   const body = { model: text(form, 'model'), off };
-  return change(form, `${connectionPath(form)}/models-off`, 'PUT', body, () => ({
+  const result = await change(form, `${connectionPath(form)}/models-off`, 'PUT', body, () => ({
     message: off ? 'Model turned off.' : 'Model turned on.',
   }));
+  if (!result.ok) revalidatePath('/workspaces', 'layout');
+  return result;
 }
 
 export async function signOut(form: FormData): Promise<void> {

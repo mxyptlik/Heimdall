@@ -170,16 +170,80 @@ describe('models on a connection', () => {
     expect(sent(actions.setModelOff)).toMatchObject({ model: 'maker/old', off: 'false' });
   });
 
-  it('sends one change at a time and shows a refusal', async () => {
+  it('queues a second tick made while the first is saving', async () => {
     let finish: (value: unknown) => void = () => undefined;
-    actions.setModelOff.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    actions.setModelOff.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        Response.json(
+          url.startsWith('/v1/catalog')
+            ? {
+                models: ['One', 'Two'].map((name) => ({
+                  id: `maker/${name.toLowerCase()}`,
+                  name,
+                  maker: 'maker',
+                  input_usd_per_million: null,
+                  output_usd_per_million: null,
+                })),
+                total: 2,
+                next: null,
+              }
+            : { models: [], total: 0 },
+        ),
+      ),
+    );
     const { user, dialog } = await open();
-    const box = await dialog.findByRole('checkbox', { name: 'One' });
-    await user.dblClick(box);
+    const one = await dialog.findByRole<HTMLInputElement>('checkbox', { name: 'One' });
+    const two = dialog.getByRole<HTMLInputElement>('checkbox', { name: 'Two' });
+    await user.click(one);
+    await user.click(two);
+    expect(one.checked).toBe(true);
+    expect(two.checked).toBe(true);
     expect(actions.setModelOff).toHaveBeenCalledTimes(1);
     expect(dialog.getByText('Saving…')).toBeTruthy();
-    finish({ ok: false, message: 'There is no such model.' });
+    finish({ ok: true, message: 'Saved.' });
+    await waitFor(() => expect(actions.setModelOff).toHaveBeenCalledTimes(2));
+    expect(sent(actions.setModelOff, 1)).toMatchObject({ model: 'maker/two', off: 'true' });
+  });
+
+  it('shows a refusal', async () => {
+    actions.setModelOff.mockResolvedValue({ ok: false, message: 'There is no such model.' });
+    const { user, dialog } = await open();
+    const box = await dialog.findByRole<HTMLInputElement>('checkbox', { name: 'One' });
+    await user.click(box);
     expect((await dialog.findByRole('alert')).textContent).toBe('There is no such model.');
+    expect(box.checked).toBe(false);
+  });
+
+  it('keeps the keyboard in place after turning a model on', async () => {
+    const user = userEvent.setup();
+    const view = (off: string[]) => (
+      <Connections
+        workspace="w1"
+        connections={[connection('a', { models_off: off })]}
+        providers={[]}
+        available
+        canManage
+      />
+    );
+    const shown = render(view(['m/a', 'm/b']));
+    actions.setModelOff.mockImplementation(async () => {
+      shown.rerender(view(['m/b']));
+      return { ok: true, message: 'Saved.' };
+    });
+    await user.click(screen.getByRole('button', { name: 'Models on Account a' }));
+    const dialog = within(screen.getByRole('dialog'));
+    dialog.getByRole('button', { name: 'Turn on m/a' }).focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() =>
+      expect(document.activeElement).toBe(dialog.getByRole('button', { name: 'Turn on m/b' })),
+    );
+  });
+
+  it('says why no more can be ticked at 200', async () => {
+    const { dialog } = await open(Array.from({ length: 200 }, (_, at) => `m/${at}`));
+    expect(dialog.getByText(/200 models are turned off/)).toBeTruthy();
   });
 });
 
@@ -199,7 +263,7 @@ describe('key dialog', () => {
     await user.click(screen.getByRole('button', { name: 'Edit' }));
     const chosen = within(screen.getByRole('list', { name: 'Chosen models' }));
     const rows = chosen.getAllByRole('listitem').map((row) => row.textContent);
-    expect(rows[0]).not.toContain('No longer available');
-    expect(rows[1]).toContain('No longer available');
+    expect(rows[0]).not.toContain('Not available now');
+    expect(rows[1]).toContain('Not available now');
   });
 });

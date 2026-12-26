@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, useTransition } from 'react';
 import type { ActionState } from '@/lib/action-state';
 import { reorderConnections, setModelOff } from '@/lib/workspace-actions';
 import type { ConnectionWithUsage } from '@/lib/workspace-api';
-import { ModelList } from './model-list';
+import { MOST_PICKED, ModelList } from './model-list';
 import { useToast } from './toast';
 
 const NO_ANSWER = 'No answer came back. Reload the page to see whether it was saved.';
@@ -37,7 +37,48 @@ function useOneAtATime() {
       }
     });
   }
-  return { run, pending, error, clear: () => setError(null) };
+  return { run, pending, error };
+}
+
+/**
+ * Saves model switches in the order they were made, one request at a time. A tick made while one
+ * is being saved waits its turn and shows as ticked meanwhile.
+ */
+function useModelSwitches(workspace: string, connection: string) {
+  const [pending, start] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  const [wanted, setWanted] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const queue = useRef<[string, boolean][]>([]);
+  const busy = useRef(false);
+  const toast = useToast();
+
+  async function drain() {
+    for (let next = queue.current.shift(); next; next = queue.current.shift()) {
+      const [model, off] = next;
+      const form = new FormData();
+      const fields = { workspace, connection, model, off: String(off) };
+      for (const [name, value] of Object.entries(fields)) form.set(name, value);
+      try {
+        const result = await setModelOff(null, form);
+        if (result.ok) toast(result.message);
+        else setError(result.message);
+      } catch {
+        setError(NO_ANSWER);
+      }
+    }
+    busy.current = false;
+    start(() => setWanted(new Map()));
+  }
+
+  function set(model: string, off: boolean) {
+    queue.current.push([model, off]);
+    setWanted((before) => new Map(before).set(model, off));
+    if (busy.current) return;
+    busy.current = true;
+    setError(null);
+    start(drain);
+  }
+  return { set, wanted, pending, error, clear: () => setError(null) };
 }
 
 /** Moving connections up and down. The whole list is sent each time, as the server asks. */
@@ -111,15 +152,26 @@ export function ConnectionModels({
   connection: ConnectionWithUsage;
 }) {
   const [open, setOpen] = useState(false);
-  const { run, pending, error, clear } = useOneAtATime();
+  const { set, wanted, pending, error, clear } = useModelSwitches(workspace, connection.id);
   const off = connection.models_off ?? [];
-  const set = (model: string, turnOff: boolean) =>
-    run(setModelOff, {
-      workspace,
-      connection: connection.id,
-      model,
-      off: String(turnOff),
-    });
+  const ticked = [
+    ...off.filter((model) => wanted.get(model) !== false),
+    ...[...wanted].filter(([model, on]) => on && !off.includes(model)).map(([model]) => model),
+  ];
+  const list = useRef<HTMLUListElement>(null);
+  const status = useRef<HTMLParagraphElement>(null);
+  const turnedOn = useRef<number | null>(null);
+  const saved = off.join('\n');
+
+  // The button that was pressed goes with its row; move on to the next one, or the count.
+  useEffect(() => {
+    const at = turnedOn.current;
+    const active = document.activeElement;
+    if (at === null || (active !== document.body && active?.tagName !== 'DIALOG')) return;
+    turnedOn.current = null;
+    const buttons = list.current?.querySelectorAll('button');
+    (buttons?.[Math.min(at, buttons.length - 1)] ?? status.current)?.focus();
+  }, [saved]);
   return (
     <>
       <button
@@ -142,24 +194,32 @@ export function ConnectionModels({
         {open ? (
           <div className="grid gap-4">
             <p>Tick a model to stop this connection being used for it.</p>
-            <p role="status" className="hd-hint">
+            <p ref={status} tabIndex={-1} role="status" className="hd-hint">
               {pending ? 'Saving…' : `${off.length} turned off`}
             </p>
+            {ticked.length >= MOST_PICKED ? (
+              <p className="hd-notice">
+                {ticked.length} models are turned off, the most this list can tick. Turn one on to
+                turn another off.
+              </p>
+            ) : null}
             {error ? (
               <p role="alert" className="hd-error">
                 {error}
               </p>
             ) : null}
             {off.length > 0 ? (
-              <ul className="hd-picked" aria-label="Turned off">
-                {off.map((model) => (
+              <ul ref={list} className="hd-picked" aria-label="Turned off">
+                {off.map((model, at) => (
                   <li key={model}>
                     {model}
                     <button
                       type="button"
                       aria-label={`Turn on ${model}`}
-                      aria-disabled={pending}
-                      onClick={() => set(model, false)}
+                      onClick={() => {
+                        turnedOn.current = at;
+                        set(model, false);
+                      }}
                     >
                       ×
                     </button>
@@ -167,7 +227,7 @@ export function ConnectionModels({
                 ))}
               </ul>
             ) : null}
-            <ModelList picked={off} onPick={set} />
+            <ModelList picked={ticked} onPick={set} />
             <div className="hd-dialog-end">
               <button
                 type="button"
