@@ -32,6 +32,7 @@ from .guard import read_body
 from .ledger import Balance, ConnectionMemory, Hold, Ledger, Replay
 from .live import AUTO_NAMES, LiveRouter
 from .model_identity import resolve_model_id
+from .model_listing import servable
 from .money import nanos_to_usd
 from .plan import PlanRules, make_plan, parse, serialise, serving_fields, work_of
 from .policy import policy_snapshot, policy_why
@@ -100,6 +101,15 @@ class Answers:
             store: PreferenceStore = self._preferences
             chosen = await store.get(key.workspace)
         return narrowed(chosen, key)
+
+    async def reachable(self, workspace: str, chosen: Preferences) -> set[str] | None:
+        """The models that can serve this workspace now, or None if that cannot be told."""
+        if self._live is None or self._connections is None:
+            return None
+        policy = chosen.connection_policy
+        found = await servable(self._connections, workspace, chosen.rules, policy)
+        # With no connections the server's own models serve.
+        return set(self._live.allowed(chosen.rules)) if found is None else found
 
     async def preferences_and_balance(
         self, key: Key, sessions: Sequence[bytes] = ()

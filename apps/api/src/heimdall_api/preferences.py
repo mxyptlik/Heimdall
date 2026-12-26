@@ -432,6 +432,68 @@ def check(
     return _warnings(chosen, cards, left)
 
 
+def backup_warning(
+    chosen: Preferences, cards: Sequence[Card], reachable: set[str]
+) -> dict[str, str] | None:
+    """A warning when the choice leaves no model, or no backup, that can be served now.
+
+    `reachable` is what can actually serve the workspace. Nothing is refused because of it.
+    """
+    if not chosen.limited:
+        return None
+    left = usable(chosen, cards)
+    serving = [c for c in left if c["model_id"] in reachable]
+    pin = chosen.pinned_model
+    if pin is not None:
+        if serving:
+            return None
+        message = (
+            f"The pinned model {pin} cannot be served here now, so requests that leave the model"
+            " to Heimdall will fail. Connect a provider that offers it, or pin another."
+        )
+    else:
+        count = _different(serving)
+        # With too few left at all, the other warning already says so.
+        if count >= FEWEST_MODELS or (count == _different(left) and count > 0):
+            return None
+        if count:
+            message = (
+                f"Only 1 of the models your choices allow can be served here now"
+                f" ({serving[0]['model_id']}), so there is no backup."
+                " Connect a provider that offers another, or allow one that can be served."
+            )
+        else:
+            message = (
+                "None of the models your choices allow can be served here now, so requests that"
+                " leave the model to Heimdall will fail. Connect a provider that offers them,"
+                " or choose other models."
+            )
+    return {"code": "NO_BACKUP_NOW", "message": message}
+
+
+async def _shown(
+    request: Request,
+    workspace: str,
+    chosen: Preferences,
+    cards: Sequence[Card],
+    others: frozenset[str],
+) -> dict[str, Any]:
+    """`_show`, plus what only the connections can tell. Never call it inside a transaction."""
+    found = _show(chosen, cards, others)
+    answers = getattr(request.app.state, "answers", None)
+    if answers is None or not chosen.limited:
+        return found
+    try:
+        reachable = await answers.reachable(workspace, chosen)
+        if reachable is not None:
+            warning = backup_warning(chosen, cards, reachable)
+            if warning is not None:
+                found["warnings"] = [*found["warnings"], warning]
+    except Exception:  # The choice is saved: a warning must not turn that into a failure.
+        log.exception("workspace %s: could not check which models can be served", workspace)
+    return found
+
+
 def _different(cards: Iterable[Card]) -> int:
     """One model sold in two ways, such as `x` and `x:free`, is no backup for itself."""
     return len({c["model_id"].split(":")[0] for c in cards})
@@ -754,12 +816,12 @@ def preference_routes(
     Me = Annotated[Person, Depends(me)]
 
     @routes.get("")
-    async def show(workspace: str, me: Me) -> dict[str, Any]:
+    async def show(workspace: str, me: Me, request: Request) -> dict[str, Any]:
         cards, others = wishes.cards, wishes.others  # as they are now
         async with database():
             await access().workspace(me, workspace)
             chosen = await store().get(workspace)
-        return _show(chosen, cards, others)
+        return await _shown(request, workspace, chosen, cards, others)
 
     @routes.get("/options")
     async def options(workspace: str, me: Me) -> dict[str, Any]:
@@ -790,7 +852,7 @@ def preference_routes(
         return _show_reader(choice, readers)
 
     @routes.put("")
-    async def save(workspace: str, body: Choice, me: Me) -> dict[str, Any]:
+    async def save(workspace: str, body: Choice, me: Me, request: Request) -> dict[str, Any]:
         cards, others = wishes.cards, wishes.others  # as they are now
         async with database(), access().as_member(me, workspace, MANAGES_PEOPLE) as (conn, _):
             saved = await store().get(workspace, conn)
@@ -799,7 +861,7 @@ def preference_routes(
             check(chosen, cards, others, saved)
             version = await store().save(workspace, chosen, me.account_id, conn)
             chosen = replace(chosen, version=version)
-        return _show(chosen, cards, others)
+        return await _shown(request, workspace, chosen, cards, others)
 
     return routes
 
@@ -822,12 +884,12 @@ def operator_preference_routes(
             raise missing("workspace")
 
     @routes.get("")
-    async def show(workspace: str) -> dict[str, Any]:
+    async def show(workspace: str, request: Request) -> dict[str, Any]:
         cards, others = wishes.cards, wishes.others  # as they are now
         async with database():
             await must_exist(workspace)
             chosen = await store().get(workspace)
-        return _show(chosen, cards, others)
+        return await _shown(request, workspace, chosen, cards, others)
 
     @routes.get("/reader")
     async def show_reader(workspace: str, request: Request) -> dict[str, Any]:
@@ -846,7 +908,7 @@ def operator_preference_routes(
         return _show_reader(choice, readers)
 
     @routes.put("")
-    async def save(workspace: str, body: Choice) -> dict[str, Any]:
+    async def save(workspace: str, body: Choice, request: Request) -> dict[str, Any]:
         cards, others = wishes.cards, wishes.others  # as they are now
         async with database(), store().changing(workspace) as conn:
             saved = await store().get(workspace, conn)
@@ -855,6 +917,6 @@ def operator_preference_routes(
             check(chosen, cards, others, saved)
             version = await store().save(workspace, chosen, None, conn)
             chosen = replace(chosen, version=version)
-        return _show(chosen, cards, others)
+        return await _shown(request, workspace, chosen, cards, others)
 
     return routes
