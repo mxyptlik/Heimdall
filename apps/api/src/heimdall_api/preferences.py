@@ -25,6 +25,7 @@ from .connection_policy import (
     read_targets,
     validate_workspace_policy,
 )
+from .connections import PROVIDERS
 from .db import Database
 from .errors import ApiError, invalid
 from .gates import Needs, Rules, State, company, customer_refuses, how_far_back, reasons
@@ -46,13 +47,21 @@ FEWEST_MODELS = 2
 SAME_PRICE = 1.5
 """If the dearest model costs at most this many times the cheapest, there is little to save."""
 
+_PLAN_PROVIDERS = [p.id for p in PROVIDERS if p.paid_by == "plan"]
+
 _WITH_BALANCE = (
-    "SELECT w.cap_nanos, w.held_nanos, w.spent_nanos,"
+    "SELECT w.cap_nanos, w.held_nanos - w.own_held_nanos AS held_nanos,"
+    " w.spent_nanos - w.own_spent_nanos AS spent_nanos,"
+    " w.own_cap_nanos, w.own_held_nanos,"
+    " w.own_spent_nanos - w.own_covered_nanos AS own_counted_nanos,"
+    # NULL without a connection; otherwise whether an enabled one is a flat-fee plan.
+    " (SELECT bool_or(c.enabled AND c.provider = ANY($4::text[])) FROM core.connections c"
+    "  WHERE c.workspace_id = w.id) AS plan_connected,"
     " p.setting, p.models, p.blocked, p.no_training, p.pinned_model,"
     " p.connection_mode, p.connection_targets, p.updated_at,"
     " k.limit_nanos, k.held_nanos AS key_held,"
     " CASE WHEN k.period_start < core.period_start(k.limit_period)"
-    "  THEN 0 ELSE k.spent_nanos END AS key_spent,"
+    "  THEN 0 ELSE greatest(0, k.spent_nanos - core.covered_of_key(k.id)) END AS key_spent,"
     " s.key AS session_key, s.model AS session_model,"
     " s.effort AS session_effort, s.task AS session_task,"
     " s.task_id AS session_task_id, s.connection_id AS session_connection_id,"
@@ -189,7 +198,8 @@ def _read(row: asyncpg.Record) -> Preferences:
 
 
 class PreferenceStore:
-    def __init__(self, pool: Database) -> None:
+    def __init__(self, pool: Database, own_key_spend: bool = False) -> None:
+        self._own_key_spend = own_key_spend
         self._pool = pool
 
     async def get(
@@ -215,14 +225,29 @@ class PreferenceStore:
         are the keys of the conversation to look for, in order; an empty list scans no
         sessions. The saved conversation, if found, comes with the key it was found under.
         """
-        row = await self._pool.fetchrow(_WITH_BALANCE, key.workspace, key.id, list(sessions))
+        row = await self._pool.fetchrow(
+            _WITH_BALANCE, key.workspace, key.id, list(sessions), _PLAN_PROVIDERS
+        )
         if row is None:
             raise missing("workspace")
         chosen = Preferences() if row["setting"] is None else _read(row)
         balance = Balance(row["cap_nanos"], row["held_nanos"], row["spent_nanos"])
-        if row["limit_nanos"] is not None:
+        if self._own_key_spend and row["plan_connected"] is not None:
+            # A workspace with connections is served only by them.
+            limit = row["own_cap_nanos"]
+            balance = Balance(
+                limit or 0,
+                row["own_held_nanos"],
+                row["own_counted_nanos"],
+                own_key=True,
+                unlimited=limit is None or row["plan_connected"],
+            )
+        # Which connection serves may be a plan, which passes every money limit while it takes
+        # no money. Nothing is ruled out here then: the database decides at the hold.
+        through_plan = self._own_key_spend and bool(row["plan_connected"])
+        if row["limit_nanos"] is not None and not through_plan:
             own = Balance(row["limit_nanos"], row["key_held"], row["key_spent"], True)
-            balance = min(balance, own, key=lambda b: b.left_nanos)
+            balance = min(balance, own, key=lambda b: float("inf") if b.unlimited else b.left_nanos)
         saved: tuple[Pin, bytes] | None = None
         if row["session_key"] is not None and row["session_model"] is not None:
             saved = (

@@ -13,6 +13,7 @@ from .base import (
     Media,
     Outcome,
     Turns,
+    billing_source,
     blocks,
     clean_text,
     cost_nanos,
@@ -239,6 +240,7 @@ class Chat(Format):
             output_tokens=tokens[1],
             cache_read_tokens=tokens[2],
             cache_write_tokens=tokens[3],
+            billing_source=billing_source(outcome.usage),
         )
 
 

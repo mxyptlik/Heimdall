@@ -162,6 +162,12 @@ export async function rename(_: ActionState | null, form: FormData): Promise<Act
   return change(form, '', 'PATCH', { name: text(form, 'name') }, () => ({ message: 'Renamed.' }));
 }
 
+export async function setOwnKeyLimit(_: ActionState | null, form: FormData): Promise<ActionState> {
+  return change(form, '/own-key-limit', 'PUT', { limit_usd: text(form, 'limit') || null }, () => ({
+    message: 'Saved.',
+  }));
+}
+
 export async function deleteWorkspace(_: ActionState | null, form: FormData): Promise<ActionState> {
   return change(form, '/delete', 'POST', { typed: text(form, 'typed') }, () => ({
     message: 'Workspace deleted.',

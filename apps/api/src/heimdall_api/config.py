@@ -67,6 +67,8 @@ class Settings:
     openai_api_key: str | None = field(default=None, repr=False)
     anthropic_api_key: str | None = field(default=None, repr=False)
     google_api_key: str | None = field(default=None, repr=False)
+    own_key_spend: bool = False
+    """Whether calls on a workspace's own key count against its own limit, not the cap."""
 
     @property
     def models(self) -> Mapping[str, Model]:
@@ -169,6 +171,13 @@ def _provider_url(env: Mapping[str, str]) -> str:
     if not url.startswith("https://") and not is_loopback(url):
         raise ConfigError("HEIMDALL_PROVIDER_URL must start with https:// or be this computer")
     return url
+
+
+def _switch(env: Mapping[str, str], name: str) -> bool:
+    given = env.get(name, "").strip().lower()
+    if given not in ("", "off", "on"):
+        raise ConfigError(f"{name} must be on or off")
+    return given == "on"
 
 
 def _plan_backoff(env: Mapping[str, str]) -> tuple[float, int, float]:
@@ -288,4 +297,5 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         openai_api_key=openai_api_key,
         anthropic_api_key=anthropic_api_key,
         google_api_key=google_api_key,
+        own_key_spend=_switch(env, "HEIMDALL_OWN_KEY_SPEND"),
     )

@@ -41,9 +41,36 @@ Decided by the user on 2026-12-24: **switching to a paid connection is on by def
 
 - While connecting one, the page says so in plain words, with the switch beside it: "When your plan runs out, Heimdall carries on with this account, and you pay for what it uses. You can turn this off here or later in Settings."
 - The switch belongs to each paid connection. When it is off, that connection is used only if the user names it.
-- The spending cap always holds, switched on or not.
+- The spending cap always holds, switched on or not. With `HEIMDALL_OWN_KEY_SPEND=on`, calls on a workspace's own connections are held to the workspace's own limit instead (see below).
 - The usage page and the receipt show when a request went to a paid connection, and which connection it was. They say "A plan ran out" only with proof: the plan's usage figures show a limit used up, or its refusal said that money, credit or a spending limit was gone. A rate limit, an outage or a bare status is not proof, and every plan passed over as used up or resting must be proven. Otherwise they say only that the first connection could not serve the request. A move from one paid connection to another is never called a plan running out.
 - When the plan renews, new conversations use it again, and one already on a paid connection moves back to it at its next safe point, even though the first request there reads the history uncached. It never moves back while a tool call is open, when a connection was named, or by changing the model. Where the renewal time is unknown, that request is also the probe: a refusal before any answer sends it on the paid connection again. A forced move (the connection is refused or used up) can still happen inside a tool loop. Parallel tool loops sharing one conversation may see a later step move.
+
+## Spending on a workspace's own keys
+
+Off unless `HEIMDALL_OWN_KEY_SPEND=on`. When on:
+
+- A call on a stored connection does not count against the operator's cap. It counts against the workspace's own limit, which is one running total that never starts again. There is no limit until an owner or admin sets one (`PUT /v1/workspaces/{id}/own-key-limit`). API key limits still apply to everything but an open or tried plan.
+- A call through a flat-fee plan is left out of that total only when the provider's reply says the plan covered it (OpenCode's `usage.opencode.billing_source` of `go`, `go-plus` or `free`). `balance`, `byok`, anything else, no word at all, or a cost that stays unknown all count.
+- A plan connection is **open** for a model while nothing says it takes money for that model: none was seen, or a covered call started after it, or the plan has renewed since. An open plan takes any number of calls, past the workspace's own limit and the API key's limit (the operator's cap never applies to own keys). A covered call counts toward neither.
+- A reply saying the plan covered the call (`go` or `go-plus`) opens a plan whatever cost it reports, and only a call that took money, or may have, closes it. `free` replies, and zero costs with no word of the plan, say nothing either way. A late reply showing that a call with no answer was covered takes its money back, and opens the plan if nothing else took any.
+- Once money is seen the plan is **closed** for that model: its calls are held to both limits like pay-as-you-go. Past a limit, one call at a time still tries it, to notice that it covers again: the first at once, then no sooner than 15 minutes after the last money seen, or than money has already been seen for, whichever is longer. A covered try opens it. A covered reply that arrives late, from a call started before the money was seen, does not.
+- The renewal date is noted from the plan's latest usage figures when money is seen: the last of the used-up limits to reset, or with none shown used up, the last reset of all.
+
+**How far the total can pass the limit**, for each plan connection and each model used through it:
+
+- Open: by every call already running or started before the first reply that shows money, so at most as many as the workspace may run at once, each normally no more than its hold. This happens the first time a model is used (or after the connection is removed and added again), after covered calls, and after each renewal.
+- Closed: by one call for each try. If it keeps taking money the tries are about 15 minutes apart at first and each gap then doubles: about 10 in the first day and 18 in a year, however busy the workspace is.
+
+**When a covered call can still be refused:** only while the plan is closed for that model and a limit is used up, though it is in fact covering again (for instance after one reply with no billing word, or a timeout). Then calls made while the one try runs, or before the next try is due, are refused; so is every call if the tries are answered only by `free` replies or zero costs with no word of the plan. A workspace can connect each plan provider once, and there is one plan provider today, so there is no other plan to turn to. A request that the router gives to a pay-as-you-go connection is held to the limits even if a plan could have served another model.
+
+**An older server during an update** applies the limits as it always did. Its recount of a key's limit, and its own settling, leave covered calls in the key's stored total; newer servers take them off when they read it, so only the older server counts them.
+
+- While a call runs, its whole hold counts.
+- Receipts and usage records keep every cost.
+
+**Turning it on.** Update every server with the switch off, then turn it on everywhere. The database keeps the totals right whichever server finishes a call. An old server still counts its own calls against the operator's cap, and shows the two together.
+
+**Turning it off** is safe at any time: new calls count against the cap again, and what was already counted apart stays apart.
 
 ## Subscriptions and provider accounts
 

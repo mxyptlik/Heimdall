@@ -206,6 +206,13 @@ MAX_COST_NANOS = usd_to_nanos("1000000")
 """No single call costs this much, so a higher bill is a mistake and is not believed."""
 
 
+def billing_source(usage: dict[str, Any]) -> str | None:
+    """Who OpenCode says paid for a call: "go", "go-plus", "free", "balance" or "byok"."""
+    said = usage.get("opencode")
+    source = said.get("billing_source") if isinstance(said, dict) else None
+    return source.strip()[:40].replace("\x00", "") or None if isinstance(source, str) else None
+
+
 def cost_nanos(value: Any) -> int | None:
     if type(value) not in (int, Decimal):
         return None
