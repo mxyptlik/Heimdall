@@ -125,6 +125,7 @@ _NAMED = (
     "login admin / zq81vv",
     "zq81vv is the key",
     "apikeys: zq81vv",
+    "sessionid=zq81vv",
     "OAuthToken2 = zq81vv",
     "client-creds: zq81vv",
 )

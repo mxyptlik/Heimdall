@@ -121,6 +121,7 @@ _STEMS = frozenset(
         "login",
         "session",
         "sid",
+        "sessionid",
         "passcode",
         "apikey",
         "apitoken",
