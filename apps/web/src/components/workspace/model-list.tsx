@@ -30,6 +30,7 @@ async function readOwn(
 ): Promise<readonly Model[]> {
   const url = `/v1/workspaces/${encodeURIComponent(workspace)}/models?${query}`;
   const reply = await fetch(url, signal ? { signal } : {});
+  if (reply.status === 404) return []; // An older server has no such list.
   if (!reply.ok) throw new Error(String(reply.status));
   return ((await reply.json()) as { models: readonly Model[] }).models;
 }

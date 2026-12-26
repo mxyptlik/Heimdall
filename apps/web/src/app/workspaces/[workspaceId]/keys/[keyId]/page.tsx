@@ -43,7 +43,13 @@ export default async function KeyPage({
   const listed = key.models.length
     ? await api<{ leaf_ids: readonly string[] }>('/v1/catalog/tree')
     : null;
-  const gone = listed?.ok ? goneFrom(key.models, listed.value.leaf_ids) : [];
+  const notPublic = listed?.ok ? goneFrom(key.models, listed.value.leaf_ids) : [];
+  // One of those may be offered by this workspace's own connections. An older server cannot say.
+  const own = notPublic.length
+    ? await api<{ models: readonly { id: string }[] }>(`/v1${home}/models`)
+    : null;
+  const mine = new Set(own?.ok ? own.value.models.map((each) => each.id) : []);
+  const gone = notPublic.filter((each) => !mine.has(each));
 
   return (
     <Shell email={me.email} workspace={workspace} page="/keys">

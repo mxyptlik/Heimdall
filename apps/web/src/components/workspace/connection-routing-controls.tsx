@@ -227,7 +227,7 @@ export function ConnectionModels({
                 ))}
               </ul>
             ) : null}
-            <ModelList picked={ticked} onPick={set} />
+            <ModelList workspace={workspace} picked={ticked} onPick={set} />
             <div className="hd-dialog-end">
               <button
                 type="button"

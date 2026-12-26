@@ -314,6 +314,36 @@ describe('who sees what', () => {
     render(await KeyPage({ params: Promise.resolve({ workspaceId: 'w', keyId: 'k' }) }));
     expect(screen.getByText(/connection choices could not be loaded/)).toBeTruthy();
   });
+  async function keptTo(models: string[], own: unknown) {
+    server.api.mockImplementation(async (path: string) => {
+      if (path === '/v1/workspaces/w/models') return own;
+      return {
+        ok: true,
+        value:
+          path === '/v1/catalog/tree'
+            ? { leaf_ids: ['maker/one'] }
+            : path.endsWith('/keys/options')
+              ? { available_connection_targets: TARGETS }
+              : path.endsWith('/keys')
+                ? { keys: [{ ...KEY, status: 'revoked', models }] }
+                : { total: { requests: 0 } },
+      };
+    });
+    render(await KeyPage({ params: Promise.resolve({ workspaceId: 'w', keyId: 'k' }) }));
+  }
+  const OWN = { ok: true, value: { models: [{ id: 'mine/own' }], total: 1 } };
+  it('does not call a model only on your connections unavailable', async () => {
+    await keptTo(['maker/one', 'mine/own', 'maker/retired'], OWN);
+    expect(screen.getByText('maker/one, mine/own, maker/retired (Not available now)')).toBeTruthy();
+  });
+  it('asks for your own models only when the public list lacks one', async () => {
+    await keptTo(['maker/one'], OWN);
+    expect(server.api).not.toHaveBeenCalledWith('/v1/workspaces/w/models');
+  });
+  it('compares with the public list alone on a server without your own models', async () => {
+    await keptTo(['mine/own'], { ok: false, status: 404, message: 'Not Found' });
+    expect(screen.getByText('mine/own (Not available now)')).toBeTruthy();
+  });
   it('shows what a key is kept to', async () => {
     server.api.mockImplementation(async (path: string) => ({
       ok: true,
