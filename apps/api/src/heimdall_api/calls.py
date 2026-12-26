@@ -5,6 +5,7 @@ provider or is cancelled by the caller.
 """
 
 import asyncio
+import hashlib
 import inspect
 import json
 import logging
@@ -146,6 +147,20 @@ class Call:
             "Heimdall-Reason": str(self.plan.decision["reason"]),
             "Idempotency-Replayed": "false",
         }
+
+
+def _in_conversation(plan: Plan, route: Route) -> Route:
+    """The route with a name for this conversation, for the adapters that send one.
+
+    It is a hash, so no conversation key or id of ours reaches a provider, and it differs for
+    every workspace, API key, connection and conversation.
+    """
+    memory = plan.connection_memory
+    if memory is None or route.session is not None:
+        return route
+    about = [memory.workspace, str(memory.api_key), str(route.connection_id), memory.key.hex()]
+    digest = hashlib.sha256(json.dumps(["provider-session", *about]).encode()).hexdigest()
+    return replace(route, session=f"heimdall-{digest[:32]}")
 
 
 def _carried(plan: Plan) -> dict[str, Any]:
@@ -330,7 +345,7 @@ class Calls:
                 "Connecting provider accounts is not set up on this server.",
             )
         idle = self._timeout if self._idle_timeout_s is None else self._idle_timeout_s
-        return adapter_for(self._client, plan.route, idle)
+        return adapter_for(self._client, _in_conversation(plan, plan.route), idle)
 
     async def whole(self, call: Call) -> Response:
         # Finishes even if the caller leaves: it is paid for either way.

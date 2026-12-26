@@ -18,9 +18,11 @@ from heimdall_api import app as app_module
 from heimdall_api import config as config_module
 from heimdall_api import db
 from heimdall_api.adapters import Route
+from heimdall_api.calls import Plan, _in_conversation
 from heimdall_api.catalog import Catalog
 from heimdall_api.config import Settings, load_settings
 from heimdall_api.connections import BY_ID, Connection
+from heimdall_api.ledger import ConnectionMemory
 from heimdall_api.offer import Abilities, Door, Limits, Offer, Price, Privacy
 from heimdall_api.offer import Media as OfferMedia
 from heimdall_api.plan_usage import PlanSnapshot, PlanState, PlanWindow
@@ -2266,3 +2268,49 @@ async def test_a_conversation_moves_back_to_a_renewed_plan_only_between_tool_cal
             "back_to_plan",
         )
         assert (await served(TOOL_TURN))["connection_id"] == str(plan.id)
+
+
+async def test_one_conversation_keeps_one_provider_session_that_no_other_shares(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        await world.connect("opencode-go", KEYS["opencode-go"], offers=[offer("opencode-go")])
+        sent = []
+        for name, messages in (
+            ("conversation-1", [{"role": "user", "content": "hi"}]),
+            ("conversation-1", FOLLOW_UP),
+            (
+                "conversation-1",
+                [*FOLLOW_UP, {"role": "assistant", "content": "ok"}, FOLLOW_UP[0]],
+            ),
+            ("conversation-2", [{"role": "user", "content": "hi"}]),
+        ):
+            response = await world.client.post(
+                "/v1/chat/completions",
+                json=chat_body(messages=messages),
+                headers={"Heimdall-Session": name},
+            )
+            assert response.status_code == 200, response.text
+            found = world.upstream.requests[-1].headers["x-opencode-session"]
+            assert name not in found and world.workspace not in found
+            sent.append(found)
+        assert sent[0] == sent[1] == sent[2] != sent[3]
+
+
+def test_a_provider_session_differs_by_workspace_key_connection_and_conversation() -> None:
+    def session(
+        workspace: str = "a", key: int = 1, connection: int = 1, conversation: bytes = b"c"
+    ) -> str | None:
+        memory = ConnectionMemory(key=conversation, workspace=workspace, api_key=uuid.UUID(int=key))
+        plan = Plan("m", None, b"", 0, {}, None, connection_memory=memory)
+        route = Route(uuid.UUID(int=connection), "opencode-go", "https://x", "secret")
+        return _in_conversation(plan, route).session
+
+    assert session() == session()
+    others = [
+        session(workspace="b"),
+        session(key=2),
+        session(connection=2),
+        session(conversation=b"d"),
+    ]
+    assert len({session(), *others}) == 5

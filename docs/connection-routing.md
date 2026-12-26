@@ -189,8 +189,6 @@ state.
   stored encrypted connections.
 - **Reorder and per-model disable:** both now have API routes (see "Connection reorder" and
   "Turning a model off on a connection" below); the web console has no controls for them yet.
-- `ConnectionService._route` leaves `Route.session` unset, so OpenCode Go/Zen generate a fresh
-  `x-opencode-session` for each call rather than reusing one per conversation.
 - `/v1/models` still lists the full router catalog, not the offer-backed view.
 - The web console has the connections and usage pages, but not all of the newer routing policy
   controls and key narrowing fields.
@@ -324,8 +322,9 @@ plan-usage pages.
   normally.
 - Cost lookups now go to the connection's own adapter: OpenRouter and Vercel implement
   `look_up`; OpenAI, Anthropic, Google AI Studio, OpenCode Go and OpenCode Zen have no lookup
-  endpoint and return nothing. `Plan.route` uses `Route.session = None`; OpenCode sessions are
-  generated per call unless supplied directly.
+  endpoint and return nothing. `Calls` gives `Route.session` a hash of the workspace, API key,
+  connection and conversation, so OpenCode Go and Zen keep one `x-opencode-session` per
+  conversation; a request with no conversation memory gets a new one per call.
 - Live refusal observations now carry provider headers/body transiently on `ProviderRefused`
   (including `Retry-After` and explicit reset fields such as `resets_at`), and
   `Calls.observe_refusal` forwards them so automatic serving-path limit records use the full
