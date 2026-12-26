@@ -367,6 +367,7 @@ class Calls:
             if self._connections is not None and plan.connection_id is not None:
                 if _model_refused(plan, exc):
                     self._connections.withdraw_model(plan.connection_id, plan.model)
+                    self._spawn(self._connections.keep_withdrawn(plan.connection_id, plan.model))
                 else:
                     self._connections.rest_model(plan.connection_id, plan.model)
             return
