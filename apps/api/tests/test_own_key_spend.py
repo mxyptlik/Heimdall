@@ -1115,11 +1115,8 @@ async def test_an_older_servers_recount_of_a_key_does_not_add_covered_calls_back
 @pytest.mark.parametrize("asked", ["auto", "named"])
 @pytest.mark.parametrize("rest", ["rate", "refusal", "provider"])
 async def test_with_a_pool_file_a_resting_plan_is_waited_for(
-    tmp_path: Path, rest: str, asked: str, turns: int, request: pytest.FixtureRequest
+    tmp_path: Path, rest: str, asked: str, turns: int
 ) -> None:
-    if rest == "provider" and asked == "auto":
-        reason = "calls.py rests the model although money alone kept the paid connection untried"
-        request.applymarker(pytest.mark.xfail(strict=True, reason=reason))
     async with new_database() as database:
         env = {"HEIMDALL_OWN_KEY_SPEND": "on"}
         async with running_app(database.url, tmp_path, env=env) as world:
@@ -1162,3 +1159,29 @@ async def test_with_a_pool_file_a_resting_plan_is_waited_for(
             answer = await world.client.post("/v1/chat/completions", json=body, headers=headers)
             assert answer.status_code == 200, answer.text
             assert len(world.upstream.requests) == 1
+
+
+@pytest.mark.parametrize("on", [False, True])
+async def test_a_model_still_rests_after_a_plan_429_when_money_is_not_the_only_reason(
+    tmp_path: Path, on: bool
+) -> None:
+    """Here the paid connection is tried and fails too, with the switch on or off."""
+    async with new_database() as database:
+        env = {"HEIMDALL_OWN_KEY_SPEND": "on"} if on else {}
+        async with running_app(database.url, tmp_path, env=env) as world:
+            await connect_both(world)
+            sent: list[str] = []
+
+            def respond(request: httpx.Request) -> httpx.Response:
+                sent.append(json.loads(request.content)["model"])
+                return httpx.Response(429, headers={"retry-after": "20"}, json={})
+
+            world.upstream.respond = respond
+            body = {**CHAT, "model": "auto"}
+            first = await world.client.post("/v1/chat/completions", json=body)
+            assert first.status_code != 200, first.text
+            assert len(sent) >= 2
+            sent.clear()
+            again = await world.client.post("/v1/chat/completions", json=body)
+            assert again.status_code == 503, again.text
+            assert not sent
