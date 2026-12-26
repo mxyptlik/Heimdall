@@ -189,7 +189,7 @@ class RecordingLedger:
 
 
 class NoRest:
-    def rest(self, model: str, *, not_private: bool = False) -> None:
+    def rest(self, model: str, *, not_private: bool = False, **_: Any) -> None:
         return None
 
 

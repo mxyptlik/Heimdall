@@ -230,7 +230,8 @@ class Answers:
                 if memory is not None:
                     memory.allowed_providers = connection_policy.allowed_providers
             left, held = balance.left_nanos, balance.held_nanos
-            routing = live
+            mine = live.for_workspace(workspace_id)
+            routing = mine
             if self._connections is not None:
                 catalog, connections, plans, facts = await self._connections.catalog_for(
                     workspace_id,
@@ -241,7 +242,7 @@ class Answers:
                     conversation_connection=sticky_connection,
                     connection_policy=connection_policy,
                 )
-                routing = live.with_offers(
+                routing = mine.with_offers(
                     catalog, request=facts, connections=connections, plans=plans
                 )
             try:
@@ -255,7 +256,7 @@ class Answers:
             if wishes.limited:  # Saved by another server since this one started.
                 message = "This server cannot keep to this workspace's list of models."
                 raise ApiError(503, "LIST_NOT_SUPPORTED", message)
-            chosen = table.decide(ask, pin)
+            chosen = table.for_workspace(workspace_id).decide(ask, pin)
         record = {
             **chosen.record,
             **reading,
@@ -438,6 +439,7 @@ class Answers:
             tuple(ignored),
             allowed=allowed,
             refresh=refreshed,
+            workspace=workspace_id,
         )
         calls: Calls = self._calls
         return await (calls.stream(call, request) if stream else calls.whole(call))

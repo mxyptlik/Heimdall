@@ -8,12 +8,15 @@ import asyncio
 import inspect
 import json
 import logging
+import math
 import re
 import uuid
 from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from decimal import Decimal
+from email.utils import parsedate_to_datetime
 from functools import partial
 from typing import Any, Protocol
 
@@ -54,7 +57,14 @@ log = logging.getLogger("heimdall")
 
 
 class Rests(Protocol):
-    def rest(self, model: str, *, not_private: bool = False) -> None: ...
+    def rest(
+        self,
+        model: str,
+        *,
+        not_private: bool = False,
+        workspace: str | None = None,
+        for_s: int | None = None,
+    ) -> None: ...
 
 
 class Sender(Protocol):
@@ -122,6 +132,8 @@ class Call:
     """Whether the workspace still allows a model, asked before a backup is used."""
     refresh: Callable[[], Awaitable[tuple[ConnectionPolicy, bool] | None]] | None = None
     """Reloads the workspace/key policy and privacy setting just before failover."""
+    workspace: str | None = None
+    """Who is asking."""
 
     @property
     def headers(self) -> dict[str, str]:
@@ -142,6 +154,34 @@ def _carried(plan: Plan) -> dict[str, Any]:
     return {} if said is None else {"plan_ran_out": said}
 
 
+# Refusals that mean "later": only for these is a Retry-After believed.
+_LATER = frozenset({429, 503, 529})
+MOST_WAIT_S = 600
+"""The longest wait taken from a provider. A longer one is cut to this."""
+
+
+def retry_after_s(exc: ProviderRefused, now: datetime | None = None) -> int | None:
+    """The whole seconds the provider asks to wait, from 1 to MOST_WAIT_S, or None.
+
+    Retry-After is a number of seconds or an HTTP date. Anything else, and any wait that is
+    over already, counts as not said.
+    """
+    said = exc.headers.get("retry-after", "").strip()
+    if exc.status not in _LATER or not said:
+        return None
+    if _SECONDS.fullmatch(said):
+        seconds = float(said)
+    else:
+        try:
+            when = parsedate_to_datetime(said)
+            if when.tzinfo is None:
+                return None
+            seconds = (when - (now or datetime.now(UTC))).total_seconds()
+        except (TypeError, ValueError, OverflowError):
+            return None
+    return math.ceil(min(seconds, MOST_WAIT_S)) if seconds > 0 else None
+
+
 def _refused(exc: ProviderRefused, plan: Plan) -> ApiError:
     if exc.privacy and plan.no_training:
         return ApiError(
@@ -159,10 +199,20 @@ def _refused(exc: ProviderRefused, plan: Plan) -> ApiError:
             " this server do not allow it. Choose another model, or ask whoever runs the server.",
         )
     if exc.status == 429:
-        return ApiError(429, "PROVIDER_BUSY", "The provider is busy. Try again shortly.")
+        return ApiError(
+            429,
+            "PROVIDER_BUSY",
+            "The provider is busy. Try again shortly.",
+            retry_after=retry_after_s(exc),
+        )
     if exc.reason:
         return ApiError(400, "PROVIDER_REJECTED", f"The provider rejected this: {exc.reason}")
-    return ApiError(502, "PROVIDER_REFUSED", "The provider did not accept the request.")
+    return ApiError(
+        502,
+        "PROVIDER_REFUSED",
+        "The provider did not accept the request.",
+        retry_after=retry_after_s(exc),
+    )
 
 
 def _why(exc: ProviderRefused) -> str:
@@ -172,6 +222,7 @@ def _why(exc: ProviderRefused) -> str:
 _FAILED = "The provider failed part-way."
 # Auth and transient refusals: the connection cools down and another model may still answer.
 # Request faults (400, 413, 422) are the caller's request, so they never rest the connection.
+_SECONDS = re.compile(r"[0-9]{1,20}(\.[0-9]{1,9})?")
 _UNAVAILABLE = frozenset({None, 401, 403, 404, 408, 425, 429, 500, 502, 503, 504, 529})
 # Only the model knows how many tokens a text has, so a guess can turn out too low.
 _TOO_LONG = re.compile(
@@ -508,7 +559,11 @@ class Calls:
             return moved
         if exc.status in _UNAVAILABLE:
             theirs = exc.privacy and call.plan.no_training
-            self._router.rest(call.plan.model, not_private=theirs)
+            # A refusal of the workspace's own account says nothing about anyone else's.
+            own = None if call.plan.connection_id is None else call.workspace
+            self._router.rest(
+                call.plan.model, not_private=theirs, workspace=own, for_s=retry_after_s(exc)
+            )
         elif not (exc.status in (400, 413) and _TOO_LONG.search(exc.reason or "")):
             return None
         first = call.plan.decision.get("instead_of", call.plan.model)
