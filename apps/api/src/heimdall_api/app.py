@@ -55,6 +55,7 @@ from .signin import SignIn
 from .sources import SOURCES
 from .usage import key_usage_route
 from .workspace_lists import WorkspaceListRefresher, WorkspaceLists, keep_workspace_lists
+from .workspace_models import also_allowed
 
 log = logging.getLogger("heimdall")
 
@@ -391,6 +392,8 @@ def create_app(settings: Settings) -> FastAPI:
         if live is not None:
             chosen = await app.state.answers.preferences(key)
             names = [*AUTO_NAMES, *live.allowed(chosen.rules)]
+            service = app.state.connection_service
+            names += await also_allowed(service, key.workspace, chosen.rules, names)
         # One shape that both the OpenAI and the Anthropic clients can read.
         shown = [
             {
