@@ -5,18 +5,20 @@ A file that cannot be downloaded or is refused changes nothing, so this works of
 """
 
 import asyncio
+import fcntl
 import logging
 import os
+import stat
 import tempfile
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
 from . import score_file
-from .refresh import TIMEOUT_S, FetchError, _raw
+from .refresh import MAX_REDIRECTS, REDIRECT_CODES, TIMEOUT_S
 from .score_file import MAX_BYTES, Refused, ScoreFile
 
 log = logging.getLogger("heimdall")
@@ -44,9 +46,21 @@ def _today() -> date:
     return datetime.now(UTC).date()
 
 
+def _read(path: Path, today: date, current: ScoreFile | None = None) -> ScoreFile:
+    """Raises Refused or OSError. Only a regular file is read, and nothing is waited for."""
+    handle = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(handle).st_mode):
+            raise Refused("not_a_file")
+        with os.fdopen(handle, "rb", closefd=False) as file:
+            data = file.read(MAX_BYTES + 1)
+    finally:
+        os.close(handle)
+    return score_file.parse(data, today, current)
+
+
 def _write(path: Path, data: bytes) -> None:
-    """Whole or not at all. Each writer has its own temporary file, as workers share `path`."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    """Whole or not at all."""
     handle, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(handle, "wb") as file:
@@ -56,6 +70,65 @@ def _write(path: Path, data: bytes) -> None:
         os.replace(name, path)
     finally:
         Path(name).unlink(missing_ok=True)
+
+
+def _store(path: Path, data: bytes, scores: ScoreFile, today: date) -> ScoreFile:
+    """The file to use: `scores`, now stored, or a better one that another worker stored.
+
+    Workers share `path`, so it is compared and replaced under a lock.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = os.open(path.with_name(f"{path.name}.lock"), os.O_RDWR | os.O_CREAT | os.O_NONBLOCK)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            kept = _read(path, today)
+        except (Refused, OSError):
+            kept = None
+        if kept is not None:
+            try:
+                score_file.parse(data, today, kept)
+            except Refused as exc:
+                log.warning("the stored score file is better than the new one: %s", exc)
+                return kept
+        _write(path, data)
+        return scores
+    finally:
+        os.close(lock)
+
+
+async def _download(client: httpx.AsyncClient, url: str) -> bytes:
+    """Raises Refused. Redirects only on the same host, and no compression.
+
+    `refresh` counts bytes after decoding them, so a small compressed reply could fill memory.
+    """
+    origin = urlsplit(url)
+    current = url
+    headers = {"Accept-Encoding": "identity"}
+    for _ in range(MAX_REDIRECTS + 1):
+        async with client.stream("GET", current, headers=headers, follow_redirects=False) as reply:
+            if reply.status_code in REDIRECT_CODES:
+                where = reply.headers.get("location")
+                if not where:
+                    raise Refused("redirect_without_address")
+                current = urljoin(current, where)
+                target = urlsplit(check_url(current))
+                if target.hostname != origin.hostname or (target.port or 443) != (
+                    origin.port or 443
+                ):
+                    raise Refused("redirect_to_another_host")
+                continue
+            if reply.status_code != 200:
+                raise Refused(f"status_{reply.status_code}")
+            if reply.headers.get("content-encoding", "identity").strip().lower() != "identity":
+                raise Refused("compressed")
+            data = bytearray()
+            async for chunk in reply.aiter_raw():
+                data.extend(chunk)
+                if len(data) > MAX_BYTES:
+                    raise Refused("too_large")
+            return bytes(data)
+    raise Refused("too_many_redirects")
 
 
 class ScoreFetch:
@@ -84,10 +157,12 @@ class ScoreFetch:
 
     def load(self) -> None:
         """The file kept from before, if it is still good. Does nothing when off."""
-        if self._url is None or not self._path.exists():
+        if self._url is None:
             return
         try:
-            self._take(score_file.read(self._path, self._today(), self.current))
+            self._take(_read(self._path, self._today(), self.current))
+        except FileNotFoundError:
+            pass
         except Refused as exc:
             log.warning("the stored score file was refused: %s", exc)
         except Exception as exc:
@@ -98,18 +173,19 @@ class ScoreFetch:
         if self._url is None:
             return False
         try:
-            data = await _raw(self._client, self._url, MAX_BYTES, self._timeout_s, None)
+            async with asyncio.timeout(self._timeout_s):
+                data = await _download(self._client, self._url)
             scores = await asyncio.to_thread(score_file.parse, data, self._today(), self.current)
             try:
-                await asyncio.to_thread(_write, self._path, data)
+                scores = await asyncio.to_thread(_store, self._path, data, scores, self._today())
             except OSError as exc:
                 log.warning("the score file could not be stored: %s", type(exc).__name__)
             self._take(scores)
-        except (Refused, FetchError) as exc:
+        except Refused as exc:
             log.warning("the new score file was not taken: %s", exc)
             return False
         except Exception as exc:
-            # Only the kind: the message may quote the address.
+            # Only the kind: the message, as for a bad IDNA name, may quote the address.
             log.warning("fetching the score file failed: %s", type(exc).__name__)
             return False
         return True

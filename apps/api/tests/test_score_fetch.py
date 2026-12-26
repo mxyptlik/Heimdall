@@ -1,8 +1,10 @@
 """The daily download of the score file, with a stand-in for the publisher."""
 
 import asyncio
+import gzip
 import json
-from collections.abc import Callable
+import os
+from collections.abc import AsyncIterator, Callable
 from datetime import date
 from pathlib import Path
 
@@ -22,8 +24,20 @@ def body(day: str = "2026-12-26", value: float = 1.0) -> bytes:
     return json.dumps({"version": 1, "date": day, "scores": [score]}).encode()
 
 
+class Body(httpx.AsyncByteStream):
+    """Unread, as from a real server."""
+
+    def __init__(self, data: bytes) -> None:
+        self.data = data
+        self.read = False
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        self.read = True
+        yield self.data
+
+
 def reply(data: bytes) -> Callable[[httpx.Request], httpx.Response]:
-    return lambda _: httpx.Response(200, content=data)
+    return lambda _: httpx.Response(200, stream=Body(data))
 
 
 class Stand:
@@ -76,7 +90,10 @@ async def test_takes_a_good_file_and_keeps_it(stand: Stand) -> None:
     assert await stand.fetcher.fetch()  # The same again is not a change.
     assert stand.path.read_bytes() == body()
     assert [s.date for s in stand.got] == [TODAY]
-    assert list(stand.path.parent.iterdir()) == [stand.path]
+    assert sorted(p.name for p in stand.path.parent.iterdir()) == [
+        "scores.json",
+        "scores.json.lock",
+    ]
 
     after_restart = Stand(stand.path)
     after_restart.fetcher.load()
@@ -130,7 +147,7 @@ async def test_a_redirect_on_the_same_host_is_followed(stand: Stand) -> None:
     stand.answer = lambda r: (
         httpx.Response(302, headers={"location": "/new"})
         if r.url.path != "/new"
-        else httpx.Response(200, content=body())
+        else httpx.Response(200, stream=Body(body()))
     )
     assert await stand.fetcher.fetch()
 
@@ -138,7 +155,7 @@ async def test_a_redirect_on_the_same_host_is_followed(stand: Stand) -> None:
 async def test_too_slow(tmp_path: Path) -> None:
     async def slow(_: httpx.Request) -> httpx.Response:
         await asyncio.sleep(5)
-        return httpx.Response(200, content=body())
+        return httpx.Response(200, stream=Body(body()))
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(slow))
     fetcher = ScoreFetch(URL, tmp_path / "s", client, timeout_s=0.01)
@@ -176,3 +193,53 @@ async def test_keeps_asking_daily_and_sooner_after_a_failure(
     with pytest.raises(asyncio.CancelledError):
         await stand.fetcher.keep()
     assert waits == [score_fetch.EVERY_S, score_fetch.RETRY_S]
+
+
+async def test_a_compressed_reply_is_refused_unread(stand: Stand) -> None:
+    packed = Body(gzip.compress(b" " * 100_000_000))
+    asked: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(request.headers["accept-encoding"])
+        return httpx.Response(200, headers={"content-encoding": "gzip"}, stream=packed)
+
+    stand.answer = answer
+    assert not await stand.fetcher.fetch()
+    assert asked == ["identity"] and not packed.read
+
+
+def test_a_fifo_is_not_waited_for(stand: Stand) -> None:
+    stand.path.parent.mkdir()
+    os.mkfifo(stand.path)
+    stand.fetcher.load()
+    assert stand.fetcher.current is None
+
+
+def test_an_unsearchable_directory(stand: Stand, monkeypatch: pytest.MonkeyPatch) -> None:
+    def denied(*_: object) -> int:
+        raise PermissionError
+
+    monkeypatch.setattr("heimdall_api.score_fetch.os.open", denied)
+    stand.fetcher.load()
+    assert stand.fetcher.current is None
+
+
+async def test_a_newer_stored_file_is_not_replaced(stand: Stand) -> None:
+    stand.path.parent.mkdir()
+    stand.path.write_bytes(body(value=2.0))
+    stand.answer = reply(body("2026-12-01"))
+    assert await stand.fetcher.fetch()
+    assert stand.path.read_bytes() == body(value=2.0)
+    assert stand.fetcher.current is not None and stand.fetcher.current.date == TODAY
+
+
+@pytest.mark.parametrize("redirected", [False, True])
+async def test_a_bad_name_is_not_logged(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, redirected: bool
+) -> None:
+    bad = "https://xn--hidden-.example/x"
+    stand = Stand(tmp_path / "s", URL if redirected else bad)
+    stand.answer = lambda _: httpx.Response(302, headers={"location": bad})
+    assert not await stand.fetcher.fetch()
+    ours = [r.getMessage() for r in caplog.records if r.name == "heimdall"]
+    assert ours and not any("hidden" in m for m in ours)
