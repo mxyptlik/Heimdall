@@ -34,6 +34,7 @@ from .log_setup import configure_logging
 from .logs import key_log_route
 from .mail import Mailer
 from .model_list import model_list_route
+from .model_listing import servable
 from .money import nanos_to_usd
 from .offer_store import OfferStore
 from .people import Wishes, operator_routes, sign_in_routes
@@ -45,7 +46,7 @@ from .plan_routes import (
     record_serving_usage,
 )
 from .plan_usage import PlanUsageStore, refusal_proves_used_up
-from .preferences import PreferenceStore
+from .preferences import PreferenceStore, connection_policy_for
 from .provider import OpenRouter, ProviderRefused
 from .reader import make_readers
 from .receipts import show_receipt, show_tasks
@@ -388,7 +389,21 @@ def create_app(settings: Settings) -> FastAPI:
         names = [AUTO, *models]
         if live is not None:
             chosen = await app.state.answers.preferences(key)
-            names = [*AUTO_NAMES, *live.allowed(chosen.rules)]
+            service = app.state.connection_service
+            try:
+                policy = connection_policy_for(chosen, key)
+            except ApiError as exc:
+                if exc.code != "KEY_HAS_NO_CONNECTION":
+                    raise
+                reachable: set[str] | None = set()  # No request with this key is served.
+            else:
+                reachable = await servable(service, key.workspace, chosen.rules, policy)
+            if reachable is None:
+                names = [*AUTO_NAMES, *live.allowed(chosen.rules)]
+            else:
+                # The catalog's order, then what it does not route.
+                shared = [name for name in live.allowed(chosen.rules) if name in reachable]
+                names = [*AUTO_NAMES, *shared, *sorted(reachable - set(shared))]
         # One shape that both the OpenAI and the Anthropic clients can read.
         shown = [
             {

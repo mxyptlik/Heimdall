@@ -790,7 +790,8 @@ class ConnectionService:
         if stored and self._plans is not None:
             snapshots = await self._plans.for_workspace(workspace, at=now)
             plans = plan_states(snapshots, now, backoff=self._backoff)
-        catalog = await self._offer_catalog(stored, policy, today=now.date())
+        raw = await self._stored_offers(stored)
+        catalog = self._offer_catalog(stored, policy, raw, today=now.date())
         # The router leaves out a model that is only waiting out a rate limit. If its own rules
         # then leave it nothing, it says "busy" for that model rather than 503.
         if facts.resting:
@@ -803,15 +804,15 @@ class ConnectionService:
             catalog = replace(catalog, busy=busy)
         return catalog, stored, plans, facts
 
-    async def _offer_catalog(
+    def _offer_catalog(
         self,
         stored: Sequence[Connection],
         policy: ConnectionPolicy,
+        raw: Sequence[Offer],
         *,
         today: date | None = None,
     ) -> OfferCatalog:
         """Match and filter stored offers through the same per-model usability check as resolve."""
-        raw = await self._stored_offers(stored)
         allowed = tuple(item for item in raw if policy.allows(item.connection))
         day = self._now().date() if today is None else today
         models: dict[str, ModelOffers] = {}
