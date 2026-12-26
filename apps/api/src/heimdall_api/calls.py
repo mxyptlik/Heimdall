@@ -28,7 +28,7 @@ from starlette.types import Receive, Scope, Send
 from .adapters import Route, adapter_for
 from .books import DB_ERRORS, book
 from .connection_policy import ConnectionPolicy
-from .connection_service import ConnectionService
+from .connection_service import PROVIDER_BUSY, ConnectionService
 from .costs import cost_of
 from .errors import ApiError
 from .formats import Format, Outcome
@@ -330,11 +330,15 @@ class Calls:
         """
         if exc.status not in _UNAVAILABLE:
             return
-        self._rest_transient_connection(plan, retry_after_s(exc))
+        self._rest_transient_connection(plan, retry_after_s(exc), rate_limited=exc.status == 429)
 
-    def _rest_transient_connection(self, plan: Plan, for_s: int | None = None) -> None:
+    def _rest_transient_connection(
+        self, plan: Plan, for_s: int | None = None, *, rate_limited: bool = False
+    ) -> None:
         if self._connections is not None and plan.connection_id is not None:
-            self._connections.rest_connection(plan.connection_id, for_s=for_s)
+            self._connections.rest_connection(
+                plan.connection_id, for_s=for_s, rate_limited=rate_limited
+            )
 
     def _sender(self, plan: Plan) -> Sender:
         """The adapter for this plan: its route's own adapter, or the legacy provider."""
@@ -585,9 +589,14 @@ class Calls:
             return None
         first = call.plan.decision.get("instead_of", call.plan.model)
         for tried, make in enumerate(call.backups, 1):
-            made = make()
-            if inspect.isawaitable(made):
-                made = await made
+            try:
+                made = make()
+                if inspect.isawaitable(made):
+                    made = await made
+            except ApiError as error:
+                if error.code != PROVIDER_BUSY:
+                    raise
+                continue  # This backup's connections are rate limited; try the next.
             if made is None:
                 continue
             plan = made

@@ -2314,3 +2314,26 @@ def test_a_provider_session_differs_by_workspace_key_connection_and_conversation
         session(conversation=b"d"),
     ]
     assert len({session(), *others}) == 5
+
+
+@pytest.mark.parametrize("model", ["maker/only", "auto"])
+async def test_only_rate_limited_connections_answer_429_with_the_remaining_wait(
+    model: str, database_url: str, tmp_path: Path
+) -> None:
+    from .test_offer_catalog import make_card
+
+    catalog = custom_catalog(
+        make_card("maker/only", provider="maker", input_price=1, output_price=2)
+    )
+    async with running_app(database_url, tmp_path, pool_file=False, catalog=catalog) as world:
+        await world.connect(
+            "openai", KEYS["openai"], offers=[offer("openai", model="maker/only", maker="maker")]
+        )
+        world.upstream.respond = lambda _: httpx.Response(429, headers={"retry-after": "600"})
+        first = await world.client.post("/v1/chat/completions", json=chat_body(model))
+        assert first.status_code == 429
+        sent = len(world.upstream.requests)
+        again = await world.client.post("/v1/chat/completions", json=chat_body(model))
+        assert (again.status_code, again.json()["error"]["code"]) == (429, "PROVIDER_BUSY")
+        assert 590 <= int(again.headers["retry-after"]) <= 600
+        assert len(world.upstream.requests) == sent

@@ -116,7 +116,9 @@ migrations for this state are `0022_routing_policy.sql`, `0023_session_connectio
   That first-failure schedule is per process and per refresher instance, so each worker takes
   its own first retry before its entry exists; persisted snapshots still use database CAS.
   The connection cooldown is likewise per process: 30 seconds, or the refusal's `Retry-After`
-  (429, 503 or 529; at most 600 seconds). `try-now` evaluates the snapshot at the
+  (429, 503 or 529; at most 600 seconds). When every connection that could serve a request is out
+  only because of a 429, the answer is 429 `PROVIDER_BUSY` with the remaining wait as
+  `Retry-After`; any other or mixed cause stays 503 `NO_SUITABLE_CONNECTION`. `try-now` evaluates the snapshot at the
   current time, so an expired stored renewal is treated as not limited (`NOT_LIMITED`) rather than
   `KNOWN_RESET_TIME`. `Retry-After` is only a retry hint (`next_check_at`, `renews_at = None`);
   only explicit provider reset fields/headers set `renews_at`. Live refusal observations now
