@@ -10,12 +10,15 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .gates import Needs, Rules, State, find_replaced, reasons
 from .money import usd_to_nanos
 from .pool import Model, PoolError, Prices
 from .ranking import Ranker, Score, Task, load_tasks, read_scores
+
+if TYPE_CHECKING:
+    from .score_file import ScoreFile
 
 SCORECARD = Path(__file__).parent / "scorecard.json"
 GENERAL = Task("general", "Work of an unknown kind", frozenset(), frozenset())
@@ -59,6 +62,8 @@ class Catalog:
     replaced: Mapping[str, str]
     known: frozenset[str] = frozenset()
     """Every model in the file, usable or not. All of them can be blocked."""
+    shared: "tuple[ScoreFile, Sequence[Mapping[str, Any]]] | None" = None
+    """The score file ranked with, and all the scorecard's cards, for models found later."""
 
 
 def _nanos(usd: Any) -> int:
