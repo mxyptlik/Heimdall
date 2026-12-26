@@ -255,12 +255,12 @@ async def test_openai_compatible_error_reason_is_refused() -> None:
         (
             402,
             b'{"error":{"message":"Monthly quota exceeded"}}',
-            "Monthly quota exceeded",
+            None,
         ),
         (
             402,
             b'{"error":{"message":"Monthly allowance exhausted"}}',
-            "Monthly allowance exhausted",
+            None,
         ),
         (
             403,
@@ -289,7 +289,7 @@ async def test_openai_compatible_error_reason_is_refused() -> None:
     ],
 )
 async def test_plan_limit_errors_are_refused_and_marked(
-    status: int, answer: bytes, expected: str
+    status: int, answer: bytes, expected: str | None
 ) -> None:
     async def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(status, content=answer)
@@ -299,7 +299,7 @@ async def test_plan_limit_errors_are_refused_and_marked(
         await adapter.open(Chat(), BODY, stream=False)
     assert caught.value.status == status
     assert caught.value.reason == expected
-    assert not caught.value.reason.lower().startswith("plan limit:")
+    assert not (caught.value.reason or "").lower().startswith("plan limit:")
     assert caught.value.privacy is False
     assert caught.value.body == (answer or None)
 

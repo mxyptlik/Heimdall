@@ -214,7 +214,7 @@ async def test_client_errors_are_refused(status: int) -> None:
         with pytest.raises(ProviderRefused) as refused:
             await adapter.open(Chat(), b"{}", stream=False)
         assert refused.value.status == status
-        assert refused.value.reason == "not allowed"
+        assert refused.value.reason == (None if status == 402 else "not allowed")
         assert refused.value.privacy is False
 
 

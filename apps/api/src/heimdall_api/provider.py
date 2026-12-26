@@ -28,6 +28,41 @@ _GENERATION = re.compile(r"gen-[0-9A-Za-z-]{1,120}")
 MAX_REPLY_BYTES = 64 * 1024 * 1024
 
 
+# Error types and codes by which a provider says the account has no money left.
+_NO_CREDIT = frozenset(
+    {
+        "billing_error",
+        "credit_balance_exhausted",
+        "credits_exhausted",
+        "creditserror",
+        "insufficient_balance",
+        "insufficient_credits",
+        "insufficient_funds",
+        "insufficient_quota",
+        "payment_required",
+    }
+)
+
+
+def payment_status(status: int, body: bytes) -> int:
+    """402 when the error's type or code says that money ran out, else the status as sent.
+
+    Only those two fields count: a message may repeat the caller's own words.
+    """
+    if status not in (400, 401, 403):
+        return status
+    try:
+        data = json.loads(body)
+        if isinstance(data, list):  # Google's OpenAI-style address wraps it in a list.
+            data = data[0]
+        error = data["error"]
+        said = (error.get("type"), error.get("code"))
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError, RecursionError):
+        return status
+    known = any(isinstance(word, str) and word.lower() in _NO_CREDIT for word in said)
+    return 402 if known else status
+
+
 class ProviderRefused(Exception):
     """Certainly not billed."""
 

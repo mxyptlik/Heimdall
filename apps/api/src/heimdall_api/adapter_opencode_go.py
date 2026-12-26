@@ -9,13 +9,12 @@ import httpx
 
 from .formats.base import Format
 from .ledger import Usage
-from .provider import ProviderRefused, ProviderUncertain, Upstream, read_all
+from .provider import ProviderRefused, ProviderUncertain, Upstream, payment_status, read_all
 
 DEFAULT_BASE_URL = "https://opencode.ai/inference/go/openai/v1"
 # Request errors are rejected before a model runs. 408 and 5xx may be mid-call.
 REFUSED_STATUSES = frozenset({400, 401, 402, 403, 404, 405, 409, 410, 413, 415, 422, 429})
 _EMPTY_REASONS = {
-    402: "plan limit or quota exceeded",
     403: "plan limit or subscription required",
     429: "rate limit or plan quota reached",
 }
@@ -128,9 +127,10 @@ class OpenCodeGoAdapter:
         finally:
             await reply.aclose()
         if status in REFUSED_STATUSES:
+            status = payment_status(status, content)
             raise ProviderRefused(
                 status,
-                reason=_error_reason(content, status),
+                reason=None if status == 402 else _error_reason(content, status),
                 headers=reply_headers,
                 body=content or None,
             )
