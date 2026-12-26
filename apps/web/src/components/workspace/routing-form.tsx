@@ -70,7 +70,13 @@ export function RoutingForm({
             ]}
           />
           {scope === 'some' ? (
-            <ModelPicker name="models" label="Allowed models" initial={saved.models} />
+            <ModelPicker
+              name="models"
+              label="Allowed models"
+              initial={saved.models}
+              workspace={workspace}
+              gone={saved.no_longer_available ?? []}
+            />
           ) : null}
           {scope === 'one' ? (
             <ModelPicker
@@ -78,6 +84,7 @@ export function RoutingForm({
               name="pinned"
               label="Pinned model"
               initial={saved.pinned_model ? [saved.pinned_model] : []}
+              workspace={workspace}
               gone={saved.no_longer_available ?? []}
             />
           ) : null}
@@ -127,7 +134,13 @@ export function RoutingForm({
             Models to never use{saved.blocked.length ? ` (${saved.blocked.length})` : ''}
           </summary>
           <div className="pt-4">
-            <ModelPicker name="blocked" label="Never used" initial={saved.blocked} />
+            <ModelPicker
+              name="blocked"
+              label="Never used"
+              initial={saved.blocked}
+              workspace={workspace}
+              gone={saved.no_longer_available ?? []}
+            />
           </div>
         </details>
         <fieldset className="hd-set">

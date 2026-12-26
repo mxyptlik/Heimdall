@@ -4,7 +4,8 @@ A list belongs to one connection of one workspace. It is stored under the connec
 back only together with the workspace that owns the connection, and never written to the shared
 offers. A key is sent only to its own provider's fixed list address.
 
-Nothing here is used for serving yet, and nothing starts `keep_workspace_lists`.
+Each list is also kept as one row per offer (`core.connection_models`), derived when the list is
+read, which is what serving and listing use. Nothing is cached.
 """
 
 import asyncio
@@ -13,19 +14,22 @@ import logging
 import random
 import re
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any, Literal
 
 import asyncpg
 import httpx
 from pydantic import TypeAdapter
 
+from .catalog import Catalog
 from .connections import Connection, ConnectionStore
 from .db import Database
 from .errors import ApiError
 from .offer import Offer
+from .offer_store import OfferStore
 from .refresh import (
     MAX_PAGED_BYTES,
     MAX_PAGED_ENTRIES,
@@ -37,6 +41,7 @@ from .refresh import (
 )
 from .sources import anthropic, google, openai
 from .sources._common import Paging, Reading, word
+from .workspace_offers import Derived, Listed, derive
 
 log = logging.getLogger("heimdall")
 
@@ -50,6 +55,8 @@ LOW_LIMIT = 3
 PER_TICK = 20
 TICK_S = 60.0
 MAX_CURSOR = 1000
+FILL_AT_ONCE = 200
+"""Offers filled between two turns of the event loop."""
 _LEFT_OUT = "embedding and reranking models are not supported"
 """Why a reader skips an entry it understood. Every other skip means it could not read one."""
 
@@ -150,6 +157,107 @@ class WorkspaceLists:
         )
         return None if stored is None else _OFFERS.validate_json(stored)
 
+    async def ids(
+        self, workspace: str, connections: Sequence[uuid.UUID], now: datetime
+    ) -> dict[str, set[str]]:
+        """By provider, what each of these connections' own good lists holds. A connection
+        with no such list is not there."""
+        rows = await self._pool.fetch(
+            "SELECT c.provider, m.offer_id" + _LISTS,
+            workspace,
+            list(connections),
+            now - KEPT_FOR,
+        )
+        found: dict[str, set[str]] = {}
+        for row in rows:
+            held = found.setdefault(row["provider"], set())
+            if row["offer_id"] is not None:
+                held.add(row["offer_id"])
+        return found
+
+    async def entries(
+        self, workspace: str, connections: Sequence[uuid.UUID], now: datetime
+    ) -> list[Any]:
+        """The stored rows as they are, for `listed_rows` to read off the event loop."""
+        return await self._pool.fetch(
+            "SELECT c.provider, m.offer_id, m.card_name, m.card::text AS card,"
+            " m.offer::text AS offer" + _LISTS + " AND m.offer_id IS NOT NULL",
+            workspace,
+            list(connections),
+            now - KEPT_FOR,
+        )
+
+    async def offers_named(
+        self,
+        workspace: str,
+        connections: Sequence[uuid.UUID],
+        now: datetime,
+        names: Collection[str],
+    ) -> list[Offer]:
+        """Only the offers that could be matched to one of these model names."""
+        rows = await self._pool.fetch(
+            "SELECT m.offer::text AS offer"
+            + _LISTS
+            + " AND (m.names && $4::text[] OR m.card_name = ANY($4::text[]))"
+            " ORDER BY c.provider, m.offer_id",
+            workspace,
+            list(connections),
+            now - KEPT_FOR,
+            list(names),
+        )
+        return [Offer.model_validate_json(row["offer"]) for row in rows]
+
+
+_LISTS = (
+    " FROM core.connection_model_lists l"
+    " JOIN core.connections c ON c.id = l.connection_id"
+    " LEFT JOIN core.connection_models m ON m.connection_id = l.connection_id"
+    " WHERE c.workspace_id = $1 AND c.id = ANY($2::uuid[]) AND l.last_success > $3"
+    " AND l.derived_from IS NOT NULL"
+)
+"""Every read names the workspace that must own the connection."""
+
+
+def listed_rows(rows: Sequence[Any]) -> list[Listed]:
+    """Reads stored rows without validating an `Offer`."""
+    # Most offers share their doors, limits and so on, and one object is kept for each.
+    kept: dict[str, Any] = {}
+
+    def one(value: Any) -> Any:
+        key = json.dumps(value)
+        if (made := kept.get(key)) is None:
+            made = kept[key] = (
+                tuple(SimpleNamespace(**door) for door in value)
+                if isinstance(value, list)
+                else SimpleNamespace(**value)
+            )
+        return made
+
+    found = []
+    for row in rows:
+        stored = json.loads(row["offer"])
+        reads, writes = stored.get("reads"), stored.get("writes")
+        offer = SimpleNamespace(
+            connection=row["provider"],
+            id=row["offer_id"],
+            canonical_id=stored.get("canonical_id"),
+            maker=stored.get("maker"),
+            alias_of=stored.get("alias_of"),
+            doors=one(stored.get("doors") or []),
+            privacy=one(stored["privacy"]),
+            limits=one(stored["limits"]),
+            can=one(stored["can"]),
+            reads=None if reads is None else frozenset(reads),
+            writes=None if writes is None else frozenset(writes),
+            prices=(),
+        )
+        found.append(Listed(offer, row["card_name"], row["card"]))
+    return found
+
+
+_STALE = "(l.derived_from IS DISTINCT FROM l.last_success AND l.error_code IS NULL)"
+"""An older server saved the list after the rows were derived, so it is read again now."""
+
 
 class WorkspaceListRefresher:
     """Reads due connections one at a time."""
@@ -163,7 +271,12 @@ class WorkspaceListRefresher:
         random_fraction: Callable[[], float] = random.random,
         new_client: Callable[[], httpx.AsyncClient] = httpx.AsyncClient,
         timeout_s: float = TIMEOUT_S,
+        offers: OfferStore | None = None,
+        base: Catalog | None = None,
     ) -> None:
+        """`offers` fills the gaps of a list, and `base` is needed to make its cards."""
+        self._offers = offers
+        self._base = base
         self._pool = pool
         self._connections = connections
         self._clock = clock
@@ -179,12 +292,12 @@ class WorkspaceListRefresher:
             return 0
         now = self._clock()
         due = await self._pool.fetch(
-            "SELECT c.id FROM core.connections c"
+            "SELECT c.id FROM core.connections c"  # noqa: S608 - fixed text
             " JOIN core.workspaces w ON w.id = c.workspace_id"
             " LEFT JOIN core.connection_model_lists l ON l.connection_id = c.id"
             " WHERE c.enabled AND w.status = 'active' AND w.deleted_at IS NULL"
             " AND c.provider = ANY($1::text[])"
-            " AND (l.next_due IS NULL OR l.next_due <= $2)"
+            " AND (l.next_due IS NULL OR l.next_due <= $2 OR " + _STALE + ")"
             " AND (l.lease_until IS NULL OR l.lease_until <= $2)"
             " ORDER BY l.next_due NULLS FIRST, c.created_at, c.id LIMIT $3",
             list(SOURCES),
@@ -215,11 +328,11 @@ class WorkspaceListRefresher:
     async def _claim(self, connection_id: uuid.UUID, token: uuid.UUID) -> bool:
         now = self._clock()
         found = await self._pool.fetchval(
-            "INSERT INTO core.connection_model_lists AS l (connection_id, lease_until, lease_token)"
+            "INSERT INTO core.connection_model_lists AS l (connection_id, lease_until, lease_token)"  # noqa: S608 - fixed text
             " VALUES ($1, $2, $3)"
             " ON CONFLICT (connection_id) DO UPDATE SET lease_until = $2, lease_token = $3"
             " WHERE (l.lease_until IS NULL OR l.lease_until <= $4)"
-            " AND (l.next_due IS NULL OR l.next_due <= $4)"
+            " AND (l.next_due IS NULL OR l.next_due <= $4 OR " + _STALE + ")"
             " RETURNING 1",
             connection_id,
             now + LEASE,
@@ -297,11 +410,22 @@ class WorkspaceListRefresher:
             raise _Failed("bad_reply")
         return offers
 
+    async def _derive(self, connection: Connection, offers: list[Offer]) -> list[Derived]:
+        filled = offers
+        if self._offers is not None:
+            filled = []
+            for at in range(0, len(offers), FILL_AT_ONCE):
+                part = offers[at : at + FILL_AT_ONCE]
+                filled += await self._offers.fill_gaps(connection.provider, part)
+                await asyncio.sleep(0)
+        return await asyncio.to_thread(derive, self._base, filled, self._clock().date())
+
     async def _save(self, connection: Connection, token: uuid.UUID, offers: list[Offer]) -> None:
+        rows = await self._derive(connection, offers)
         now = self._clock()
         fraction = min(max(self._random(), 0.0), 1.0)
         due = now + INTERVAL * (0.9 + 0.2 * fraction)
-        stored = _OFFERS.dump_json(offers).decode()
+        stored = (await asyncio.to_thread(_OFFERS.dump_json, offers)).decode()
         async with self._pool.acquire() as conn, conn.transaction():
             row = await conn.fetchrow(
                 "SELECT jsonb_array_length(offers) AS count, short_streak"
@@ -318,13 +442,33 @@ class WorkspaceListRefresher:
                 await conn.execute(
                     "UPDATE core.connection_model_lists SET offers = $3::jsonb,"
                     " last_success = $4, last_try = $4, error_code = NULL, failures = 0,"
-                    " short_streak = 0, next_due = $5, lease_until = NULL, lease_token = NULL"
+                    " short_streak = 0, next_due = $5, lease_until = NULL, lease_token = NULL,"
+                    " derived_from = $4"
                     " WHERE connection_id = $1 AND lease_token = $2",
                     connection.id,
                     token,
                     stored,
                     now,
                     due,
+                )
+                await conn.execute(
+                    "DELETE FROM core.connection_models WHERE connection_id = $1", connection.id
+                )
+                await conn.executemany(
+                    "INSERT INTO core.connection_models"
+                    " (connection_id, offer_id, names, card_name, card, offer)"
+                    " VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)",
+                    [
+                        (
+                            connection.id,
+                            row.offer_id,
+                            row.names,
+                            row.card_name,
+                            None if row.card is None else json.dumps(row.card, default=str),
+                            row.offer,
+                        )
+                        for row in rows
+                    ],
                 )
                 return
         await self._fail(connection, token, "bad_reply", "short list", short=True)

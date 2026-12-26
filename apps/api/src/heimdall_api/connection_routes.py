@@ -14,6 +14,7 @@ from .errors import ApiError
 from .model_identity import canonical_model_id
 from .plan_routes import show_connection_plan
 from .plan_usage import PlanUsageStore
+from .workspace_models import own_cards
 
 
 class NewConnection(BaseModel):
@@ -142,9 +143,17 @@ def connection_routes(
 
     @routes.put("/{connection}/models-off")
     async def switch_model(
-        workspace: str, connection: uuid.UUID, body: ModelSwitch, me: Me
+        workspace: str, connection: uuid.UUID, body: ModelSwitch, me: Me, request: Request
     ) -> dict[str, Any]:
         """Turn one model off, or back on, for one connection. Only owners and admins may."""
+        model = canonical_model_id(body.model)
+        unknown = body.off and known_models is not None and model not in known_models
+        if unknown:  # It may be one that only this workspace's own lists offer.
+            async with database():
+                await access().workspace(me, workspace)  # Before its models are looked at.
+                unknown = all(
+                    card["model_id"] != model for card in await own_cards(request, workspace, ())
+                )
         async with (
             database(),
             access().as_member(me, workspace, MANAGES_PEOPLE, grants=True) as (
@@ -152,10 +161,9 @@ def connection_routes(
                 _,
             ),
         ):
-            model = canonical_model_id(body.model)
             # A model that has since left the list can still be turned back on. A server with
             # a hand-written table has no model list to check against.
-            if body.off and known_models is not None and model not in known_models:
+            if unknown:
                 raise ApiError(404, "MODEL_NOT_FOUND", "That model is not available.")
             made = await store().set_model_off(workspace, connection, model, body.off, conn=conn)
         return show_connection(made)

@@ -33,7 +33,8 @@ async def put(world: Any, **body: Any) -> dict[str, Any]:
     assert reply.status_code == 200, reply.text
     shown = await world.client.get(path, headers=OPERATOR)
     assert shown.json() == reply.json()
-    return reply.json()
+    saved: dict[str, Any] = reply.json()
+    return saved
 
 
 def no_backup(saved: dict[str, Any]) -> str | None:

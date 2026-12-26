@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 
 import asyncpg
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .access import MANAGES_KEYS, MANAGES_PEOPLE, Access, Person, digest, missing
@@ -28,6 +28,7 @@ from .model_identity import canonical_model_id
 from .money import MAX_CAP_NANOS, nanos_to_usd, usd_to_nanos
 from .preferences import Preferences, PreferenceStore, model_allowed, policy_options
 from .secret import make_secret
+from .workspace_models import own_cards
 
 USUAL_DAYS = 90
 MOST_GRACE_HOURS = 168
@@ -234,17 +235,16 @@ class Keys:
         access: Access,
         *,
         preferences: PreferenceStore | None = None,
-        known: Set[str] | None = None,
     ) -> None:
         self._access = access
         self._preferences = preferences
-        self._known = known
 
     async def _check_workspace(
         self,
         conn: asyncpg.pool.PoolConnectionProxy,
         workspace: str,
         asked: _Limits,
+        known: Set[str] | None,
         saved: Set[str] = frozenset(),
     ) -> None:
         """Keep a key's narrowing inside what its workspace currently allows at save time."""
@@ -254,7 +254,7 @@ class Keys:
             return
         chosen = await self._preferences.get(workspace, conn)
         if "models" in asked.model_fields_set and asked.models:
-            allowed = allowed_workspace_models(chosen, self._known) | saved
+            allowed = allowed_workspace_models(chosen, known) | saved
             outside = sorted({canonical_model_id(model) for model in asked.models} - allowed)
             if outside:
                 raise invalid(
@@ -292,7 +292,7 @@ class Keys:
         columns, secret = _columns(asked, known), make_secret()
         member = self._access.as_member(person, workspace, MANAGES_KEYS, grants=True)
         async with member as (conn, _):
-            await self._check_workspace(conn, workspace, asked)
+            await self._check_workspace(conn, workspace, asked, known)
             key = await conn.fetchval(
                 "INSERT INTO core.api_keys"
                 " (workspace_id, name, digest, ending, created_by, expires_at)"
@@ -345,7 +345,7 @@ class Keys:
             if known is not None:
                 known = known | saved
             columns = _columns(asked, known, stored_has_targets=stored_has_targets)
-            await self._check_workspace(conn, workspace, asked, saved)
+            await self._check_workspace(conn, workspace, asked, known, saved)
             await _set(conn, key, columns)
             if "expires_in_days" in asked.model_fields_set:
                 await conn.execute(
@@ -521,11 +521,17 @@ def key_routes(
     Me = Annotated[Person, Depends(me)]
 
     def keys() -> Keys:
-        return Keys(
-            access(),
-            preferences=None if preferences is None else preferences(),
-            known=models,
-        )
+        return Keys(access(), preferences=None if preferences is None else preferences())
+
+    async def nameable(
+        request: Request, person: Person, workspace: str, asked: _Limits
+    ) -> Set[str] | None:
+        """The names a key of this workspace may be kept to."""
+        if models is None or "models" not in asked.model_fields_set or not asked.models:
+            return models
+        await access().workspace(person, workspace)  # Before its models are looked at.
+        mine = await own_cards(request, workspace, cards)
+        return models | frozenset(card["model_id"] for card in mine)
 
     @routes.get("/keys")
     async def every(workspace: str, me: Me) -> dict[str, Any]:
@@ -533,7 +539,7 @@ def key_routes(
             return {"keys": await keys().every(me, workspace)}
 
     @routes.get("/keys/options")
-    async def options(workspace: str, me: Me) -> dict[str, Any]:
+    async def options(workspace: str, me: Me, request: Request) -> dict[str, Any]:
         async with database():
             async with access().as_member(me, workspace, MANAGES_KEYS) as (conn, _):
                 chosen = (
@@ -541,18 +547,25 @@ def key_routes(
                     if preferences is not None
                     else Preferences()
                 )
+            mine = await own_cards(request, workspace, cards)
         allowed = allowed_workspace_providers(chosen)
         return {
             "workspace": workspace,
             "workspace_version": chosen.version,
-            **policy_options(chosen, cards, allowed_connection_providers=allowed),
+            **policy_options(
+                chosen,
+                (*cards, *mine),
+                allowed_connection_providers=allowed,
+                own=frozenset(card["model_id"] for card in mine),
+            ),
             "allowed_connection_providers": sorted(allowed),
         }
 
     @routes.post("/keys", status_code=201)
-    async def create(workspace: str, body: NewKey, me: Me) -> dict[str, Any]:
+    async def create(workspace: str, body: NewKey, me: Me, request: Request) -> dict[str, Any]:
         async with database():
-            return await keys().create(me, workspace, body, models)
+            known = await nameable(request, me, workspace, body)
+            return await keys().create(me, workspace, body, known)
 
     @routes.get("/key-events")
     async def events(workspace: str, me: Me) -> dict[str, Any]:
@@ -560,9 +573,12 @@ def key_routes(
             return {"events": await keys().events(me, workspace)}
 
     @routes.patch("/keys/{key}")
-    async def change(workspace: str, key: uuid.UUID, body: KeyChange, me: Me) -> dict[str, Any]:
+    async def change(
+        workspace: str, key: uuid.UUID, body: KeyChange, me: Me, request: Request
+    ) -> dict[str, Any]:
         async with database():
-            return await keys().change(me, workspace, key, body, models)
+            known = await nameable(request, me, workspace, body)
+            return await keys().change(me, workspace, key, body, known)
 
     @routes.post("/keys/{key}/replace")
     async def replace(workspace: str, key: uuid.UUID, body: Replacement, me: Me) -> dict[str, Any]:

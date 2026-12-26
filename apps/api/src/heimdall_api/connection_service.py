@@ -19,6 +19,7 @@ The route is ephemeral and never placed on a decision, receipt or log line.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 import uuid
@@ -30,6 +31,7 @@ from typing import Any
 import httpx
 
 from .adapters import Adapter, Route, adapter_for
+from .catalog import Catalog
 from .choosing import (
     ChoiceDiagnosis,
     ConnectionChoice,
@@ -44,6 +46,7 @@ from .choosing import (
 from .connection_policy import ConnectionPolicy
 from .connections import BY_ID, Connection, ConnectionStore, FormatName
 from .errors import ApiError, invalid
+from .gates import Rules
 from .live import DEFAULT_OUTPUT_TOKENS, LiveRouter
 from .model_unavailable import ModelWaiting
 from .offer import Media, Offer
@@ -60,7 +63,9 @@ from .plan_usage import (
     proves_used_up,
 )
 from .plan_usage import PlanState as UsagePlanState
-from .routing import Ask
+from .routing import AUTO, Ask
+from .workspace_lists import WorkspaceLists, listed_rows
+from .workspace_offers import Listed, Own, add_cards, evaluate, merge
 
 log = logging.getLogger(__name__)
 
@@ -88,6 +93,9 @@ again. A new key is a new connection, so it starts with every model.
 
 _NOT_CANDIDATES = frozenset({"no_offer", "disabled", "connection_policy", "auto_switch_off"})
 """Exclusions that mean a connection could never have served this request."""
+
+LISTINGS_AT_ONCE = 4
+"""Own lists read and looked through at once, to bound memory and CPU."""
 
 _FORMATS: Mapping[str, FormatName] = {
     "chat": "chat_completions",
@@ -281,6 +289,40 @@ class Serving:
     """Whether the chosen paid connection serves because a plan connection was used up."""
     card: Mapping[str, Any] | None = None
     """The matched scorecard card for this model, when one exists."""
+    own: bool = False
+    """Only this workspace's own model lists show this model, so logs must not name it."""
+    named: bool = True
+    """Whether the caller asked for this model, rather than `auto` or a pin choosing it."""
+
+
+@dataclass(frozen=True)
+class _View:
+    """What one request may use: the shared offers, narrowed by the workspace's own lists, and
+    what only those lists hold for the models asked about."""
+
+    offers: tuple[Offer, ...]
+    cards: tuple[Mapping[str, Any], ...] = ()
+    """New cards, for this workspace only."""
+    added: frozenset[tuple[str, str]] = frozenset()
+    """By connection and id, the offers only its own lists hold."""
+    known: bool = False
+    """Whether there were any offers or lists at all."""
+
+
+def _unless_named(matched: tuple[Offer, ...], view: _View, named: bool) -> tuple[Offer, ...]:
+    """For a model the caller did not name, keep to the offers the shared list also has.
+
+    A model only the workspace's own list shows has no others: it is only here when the
+    workspace pinned it.
+    """
+    if named:
+        return matched
+    return tuple(o for o in matched if (o.connection, o.id) not in view.added) or matched
+
+
+async def _as_read(_: str, offers: Sequence[Offer]) -> list[Offer]:
+    """Stored rows were filled when their list was read."""
+    return list(offers)
 
 
 class ConnectionService:
@@ -296,7 +338,14 @@ class ConnectionService:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         backoff: BackoffSchedule = DEFAULT_BACKOFF,
         cooldown_s: float = CONNECTION_COOLDOWN_S,
+        lists: WorkspaceLists | None = None,
+        base: Catalog | None = None,
     ) -> None:
+        """`base` is the scorecard's own catalog, needed for models only a list shows."""
+        self._lists = lists
+        # Its shared scores would be applied again for every request; own models have none.
+        self._base = None if base is None else replace(base, shared=None)
+        self._listing = asyncio.Semaphore(LISTINGS_AT_ONCE)
         self._connections = connections
         self._offers = offers
         self._plans = plans
@@ -531,8 +580,78 @@ class ConnectionService:
         now = self._clock()
         return now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
 
-    def _card_for(self, model: str) -> Mapping[str, Any] | None:
-        return next((card for card in self._cards if card.get("model_id") == model), None)
+    def _card_for(
+        self, model: str, own: Sequence[Mapping[str, Any]] = ()
+    ) -> Mapping[str, Any] | None:
+        cards = (*self._cards, *own)
+        return next((card for card in cards if card.get("model_id") == model), None)
+
+    async def _view(
+        self,
+        workspace: str,
+        stored: Sequence[Connection],
+        now: datetime,
+        wanted: Sequence[str | None] = (),
+    ) -> _View:
+        """`wanted` are the models asked about. An `Offer` is built from a list for these only."""
+        shared = await self._stored_offers(stored)
+        if self._lists is None or self._offers is None or not stored:
+            return _View(shared, known=bool(shared))
+        ids = [item.id for item in stored]
+        listed = await self._lists.ids(workspace, ids, now)
+        shared = tuple(
+            o for o in shared if o.connection not in listed or o.id in listed[o.connection]
+        )
+        known = bool(shared) or bool(listed)
+        names = {name for name in wanted if name is not None and name != AUTO}
+        if not listed or not names or self._base is None:
+            return _View(shared, known=known)
+        own = await self._lists.offers_named(workspace, ids, now, names)
+        if not own:
+            return _View(shared, known=known)
+        merged = await merge(shared, own, _as_read)
+        found = add_cards(self._base, self._cards, merged, now.date())
+        added = frozenset((o.connection, o.id) for o in found.added)
+        return _View(found.offers, found.cards, added, known)
+
+    async def reachable(
+        self, workspace: str, rules: Rules, policy: ConnectionPolicy
+    ) -> set[str] | None:
+        """The names `/v1/models` would show, or None when nothing restricts them."""
+        from .model_listing import servable  # which imports this file
+
+        return await servable(self, workspace, rules, policy)
+
+    async def own_models(self, workspace: str) -> dict[str, list[Own]]:
+        """By name, what only this workspace's enabled connections' own lists add.
+
+        No `Offer` is built from a row, and nothing is kept: it is for this workspace only.
+        """
+        stored = [c for c in await self._connections.every(workspace) if c.enabled]
+        async with self._listing:
+            return await self._own_models(workspace, stored, self._now())
+
+    async def _own_models(
+        self, workspace: str, stored: Sequence[Connection], now: datetime
+    ) -> dict[str, list[Own]]:
+        """Hold `_listing` while calling."""
+        if self._lists is None or self._base is None or not stored:
+            return {}
+        rows = await self._lists.entries(workspace, [c.id for c in stored], now)
+        if not rows:
+            return {}
+        shared = await self._stored_offers(stored)
+        return await asyncio.to_thread(self._evaluate, rows, shared, self._cards, now.date())
+
+    @staticmethod
+    def _evaluate(
+        rows: Sequence[Any],
+        shared: Sequence[Offer],
+        cards: Sequence[Mapping[str, Any]],
+        today: date,
+    ) -> dict[str, list[Own]]:
+        listed: list[Listed] = listed_rows(rows)
+        return evaluate(listed, shared, cards, today)
 
     def _offer_problem(
         self,
@@ -601,8 +720,11 @@ class ConnectionService:
             resting=self.resting_connections(),
             connection_policy=policy,
         )
-        card = self._card_for(model)
-        matched = offers_for_model(await self._stored_offers(stored), model, self._cards)
+        view = await self._view(workspace, stored, now, (model,))
+        card = self._card_for(model, view.cards)
+        named = ask.model == model
+        matched = offers_for_model(view.offers, model, (*self._cards, *view.cards))
+        matched = _unless_named(matched, view, named)
         allowed = tuple(item for item in matched if policy.allows(item.connection))
         allowed, off = _without_off(stored, model, allowed)
         every, _ = self._without_withdrawn(stored, model, allowed, resting=False)
@@ -665,6 +787,8 @@ class ConnectionService:
             fallback=fallback,
             plan_ran_out=plan_ran_out,
             card=card,
+            own=any(found["model_id"] == model for found in view.cards),
+            named=named,
         )
 
     async def with_offers(
@@ -735,8 +859,10 @@ class ConnectionService:
             resting=self.resting_connections(),
             connection_policy=policy,
         )
-        card = self._card_for(model)
-        matched = offers_for_model(await self._stored_offers(stored), model, self._cards)
+        view = await self._view(workspace, stored, now, (model,))
+        card = self._card_for(model, view.cards)
+        matched = offers_for_model(view.offers, model, (*self._cards, *view.cards))
+        matched = _unless_named(matched, view, ask.model == model)
         allowed = tuple(item for item in matched if policy.allows(item.connection))
         allowed, _ = _without_off(stored, model, allowed)
         allowed, _ = self._without_withdrawn(stored, model, allowed)
@@ -778,8 +904,10 @@ class ConnectionService:
         )
         if facts.output_default:
             facts = replace(facts, output_tokens=DEFAULT_OUTPUT_TOKENS)
-        card = serving.card or self._card_for(serving.model)
-        matched = offers_for_model(await self._stored_offers(stored), serving.model, self._cards)
+        view = await self._view(serving.workspace, stored, now, (serving.model,))
+        card = serving.card or self._card_for(serving.model, view.cards)
+        matched = offers_for_model(view.offers, serving.model, (*self._cards, *view.cards))
+        matched = _unless_named(matched, view, serving.named)
         allowed = tuple(item for item in matched if policy.allows(item.connection))
         allowed, _ = _without_off(stored, serving.model, allowed)
         allowed, _ = self._without_withdrawn(stored, serving.model, allowed)
@@ -850,6 +978,7 @@ class ConnectionService:
         named_connection: uuid.UUID | None = None,
         conversation_connection: uuid.UUID | None = None,
         connection_policy: ConnectionPolicy | None = None,
+        pinned: str | None = None,
     ) -> tuple[
         OfferCatalog,
         tuple[Connection, ...],
@@ -879,8 +1008,13 @@ class ConnectionService:
         if stored and self._plans is not None:
             snapshots = await self._plans.for_workspace(workspace, at=now)
             plans = plan_states(snapshots, now, backoff=self._backoff)
-        raw = await self._stored_offers(stored)
-        catalog = self._offer_catalog(stored, policy, raw, today=now.date())
+        # A model only this workspace's lists show is never one that `auto` picks by itself:
+        # it is loaded only when the request names it or the workspace has pinned it.
+        view = await self._view(workspace, stored, now, (ask.model, pinned))
+        raw = view.offers
+        catalog = self._offer_catalog(
+            stored, policy, raw, today=now.date(), cards=view.cards, known=view.known
+        )
         # The router leaves out a model that is only waiting, or finds what is left too dear.
         # If its own rules then leave it nothing, it says "busy" for that model.
         busy: dict[str, ApiError] = {}
@@ -892,7 +1026,9 @@ class ConnectionService:
                 if (answer := self._busy(name, facts, stored, found.offers, snapshots))
             }
         if any(connection in mine for connection, _ in self._model_resting):
-            whole = self._offer_catalog(stored, policy, raw, today=now.date(), resting=False)
+            whole = self._offer_catalog(
+                stored, policy, raw, today=now.date(), resting=False, cards=view.cards
+            )
             for name, group in whole.models.items():
                 answer = self._model_wait(name, facts, stored, group.offers, snapshots, group)
                 if answer is not None and name not in busy:
@@ -909,6 +1045,8 @@ class ConnectionService:
         *,
         today: date | None = None,
         resting: bool = True,
+        cards: Sequence[Mapping[str, Any]] = (),
+        known: bool | None = None,
     ) -> OfferCatalog:
         """Match and filter stored offers through the same per-model usability check as resolve."""
         allowed = tuple(item for item in raw if policy.allows(item.connection))
@@ -917,7 +1055,7 @@ class ConnectionService:
         matched: dict[str, ModelOffers] = {}
         problems_by_model: dict[str, tuple[str, ...]] = {}
         unmatched = []
-        for group in group_offers(allowed, self._cards):
+        for group in group_offers(allowed, (*self._cards, *cards)):
             if group.card is None or group.model_id is None:
                 unmatched.append(group)
                 continue
@@ -939,7 +1077,7 @@ class ConnectionService:
             unmatched=tuple(unmatched),
             matched=matched,
             problems=problems_by_model,
-            stored=bool(raw),
+            stored=bool(raw) if known is None else known,
         )
 
     async def lookup_adapter(

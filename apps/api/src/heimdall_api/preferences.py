@@ -34,6 +34,7 @@ from .model_identity import canonical_model_id
 from .model_tree import ModelTreeError, build_tree, expand_selection, parent_warnings
 from .routing import Pin
 from .value import DEFAULT, Setting
+from .workspace_models import own_cards
 
 log = logging.getLogger("heimdall")
 
@@ -388,12 +389,15 @@ def check(
     cards: Sequence[Card],
     others: frozenset[str] = frozenset(),
     saved: Preferences | None = None,
+    own: frozenset[str] = frozenset(),
 ) -> Warnings:
     """Refuse a choice that cannot work. Returns warnings about one that can.
 
     `others` are further names that can be blocked. What was `saved` before may stay, even if it
     has left the catalog since. So may a saved connection target whose provider or group is no
     longer known: it is kept as saved and allows no provider, so an "only" list never widens.
+    `own` are the names in `cards` that only this workspace's own model lists offer: `auto`
+    never picks them, so they are no backup.
     """
     before = saved or Preferences()
     for name, entries in (
@@ -422,18 +426,30 @@ def check(
         if pin in models and not usable(chosen, cards):
             raise invalid("The pinned model cannot be used.")
     _refuse_unknown(chosen.blocked - models - others - before.blocked)
-    left = usable(chosen, cards)
+    left = _left(chosen, cards, own)
     different = _different(left)
     if chosen.limited and chosen.pinned_model is None and different < FEWEST_MODELS:
+        only_own = (
+            " Models only on your connections are never picked automatically, so they do not count."
+            if chosen.models & own
+            else ""
+        )
         raise invalid(
             f"Your choices leave {different} usable model{'' if different == 1 else 's'}."
-            f" Leave at least {FEWEST_MODELS}, so there is a backup."
+            f" Leave at least {FEWEST_MODELS}, so there is a backup.{only_own}"
         )
     return _warnings(chosen, cards, left)
 
 
+def _left(chosen: Preferences, cards: Sequence[Card], own: frozenset[str]) -> list[Card]:
+    """What the choice leaves to be used: without a pin, `auto` picks, and never from `own`."""
+    if chosen.pinned_model is None:
+        cards = [card for card in cards if card["model_id"] not in own]
+    return usable(chosen, cards)
+
+
 def backup_warning(
-    chosen: Preferences, cards: Sequence[Card], reachable: set[str]
+    chosen: Preferences, cards: Sequence[Card], reachable: set[str], own: frozenset[str]
 ) -> dict[str, str] | None:
     """A warning when the choice leaves no model, or no backup, that can be served now.
 
@@ -441,7 +457,7 @@ def backup_warning(
     """
     if not chosen.limited:
         return None
-    left = usable(chosen, cards)
+    left = _left(chosen, cards, own)
     serving = [c for c in left if c["model_id"] in reachable]
     pin = chosen.pinned_model
     if pin is not None:
@@ -477,16 +493,17 @@ async def _shown(
     chosen: Preferences,
     cards: Sequence[Card],
     others: frozenset[str],
+    own: frozenset[str],
 ) -> dict[str, Any]:
     """`_show`, plus what only the connections can tell. Never call it inside a transaction."""
-    found = _show(chosen, cards, others)
+    found = _show(chosen, cards, others, own)
     answers = getattr(request.app.state, "answers", None)
     if answers is None or not chosen.limited:
         return found
     try:
         reachable = await answers.reachable(workspace, chosen)
         if reachable is not None:
-            warning = backup_warning(chosen, cards, reachable)
+            warning = backup_warning(chosen, cards, reachable, own)
             if warning is not None:
                 found["warnings"] = [*found["warnings"], warning]
     except Exception:  # The choice is saved: a warning must not turn that into a failure.
@@ -725,8 +742,13 @@ def _choice(body: ReaderChoice, readers: "Readers") -> str | None:
     return choice
 
 
-def _show(chosen: Preferences, cards: Sequence[Card], others: frozenset[str]) -> dict[str, Any]:
-    left = usable(chosen, cards)
+def _show(
+    chosen: Preferences,
+    cards: Sequence[Card],
+    others: frozenset[str],
+    own: frozenset[str] = frozenset(),
+) -> dict[str, Any]:
+    left = _left(chosen, cards, own)
     return {
         "setting": chosen.setting,
         "models": sorted(chosen.models),
@@ -759,11 +781,12 @@ def policy_options(
     others: frozenset[str] = frozenset(),
     *,
     allowed_connection_providers: frozenset[str] | None = None,
+    own: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     """The effective tree, leaves, connection target choices and policy for endpoints."""
     allowed = allowed_cards(chosen, cards)
     tree = build_tree(allowed)
-    left = usable(chosen, cards)
+    left = _left(chosen, cards, own)
     selected = set(chosen.models)
     if chosen.pinned_model is not None:
         selected.add(chosen.pinned_model)
@@ -800,6 +823,14 @@ def policy_options(
     }
 
 
+async def _with_own(
+    request: Request, workspace: str, shared: Sequence[Card]
+) -> tuple[Sequence[Card], frozenset[str]]:
+    """The cards this workspace can choose from, and which of them are its own alone."""
+    mine = await own_cards(request, workspace, shared)
+    return (*shared, *mine), frozenset(card["model_id"] for card in mine)
+
+
 def preference_routes(
     me: Callable[..., Any],
     access: Callable[[], Access],
@@ -817,19 +848,21 @@ def preference_routes(
 
     @routes.get("")
     async def show(workspace: str, me: Me, request: Request) -> dict[str, Any]:
-        cards, others = wishes.cards, wishes.others  # as they are now
+        others = wishes.others  # as they are now
         async with database():
             await access().workspace(me, workspace)
+            cards, own = await _with_own(request, workspace, wishes.cards)
             chosen = await store().get(workspace)
-        return await _shown(request, workspace, chosen, cards, others)
+        return await _shown(request, workspace, chosen, cards, others, own)
 
     @routes.get("/options")
-    async def options(workspace: str, me: Me) -> dict[str, Any]:
-        cards, others = wishes.cards, wishes.others  # as they are now
+    async def options(workspace: str, me: Me, request: Request) -> dict[str, Any]:
+        others = wishes.others  # as they are now
         async with database():
             await access().workspace(me, workspace)
+            cards, own = await _with_own(request, workspace, wishes.cards)
             chosen = await store().get(workspace)
-        return {"workspace": workspace, **policy_options(chosen, cards, others)}
+        return {"workspace": workspace, **policy_options(chosen, cards, others, own=own)}
 
     @routes.get("/reader")
     async def show_reader(workspace: str, me: Me, request: Request) -> dict[str, Any]:
@@ -853,15 +886,19 @@ def preference_routes(
 
     @routes.put("")
     async def save(workspace: str, body: Choice, me: Me, request: Request) -> dict[str, Any]:
-        cards, others = wishes.cards, wishes.others  # as they are now
+        others = wishes.others  # as they are now
+        async with database():
+            # Membership first, and before the change takes a connection for itself.
+            await access().workspace(me, workspace)
+            cards, own = await _with_own(request, workspace, wishes.cards)
         async with database(), access().as_member(me, workspace, MANAGES_PEOPLE) as (conn, _):
             saved = await store().get(workspace, conn)
             body.refuse_if_stale(saved)
             chosen = body.resolve(saved, cards)
-            check(chosen, cards, others, saved)
+            check(chosen, cards, others, saved, own)
             version = await store().save(workspace, chosen, me.account_id, conn)
             chosen = replace(chosen, version=version)
-        return await _shown(request, workspace, chosen, cards, others)
+        return await _shown(request, workspace, chosen, cards, others, own)
 
     return routes
 
@@ -885,11 +922,12 @@ def operator_preference_routes(
 
     @routes.get("")
     async def show(workspace: str, request: Request) -> dict[str, Any]:
-        cards, others = wishes.cards, wishes.others  # as they are now
+        others = wishes.others  # as they are now
         async with database():
             await must_exist(workspace)
+            cards, own = await _with_own(request, workspace, wishes.cards)
             chosen = await store().get(workspace)
-        return await _shown(request, workspace, chosen, cards, others)
+        return await _shown(request, workspace, chosen, cards, others, own)
 
     @routes.get("/reader")
     async def show_reader(workspace: str, request: Request) -> dict[str, Any]:
@@ -909,14 +947,17 @@ def operator_preference_routes(
 
     @routes.put("")
     async def save(workspace: str, body: Choice, request: Request) -> dict[str, Any]:
-        cards, others = wishes.cards, wishes.others  # as they are now
+        others = wishes.others  # as they are now
+        async with database():
+            await must_exist(workspace)
+            cards, own = await _with_own(request, workspace, wishes.cards)
         async with database(), store().changing(workspace) as conn:
             saved = await store().get(workspace, conn)
             body.refuse_if_stale(saved)
             chosen = body.resolve(saved, cards)
-            check(chosen, cards, others, saved)
+            check(chosen, cards, others, saved, own)
             version = await store().save(workspace, chosen, None, conn)
             chosen = replace(chosen, version=version)
-        return await _shown(request, workspace, chosen, cards, others)
+        return await _shown(request, workspace, chosen, cards, others, own)
 
     return routes

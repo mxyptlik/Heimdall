@@ -258,6 +258,7 @@ class Answers:
                     named_connection=named_connection,
                     conversation_connection=sticky_connection,
                     connection_policy=connection_policy,
+                    pinned=wishes.pinned_model,
                 )
                 routing = mine.with_offers(
                     catalog, request=facts, connections=connections, plans=plans

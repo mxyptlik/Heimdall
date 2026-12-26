@@ -90,7 +90,7 @@ class Discovered:
     models that only a connection reaches."""
 
 
-def _names(offer: Offer) -> set[str]:
+def names_of(offer: Offer) -> set[str]:
     """Every card id that `match_card` could tie this offer to."""
     found = {offer.id, offer.canonical_id, offer_card_model(offer.connection, offer.id)}
     if offer.maker is not None and "/" not in offer.id:
@@ -98,7 +98,7 @@ def _names(offer: Offer) -> set[str]:
     return {name for name in found if name}
 
 
-def _literal(offer: Offer) -> str | None:
+def own_name(offer: Offer) -> str | None:
     """The card name that is this offer's own, not one it says it is also known by."""
     mapped = offer_card_model(offer.connection, offer.id)
     if mapped or "/" in offer.id:
@@ -208,7 +208,7 @@ def _own_id(offer: Offer) -> str | None:
         or (offer.canonical_id or "").startswith("~")
     ):
         return None
-    name = _literal(offer)
+    name = own_name(offer)
     # A request sends the offer's id, so it must be as clean as the card's.
     sent = offer.id if "/" in offer.id else f"{offer.maker}/{offer.id}"
     if name is None or not _well_formed(name) or not _well_formed(sent):
@@ -277,7 +277,7 @@ def _groups(base: Catalog, offers: Iterable[Offer]) -> dict[str, list[Offer]]:
     claimed = set(base.known) | set(scored)
     unmatched: list[tuple[Offer, str]] = []
     for offer in offers:
-        names = _names(offer)
+        names = names_of(offer)
         if match_card(offer, [scored[n] for n in names if n in scored]) is not None:
             claimed |= names  # A second card with one of these names would make it ambiguous.
         elif (name := _own_id(offer)) is not None:
@@ -311,16 +311,18 @@ def _set_apart(offers: list[Offer], built: dict[str, Any], scored: set[str]) -> 
     # What an offer matching a scorecard card calls itself, which no second card may take.
     taken = set(scored)
     for offer in offers:
-        names = _names(offer)
+        names = names_of(offer)
         if names & scored:
             taken |= names
     blockers: dict[str, Card] = {}
     for offer in offers:
         if offer.connection in REFERENCES:
             continue
-        near = [built[n][2] for n in _names(offer) if n in built]
-        reached = match_card(offer, [*near, *(blockers[n] for n in _names(offer) if n in blockers)])
-        literal = _literal(offer)
+        near = [built[n][2] for n in names_of(offer) if n in built]
+        reached = match_card(
+            offer, [*near, *(blockers[n] for n in names_of(offer) if n in blockers)]
+        )
+        literal = own_name(offer)
         if reached is None or reached["model_id"] in (literal, None):
             continue
         if literal is None or literal in taken or reached["model_id"] not in built:
@@ -367,7 +369,7 @@ def _new(offers: Iterable[Offer], seen: Sightings, today: date) -> set[str]:
     for offer in offers:
         if (sighting := seen.get((offer.connection, offer.id))) is None:
             continue
-        for name in _names(offer):
+        for name in names_of(offer):
             # At the same moment, a first reading wins.
             old = earliest.get(name)
             if old is None or (sighting[0], not sighting[1]) < (old[0], not old[1]):

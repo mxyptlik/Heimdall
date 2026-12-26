@@ -63,6 +63,11 @@ const nextConfig = {
         destination: `${new URL(api).origin}/v1/catalog`,
       },
       {
+        // The models only this workspace's own connections offer, for its model pickers.
+        source: '/v1/workspaces/:workspace/models',
+        destination: `${new URL(api).origin}/v1/workspaces/:workspace/models`,
+      },
+      {
         // The list of requests as a file, which the browser saves by itself.
         source: '/v1/workspaces/:workspace/requests/csv',
         destination: `${new URL(api).origin}/v1/workspaces/:workspace/requests/csv`,

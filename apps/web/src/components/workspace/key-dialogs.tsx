@@ -15,10 +15,12 @@ import { TargetPicker } from './target-picker';
 const plain = (amount: string | null | undefined) => (amount ? String(Number(amount)) : '');
 
 function KeyFields({
+  workspace,
   current,
   gone = [],
   targets,
 }: {
+  workspace: string;
   targets?: readonly ConnectionTargetChoice[] | undefined;
   current?: Key;
   gone?: readonly string[] | undefined;
@@ -118,6 +120,7 @@ function KeyFields({
               initial={current?.models ?? []}
               gone={gone}
               goneText="Not available now"
+              workspace={workspace}
             />
           ) : null}
           {targets ? (
@@ -170,7 +173,7 @@ export function CreateKey({
         </details>
       )}
     >
-      <KeyFields targets={targets} />
+      <KeyFields workspace={workspace} targets={targets} />
     </FormDialog>
   );
 }
@@ -197,7 +200,7 @@ export function KeyActions({
         fields={fields}
         submit="Save"
       >
-        <KeyFields current={current} gone={gone} targets={targets} />
+        <KeyFields workspace={workspace} current={current} gone={gone} targets={targets} />
         <p className="hd-hint">
           What a key is for cannot be changed. If you need something else, make a new key.
         </p>

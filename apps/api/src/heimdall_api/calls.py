@@ -255,6 +255,11 @@ def _model_refused(plan: Plan, exc: ProviderRefused) -> bool:
     return model_unavailable(exc.status, _sent_model(plan.payload), exc.body, exc.reason)
 
 
+def _logged(plan: Plan) -> str:
+    """The model's name for a log line, unless only one workspace's own list shows it."""
+    return "a workspace's own model" if getattr(plan.serving, "own", False) else plan.model
+
+
 def _only_this_model(plan: Plan, exc: ProviderRefused) -> bool:
     """Whether a refusal on a connection says nothing about its other models."""
     return _model_refused(plan, exc) or (
@@ -427,7 +432,7 @@ class Calls:
                 raise
             if backup is not None:
                 return await self._whole(backup)
-            log.warning("%s refused a call: %s", call.plan.model, _why(exc))
+            log.warning("%s refused a call: %s", _logged(call.plan), _why(exc))
             await self._release(call, "NO_PRIVATE_HOST" if exc.privacy else "PROVIDER_REFUSED")
             raise _refused(exc, call.plan) from exc
         except (
@@ -515,7 +520,7 @@ class Calls:
                 raise
             if backup is not None:
                 return await self._open_stream(backup, gone)
-            log.warning("%s refused a call: %s", call.plan.model, _why(exc))
+            log.warning("%s refused a call: %s", _logged(call.plan), _why(exc))
             await self._release(call, "NO_PRIVATE_HOST" if exc.privacy else "PROVIDER_REFUSED")
             raise _refused(exc, call.plan) from exc
         except ProviderUncertain as exc:
@@ -705,7 +710,7 @@ class Calls:
                         )
                     )
                 return None
-            log.warning("%s unavailable (%s); using backup", call.plan.model, _why(exc))
+            log.warning("%s unavailable (%s); using backup", _logged(call.plan), _why(exc))
             return replace(call, hold=fresh, plan=plan, backups=call.backups[tried:])
         return None
 
@@ -800,7 +805,7 @@ class Calls:
                         )
                     )
                 return None
-            log.warning("%s refused on one connection; using another", call.plan.model)
+            log.warning("%s refused on one connection; using another", _logged(call.plan))
             return replace(call, hold=fresh, plan=new_plan)
 
     async def _release(self, call: Call, code: str) -> None:
