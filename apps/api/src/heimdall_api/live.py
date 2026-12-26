@@ -139,17 +139,27 @@ class LiveRouter:
         self._take(catalog)
         self._dearest.cache_clear()
 
-    def rest(self, model: str, *, not_private: bool = False, workspace: str | None = None) -> None:
+    def rest(
+        self,
+        model: str,
+        *,
+        not_private: bool = False,
+        workspace: str | None = None,
+        for_s: int | None = None,
+    ) -> None:
         """Put a model last for a while after it was unavailable.
 
         `not_private` means only for customers who refuse hosts that train on prompts.
-        With a `workspace`, only that workspace is affected.
+        With a `workspace`, only that workspace is affected. `for_s` is how long the provider
+        asked to wait: it can make the rest longer than usual, never shorter.
         """
         resting = self._not_private if not_private else self._resting
         if workspace is not None:
             own = self._own_not_private if not_private else self._own
             resting = own.setdefault(workspace, {})
-        resting[model] = self._clock() + (NOT_PRIVATE_S if not_private else COOLDOWN_S)
+        usual = NOT_PRIVATE_S if not_private else COOLDOWN_S
+        until = self._clock() + max(usual, for_s or 0)
+        resting[model] = max(resting.get(model, 0), until)
 
     def for_workspace(self, workspace: str) -> "LiveRouter":
         """This router, also putting last what rests for this workspace alone."""

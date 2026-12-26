@@ -134,15 +134,24 @@ class Router:
         self._own: dict[str, dict[str, float]] = {}
         """What rests for one workspace only, because its own connection was refused."""
 
-    def rest(self, model: str, *, not_private: bool = False, workspace: str | None = None) -> None:
+    def rest(
+        self,
+        model: str,
+        *,
+        not_private: bool = False,
+        workspace: str | None = None,
+        for_s: int | None = None,
+    ) -> None:
         """Avoid a model for a short while after it was unavailable.
 
-        With a `workspace`, only that workspace avoids it.
+        With a `workspace`, only that workspace avoids it. `for_s` is how long the provider
+        asked to wait: it can make the rest longer than usual, never shorter.
         """
         if not_private:
             return  # It still works for customers who chose otherwise.
         resting = self._resting if workspace is None else self._own.setdefault(workspace, {})
-        resting[model] = self._clock() + COOLDOWN_S
+        until = self._clock() + max(COOLDOWN_S, for_s or 0)
+        resting[model] = max(resting.get(model, 0), until)
 
     def for_workspace(self, workspace: str) -> "Router":
         """This router, also avoiding what rests for this workspace alone."""
