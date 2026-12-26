@@ -1,16 +1,20 @@
 """A provider's "no money" refusal is never reported as the caller's bad request."""
 
 import json
+import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
 
 from heimdall_api.adapters import adapter_for, route_for
+from heimdall_api.calls import Call, Calls, Plan
 from heimdall_api.formats.chat import Chat
-from heimdall_api.provider import ProviderRefused
+from heimdall_api.ledger import Hold, Ledger
+from heimdall_api.provider import OpenRouter, ProviderRefused
 
+from .test_connection_serving import spawn
 from .test_integration_e2e import (
     KEYS,
     chat_body,
@@ -21,6 +25,7 @@ from .test_integration_e2e import (
 )
 from .test_integration_e2e import offer as e2e_offer
 from .test_offer_catalog import make_card
+from .test_workspace_cooldown import Recorded
 
 __all__ = ["database_url"]
 PROVIDERS = ["opencode-go", "opencode-zen", "vercel", "google-ai-studio"]
@@ -140,3 +145,56 @@ async def test_the_caller_and_failover_see_a_payment_error_as_402(
             expected = (answer, code)
         said = found.json().get("error", {}).get("code")
         assert (found.status_code, said) == expected, found.text
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize(
+    "status, content",
+    [(402, error(message=SAID)), (401, error(type="CreditsError", message=SAID))],
+)
+@pytest.mark.parametrize("broke", [1, 3])
+async def test_a_payment_error_still_reaches_a_backup_model(
+    broke: int, status: int, content: bytes, stream: bool, database_url: str, tmp_path: Path
+) -> None:
+    mine = [f"maker/zen-{n}" for n in range(broke)]
+    cards = [make_card(m, provider="maker", input_price=1, output_price=2) for m in mine]
+    cards.append(make_card("maker/other", provider="maker", input_price=1, output_price=9))
+    catalog = custom_catalog(*cards)
+    async with running_app(database_url, tmp_path, pool_file=False, catalog=catalog) as world:
+        await world.connect(
+            "opencode-zen",
+            "sk-opencode-e2e-secret-0005",
+            label="Zen",
+            offers=[e2e_offer("opencode-zen", model=m, maker="maker") for m in mine],
+        )
+        await world.connect(
+            "openai",
+            KEYS["openai"],
+            label="OpenAI",
+            offers=[e2e_offer("openai", model="maker/other", maker="maker", usd_out="9")],
+        )
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            if request.url.path.startswith("/opencode"):
+                return httpx.Response(status, content=content)
+            if stream:
+                return httpx.Response(429, json={"error": {"message": "busy"}})
+            return httpx.Response(200, json=reply_for(request.url.path))
+
+        world.upstream.respond = respond
+        found = await world.client.post(
+            "/v1/chat/completions", json={**chat_body("auto"), "stream": stream}
+        )
+        paths = [r.url.path for r in world.upstream.requests]
+        assert paths[0].startswith("/opencode"), paths
+        assert paths[-1].startswith("/openai"), (paths, found.text)
+        assert found.status_code == (429 if stream else 200), found.text
+
+
+async def test_the_shared_keys_402_rests_nothing_and_tries_no_backup() -> None:
+    router = Recorded()
+    calls = Calls(cast(Ledger, None), cast(OpenRouter, None), router, 5.0, spawn)
+    plan = Plan(MODEL_ID, None, b"{}", 1, {}, None)
+    call = Call(Chat(), Hold(uuid.uuid4(), uuid.uuid4()), plan, (), False, workspace="ws")
+    assert await calls._fall_back(call, ProviderRefused(402)) is None
+    assert router.rested == []
