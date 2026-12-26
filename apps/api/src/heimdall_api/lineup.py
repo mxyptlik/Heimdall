@@ -150,8 +150,6 @@ class Lineups:
             if how_far_back(against) is None:
                 out[model] = against
                 continue
-            if model in self._catalog.quiet and model not in kind.rules.models:
-                continue  # A repeat of another model: chosen only by those who listed it.
             for who in self._ranker.candidates(model):
                 places.append(Place(who, self._ranker.estimate(who, task), against, None))
         order = in_order(places)

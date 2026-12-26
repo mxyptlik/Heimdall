@@ -6,7 +6,7 @@ the call is made.
 
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -59,9 +59,6 @@ class Catalog:
     replaced: Mapping[str, str]
     known: frozenset[str] = frozenset()
     """Every model in the file, usable or not. All of them can be blocked."""
-    quiet: Mapping[str, frozenset[str]] = field(default_factory=dict)
-    """Repeats of other models, each with those it repeats: not listed or chosen unless a
-    customer names them."""
 
 
 def _nanos(usd: Any) -> int:

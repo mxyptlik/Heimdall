@@ -70,12 +70,13 @@ class Discovered:
     routing: Catalog
     """The base catalog and the new models that can be reached without a connection."""
     listing: tuple[Card, ...]
-    """What people see and pick: every model that is usable without a connection."""
+    """What people can pick: every model that is usable without a connection."""
     matching: tuple[Card, ...]
     """The cards to match offers with. New ones have no release date, so that a newcomer never
     marks a proven model as replaced."""
-    quiet: tuple[Card, ...] = ()
-    """Models left off `listing` as repeats. They work for whoever names them."""
+    public: tuple[Card, ...] = ()
+    """`listing` for the public model list, without the repeats of models that are on it. Nothing
+    else leaves them out: they are chosen and served like any other model."""
 
 
 def _names(offer: Offer) -> set[str]:
@@ -140,7 +141,7 @@ def _day(name: str) -> tuple[int, int]:
 
 
 def _repeats(names: Iterable[str], scored: Iterable[str]) -> dict[str, frozenset[str]]:
-    """The names not to offer unasked, each with the names that it repeats, if there are any.
+    """The names that repeat others, each with those it repeats, if there are any.
 
     They are other spellings of a scored model or of a newcomer, and batch names. A scored name
     is never shortened, so that "x" still shows when only "x-preview" is scored. Without a plain
@@ -369,15 +370,18 @@ def discover(base: Catalog, offers: Iterable[Offer], today: date) -> Discovered:
     models = dict(base.models)
     hidden = _repeats((n for n, (_, model, _) in built.items() if model is not None), scored)
     alike = {_like(name) for name in scored}
-    quiet: list[Card] = []
+    public: list[Card] = list(base.cards)
     for name, (card, model, _) in built.items():
         unreleased = {**card, "released": None}
         matching.append(unreleased)
         # One that only a connection reaches, or that is a model we have sold otherwise, is
-        # only reached through a connection. Other repeats are not offered unasked.
-        if model is None or (name in hidden and _like(name) in alike):
+        # only reached through a connection.
+        same = hidden.get(name)
+        if model is None or (same is not None and _like(name) in alike):
             continue
-        (quiet if name in hidden else listing).append(card)
+        listing.append(card)
+        if not same:
+            public.append(card)
         cards.append(unreleased)
         models[name] = model
     routing = replace(
@@ -386,6 +390,5 @@ def discover(base: Catalog, offers: Iterable[Offer], today: date) -> Discovered:
         models=models,
         ranker=base.ranker.with_family(family),
         known=frozenset(known),
-        quiet={c["model_id"]: hidden[c["model_id"]] for c in quiet},
     )
-    return Discovered(routing, tuple(listing), (*matching, *blockers), tuple(quiet))
+    return Discovered(routing, tuple(listing), (*matching, *blockers), tuple(public))

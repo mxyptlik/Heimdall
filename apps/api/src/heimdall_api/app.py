@@ -230,7 +230,7 @@ def create_app(settings: Settings) -> FastAPI:
                 def take(found: Discovered) -> None:
                     priced.update(found.routing.models)
                     router.reload(found.routing)
-                    choosing.reload(found.listing, found.routing.known, found.quiet)
+                    choosing.reload(found.listing, found.routing.known, found.public)
                     connection_service.set_cards(found.matching)
 
                 rediscovery = Rediscovery(settings.catalog, app.state.offers, take)
@@ -426,7 +426,7 @@ def create_app(settings: Settings) -> FastAPI:
         known = settings.catalog.known
         listed = Wishes(lambda: app.state.preferences, settings.catalog.cards, known)
         wishes = listed
-        app.include_router(model_list_route(lambda: listed.cards))
+        app.include_router(model_list_route(listed.shown))
     mailer = None
     sign_up = None
     if settings.sign_up_cap_nanos is not None:

@@ -22,7 +22,7 @@ from heimdall_api.offer import Abilities, Door, Limits, Offer, Price, When
 from heimdall_api.offer_catalog import build_offer_catalog
 from heimdall_api.offer_matching import match_card
 from heimdall_api.people import Wishes, _CurrentCards, _CurrentNames
-from heimdall_api.preferences import Preferences, _cards_for, check, policy_options
+from heimdall_api.preferences import Preferences, policy_options
 from heimdall_api.ranking import Candidate
 from heimdall_api.routing import Ask
 
@@ -336,7 +336,8 @@ def test_malformed_ids_are_refused(base: Catalog, bad: str) -> None:
 
 
 def listed(base: Catalog, result: Discovered) -> set[str]:
-    return {c["model_id"] for c in result.listing[len(base.cards) :]}
+    """The new models on the public list."""
+    return {c["model_id"] for c in result.public[len(base.cards) :]}
 
 
 @pytest.mark.parametrize(
@@ -417,33 +418,22 @@ def test_which_newcomers_are_offered(base: Catalog, names: list[str], kept: set[
     assert listed(base, result) == {f"acme/{n}" for n in kept}
 
 
-def test_an_unlisted_repeat_still_works_for_whoever_chose_it(base: Catalog) -> None:
-    # Cheaper than its plain name, so that automatic choice would take it if it could.
+def test_a_repeat_is_left_off_the_public_list_only(base: Catalog) -> None:
     name = "acme/rocket-1-20250101"
     result = found(base, offer(), offer(name, price="0.0000001"))
-    router = LiveRouter(result.routing)
-    assert name not in router.allowed(Preferences().rules)
-    assert router.decide(ask(name), None, Preferences()).choice.model == name
-    pinned = Preferences(pinned_model=name)
-    assert router.decide(ask("auto"), None, pinned).choice.model == name
-    saved = Preferences(models=frozenset({name, "acme/rocket-1"}))
-    assert name in router.allowed(saved.rules)
-    assert router.decide(ask("auto"), None, saved).choice.model == name
-    only = Preferences(models=frozenset({"acme/rocket-1"}))
-    assert router.decide(ask("auto"), None, only).choice.model == "acme/rocket-1"
-    everything = frozenset(result.routing.models) - {name, "acme/rocket-1"}
-    anything = Preferences(blocked=everything)
-    assert router.decide(ask("auto"), None, anything).choice.model == "acme/rocket-1"
-
+    assert listed(base, result) == {"acme/rocket-1"}
     wishes = Wishes(lambda: None, base.cards, base.known)  # type: ignore[arg-type, return-value]
-    wishes.reload(result.listing, result.routing.known, result.quiet)
-    assert name in _CurrentNames(wishes) and name not in {c["model_id"] for c in wishes.cards}
-    for chosen in (saved, pinned):
-        cards = _cards_for(wishes, chosen)
-        check(chosen, cards, wishes.others)
-        assert name in policy_options(chosen, cards)["allowed_models"]
-        assert not policy_options(chosen, cards)["no_longer_available"]
-    assert name not in policy_options(Preferences(), _cards_for(wishes, Preferences()))["leaf_ids"]
+    wishes.reload(result.listing, result.routing.known, result.public)
+    app = FastAPI()
+    app.include_router(model_list_route(wishes.shown))
+    page = TestClient(app).get("/v1/catalog", params={"search": "acme/"}).json()
+    assert [m["id"] for m in page["models"]] == ["acme/rocket-1"]
+    # Saving, keys and routing screens see it.
+    assert name in _CurrentNames(wishes)
+    assert name in policy_options(Preferences(), wishes.cards)["allowed_models"]
+    router = LiveRouter(result.routing)
+    assert name in router.allowed(Preferences().rules)
+    assert router.decide(ask(name), None, Preferences()).choice.model == name
 
 
 @pytest.mark.parametrize("batch", ["_batch", ".batch", "-batches", "-batch.v2"])
@@ -451,18 +441,14 @@ def test_other_batch_spellings_are_only_hidden(base: Catalog, batch: str) -> Non
     name = f"acme/r-1{batch}"
     for offers in ([offer(name)], [offer("acme/r-1"), offer(name, price="0.0000001")]):
         result = found(base, *offers)
-        assert name not in listed(base, result)
+        assert (name in listed(base, result)) == (len(offers) == 1)
         router = LiveRouter(result.routing)
-        assert name not in router.allowed(Preferences().rules)
+        assert name in router.allowed(Preferences().rules)
         assert router.decide(ask(name), None, Preferences()).choice.model == name
         pinned = Preferences(pinned_model=name)
         assert router.decide(ask("auto"), None, pinned).choice.model == name
         saved = Preferences(models=frozenset({name}))
         assert router.decide(ask("auto"), None, saved).choice.model == name
-        others = frozenset(result.routing.models) - {name, "acme/r-1"}
-        if len(offers) > 1:
-            auto = router.decide(ask("auto"), None, Preferences(blocked=others))
-            assert auto.choice.model == "acme/r-1"
 
 
 @pytest.mark.parametrize(
@@ -473,13 +459,16 @@ def test_other_batch_spellings_are_only_hidden(base: Catalog, batch: str) -> Non
         ("openai/gpt-5", "openai/gpt-5-2025-08-07"),
     ],
 )
-def test_a_repeat_is_quiet_only_where_its_model_is_sold(
-    base: Catalog, plain: str, repeat: str
+@pytest.mark.parametrize("why", ["blocked", "too_dear"])
+def test_a_repeat_serves_when_its_plain_model_cannot(
+    base: Catalog, plain: str, repeat: str, why: str
 ) -> None:
     maker = plain.split("/")[0]
-    both = [offer(plain, maker=maker), offer(repeat, maker=maker, price="0.0000001")]
-    result = found(base, *both)
-    assert result.routing.quiet[repeat] == {plain}
+    sold = [
+        offer(plain, maker=maker, price="0.0001"),
+        offer(repeat, maker=maker, price="0.000001"),
+    ]
+    result = found(base, *sold)
     facts = RequestFacts(
         format="chat_completions",
         now=NOW,
@@ -499,12 +488,11 @@ def test_a_repeat_is_quiet_only_where_its_model_is_sold(
         position=0,
         created_at=NOW,
     )
-
-    def chosen(sold: list[Offer]) -> str:
-        offers = build_offer_catalog(sold, result.matching)
-        router = LiveRouter(result.routing)
-        view = router.with_offers(offers, request=facts, connections=[connection])
-        return view.decide(ask("auto"), None, Preferences()).choice.model
-
-    assert chosen(both) == plain
-    assert chosen(both[1:]) == repeat
+    view = LiveRouter(result.routing).with_offers(
+        build_offer_catalog(sold, result.matching), request=facts, connections=[connection]
+    )
+    chosen = Preferences(blocked=frozenset({plain}) if why == "blocked" else frozenset())
+    # A tenth of a dollar covers the repeat's hold and not the plain model's.
+    left = 100_000_000 if why == "too_dear" else None
+    assert view.decide(ask("auto"), None, chosen, left_nanos=left).choice.model == repeat
+    assert repeat in view.allowed(chosen.rules)

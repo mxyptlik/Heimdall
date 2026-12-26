@@ -229,9 +229,8 @@ class LiveRouter:
         return frozenset(m for m, until in found if until > now)
 
     def allowed(self, rules: Rules) -> list[str]:
-        """The models to show this customer. Repeats appear only if they listed them."""
-        quiet = self._catalog.quiet.keys() - rules.models
-        return [m for m in self._cards if m not in quiet and not self._lineups.forbidden(m, rules)]
+        """The models this customer may name."""
+        return [m for m in self._cards if not self._lineups.forbidden(m, rules)]
 
     def decide(
         self,

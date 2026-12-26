@@ -37,7 +37,7 @@ class Priced(dict[str, Model]):
 
 def _what(found: Discovered) -> tuple[object, ...]:
     """Everything that applying a result changes."""
-    return found.routing.cards, found.routing.known, found.listing, found.matching
+    return found.routing.cards, found.routing.known, found.listing, found.matching, found.public
 
 
 class Rediscovery:
