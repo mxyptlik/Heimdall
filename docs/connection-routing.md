@@ -118,7 +118,8 @@ migrations for this state are `0022_routing_policy.sql`, `0023_session_connectio
   The connection cooldown is likewise per process: 30 seconds, or the refusal's `Retry-After`
   (429, 503 or 529; at most 600 seconds). When every connection that could serve a request is out
   only because of a 429, the answer is 429 `PROVIDER_BUSY` with the remaining wait as
-  `Retry-After`; any other or mixed cause stays 503 `NO_SUITABLE_CONNECTION`. `try-now` evaluates the snapshot at the
+  `Retry-After`. A model resting after an unclear 403 or 404 can get the same answer (see "Models
+  a provider refused"); otherwise the answer is 503 `NO_SUITABLE_CONNECTION`. `try-now` evaluates the snapshot at the
   current time, so an expired stored renewal is treated as not limited (`NOT_LIMITED`) rather than
   `KNOWN_RESET_TIME`. `Retry-After` is only a retry hint (`next_check_at`, `renews_at = None`);
   only explicit provider reset fields/headers set `renews_at`. Live refusal observations now
@@ -300,6 +301,16 @@ plan-usage pages.
   repricing, plan backoff in the chooser, migration 0021 cleanup, per-connection cost lookups
   and offer-backed model choice. The direct provider adapters and usage endpoints have
   mock-transport tests only; no live serving or usage check has been run for them.
+- Cost lookups now go to the connection's own adapter: OpenRouter and Vercel implement
+  `look_up`; OpenAI, Anthropic, Google AI Studio, OpenCode Go and OpenCode Zen have no lookup
+  endpoint and return nothing. `Calls` gives `Route.session` a hash of the workspace, API key,
+  connection and conversation, so OpenCode Go and Zen keep one `x-opencode-session` per
+  conversation; a request with no conversation memory gets a new one per call.
+- Live refusal observations now carry provider headers/body transiently on `ProviderRefused`
+  (including `Retry-After` and explicit reset fields such as `resets_at`), and
+  `Calls.observe_refusal` forwards them so automatic serving-path limit records use the full
+  classifiers. Those values are never logged or stored raw; only the safe codes, kinds and
+  computed renewal/backoff times are kept.
 
 ### Not yet wired or verified
 
@@ -312,20 +323,8 @@ plan-usage pages.
   needs `HEIMDALL_CONNECTION_SECRET` (at least 32 characters) to use encrypted connections.
 - Keyed refresh from stored encrypted connections (it currently uses the server environment keys
   above).
-- Connection ordering and per-model disabling are no longer missing: both have API routes since
-  Tasks 5a and 5b (below) and controls on the web console's connections page.
 - Direct-provider gaps are filled from reference lists (see "Remaining gaps and deferred work"
   above); this has not been checked against a live provider.
-- Cost lookups now go to the connection's own adapter: OpenRouter and Vercel implement
-  `look_up`; OpenAI, Anthropic, Google AI Studio, OpenCode Go and OpenCode Zen have no lookup
-  endpoint and return nothing. `Calls` gives `Route.session` a hash of the workspace, API key,
-  connection and conversation, so OpenCode Go and Zen keep one `x-opencode-session` per
-  conversation; a request with no conversation memory gets a new one per call.
-- Live refusal observations now carry provider headers/body transiently on `ProviderRefused`
-  (including `Retry-After` and explicit reset fields such as `resets_at`), and
-  `Calls.observe_refusal` forwards them so automatic serving-path limit records use the full
-  classifiers. Those values are never logged or stored raw; only the safe codes, kinds and
-  computed renewal/backoff times are kept.
 
 ## Connection reorder — 2026-12-25 (Task 5a)
 
