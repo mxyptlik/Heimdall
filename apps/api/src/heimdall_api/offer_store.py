@@ -368,16 +368,22 @@ class OfferStore:
 
     async def present(self, connection: str) -> list[Offer]:
         """What the connection sells now, with its gaps filled from the reference lists."""
+        return await self.fill_gaps(connection, await self.present_raw(connection))
+
+    async def fill_gaps(self, connection: str, offers: Sequence[Offer]) -> list[Offer]:
+        """These offers of the connection, in the same order, filled from the reference lists.
+
+        Only reads. The offers need not be stored ones.
+        """
         provider = fill.PROVIDERS.get(connection)
-        if provider is None:
-            return await self.present_raw(connection)
+        if provider is None or not offers:
+            return list(offers)
         now = self._clock()
         rows = await self._pool.fetch(
             "SELECT connection, id, offer::text AS offer, last_seen FROM core.offers"
-            " WHERE gone_at IS NULL AND (connection = $1 OR"
-            " (connection = ANY($2::text[]) AND starts_with(id, $3 || '/') AND last_seen >= $4))"
+            " WHERE gone_at IS NULL AND connection = ANY($1::text[])"
+            " AND starts_with(id, $2 || '/') AND last_seen >= $3"
             " ORDER BY id",
-            connection,
             [model_prices.CONNECTION, models_dev.CONNECTION],
             provider,
             now - fill.LONGEST,
@@ -393,15 +399,13 @@ class OfferStore:
             if at and today is not None and row["last_seen"] == today["last_seen"]:
                 announced.setdefault(model, []).append(_offer(row["offer"]))
         filled: list[Offer] = []
-        for row in rows:
-            if row["connection"] != connection:
-                continue
-            name = f"{provider}/{row['id']}"
+        for offer in offers:
+            name = f"{provider}/{offer.id}"
             priced = found.get((model_prices.CONNECTION, name))
             facts = found.get((models_dev.CONNECTION, name))
             filled.append(
                 fill.fill(
-                    _offer(row["offer"]),
+                    offer,
                     None
                     if priced is None
                     else model_prices.in_force(
