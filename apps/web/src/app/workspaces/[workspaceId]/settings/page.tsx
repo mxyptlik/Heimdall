@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { DeleteWorkspace } from '@/components/workspace/delete-dialogs';
-import { Rename } from '@/components/workspace/people-dialogs';
+import { OwnKeyLimit, Rename } from '@/components/workspace/people-dialogs';
 import { ReaderChoiceForm } from '@/components/workspace/reader-choice-form';
 import { PageHead, Shell } from '@/components/workspace/shell';
 import { readerChoice } from '@/lib/reader-choice-api';
@@ -53,6 +53,22 @@ export default async function SettingsPage({ params }: Params) {
           <p role="alert">{reader.message}</p>
         )}
       </section>
+      {workspace.own_key ? (
+        <section aria-labelledby="own-keys" className="grid justify-items-start gap-3">
+          <h2 id="own-keys">Your own provider keys</h2>
+          <p>
+            {workspace.own_key.limit === null
+              ? 'No limit is set.'
+              : `Limit: ${dollars(workspace.own_key.limit)} in all.`}{' '}
+            It stops pay-as-you-go calls only. Calls on a plan are never stopped, so a plan that
+            charges your balance can go past the limit. What it charges is counted here; what the
+            plan covers is not.
+          </p>
+          {manages ? (
+            <OwnKeyLimit workspace={workspace.id} limit={workspace.own_key.limit} />
+          ) : null}
+        </section>
+      ) : null}
       <section aria-labelledby="delete" className="grid justify-items-start gap-3">
         <h2 id="delete">Delete this workspace</h2>
         {workspace.role === 'owner' ? (

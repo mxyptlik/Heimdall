@@ -880,6 +880,24 @@ class ConnectionService:
             catalog = replace(catalog, busy=busy)
         return catalog, stored, plans, facts
 
+    def plan_served(
+        self,
+        catalog: OfferCatalog,
+        connections: Sequence[Connection],
+        plans: Mapping[uuid.UUID, ChoosingPlanState],
+        facts: RequestFacts,
+        ask: Ask,
+    ) -> frozenset[str]:
+        """The models that :meth:`resolve` would serve through a plan for this request."""
+        # `resolve` may move a conversation back to a plan, unlike the choice of model.
+        facts = replace(facts, may_move_back=not ask.turns.tool_result_last)
+        return frozenset(
+            name
+            for name, found in catalog.models.items()
+            if (chosen := diagnose_connections(facts, connections, found.offers, plans).choice)
+            and chosen.paid_by == "plan"
+        )
+
     def _offer_catalog(
         self,
         stored: Sequence[Connection],

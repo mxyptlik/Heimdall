@@ -14,7 +14,13 @@ from fastapi import Request, Response
 
 from . import caller
 from .access import Access, Key
-from .books import DB_ERRORS, book, key_limit_reached, ledger_errors
+from .books import (
+    DB_ERRORS,
+    book,
+    key_limit_reached,
+    ledger_errors,
+    own_limit_reached,
+)
 from .calls import Call, Calls, Plan
 from .connection_policy import ConnectionPolicy
 from .connection_service import (
@@ -236,9 +242,11 @@ class Answers:
                 connection_policy = connection_policy_for(wishes, api_key)
                 if memory is not None:
                     memory.allowed_providers = connection_policy.allowed_providers
-            left, held = balance.left_nanos, balance.held_nanos
+            left = None if balance.unlimited else balance.left_nanos
+            held = balance.held_nanos
             mine = live.for_workspace(workspace_id)
             routing = mine
+            through_plan: frozenset[str] | None = None
             if self._connections is not None:
                 catalog, connections, plans, facts = await self._connections.catalog_for(
                     workspace_id,
@@ -252,11 +260,18 @@ class Answers:
                 routing = mine.with_offers(
                     catalog, request=facts, connections=connections, plans=plans
                 )
+                # No money limit refuses a plan, so it rules out no model a plan would serve.
+                if self._ledger.own_key_spend and left is not None:
+                    through_plan = self._connections.plan_served(
+                        catalog, connections, plans, facts, ask
+                    )
             try:
-                chosen = routing.decide(ask, pin, wishes, setting, left, held)
+                chosen = routing.decide(ask, pin, wishes, setting, left, held, through_plan)
             except ApiError as exc:
                 if balance.of_key and exc.code == "BUDGET_EXCEEDED":
                     raise key_limit_reached() from exc
+                if balance.own_key and exc.code == "BUDGET_EXCEEDED":
+                    raise own_limit_reached() from exc
                 raise
         else:
             assert table is not None  # noqa: S101 - load_settings makes one of them
