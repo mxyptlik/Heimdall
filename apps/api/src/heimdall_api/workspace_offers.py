@@ -65,9 +65,9 @@ def add_cards(
 ) -> WorkspaceOffers:
     """`base` is the scorecard's own catalog and `current` the matching cards in use now.
 
-    An own offer is left out when it matches no card or cannot be priced or bounded. A new card
-    that would change which card a shared offer matches, or let a shared offer of another name
-    stand for it, is dropped along with the own offers that need it.
+    An own offer is left out when it matches no card, matches a generated card of another name,
+    or cannot be priced or bounded. A new card that a shared offer would match is dropped along
+    with the own offers that need it.
     """
     # A card without a family only blocks a name (see `discovery`), and discover cannot read it.
     carded = tuple(card for card in current if "family" in card)
@@ -75,16 +75,13 @@ def add_cards(
     existing = {card["model_id"] for card in current}
     new = [card for card in found.matching[len(carded) :] if card["model_id"] not in existing]
 
-    everything = (*current, *new)
-    dropped: list[Card] = []
-    for offer in merged.shared:
-        before = match_card(offer, current)
-        after = match_card(offer, everything)
-        if before is after:
-            continue
-        if before is None and after is not None and _own_name(offer, after["model_id"]):
-            continue
-        dropped.extend(card for card in new if match_card(offer, [card]) is not None)
+    # A shared offer with a card would be left with two, and one without is held back for a
+    # reason, such as an absurd price, that a workspace's own model must not lift.
+    dropped = [
+        card
+        for card in new
+        if any(match_card(offer, [card]) is not None for offer in merged.shared)
+    ]
     cards = tuple(card for card in new if card not in dropped)
 
     usable: list[Offer] = []
@@ -93,6 +90,9 @@ def add_cards(
             continue
         card = match_card(offer, (*current, *cards))
         if card is None or "family" not in card:
+            continue
+        # A generated card is one exact name: no other name borrows its identity.
+        if card.get("generated") and not _own_name(offer, card["model_id"]):
             continue
         if offer_problem(offer, card, model_id=card["model_id"], today=today) is None:
             usable.append(offer)

@@ -164,3 +164,23 @@ def test_two_workspaces_never_see_each_others_ids(base: Catalog) -> None:
     assert card_ids(second) == {"openai/gpt-secret-b"}
     assert ids(again.offers) == ["gpt-zz-1"] and again.cards == ()
     assert not any("secret" in c["model_id"] for c in (*current, *base.cards))
+
+
+@pytest.mark.parametrize("usd", [0, 1_000_000])
+def test_an_own_model_never_unlocks_a_held_back_shared_offer(base: Catalog, usd: int) -> None:
+    prices = (Price(what="input", usd=Decimal(usd)), Price(what="output", usd=Decimal(usd)))
+    shared = offer("openai/gpt-zz-2", connection="openrouter", prices=prices)
+    current = discover(base, [shared], TODAY).matching
+    assert match_card(shared, current) is None
+    result = view(base, [shared], [offer("gpt-zz-2")], current)
+    assert result.cards == () and result.added == ()
+    assert match_card(shared, (*current, *result.cards)) is None
+
+
+def test_an_own_model_cannot_borrow_a_generated_cards_identity(base: Catalog) -> None:
+    shared = offer("openai/gpt-zz-1", connection="openrouter")
+    current = discover(base, [shared], TODAY).matching
+    other = offer("other-model", canonical_id="openai/gpt-zz-1")
+    assert match_card(other, current) is not None
+    result = view(base, [shared], [other], current)
+    assert result.added == () and result.cards == ()
