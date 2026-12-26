@@ -59,7 +59,7 @@ def _show(card: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _orders(cards: Sequence[Mapping[str, Any]]) -> dict[Sort, list[dict[str, Any]]]:
+def orders(cards: Sequence[Mapping[str, Any]]) -> dict[Sort, list[dict[str, Any]]]:
     by_name = sorted(map(_show, cards), key=lambda m: (m["name"].lower(), m["id"]))
     return {
         "name": by_name,
@@ -75,6 +75,19 @@ def _orders(cards: Sequence[Mapping[str, Any]]) -> dict[Sort, list[dict[str, Any
     }
 
 
+def matching(
+    models: Sequence[dict[str, Any]], search: str, can: Sequence[Can] | None
+) -> list[dict[str, Any]]:
+    """Each word of `search` is in the name, and each of `can` is true."""
+    words = search.lower().split()
+    return [
+        m
+        for m in models
+        if all(w in f"{m['name']} {m['id']}".lower() for w in words)
+        and set(can or ()) <= set(m["can"])
+    ]
+
+
 def model_list_route(
     cards: Sequence[Mapping[str, Any]] | Callable[[], Sequence[Mapping[str, Any]]],
 ) -> APIRouter:
@@ -82,7 +95,7 @@ def model_list_route(
     routes = APIRouter()
     read = cards if callable(cards) else lambda: cards
     sorted_from = read()
-    orders = _orders(sorted_from)
+    kept = orders(sorted_from)
 
     @routes.get("/v1/catalog")
     async def page(
@@ -94,16 +107,10 @@ def model_list_route(
         limit: Annotated[int, Query(ge=1, le=MOST_SHOWN)] = 50,
     ) -> dict[str, Any]:
         """Each word of `search` must be in the name, and each of `can` must be true."""
-        nonlocal sorted_from, orders
+        nonlocal sorted_from, kept
         if (now := read()) is not sorted_from:
-            sorted_from, orders = now, _orders(now)
-        words = search.lower().split()
-        found = [
-            m
-            for m in orders[sort]
-            if all(w in f"{m['name']} {m['id']}".lower() for w in words)
-            and set(can or ()) <= set(m["can"])
-        ]
+            sorted_from, kept = now, orders(now)
+        found = matching(kept[sort], search, can)
         end = offset + limit
         response.headers["Cache-Control"] = "public, max-age=300"
         return {

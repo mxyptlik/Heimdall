@@ -31,6 +31,7 @@ from .plan_usage import PlanUsageStore
 from .preferences import PreferenceStore, operator_preference_routes, preference_routes
 from .signin import SignIn, SignInSettings
 from .usage import usage_routes
+from .workspace_models import workspace_model_routes
 
 # Plain addresses only. Lists, comments, quotes and encoded words could hide further addresses.
 _EMAIL = re.compile(
@@ -358,6 +359,7 @@ def sign_in_routes(
         routes.include_router(connection_routes(signed_in, access, connections, plans, known))
 
     routes.include_router(catalog_tree_route(signed_in, cards))
+    routes.include_router(workspace_model_routes(signed_in, access, cards))
     return routes
 
 

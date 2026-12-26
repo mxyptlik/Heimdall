@@ -114,6 +114,8 @@ async def test_a_model_only_the_list_shows_is_named_or_pinned_and_never_auto(
     assert [o.id for o in (await service.own_view("ws-a")).added] == [OWN]
     assert not (await service.own_view("ws-b")).added
     assert mine not in {card["model_id"] for card in service._cards}
+    assert [card["model_id"] for card in await service.own_cards("ws-a")] == [mine]
+    assert await service.own_cards("ws-b") == []
 
 
 @pytest.mark.parametrize("how", ["named", "pinned", "saved list"])

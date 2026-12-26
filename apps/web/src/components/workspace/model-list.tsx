@@ -22,9 +22,22 @@ async function readPage(query: URLSearchParams, signal?: AbortSignal): Promise<M
   return (await reply.json()) as ModelPage;
 }
 
+/** The models only this workspace's own connections offer. The public list never has them. */
+async function readOwn(
+  workspace: string,
+  query: URLSearchParams,
+  signal?: AbortSignal,
+): Promise<readonly Model[]> {
+  const url = `/v1/workspaces/${encodeURIComponent(workspace)}/models?${query}`;
+  const reply = await fetch(url, signal ? { signal } : {});
+  if (!reply.ok) throw new Error(String(reply.status));
+  return ((await reply.json()) as { models: readonly Model[] }).models;
+}
+
 /**
  * The models Heimdall supports, 50 at a time, with search. With `picked` it is a checklist,
  * and `onPickAll` gets the id of every model that matches the search and filters.
+ * With `workspace` it also shows, first, what only that workspace's connections offer.
  */
 export function ModelList({
   picked,
@@ -32,6 +45,7 @@ export function ModelList({
   onPickAll,
   label,
   tall = false,
+  workspace,
 }: {
   picked?: readonly string[];
   onPick?: (id: string, on: boolean) => void;
@@ -39,12 +53,14 @@ export function ModelList({
   /** Which list this is, to tell two "Select all shown" buttons apart. */
   label?: string;
   tall?: boolean;
+  workspace?: string | undefined;
 }) {
   const id = useId();
   const [search, setSearch] = useState('');
   const [can, setCan] = useState<readonly Can[]>([]);
   const [sort, setSort] = useState('newest');
   const [models, setModels] = useState<readonly Model[]>([]);
+  const [own, setOwn] = useState<readonly Model[]>([]);
   const [found, setFound] = useState<{ total: number; next: number | null } | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [again, setAgain] = useState(0);
@@ -87,7 +103,11 @@ export function ModelList({
     // Wait for a pause in the typing.
     const timer = setTimeout(async () => {
       try {
-        const page = await readPage(query(0), stop.signal);
+        const [page, mine] = await Promise.all([
+          readPage(query(0), stop.signal),
+          workspace ? readOwn(workspace, query(0), stop.signal) : [],
+        ]);
+        setOwn(mine);
         setModels(page.models);
         setFound(page);
         setState('ready');
@@ -101,7 +121,7 @@ export function ModelList({
     };
     // `query` is made from these.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, can, sort, again]);
+  }, [search, can, sort, again, workspace]);
 
   async function more() {
     if (state !== 'ready' || !found || found.next === null) return;
@@ -125,7 +145,6 @@ export function ModelList({
     if (!found) return;
     const full = `A list holds at most ${MOST_PICKED} models. Narrow the search or filters first.`;
     setNote('');
-    if (found.total > MOST_PICKED) return setNote(full);
     const stop = new AbortController();
     running.current = stop;
     let late = false;
@@ -135,17 +154,18 @@ export function ModelList({
     }, PICK_WAIT);
     setPicking(true);
     try {
-      const ids: string[] = [];
+      const ids: string[] = own.filter((each) => !each.pending).map((each) => each.id);
+      // Models still pending are not ticked, so they do not count toward the most.
+      const tooMany = () => new Set([...(chosen.current ?? []), ...ids]).size > MOST_PICKED;
       for (let offset: number | null = 0; offset !== null; ) {
         const params = query(offset);
         params.set('limit', String(MOST_A_PAGE));
         const page: ModelPage = await readPage(params, stop.signal);
         stop.signal.throwIfAborted();
         ids.push(...page.models.filter((each) => !each.pending).map((each) => each.id));
-        offset = page.next;
+        offset = tooMany() ? null : page.next;
       }
-      const after = new Set([...(chosen.current ?? []), ...ids]);
-      if (after.size > MOST_PICKED) setNote(full);
+      if (tooMany()) setNote(full);
       else onPickAll?.(ids);
     } catch {
       if (late || !stop.signal.aborted) {
@@ -159,6 +179,10 @@ export function ModelList({
       }
     }
   }
+
+  const mine = new Set(own.map((each) => each.id));
+  const rows = [...own, ...models.filter((each) => !mine.has(each.id))];
+  const total = found ? found.total + own.length : 0;
 
   return (
     <div className="hd-models">
@@ -205,7 +229,7 @@ export function ModelList({
         {state === 'failed'
           ? 'The list could not be loaded.'
           : found
-            ? `${found.total} ${found.total === 1 ? 'model' : 'models'}. Prices are for a million tokens, about 750,000 words.`
+            ? `${total} ${total === 1 ? 'model' : 'models'}. Prices are for a million tokens, about 750,000 words.`
             : 'Loading models…'}
       </p>
       {onPickAll ? (
@@ -214,7 +238,7 @@ export function ModelList({
             type="button"
             className="hd-btn hd-btn--quiet"
             aria-label={label ? `Select all shown: ${label}` : undefined}
-            disabled={state !== 'ready' || picking || !found?.total}
+            disabled={state !== 'ready' || picking || !total}
             onClick={() => void pickAll()}
           >
             {picking ? 'Selecting…' : 'Select all shown'}
@@ -241,13 +265,14 @@ export function ModelList({
           if (box.scrollHeight - box.scrollTop - box.clientHeight < NEAR_END) void more();
         }}
       >
-        {models.map((model) => {
+        {rows.map((model) => {
           const about = (
             <>
               <span className="min-w-0 flex-1">
                 <strong>{model.name}</strong>
                 <ModelLabels model={model} />
                 <small>{model.id}</small>
+                {mine.has(model.id) ? <small>Only on your connections</small> : null}
               </span>
               {model.input_usd_per_million === null ||
               model.output_usd_per_million === null ? null : (
@@ -291,7 +316,7 @@ export function ModelList({
           </li>
         ) : null}
       </ul>
-      {found?.total === 0 && state === 'ready' ? (
+      {found && total === 0 && state === 'ready' ? (
         <p>No model matches. Try a shorter name or fewer filters.</p>
       ) : null}
     </div>
@@ -303,10 +328,15 @@ export function ModelPicker({
   name,
   label,
   initial,
+  workspace,
+  gone = [],
 }: {
   name: string;
   label: string;
   initial: readonly string[];
+  workspace?: string;
+  /** Saved names that can no longer be served. They stay until removed. */
+  gone?: readonly string[];
 }) {
   const [picked, setPicked] = useState(initial);
   const { changed } = useContext(FormState);
@@ -322,6 +352,7 @@ export function ModelPicker({
             {picked.map((id) => (
               <li key={id}>
                 {id}
+                {gone.includes(id) ? <small> No longer available</small> : null}
                 <button
                   type="button"
                   aria-label={`Remove ${id}`}
@@ -351,6 +382,7 @@ export function ModelPicker({
         )}
       </div>
       <ModelList
+        workspace={workspace}
         picked={picked}
         label={label}
         onPick={(id, on) =>
