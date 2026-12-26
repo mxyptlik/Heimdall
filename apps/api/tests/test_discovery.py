@@ -531,7 +531,8 @@ def test_a_model_without_a_price_or_limit_is_shown_as_pending_and_never_free(
 
     def listed(**params: str) -> list[dict[str, Any]]:
         params = {"search": "acme/", **params}
-        return client.get("/v1/catalog", params=params).json()["models"]
+        models: list[dict[str, Any]] = client.get("/v1/catalog", params=params).json()["models"]
+        return models
 
     shown = {m["id"]: m for m in listed(sort="cheapest")}
     assert list(shown)[0] == "acme/rocket-1" and len(shown) == 3

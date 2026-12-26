@@ -46,7 +46,7 @@ from .plan_routes import (
 from .plan_usage import PlanUsageStore, refusal_proves_used_up
 from .preferences import PreferenceStore
 from .provider import OpenRouter, ProviderRefused
-from .reader import TaskReader
+from .reader import make_readers
 from .receipts import show_receipt, show_tasks
 from .rediscovery import Priced, Rediscovery
 from .refresh import DEFAULT_INTERVAL, Refresher
@@ -134,13 +134,13 @@ def create_app(settings: Settings) -> FastAPI:
             if settings.sign_in is not None:
                 app.state.sign_in = SignIn(client, settings.sign_in)
             reader = None
-            if settings.reader is not None and settings.catalog is not None:
-                reader = TaskReader(
+            if settings.catalog is not None:
+                reader = make_readers(
                     client,
                     settings.provider_url,
                     settings.provider_key,
-                    settings.reader.model,
-                    settings.reader.input_usd_per_million,
+                    settings.reader,
+                    settings.reader_choices,
                     ledger,
                     settings.catalog.tasks,
                     spawn,
