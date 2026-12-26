@@ -9,6 +9,7 @@ import type {
   PlanUsageWindow,
 } from '@/lib/workspace-api';
 import { dollars } from '@/lib/workspace-words';
+import { ConnectionModels, MoveButtons, useConnectionOrder } from './connection-routing-controls';
 import { ActionButton, FormDialog } from './form-dialog';
 import { LocalTime } from './local-time';
 
@@ -259,6 +260,7 @@ function ConnectionActions({
           cannot be undone.
         </p>
       </FormDialog>
+      <ConnectionModels workspace={workspace} connection={connection} />
     </span>
   );
 }
@@ -278,6 +280,10 @@ export function Connections({
   canManage: boolean;
 }) {
   const connected = connections.map((each) => each.provider);
+  const order = useConnectionOrder(
+    workspace,
+    connections.map((each) => each.id),
+  );
   return (
     <>
       {available ? null : (
@@ -296,6 +302,21 @@ export function Connections({
           Only an owner or admin of this workspace can connect, change, or remove provider accounts.
         </p>
       )}
+      {canManage && connections.length > 1 ? (
+        <p className="hd-hint">
+          When two connections would serve equally well, the one higher in the list is used.
+        </p>
+      ) : null}
+      {order.pending ? (
+        <p role="status" className="hd-hint">
+          Saving the order…
+        </p>
+      ) : null}
+      {order.error ? (
+        <p role="alert" className="hd-error">
+          {order.error}
+        </p>
+      ) : null}
       {connections.length === 0 ? (
         <div className="hd-panel grid gap-2">
           <h2>No connections yet</h2>
@@ -309,7 +330,7 @@ export function Connections({
         </div>
       ) : (
         <ul className="hd-rows" aria-label="Connections">
-          {connections.map((connection) => {
+          {connections.map((connection, at) => {
             const renewal = renewalOf(connection);
             return (
               <li key={connection.id} className="hd-row">
@@ -350,6 +371,11 @@ export function Connections({
                       try it again after <LocalTime at={each.retry_at} />.
                     </span>
                   ))}
+                  {connection.models_off?.length ? (
+                    <span className="block text-sm">
+                      Turned off: {connection.models_off.join(', ')}
+                    </span>
+                  ) : null}
                   <span className="hd-hint block">
                     Renews: {renewal ? <LocalTime at={renewal} /> : 'unknown'}
                   </span>
@@ -359,6 +385,15 @@ export function Connections({
                     </span>
                   ) : null}
                 </span>
+                {canManage && connections.length > 1 ? (
+                  <MoveButtons
+                    label={connection.label}
+                    at={at}
+                    count={connections.length}
+                    pending={order.pending}
+                    move={order.move}
+                  />
+                ) : null}
                 {canManage ? (
                   <ConnectionActions workspace={workspace} connection={connection} />
                 ) : null}

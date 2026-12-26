@@ -8,7 +8,7 @@ import { UsageChart, UsageTotals } from '@/components/workspace/usage-chart';
 import { pauseKey } from '@/lib/workspace-actions';
 import { api, type Key, type Usage } from '@/lib/workspace-api';
 import { load, Problem } from '@/lib/workspace-page';
-import { ACCESS_TEXT, spending } from '@/lib/workspace-words';
+import { ACCESS_TEXT, goneFrom, spending } from '@/lib/workspace-words';
 
 export const metadata = { title: 'API key', robots: { index: false } };
 
@@ -34,6 +34,21 @@ export default async function KeyPage({
     return <Problem what="Key" why={why} email={me.email} />;
   }
   const paused = key.status === 'paused';
+  // Only a key kept to a list can name a model that has since gone.
+  const [listed, own] = key.models.length
+    ? await Promise.all([
+        api<{ leaf_ids: readonly string[] }>('/v1/catalog/tree'),
+        api<{ models: readonly { id: string }[] }>(`/v1${home}/models`),
+      ])
+    : [null, null];
+  const gone =
+    listed?.ok && own?.ok
+      ? goneFrom(
+          key.models,
+          listed.value.leaf_ids,
+          own.value.models.map((each) => each.id),
+        )
+      : [];
 
   return (
     <Shell email={me.email} workspace={workspace} page="/keys">
@@ -55,7 +70,7 @@ export default async function KeyPage({
         </p>
       ) : key.status === 'revoked' ? null : (
         <div className="flex flex-wrap gap-3">
-          <KeyActions workspace={workspace.id} current={key} />
+          <KeyActions workspace={workspace.id} current={key} gone={gone} />
           <ActionButton
             action={pauseKey}
             fields={{ workspace: workspace.id, key: key.id, paused: String(!paused) }}
@@ -76,7 +91,11 @@ export default async function KeyPage({
         <div>
           <dt>Models</dt>
           <dd className="[overflow-wrap:anywhere]">
-            {key.models.length ? key.models.join(', ') : 'Any this workspace allows'}
+            {key.models.length
+              ? key.models
+                  .map((each) => (gone.includes(each) ? `${each} (No longer available)` : each))
+                  .join(', ')
+              : 'Any this workspace allows'}
           </dd>
         </div>
         <div>
