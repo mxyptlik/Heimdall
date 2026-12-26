@@ -12,7 +12,17 @@ from heimdall_api import db
 from heimdall_api.access import Access, Key, Limits, digest
 from heimdall_api.errors import ApiError
 from heimdall_api.keys import allowed_workspace_models
-from heimdall_api.ledger import Ending, Hold, KeyRevoked, Ledger, Lookup, OverKeyLimit, Usage
+from heimdall_api.ledger import (
+    Ending,
+    Hold,
+    KeyReused,
+    KeyRevoked,
+    Ledger,
+    Lookup,
+    OverKeyLimit,
+    Replay,
+    Usage,
+)
 from heimdall_api.preferences import Preferences, narrowed
 from heimdall_api.secret import START, make_secret, mistyped
 
@@ -563,3 +573,37 @@ async def test_a_malformed_idempotency_key_is_not_counted(
         assert sent.status_code == 200, sent.text
     limited = await gateway.client.post("/v1/chat/completions", json=CHAT, headers=headers)
     assert code_of(limited) == (429, "TOO_MANY_REQUESTS")
+
+
+async def test_another_key_cannot_replay_a_stored_answer(
+    gateway: Gateway, upstream: Upstream, home: tuple[Browser, str]
+) -> None:
+    owner, workspace = home
+    first = (await make(owner, workspace, name="one"))["key"]
+    second = (await make(owner, workspace, name="two"))["key"]
+
+    async def send(secret: str) -> httpx.Response:
+        headers = {"Authorization": f"Bearer {secret}", "Idempotency-Key": "same"}
+        return await gateway.client.post("/v1/chat/completions", json=CHAT, headers=headers)
+
+    answered = await send(first)
+    assert answered.status_code == 200, answered.text
+    other = await send(second)
+    assert (other.status_code, other.json()["error"]["code"]) == (422, "IDEMPOTENCY_KEY_REUSED")
+    again = await send(first)
+    assert again.headers["idempotency-replayed"] == "true" and again.content == answered.content
+    assert len(upstream.calls) == 1
+
+
+async def test_another_key_cannot_take_a_replay_when_reserving(pool: db.Database) -> None:
+    """The second way to a stored answer: the claim itself, when two calls start together."""
+    access, name, ((_, one), (_, two)) = await admitted_workspace(pool)
+    ledger = Ledger(pool, 60)
+    rest: Any = (b"h", "same", "chat", "m", {}, None)
+    first = Hold(uuid.uuid4(), uuid.uuid4(), one)
+    await ledger.reserve(name, "m", 1, *rest, hold=first)
+    await ledger.settle(first, Usage(1), Ending("succeeded", response=b"private"))
+    with pytest.raises(KeyReused):
+        await ledger.reserve(name, "m", 1, *rest, hold=Hold(uuid.uuid4(), uuid.uuid4(), two))
+    again = await ledger.reserve(name, "m", 1, *rest, hold=Hold(uuid.uuid4(), uuid.uuid4(), one))
+    assert isinstance(again, Replay) and again.response == b"private"

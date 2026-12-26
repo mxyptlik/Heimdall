@@ -537,7 +537,7 @@ class Ledger:
                 raise known from exc
         if row is None or not row["claimed"]:
             async with self._pool.acquire(timeout=10) as conn:
-                return await self._earlier(conn, workspace, key, body_hash)
+                return await self._earlier(conn, workspace, key, body_hash, hold.api_key)
         if chosen_memory is not None:
             self._memories[hold.request_id] = chosen_memory
         return hold
@@ -1575,7 +1575,9 @@ class Ledger:
             )
         return {"tasks": tasks[::-1], "models": models, "outcomes": outcomes, "signs": signs}
 
-    async def replay(self, workspace: str, key: str, body_hash: bytes) -> Replay | None:
+    async def replay(
+        self, workspace: str, key: str, body_hash: bytes, api_key: uuid.UUID | None = None
+    ) -> Replay | None:
         """The stored answer if this key has been used, or None if it is new."""
         async with self._pool.acquire(timeout=10) as conn:
             used = await conn.fetchval(
@@ -1583,7 +1585,7 @@ class Ledger:
                 workspace,
                 key,
             )
-            return await self._earlier(conn, workspace, key, body_hash) if used else None
+            return await self._earlier(conn, workspace, key, body_hash, api_key) if used else None
 
     async def session(self, workspace: str, *keys: bytes) -> asyncpg.Record | None:
         """What is saved under the first of these keys that is known."""
@@ -1728,10 +1730,14 @@ class Ledger:
 
     @staticmethod
     async def _earlier(
-        conn: asyncpg.pool.PoolConnectionProxy, workspace: str, key: str | None, body_hash: bytes
+        conn: asyncpg.pool.PoolConnectionProxy,
+        workspace: str,
+        key: str | None,
+        body_hash: bytes,
+        api_key: uuid.UUID | None,
     ) -> Replay:
         row = await conn.fetchrow(
-            "SELECT id, body_hash, state, response,"
+            "SELECT id, body_hash, state, response, api_key_id,"
             " response_expires_at <= now() AS expired FROM core.requests"
             " WHERE workspace_id = $1 AND idempotency_key = $2",
             workspace,
@@ -1739,7 +1745,8 @@ class Ledger:
         )
         if row is None:  # the first call was just released; a retry will succeed
             raise StillRunning
-        if row["body_hash"] != body_hash:
+        # An answer belongs to the API key that asked. A replaced secret keeps the same id.
+        if row["api_key_id"] not in (None, api_key) or row["body_hash"] != body_hash:
             raise KeyReused
         if row["state"] == "running":
             raise StillRunning

@@ -198,7 +198,7 @@ class Answers:
         stream = body.get("stream", False)
         if key is not None:
             async with ledger_errors():
-                earlier = await ledger.replay(workspace_id, key, digest)
+                earlier = await ledger.replay(workspace_id, key, digest, api_key.id)
             if earlier is not None:
                 return replayed(earlier, stream)
 
