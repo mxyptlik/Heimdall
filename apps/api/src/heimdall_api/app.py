@@ -35,7 +35,7 @@ from .mail import Mailer
 from .model_list import model_list_route
 from .money import nanos_to_usd
 from .offer_store import OfferStore
-from .people import Wishes, operator_routes, sign_in_routes
+from .people import Wishes, operator_routes, show_own_key, sign_in_routes
 from .plan_routes import (
     PlanUsageRefresher,
     keep_plan_usage,
@@ -101,7 +101,7 @@ def create_app(settings: Settings) -> FastAPI:
         )
         try:
             await db.migrate(pool)
-            ledger = Ledger(pool, lease)
+            ledger = Ledger(pool, lease, settings.own_key_spend)
             access = Access(pool)
             limits = Limits(
                 settings.cap_nanos, settings.requests_per_minute, settings.concurrent_requests
@@ -112,7 +112,7 @@ def create_app(settings: Settings) -> FastAPI:
             )
             app.state.ledger = ledger
             app.state.access = access
-            app.state.preferences = PreferenceStore(pool)
+            app.state.preferences = PreferenceStore(pool, settings.own_key_spend)
             app.state.connections = ConnectionStore(pool, settings.connection_secret)
             backoff = settings.plan_backoff
             plan_usage = PlanUsageStore(pool, backoff=backoff)
@@ -352,6 +352,11 @@ def create_app(settings: Settings) -> FastAPI:
         try:
             balance = await app.state.ledger.balance(key.workspace)
             own = await key_usage(app.state.ledger.pool, key.id)
+            of_keys = (
+                await app.state.ledger.own_balance(key.workspace)
+                if settings.own_key_spend
+                else None
+            )
         except DB_ERRORS as exc:
             raise ledger_down() from exc
         return {
@@ -361,6 +366,15 @@ def create_app(settings: Settings) -> FastAPI:
             "spent": nanos_to_usd(balance.spent_nanos),
             "remaining": nanos_to_usd(max(0, balance.left_nanos)),
             "key": own,
+            **(
+                {}
+                if of_keys is None
+                else {
+                    "own_key": show_own_key(
+                        of_keys.limit_nanos, of_keys.held_nanos, of_keys.spent_nanos
+                    )
+                }
+            ),
         }
 
     @app.get("/v1/models")
@@ -463,6 +477,7 @@ def create_app(settings: Settings) -> FastAPI:
                 sign_up,
                 lambda: app.state.connections,
                 lambda: app.state.plan_usage,
+                settings.own_key_spend,
             )
         )
     if settings.operator_key:

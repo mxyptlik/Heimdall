@@ -84,6 +84,23 @@ export default async function OverviewPage({ params }: Params) {
           <Link href={`${home}/usage`}>See what it was spent on</Link>
         </p>
       </section>
+      {workspace.own_key ? (
+        <section aria-labelledby="own-spending" className="hd-panel">
+          <h2 id="own-spending">Spending on your own provider keys</h2>
+          <p className="mt-2">
+            <strong className="text-2xl">{dollars(workspace.own_key.spent)}</strong>{' '}
+            <span className="hd-hint">
+              {workspace.own_key.limit === null
+                ? 'with no limit'
+                : `of ${dollars(workspace.own_key.limit)}`}
+            </span>
+          </p>
+          <p className="hd-hint mt-3">
+            Your provider bills you for this. It does not count toward the limit above.{' '}
+            <Link href={`${home}/settings`}>Settings</Link>
+          </p>
+        </section>
+      ) : null}
       {routing.ok ? (
         <p>
           Heimdall is set to{' '}

@@ -69,6 +69,8 @@ class Settings:
     google_api_key: str | None = field(default=None, repr=False)
     reader_choices: tuple[ReaderSettings, ...] = ()
     """Decision models a workspace may choose instead of `reader`. Empty: only that, or none."""
+    own_key_spend: bool = False
+    """Whether calls on a workspace's own key count against its own limit, not the cap."""
 
     @property
     def models(self) -> Mapping[str, Model]:
@@ -193,6 +195,13 @@ def _provider_url(env: Mapping[str, str]) -> str:
     return url
 
 
+def _switch(env: Mapping[str, str], name: str) -> bool:
+    given = env.get(name, "").strip().lower()
+    if given not in ("", "off", "on"):
+        raise ConfigError(f"{name} must be on or off")
+    return given == "on"
+
+
 def _plan_backoff(env: Mapping[str, str]) -> tuple[float, int, float]:
     """Unknown-renewal waits: start seconds, growth factor and cap seconds.
 
@@ -311,4 +320,5 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         openai_api_key=openai_api_key,
         anthropic_api_key=anthropic_api_key,
         google_api_key=google_api_key,
+        own_key_spend=_switch(env, "HEIMDALL_OWN_KEY_SPEND"),
     )

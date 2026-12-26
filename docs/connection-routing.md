@@ -41,9 +41,29 @@ Decided by the user on 2026-12-24: **switching to a paid connection is on by def
 
 - While connecting one, the page says so in plain words, with the switch beside it: "When your plan runs out, Heimdall carries on with this account, and you pay for what it uses. You can turn this off here or later in Settings."
 - The switch belongs to each paid connection. When it is off, that connection is used only if the user names it.
-- The spending cap always holds, switched on or not.
+- The spending cap always holds, switched on or not. With `HEIMDALL_OWN_KEY_SPEND=on`, calls on a workspace's own pay-as-you-go connections are held to the workspace's own limit instead, and calls on its plan connections to no money limit (see below).
 - The usage page and the receipt show when a request went to a paid connection, and which connection it was. They say "A plan ran out" only with proof: the plan's usage figures show a limit used up, or its refusal said that money, credit or a spending limit was gone. A rate limit, an outage or a bare status is not proof, and every plan passed over as used up or resting must be proven. Otherwise they say only that the first connection could not serve the request. A move from one paid connection to another is never called a plan running out.
 - When the plan renews, new conversations use it again, and one already on a paid connection moves back to it at its next safe point, even though the first request there reads the history uncached. It never moves back while a tool call is open, when a connection was named, or by changing the model. Where the renewal time is unknown, that request is also the probe: a refusal before any answer sends it on the paid connection again. A forced move (the connection is refused or used up) can still happen inside a tool loop. Parallel tool loops sharing one conversation may see a later step move.
+
+## Spending on a workspace's own keys
+
+Off unless `HEIMDALL_OWN_KEY_SPEND=on`. When on:
+
+- A call on a stored connection does not count against the operator's cap. It counts against the workspace's own limit, which is one running total that never starts again. There is no limit until an owner or admin sets one (`PUT /v1/workspaces/{id}/own-key-limit`).
+- **No money limit ever refuses, delays or slows a call on a plan connection** (decided by the owner on 2026-12-26), even while the plan charges the workspace's balance: not the workspace's own limit, not the API key's limit, not the operator's cap. So **a plan that charges your balance can take the total past the limit**, by any amount.
+- Pay-as-you-go connections stop at the workspace's own limit and at the API key's limit, also after a switch from a plan, whether between requests, inside a conversation or as a backup.
+- A call through a flat-fee plan is left out of both limits' totals only when the provider's reply says the plan covered it (OpenCode's `usage.opencode.billing_source` of `go`, `go-plus` or `free`). `balance`, `byok`, anything else, no word at all, or a cost that stays unknown all count, and so lower what is left for pay-as-you-go calls.
+
+**What can still refuse a plan call:** a suspended workspace, a revoked, paused or expired API key, the limit on calls running at once, the limit on requests per minute, the workspace's connection and model rules, and the provider itself. None of these is a money limit.
+
+**An older server during an update** applies the limits as it always did, so it can still refuse a plan call by the operator's cap or the key's limit. Its recount of a key's limit, and its own settling, leave covered calls in the key's stored total; newer servers take them off when they read it, so only the older server counts them.
+
+- While a call runs, its whole hold counts.
+- Receipts and usage records keep every cost.
+
+**Turning it on.** Update every server with the switch off, then turn it on everywhere. The database keeps the totals right whichever server finishes a call. An old server still counts its own calls against the operator's cap, and shows the two together.
+
+**Turning it off** is safe at any time: new calls count against the cap again, and what was already counted apart stays apart.
 
 ## Subscriptions and provider accounts
 
