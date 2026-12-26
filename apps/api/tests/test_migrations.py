@@ -633,6 +633,7 @@ async def test_0029_only_adds_a_column_and_leaves_existing_data_unchanged() -> N
                 rows = await pool.fetch(
                     "SELECT table_name, column_name, data_type, is_nullable, column_default"
                     " FROM information_schema.columns WHERE table_schema = 'core'"
+                    " AND table_name <> 'connection_model_lists'"  # 0031, a new table
                 )
                 return {tuple(row.values()) for row in rows}
 
