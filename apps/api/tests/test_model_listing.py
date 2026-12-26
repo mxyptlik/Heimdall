@@ -1,13 +1,14 @@
 """`/v1/models` lists what a request naming each model could reach."""
 
 import threading
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.routing import APIRoute
 
-from heimdall_api import rediscovery
+from heimdall_api import model_listing, rediscovery
 from heimdall_api.access import Person
 from heimdall_api.connection_policy import ConnectionTarget
 from heimdall_api.connection_service import ConnectionService
@@ -263,3 +264,73 @@ async def test_a_resting_model_stays_listed(database_url: str, tmp_path: Path) -
             patch.setattr(ConnectionService, "_without_withdrawn", recording)
             assert await listed(world) == {X, Y}
         assert seen and not any(seen)
+
+
+def count_builds(service: Any) -> list[str]:
+    """The thread of each catalog build from now on."""
+    builds: list[str] = []
+    real = service._offer_catalog
+
+    def counting(*args: Any, **kwargs: Any) -> Any:
+        builds.append(threading.current_thread().name)
+        return real(*args, **kwargs)
+
+    service._offer_catalog = counting
+    return builds
+
+
+async def test_a_repeat_listing_builds_nothing_and_any_change_shows(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path, pool_file=False, catalog=two_models()) as world:
+        await world.connect("openrouter", KEYS["openrouter"], label="O", offers=both())
+        service = world.app.state.connection_service
+        builds = count_builds(service)
+        assert await listed(world) == {X, Y}
+        assert await listed(world) == {X, Y}
+        assert len(builds) == 1
+        assert builds[0].startswith("listing")
+
+        async def changed(expected: set[str]) -> None:
+            before = len(builds)
+            assert await listed(world) == expected
+            assert await listed(world) == expected
+            assert len(builds) == before + 1
+
+        await world.pool.execute("UPDATE core.connections SET models_off = $1", [X])
+        await changed({Y})
+        await world.pool.execute("UPDATE core.connections SET models_off = '{}'")
+        await narrow_key(world, models=[Y])
+        await changed({Y})
+        await narrow_key(world, models=[])
+        await save_prefs(world, blocked=frozenset({Y}))
+        await changed({X})
+        await save_prefs(world)
+        clock = service._clock
+        service._clock = lambda: clock() + timedelta(days=1)
+        await changed({X, Y})
+        service._clock = clock
+        await changed({X, Y})
+        (stored,) = await service._connections.every(world.workspace)
+        service.withdraw_model(stored.id, Y)
+        await changed({X})
+        present = service._offers.present
+
+        async def unpriced(provider: str) -> Any:
+            return [o.model_copy(update={"prices": ()}) for o in await present(provider)]
+
+        service._offers.present = unpriced
+        await changed(set())
+
+
+async def test_what_is_kept_is_bounded(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(model_listing, "KEPT_LISTS", 1)
+    async with running_app(database_url, tmp_path, pool_file=False, catalog=two_models()) as world:
+        await world.connect("openrouter", KEYS["openrouter"], label="O", offers=both())
+        builds = count_builds(world.app.state.connection_service)
+        for blocked in (Y, X, Y):
+            await save_prefs(world, blocked=frozenset({blocked}))
+            await listed(world)
+        assert len(builds) == 3
