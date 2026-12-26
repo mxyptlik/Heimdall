@@ -7,7 +7,7 @@ from math import inf
 from typing import Literal
 
 from .effort import step
-from .gates import how_far_back
+from .gates import UNPROVEN, how_far_back
 from .shortlist import Place, Shortlist
 
 Setting = Literal["best", "balanced", "save"]
@@ -51,7 +51,7 @@ def make_field(order: Sequence[Place], setting: Setting) -> Field:
     failing = [p for p in order if how_far_back(p.against) == 2]
     usable = [p for p in order if how_far_back(p.against) != 2]
     passers = _passers(usable or failing)
-    close = _close(passers, CLOSENESS[setting])
+    close = _no_cheaper_newcomers(_close(passers, CLOSENESS[setting]))
     reason: Reason
     if not passers:
         reason = "strongest_below_pass_mark"
@@ -121,6 +121,16 @@ def _passers(places: Sequence[Place]) -> list[Place]:
 def _close(passers: Sequence[Place], closeness: float) -> list[Place]:
     best = max((p.estimate.cautious for p in passers), default=0.0)
     return [p for p in passers if p.estimate.cautious >= best - closeness]
+
+
+def _no_cheaper_newcomers(close: list[Place]) -> list[Place]:
+    """An untested model competes on cost only if it is rated above every tested one here."""
+    untested = [p for p in close if any(r.name == UNPROVEN for r in p.against)]
+    tested = [p for p in close if p not in untested]
+    if not tested:
+        return close
+    bar = max(p.estimate.cautious for p in tested)
+    return tested + [p for p in untested if p.estimate.cautious > bar]
 
 
 def _models(places: Iterable[Place]) -> int:

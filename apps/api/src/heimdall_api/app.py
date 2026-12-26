@@ -21,6 +21,7 @@ from .calls import Calls, Plan
 from .config import ConfigError, Settings, load_settings
 from .connection_service import ConnectionService
 from .connections import ConnectionStore
+from .discovery import Discovered
 from .errors import ApiError, invalid
 from .formats import FORMATS, Format
 from .generate import Answers
@@ -46,6 +47,7 @@ from .preferences import PreferenceStore
 from .provider import OpenRouter, ProviderRefused
 from .reader import TaskReader
 from .receipts import show_receipt, show_tasks
+from .rediscovery import Rediscovery
 from .refresh import DEFAULT_INTERVAL, Refresher
 from .routing import AUTO, Router
 from .signin import SignIn
@@ -79,6 +81,9 @@ def create_app(settings: Settings) -> FastAPI:
     table = None if settings.pool is None else Router(settings.pool)
     live = None if settings.catalog is None else LiveRouter(settings.catalog)
     models = settings.models
+    # For pricing a call. Found models are added and none is taken out, as a request may be midway.
+    priced = dict(models)
+    wishes: Wishes | None = None
 
     def spawn[T](work: Coroutine[Any, Any, T]) -> asyncio.Task[T]:
         """Run work that must finish even if its request goes away."""
@@ -184,7 +189,7 @@ def create_app(settings: Settings) -> FastAPI:
                 reader,
                 live,
                 table,
-                models,
+                priced,
                 spawn,
                 connections=connection_service,
             )
@@ -217,6 +222,20 @@ def create_app(settings: Settings) -> FastAPI:
                 backoff=backoff,
             )
             app.state.plan_refresher = plan_refresher
+            finder = None
+            if live is not None and settings.catalog is not None:
+                router, choosing = live, wishes
+                assert choosing is not None  # noqa: S101 - made with the catalog
+
+                def take(found: Discovered) -> None:
+                    priced.update(found.routing.models)
+                    router.reload(found.routing)
+                    choosing.reload(found.listing, found.routing.known)
+                    connection_service.set_cards(found.matching)
+
+                rediscovery = Rediscovery(settings.catalog, app.state.offers, take)
+                await rediscovery.try_check()  # So that a restart loses no model.
+                finder = asyncio.create_task(rediscovery.keep())
             keeper = asyncio.create_task(
                 keep_books(
                     ledger,
@@ -241,6 +260,10 @@ def create_app(settings: Settings) -> FastAPI:
                 yield
             finally:
                 keeper.cancel()
+                if finder is not None:
+                    finder.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await finder
                 if offer_keeper is not None:
                     offer_keeper.cancel()
                 if plan_keeper is not None:
@@ -399,11 +422,11 @@ def create_app(settings: Settings) -> FastAPI:
         mount(each)
     app.include_router(key_log_route(key_used, lambda: app.state.ledger))
     app.include_router(key_usage_route(key_used, lambda: app.state.ledger))
-    wishes = None
     if settings.catalog is not None:
         known = settings.catalog.known
-        wishes = Wishes(lambda: app.state.preferences, settings.catalog.cards, known)
-        app.include_router(model_list_route(settings.catalog.cards))
+        listed = Wishes(lambda: app.state.preferences, settings.catalog.cards, known)
+        wishes = listed
+        app.include_router(model_list_route(lambda: listed.cards))
     mailer = None
     sign_up = None
     if settings.sign_up_cap_nanos is not None:
