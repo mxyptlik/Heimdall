@@ -44,6 +44,7 @@ from .plan_usage import (
     classify_error,
     fetch_opencode_go_usage,
     fetch_openrouter_credits,
+    proves_used_up,
     refusal_proves_used_up,
     safe_code,
     safe_kind,
@@ -126,6 +127,7 @@ def show_plan_snapshot(
             "used": None,
             "remaining": None,
             "limit": None,
+            "ran_out_at": None,
         }
     return {
         "connection_id": None if snapshot.connection_id is None else str(snapshot.connection_id),
@@ -145,6 +147,7 @@ def show_plan_snapshot(
         "used": _decimal(snapshot.used),
         "remaining": _decimal(snapshot.remaining),
         "limit": _decimal(snapshot.limit),
+        "ran_out_at": _iso(snapshot.ran_out_at) if proves_used_up(snapshot) else None,
     }
 
 
