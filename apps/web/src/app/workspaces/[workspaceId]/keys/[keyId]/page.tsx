@@ -6,7 +6,8 @@ import { LocalTime } from '@/components/workspace/local-time';
 import { PageHead, Shell } from '@/components/workspace/shell';
 import { UsageChart, UsageTotals } from '@/components/workspace/usage-chart';
 import { pauseKey } from '@/lib/workspace-actions';
-import { api, type Key, type Usage } from '@/lib/workspace-api';
+import { connectionText } from '@/lib/connection-targets';
+import { api, type ConnectionTargetChoice, type Key, type Usage } from '@/lib/workspace-api';
 import { load, Problem } from '@/lib/workspace-page';
 import { ACCESS_TEXT, goneFrom, spending } from '@/lib/workspace-words';
 
@@ -23,10 +24,14 @@ export default async function KeyPage({
   const { me, workspace } = loaded;
   const home = `/workspaces/${encodeURIComponent(workspace.id)}`;
   const id = encodeURIComponent(keyId);
-  const [found, usage] = await Promise.all([
+  const [found, usage, options] = await Promise.all([
     api<{ keys: readonly Key[] }>(`/v1${home}/keys`),
     api<Usage>(`/v1${home}/usage?key=${id}`),
+    api<{ available_connection_targets: readonly ConnectionTargetChoice[] }>(
+      `/v1${home}/keys/options`,
+    ),
   ]);
+  const targets = options.ok ? options.value.available_connection_targets : undefined;
   if (!found.ok) return <Problem what="Key" why={found} email={me.email} />;
   const key = found.value.keys.find(({ id }) => id === keyId);
   if (!key) {
@@ -60,7 +65,7 @@ export default async function KeyPage({
         </p>
       ) : key.status === 'revoked' ? null : (
         <div className="flex flex-wrap gap-3">
-          <KeyActions workspace={workspace.id} current={key} gone={gone} />
+          <KeyActions workspace={workspace.id} current={key} gone={gone} targets={targets} />
           <ActionButton
             action={pauseKey}
             fields={{ workspace: workspace.id, key: key.id, paused: String(!paused) }}
@@ -86,6 +91,17 @@ export default async function KeyPage({
                   .map((each) => (gone.includes(each) ? `${each} (Not available now)` : each))
                   .join(', ')
               : 'Any this workspace allows'}
+          </dd>
+        </div>
+        <div>
+          <dt>Connections</dt>
+          <dd className="[overflow-wrap:anywhere]">
+            {connectionText(
+              key.connection_mode,
+              key.connection_targets,
+              targets ?? [],
+              'Any this workspace allows',
+            )}
           </dd>
         </div>
         <div>

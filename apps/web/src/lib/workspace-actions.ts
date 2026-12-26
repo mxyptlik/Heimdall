@@ -4,6 +4,8 @@ import { revalidatePath } from 'next/cache';
 import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import type { ActionState } from './action-state';
+import { CONNECTION_ERRORS, MODEL_ERRORS } from './connection-controls';
+import { targetFrom } from './connection-targets';
 import { api, type Connection, type Routing } from './workspace-api';
 
 /** Changes made on the `/workspaces` pages. Each passes one request to the API. */
@@ -37,8 +39,24 @@ function noneChosen(form: FormData): boolean {
   return text(form, 'scope') === 'some' && names(form, 'models').length === 0;
 }
 
+/** Whether a key was to be kept to connections without choosing one, which would mean any. */
+function noKeyTarget(form: FormData): boolean {
+  return text(form, 'connection_scope') === 'some' && names(form, 'targets').length === 0;
+}
+
+/** The connections a key is kept to, only if its form changed them. */
+function keyTargets(form: FormData): Record<string, unknown> {
+  const scope = text(form, 'connection_scope');
+  if (!scope) return {};
+  const chosen = scope === 'some' ? names(form, 'targets') : [];
+  // Sending them unchanged could be refused, and would stop every other setting being saved.
+  if (chosen.join() === names(form, 'targets_before').join()) return {};
+  return { connection_targets: chosen.map(targetFrom) };
+}
+
 export async function createKey(_: ActionState | null, form: FormData): Promise<ActionState> {
   if (noneChosen(form)) return { ok: false, message: NONE_CHOSEN };
+  if (noKeyTarget(form)) return { ok: false, message: CONNECTION_ERRORS.needConnections };
   return change<{ key: string }>(form, '/keys', 'POST', keySettings(form), ({ key }) => ({
     message: '',
     secret: key,
@@ -63,6 +81,7 @@ function keySettings(form: FormData): Record<string, unknown> {
     limit_usd: limit || null,
     limit_period: text(form, 'period') || null,
     requests_per_minute: perMinute ? Number(perMinute) : null,
+    ...keyTargets(form),
     ...(days === 'keep' ? {} : { expires_in_days: days ? Number(days) : null }),
   };
 }
@@ -73,6 +92,7 @@ function keyPath(form: FormData): string {
 
 export async function changeKey(_: ActionState | null, form: FormData): Promise<ActionState> {
   if (noneChosen(form)) return { ok: false, message: NONE_CHOSEN };
+  if (noKeyTarget(form)) return { ok: false, message: CONNECTION_ERRORS.needConnections };
   return change(form, keyPath(form), 'PATCH', keySettings(form), () => ({ message: 'Saved.' }));
 }
 
@@ -183,13 +203,25 @@ async function forgetSignIn(): Promise<void> {
 
 export async function setRouting(_: ActionState | null, form: FormData): Promise<ActionState> {
   if (noneChosen(form)) return { ok: false, message: NONE_CHOSEN };
+  const scope = text(form, 'scope');
+  const [pinned] = names(form, 'pinned');
+  if (scope === 'one' && !pinned) return { ok: false, message: MODEL_ERRORS.needPinned };
+  // Each of these is sent only when the form holds it, so what it does not show is kept.
+  const mode = text(form, 'connection_mode');
+  const targets = mode === 'any' ? [] : names(form, 'targets').map(targetFrom);
+  if (mode && mode !== 'any' && targets.length === 0) {
+    return { ok: false, message: CONNECTION_ERRORS.needConnections };
+  }
   return change<Routing>(
     form,
     '/routing',
     'PUT',
     {
       setting: text(form, 'setting'),
-      models: text(form, 'scope') === 'any' ? [] : names(form, 'models'),
+      models: scope === 'any' || scope === 'one' ? [] : names(form, 'models'),
+      ...(scope === 'one' ? { pinned_model: pinned } : {}),
+      ...(scope !== 'one' && flag(form, 'had_pin') ? { pinned_model: null } : {}),
+      ...(mode ? { connection_mode: mode, connection_targets: targets } : {}),
       blocked: names(form, 'blocked'),
       no_training: form.get('no_training') === 'on',
       // The version this form was filled from, so another person's change is not overwritten.

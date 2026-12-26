@@ -3,7 +3,13 @@ import { CreateKey } from '@/components/workspace/key-dialogs';
 import { KeyBadge } from '@/components/workspace/key-badge';
 import { LocalTime } from '@/components/workspace/local-time';
 import { PageHead, Shell } from '@/components/workspace/shell';
-import { agentAddress, api, type Key, type KeyEvent } from '@/lib/workspace-api';
+import {
+  agentAddress,
+  api,
+  type ConnectionTargetChoice,
+  type Key,
+  type KeyEvent,
+} from '@/lib/workspace-api';
 import { load, Problem } from '@/lib/workspace-page';
 import { eventText, spending } from '@/lib/workspace-words';
 
@@ -52,9 +58,12 @@ export default async function KeysPage({ params }: { params: Promise<{ workspace
   const { me, workspace } = loaded;
   const home = `/workspaces/${encodeURIComponent(workspace.id)}`;
   const manages = workspace.role === 'owner' || workspace.role === 'admin';
-  const [found, events] = await Promise.all([
+  const [found, events, options] = await Promise.all([
     api<{ keys: readonly Key[] }>(`/v1${home}/keys`),
     manages ? api<{ events: readonly KeyEvent[] }>(`/v1${home}/key-events`) : null,
+    api<{ available_connection_targets: readonly ConnectionTargetChoice[] }>(
+      `/v1${home}/keys/options`,
+    ),
   ]);
   if (!found.ok) return <Problem what="Keys" why={found} email={me.email} />;
   const keys = [...found.value.keys].reverse();
@@ -63,7 +72,11 @@ export default async function KeysPage({ params }: { params: Promise<{ workspace
   // Always in the same place: if it moved when the first key appears, the new key would vanish.
   const create =
     workspace.status === 'active' ? (
-      <CreateKey workspace={workspace.id} address={agentAddress()} />
+      <CreateKey
+        workspace={workspace.id}
+        address={agentAddress()}
+        targets={options.ok ? options.value.available_connection_targets : undefined}
+      />
     ) : null;
 
   return (

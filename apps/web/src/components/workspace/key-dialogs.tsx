@@ -1,19 +1,31 @@
 'use client';
 
 import { useState } from 'react';
-import type { Key } from '@/lib/workspace-api';
+import { targetKey } from '@/lib/connection-targets';
+import type { ConnectionTargetChoice, Key } from '@/lib/workspace-api';
 import { changeKey, createKey, replaceKey, revokeKey } from '@/lib/workspace-actions';
 import { ACCESS_TEXT } from '@/lib/workspace-words';
 import { AmountChoice, RadioCards } from './choices';
 import { Connect } from './connect';
 import { FormDialog } from './form-dialog';
 import { ModelPicker } from './model-list';
+import { TargetPicker } from './target-picker';
 
 /** `5.000000000` as `5`, so it matches the amounts on offer. */
 const plain = (amount: string | null | undefined) => (amount ? String(Number(amount)) : '');
 
-function KeyFields({ current, gone = [] }: { current?: Key; gone?: readonly string[] | undefined }) {
+function KeyFields({
+  current,
+  gone = [],
+  targets,
+}: {
+  targets?: readonly ConnectionTargetChoice[] | undefined;
+  current?: Key;
+  gone?: readonly string[] | undefined;
+}) {
   const [scope, setScope] = useState(current?.models.length ? 'some' : 'any');
+  const before = (current?.connection_targets ?? []).map(targetKey);
+  const [connections, setConnections] = useState(before.length ? 'some' : 'any');
   const soon = current?.expires_at ? current.expires_at.slice(0, 10) : 'never';
   return (
     <>
@@ -74,7 +86,7 @@ function KeyFields({ current, gone = [] }: { current?: Key; gone?: readonly stri
           options={Object.entries(ACCESS_TEXT).map(([value, text]) => ({ value, ...text }))}
         />
       )}
-      <details className="hd-more" open={Boolean(current?.models.length)}>
+      <details className="hd-more" open={Boolean(current?.models.length || before.length)}>
         <summary>More limits</summary>
         <div className="grid gap-5 pt-4">
           <AmountChoice
@@ -108,13 +120,39 @@ function KeyFields({ current, gone = [] }: { current?: Key; gone?: readonly stri
               goneText="Not available now"
             />
           ) : null}
+          {targets ? (
+            <>
+              <input type="hidden" name="targets_before" value={before.join('\n')} />
+              <RadioCards
+                name="connection_scope"
+                legend="Connections it may use"
+                initial={connections}
+                onPick={setConnections}
+                options={[
+                  { value: 'any', name: 'Any connection this workspace allows' },
+                  { value: 'some', name: 'Only connections I choose' },
+                ]}
+              />
+              {connections === 'some' ? (
+                <TargetPicker legend="Chosen connections" choices={targets} initial={before} />
+              ) : null}
+            </>
+          ) : null}
         </div>
       </details>
     </>
   );
 }
 
-export function CreateKey({ workspace, address }: { workspace: string; address: string | null }) {
+export function CreateKey({
+  workspace,
+  address,
+  targets,
+}: {
+  workspace: string;
+  address: string | null;
+  targets?: readonly ConnectionTargetChoice[] | undefined;
+}) {
   return (
     <FormDialog
       trigger="Create key"
@@ -132,7 +170,7 @@ export function CreateKey({ workspace, address }: { workspace: string; address: 
         </details>
       )}
     >
-      <KeyFields />
+      <KeyFields targets={targets} />
     </FormDialog>
   );
 }
@@ -141,7 +179,9 @@ export function KeyActions({
   workspace,
   current,
   gone,
+  targets,
 }: {
+  targets?: readonly ConnectionTargetChoice[] | undefined;
   workspace: string;
   current: Key;
   /** Models this key names that are not in the lists right now. */
@@ -157,7 +197,7 @@ export function KeyActions({
         fields={fields}
         submit="Save"
       >
-        <KeyFields current={current} gone={gone} />
+        <KeyFields current={current} gone={gone} targets={targets} />
         <p className="hd-hint">
           What a key is for cannot be changed. If you need something else, make a new key.
         </p>

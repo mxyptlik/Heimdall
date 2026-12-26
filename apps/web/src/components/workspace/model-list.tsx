@@ -35,7 +35,7 @@ export function ModelList({
 }: {
   picked?: readonly string[];
   onPick?: (id: string, on: boolean) => void;
-  onPickAll?: (ids: readonly string[]) => void;
+  onPickAll?: ((ids: readonly string[]) => void) | undefined;
   /** Which list this is, to tell two "Select all shown" buttons apart. */
   label?: string;
   tall?: boolean;
@@ -305,6 +305,7 @@ export function ModelPicker({
   initial,
   gone = [],
   goneText = 'No longer available',
+  single = false,
 }: {
   name: string;
   label: string;
@@ -312,6 +313,8 @@ export function ModelPicker({
   /** Saved names that can no longer be served. They stay until removed. */
   gone?: readonly string[];
   goneText?: string;
+  /** One model at most: ticking another takes its place. */
+  single?: boolean;
 }) {
   const [picked, setPicked] = useState(initial);
   const { changed } = useContext(FormState);
@@ -360,12 +363,18 @@ export function ModelPicker({
         picked={picked}
         label={label}
         onPick={(id, on) =>
-          setPicked((before) => (on ? [...before, id] : before.filter((each) => each !== id)))
+          setPicked((before) =>
+            on ? [...(single ? [] : before), id] : before.filter((each) => each !== id),
+          )
         }
-        onPickAll={(ids) => {
-          setPicked((before) => [...new Set([...before, ...ids])]);
-          if (ids.some((id) => !picked.includes(id))) changed();
-        }}
+        onPickAll={
+          single
+            ? undefined
+            : (ids) => {
+                setPicked((before) => [...new Set([...before, ...ids])]);
+                if (ids.some((id) => !picked.includes(id))) changed();
+              }
+        }
       />
     </div>
   );
