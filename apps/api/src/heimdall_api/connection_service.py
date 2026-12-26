@@ -25,8 +25,10 @@ import logging
 import math
 import uuid
 from collections.abc import Callable, Collection, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from typing import Any
 
 import httpx
@@ -252,6 +254,8 @@ def _cards_from_offers(offers: Sequence[Offer], model: str) -> list[dict[str, An
 
 
 KEPT_OWN = 256
+_OFFER_WORK = ThreadPoolExecutor(max_workers=2, thread_name_prefix="offers")
+"""Two: the work holds the interpreter's lock, so more threads would not finish sooner."""
 
 
 def offers_for_model(
@@ -852,6 +856,14 @@ class ConnectionService:
             named=named,
         )
 
+    async def off_loop[T](self, work: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+        """Run CPU work on the offers in its own few threads.
+
+        The loop's shared pool also does name lookups, which must not wait behind this.
+        """
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(_OFFER_WORK, partial(work, *args, **kwargs))
+
     async def with_offers(
         self,
         live: LiveRouter,
@@ -863,6 +875,7 @@ class ConnectionService:
         named_connection: uuid.UUID | None = None,
         conversation_connection: uuid.UUID | None = None,
         connection_policy: ConnectionPolicy | None = None,
+        pinned: str | None = None,
     ) -> LiveRouter:
         """The router view for this workspace's connections, or ``live`` when it has none.
 
@@ -878,10 +891,11 @@ class ConnectionService:
             named_connection=named_connection,
             conversation_connection=conversation_connection,
             connection_policy=connection_policy,
+            pinned=pinned,
         )
         day = facts.now.astimezone(UTC).date()
         # Building a model for each name is CPU work too, so it also stays off the event loop.
-        return await asyncio.to_thread(
+        return await self.off_loop(
             live.with_offers,
             catalog,
             request=facts,
@@ -1085,7 +1099,7 @@ class ConnectionService:
         frozen._model_resting = dict(self._model_resting)
         frozen._cooling = dict(self._cooling)
         frozen._rate_limited = set(self._rate_limited)
-        catalog = await asyncio.to_thread(
+        catalog = await self.off_loop(
             frozen._requested_catalog, stored, policy, view, facts, snapshots
         )
         return catalog, stored, plans, facts
