@@ -4,6 +4,7 @@ A call holds its worst-case cost before it is sent. A known cost replaces the ho
 unknown cost keeps the whole hold as spent, because silence never proves a call was free.
 """
 
+import hashlib
 import json
 import uuid
 from collections.abc import Collection
@@ -187,6 +188,13 @@ class ConnectionMemory:
     allowed_providers: frozenset[str] | None = None
     named_connection: uuid.UUID | None = None
     api_key: uuid.UUID | None = None
+    own: bytes | None = None
+    """Where this conversation's last successful connection is also noted, once it has an answer.
+
+    ``key`` is the opening's, which conversations that open alike share.
+    """
+    own_connection: uuid.UUID | None = None
+    """What was noted there before this request."""
     ticket: int | None = None
     pin_model: str | None = None
     pin_effort: str | None = None
@@ -199,6 +207,11 @@ class ConnectionMemory:
     def mark_attempted(self, connection_id: uuid.UUID | None) -> None:
         if connection_id is not None:
             self.attempted.add(connection_id)
+
+
+def own_key(answered: bytes) -> bytes:
+    """A key no older server looks under: it would take its row for the conversation's own."""
+    return hashlib.sha256(b"own-connection" + answered).digest()
 
 
 @dataclass(frozen=True)
@@ -249,6 +262,42 @@ class Ledger:
         if kind is LookupError:
             return LookupError("unknown attempt")
         return kind()
+
+    async def own_connection(self, workspace: str, own: bytes) -> uuid.UUID | None:
+        """The connection that last served exactly this conversation, if noted."""
+        found: uuid.UUID | None = await self._pool.fetchval(
+            "SELECT committed_connection_id FROM core.session_connections"
+            " WHERE workspace_id = $1 AND key = $2",
+            workspace,
+            own,
+        )
+        return found
+
+    async def _note_own(
+        self, conn: asyncpg.pool.PoolConnectionProxy, memory: ConnectionMemory
+    ) -> None:
+        """Note what served a successful request. It is never pending, so never rolled back."""
+        if memory.own is None or memory.connection_id is None or memory.ticket is None:
+            return
+        await self._claim_key(conn, memory.workspace, memory.own)
+        await conn.execute(
+            "INSERT INTO core.session_connections AS sc"
+            " (workspace_id, key, connection_id, committed_connection_id,"
+            "  revision, updated_at, written_ticket, committed_ticket)"
+            " SELECT $1, $2, c.id, c.id, 1, now(), $4, $4 FROM core.connections c"
+            " WHERE c.id = $3 AND c.workspace_id = $1"
+            " ON CONFLICT (workspace_id, key) DO UPDATE"
+            " SET connection_id = excluded.connection_id,"
+            " committed_connection_id = excluded.connection_id,"
+            " written_ticket = excluded.written_ticket,"
+            " committed_ticket = excluded.committed_ticket,"
+            " revision = sc.revision + 1, updated_at = now()"
+            " WHERE sc.committed_ticket <= excluded.committed_ticket",
+            memory.workspace,
+            memory.own,
+            memory.connection_id,
+            memory.ticket,
+        )
 
     async def _call(self, sql: str, *args: Any) -> asyncpg.Record | None:
         """Run one ledger function, turning its SQLSTATE refusals back into exceptions."""
@@ -1637,6 +1686,8 @@ class Ledger:
                     stored,
                     allow_fallback=confirmed_success,
                 )
+                if confirmed_success:
+                    await self._note_own(conn, stored)
                 await self._commit_session_pin(
                     conn,
                     stored.workspace,
@@ -1683,6 +1734,8 @@ class Ledger:
                     stored,
                     allow_fallback=confirmed_success,
                 )
+                if confirmed_success:
+                    await self._note_own(conn, stored)
                 await self._commit_session_pin(
                     conn,
                     stored.workspace,

@@ -29,7 +29,7 @@ from .errors import ApiError, invalid
 from .formats import Format, Json
 from .gates import customer_refuses
 from .guard import read_body
-from .ledger import Balance, ConnectionMemory, Hold, Ledger, Replay
+from .ledger import Balance, ConnectionMemory, Hold, Ledger, Replay, own_key
 from .live import AUTO_NAMES, LiveRouter
 from .model_identity import resolve_model_id
 from .model_listing import servable
@@ -229,13 +229,21 @@ class Answers:
                 store: PreferenceStore = self._preferences
                 memory = await store.connection_for(workspace_id, keys)
             if memory is not None:
+                if keys[0] != keys[-1]:  # The first answer is known.
+                    memory.own = own_key(keys[0])
+                    async with ledger_errors():
+                        memory.own_connection = await self._ledger.own_connection(
+                            workspace_id, memory.own
+                        )
                 memory.allowed_providers = connection_policy.allowed_providers
                 memory.named_connection = named_connection
                 memory.api_key = api_key.id
         if before is not None and memory is not None:
-            before = replace(before, connection_id=memory.before)
+            before = replace(before, connection_id=memory.own_connection or memory.before)
         sticky_connection = (
-            memory.before if memory is not None and (looks or named is not None) else None
+            (memory.own_connection or memory.before)
+            if memory is not None and (looks or named is not None)
+            else None
         )
         routing: LiveRouter | None = None
         if live is not None:
