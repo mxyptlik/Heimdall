@@ -1219,3 +1219,55 @@ async def test_a_previous_version_writing_available_ends_the_spell(
         assert show_plan_snapshot(got, provider="opencode-go")["ran_out_at"] is None
     latest = await store.record(reading(100, 5))
     assert latest.ran_out_at == NOW + timedelta(minutes=5)
+
+
+async def test_a_previous_version_running_out_after_a_renewal_drops_the_old_time(
+    pool: db.Database,
+) -> None:
+    workspace = f"ws_{uuid.uuid4().hex[:8]}"
+    connection_id = await make_connection(pool, workspace, "opencode-go")
+    clock = [NOW]
+    store = PlanUsageStore(pool, clock=lambda: clock[0])
+
+    def reading(minutes: int, resets: int) -> PlanSnapshot:
+        window = {"status": "rate-limited", "percent": 100}
+        window["resetsAt"] = (NOW + timedelta(minutes=resets)).isoformat()
+        return parse_opencode_go_usage(
+            {"usage": {"rolling": window}},
+            connection_id=connection_id,
+            observed_at=NOW + timedelta(minutes=minutes),
+        )
+
+    async def old_write(snapshot: PlanSnapshot) -> object:
+        args = store._arguments(snapshot, connection_id, 0)[:16]
+        await pool.execute(_OLD_RECORD_SQL, *args)
+        got = await store.get(connection_id, raw=True)
+        assert got is not None
+        return got.ran_out_at
+
+    first = NOW + timedelta(minutes=1)
+    await store.record(reading(1, 60))
+    # Still inside the same window, so the time stays.
+    assert await old_write(reading(2, 60)) == first
+    # The window renewed with no "available" reading in between, and it ran out again.
+    assert await old_write(reading(90, 180)) is None
+    assert await old_write(reading(91, 180)) is None
+    latest = await store.record(reading(92, 180))
+    assert latest.ran_out_at == NOW + timedelta(minutes=92)
+
+
+async def test_a_retry_schedule_change_keeps_the_time(pool: db.Database) -> None:
+    workspace = f"ws_{uuid.uuid4().hex[:8]}"
+    connection_id = await make_connection(pool, workspace, "opencode-go")
+    store = PlanUsageStore(pool, clock=lambda: NOW)
+    window = {"status": "rate-limited", "percent": 100}
+    # A renewal already passed when it was read must not make a deferral look like a new spell.
+    window["resetsAt"] = (NOW - timedelta(minutes=1)).isoformat()
+    stored = await store.record(
+        parse_opencode_go_usage(
+            {"usage": {"rolling": window}}, connection_id=connection_id, observed_at=NOW
+        )
+    )
+    assert stored.ran_out_at == NOW
+    deferred = await store.defer_refresh(connection_id, previous=stored, at=NOW)
+    assert deferred is not None and deferred.ran_out_at == NOW
