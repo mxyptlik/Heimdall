@@ -246,6 +246,7 @@ class Answers:
             held = balance.held_nanos
             mine = live.for_workspace(workspace_id)
             routing = mine
+            through_plan: frozenset[str] | None = None
             if self._connections is not None:
                 catalog, connections, plans, facts = await self._connections.catalog_for(
                     workspace_id,
@@ -259,8 +260,13 @@ class Answers:
                 routing = mine.with_offers(
                     catalog, request=facts, connections=connections, plans=plans
                 )
+                # No money limit refuses a plan, so it rules out no model a plan would serve.
+                if self._ledger.own_key_spend and left is not None:
+                    through_plan = self._connections.plan_served(
+                        catalog, connections, plans, facts, ask
+                    )
             try:
-                chosen = routing.decide(ask, pin, wishes, setting, left, held)
+                chosen = routing.decide(ask, pin, wishes, setting, left, held, through_plan)
             except ApiError as exc:
                 if balance.of_key and exc.code == "BUDGET_EXCEEDED":
                     raise key_limit_reached() from exc

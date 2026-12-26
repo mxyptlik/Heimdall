@@ -19,6 +19,7 @@ import pytest
 
 from heimdall_api import db
 from heimdall_api.access import Access, Limits, Person
+from heimdall_api.connection_policy import ConnectionTarget
 from heimdall_api.errors import ApiError
 from heimdall_api.keys import _count_again, key_usage
 from heimdall_api.ledger import (
@@ -33,17 +34,20 @@ from heimdall_api.ledger import (
     Usage,
 )
 from heimdall_api.plan_usage import PlanState
+from heimdall_api.preferences import _WITH_BALANCE, Preferences
 
 from .conftest import new_database
 from .test_integration_e2e import (
     KEYS,
     MODEL,
     Client,
+    custom_catalog,
     offer,
     reply_for,
     running_app,
 )
 from .test_migrations import _apply_between, _apply_through
+from .test_offer_catalog import make_card
 
 DONE = Ending("succeeded")
 # The servers a rolling update may run beside this one.
@@ -783,6 +787,128 @@ async def test_through_the_app_a_billing_plan_is_never_stopped_and_paying_is(
             assert refused.status_code == 402, refused.text
             assert not sent
             assert (await totals(world.pool, world.workspace))[2] == 0
+
+
+# Automatic choice would take DEAR: the others are marked as previews.
+DEAR, CHEAP, OTHER = "maker/dear", "maker/cheap-preview", "maker/other-preview"
+
+
+def priced_catalog() -> Any:
+    return custom_catalog(
+        make_card(DEAR, provider="maker", input_price=1, output_price=1_000_000),
+        make_card(CHEAP, provider="maker", input_price=1, output_price=1),
+        make_card(OTHER, provider="maker", input_price=1, output_price=1),
+    )
+
+
+def selling(provider: str, *models: str) -> list[Any]:
+    return [
+        offer(
+            provider,
+            model=name,
+            maker="maker",
+            usd_in="1",
+            usd_out="1000000" if name == DEAR else "1",
+        )
+        for name in models
+    ]
+
+
+@pytest.mark.parametrize("barred", ["the key", "the workspace", "used up", "no such model"])
+async def test_a_plan_that_cannot_serve_the_request_lifts_no_money_filter(
+    tmp_path: Path, barred: str
+) -> None:
+    async with new_database() as database:
+        env = {"HEIMDALL_OWN_KEY_SPEND": "on"}
+        async with running_app(
+            database.url, tmp_path, env=env, pool_file=False, catalog=priced_catalog()
+        ) as world:
+            sold = OTHER if barred == "no such model" else DEAR
+            plan = await world.connect(
+                "opencode-go", KEYS["opencode-go"], offers=selling("opencode-go", sold)
+            )
+            await world.connect("openai", KEYS["openai"], offers=selling("openai", DEAR, CHEAP))
+            if barred == "used up":
+                await world.plan(plan.id, state=PlanState.EXHAUSTED, remaining=Decimal(0))
+            if barred == "the key":
+                await world.pool.execute(
+                    "UPDATE core.api_keys SET connection_targets = $2::jsonb"
+                    " WHERE workspace_id = $1",
+                    world.workspace,
+                    json.dumps([{"kind": "provider", "id": "openai"}]),
+                )
+            if barred == "the workspace":
+                await world.app.state.preferences.save(
+                    world.workspace,
+                    Preferences(
+                        connection_mode="only",
+                        connection_targets=(ConnectionTarget("provider", "openai"),),
+                    ),
+                )
+            await world.pool.execute(
+                "UPDATE core.workspaces SET own_cap_nanos = 100000000 WHERE id = $1",
+                world.workspace,
+            )
+            answer = await world.client.post("/v1/chat/completions", json={**CHAT, "model": "auto"})
+            assert answer.status_code == 200, answer.text
+            assert world.upstream.bodies[-1]["model"] != DEAR
+
+
+@pytest.mark.parametrize("limited", ["workspace", "key"])
+async def test_a_model_the_plan_serves_is_never_filtered_for_money(
+    tmp_path: Path, limited: str
+) -> None:
+    async with new_database() as database:
+        env = {"HEIMDALL_OWN_KEY_SPEND": "on"}
+        async with running_app(
+            database.url, tmp_path, env=env, pool_file=False, catalog=priced_catalog()
+        ) as world:
+            await world.connect(
+                "opencode-go", KEYS["opencode-go"], offers=selling("opencode-go", DEAR)
+            )
+            table = "core.workspaces SET own_cap_nanos = 0 WHERE id"
+            if limited == "key":
+                table = "core.api_keys SET limit_nanos = 0 WHERE workspace_id"
+            await world.pool.execute(f"UPDATE {table} = $1", world.workspace)
+            answer = await world.client.post("/v1/chat/completions", json={**CHAT, "model": "auto"})
+            assert answer.status_code == 200, answer.text
+            assert world.upstream.bodies[-1]["model"] == DEAR
+
+
+async def test_a_resting_plan_model_is_busy_not_over_the_limit(tmp_path: Path) -> None:
+    async with new_database() as database:
+        env = {"HEIMDALL_OWN_KEY_SPEND": "on"}
+        async with running_app(
+            database.url, tmp_path, env=env, pool_file=False, catalog=priced_catalog()
+        ) as world:
+            plan = await world.connect(
+                "opencode-go", KEYS["opencode-go"], offers=selling("opencode-go", DEAR)
+            )
+            await world.pool.execute(
+                "UPDATE core.workspaces SET own_cap_nanos = 0 WHERE id = $1", world.workspace
+            )
+            world.app.state.connection_service.rest_connection(
+                plan.id, for_s=600, rate_limited=True
+            )
+            answer = await world.client.post("/v1/chat/completions", json={**CHAT, "model": "auto"})
+            assert answer.status_code == 429, answer.text
+            assert not world.upstream.requests
+
+
+@pytest.mark.parametrize("on", [False, True])
+async def test_switched_off_no_billing_word_is_written_and_connections_are_not_read(
+    pool: db.Database, on: bool
+) -> None:
+    workspace, key = await ready(pool, cap=100)
+    ledger = Ledger(pool, 60, on)
+    hold = await reserve(ledger, workspace, key, 10, paid("plan"))
+    await ledger.settle(hold, Usage(cost_nanos=1, billing_source="go"), DONE)
+    assert await pool.fetchval("SELECT billing_source FROM core.attempts") == ("go" if on else None)
+    found = await pool.fetch(
+        "EXPLAIN (ANALYZE, COSTS OFF) " + _WITH_BALANCE, workspace, key, [], on
+    )
+    reads = [r[0] for r in found if "connections" in r[0] and "never executed" not in r[0]]
+    assert bool(reads) == on
 
 
 async def connect_both(world: Client) -> uuid.UUID:

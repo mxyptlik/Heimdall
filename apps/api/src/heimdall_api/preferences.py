@@ -26,7 +26,6 @@ from .connection_policy import (
     read_targets,
     validate_workspace_policy,
 )
-from .connections import PROVIDERS
 from .db import Database
 from .errors import ApiError, invalid
 from .gates import Needs, Rules, State, company, customer_refuses, how_far_back, reasons
@@ -54,16 +53,14 @@ FEWEST_MODELS = 2
 SAME_PRICE = 1.5
 """If the dearest model costs at most this many times the cheapest, there is little to save."""
 
-_PLAN_PROVIDERS = [p.id for p in PROVIDERS if p.paid_by == "plan"]
-
 _WITH_BALANCE = (
     "SELECT w.cap_nanos, w.held_nanos - w.own_held_nanos AS held_nanos,"
     " w.spent_nanos - w.own_spent_nanos AS spent_nanos,"
     " w.own_cap_nanos, w.own_held_nanos,"
     " w.own_spent_nanos - w.own_covered_nanos AS own_counted_nanos,"
-    # NULL without a connection; otherwise whether an enabled one is a flat-fee plan.
-    " (SELECT bool_or(c.enabled AND c.provider = ANY($4::text[])) FROM core.connections c"
-    "  WHERE c.workspace_id = w.id) AS plan_connected,"
+    # Looked for only while own keys are counted apart.
+    " CASE WHEN $4::boolean THEN EXISTS (SELECT 1 FROM core.connections c"
+    "  WHERE c.workspace_id = w.id) END AS connected,"
     " p.setting, p.models, p.blocked, p.no_training, p.pinned_model,"
     " p.connection_mode, p.connection_targets, p.task_reader, p.updated_at,"
     " k.limit_nanos, k.held_nanos AS key_held,"
@@ -237,13 +234,13 @@ class PreferenceStore:
         sessions. The saved conversation, if found, comes with the key it was found under.
         """
         row = await self._pool.fetchrow(
-            _WITH_BALANCE, key.workspace, key.id, list(sessions), _PLAN_PROVIDERS
+            _WITH_BALANCE, key.workspace, key.id, list(sessions), self._own_key_spend
         )
         if row is None:
             raise missing("workspace")
         chosen = Preferences() if row["setting"] is None else _read(row)
         balance = Balance(row["cap_nanos"], row["held_nanos"], row["spent_nanos"])
-        if self._own_key_spend and row["plan_connected"] is not None:
+        if row["connected"]:
             # A workspace with connections is served only by them.
             limit = row["own_cap_nanos"]
             balance = Balance(
@@ -251,12 +248,9 @@ class PreferenceStore:
                 row["own_held_nanos"],
                 row["own_counted_nanos"],
                 own_key=True,
-                unlimited=limit is None or row["plan_connected"],
+                unlimited=limit is None,
             )
-        # Which connection serves may be a plan, which no money limit refuses. Nothing is ruled
-        # out here then: the database decides at the hold.
-        through_plan = self._own_key_spend and bool(row["plan_connected"])
-        if row["limit_nanos"] is not None and not through_plan:
+        if row["limit_nanos"] is not None:
             own = Balance(row["limit_nanos"], row["key_held"], row["key_spent"], True)
             balance = min(balance, own, key=lambda b: float("inf") if b.unlimited else b.left_nanos)
         saved: tuple[Pin, bytes] | None = None

@@ -1672,20 +1672,22 @@ class Ledger:
             RESPONSE_TTL_HOURS,
             cost_source,
         )
-        if stored is None and usage.billing_source is None:
+        # Switched off, who paid is not kept: that would take a transaction of its own.
+        source = usage.billing_source if self.own_key_spend else None
+        if stored is None and source is None:
             await self._call(sql, *args)
             return
         confirmed_success = ending.state == "succeeded"
         try:
             async with self._pool.acquire(timeout=10) as conn, conn.transaction():
-                if usage.billing_source is not None:
+                if source is not None:
                     # Before settling, so that the cost is counted as covered or not at once.
                     await conn.execute(
                         "UPDATE core.attempts SET billing_source = $2 WHERE id = $1"
                         " AND (state IN ('held', 'unknown')"
                         "  OR (state = 'settled' AND cost_source = 'lookup'))",
                         hold.attempt_id,
-                        usage.billing_source,
+                        source,
                     )
                 await conn.fetchrow(sql, *args)
                 if stored is not None:

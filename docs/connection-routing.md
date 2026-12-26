@@ -51,6 +51,7 @@ Off unless `HEIMDALL_OWN_KEY_SPEND=on`. When on:
 
 - A call on a stored connection does not count against the operator's cap. It counts against the workspace's own limit, which is one running total that never starts again. There is no limit until an owner or admin sets one (`PUT /v1/workspaces/{id}/own-key-limit`).
 - **No money limit ever refuses, delays or slows a call on a plan connection** (decided by the owner on 2026-12-26), even while the plan charges the workspace's balance: not the workspace's own limit, not the API key's limit, not the operator's cap. So **a plan that charges your balance can take the total past the limit**, by any amount.
+- When choosing a model automatically, money rules out no model that a plan would serve for this request; every other model must fit in what is left.
 - Pay-as-you-go connections stop at the workspace's own limit and at the API key's limit, also after a switch from a plan, whether between requests, inside a conversation or as a backup.
 - A call through a flat-fee plan is left out of both limits' totals only when the provider's reply says the plan covered it (OpenCode's `usage.opencode.billing_source` of `go`, `go-plus` or `free`). `balance`, `byok`, anything else, no word at all, or a cost that stays unknown all count, and so lower what is left for pay-as-you-go calls.
 
@@ -62,6 +63,8 @@ Off unless `HEIMDALL_OWN_KEY_SPEND=on`. When on:
 - Receipts and usage records keep every cost.
 
 **Turning it on.** Update every server with the switch off, then turn it on everywhere. The database keeps the totals right whichever server finishes a call. An old server still counts its own calls against the operator's cap, and shows the two together.
+
+**A server with the switch off** does not record who paid, so a covered call that it finishes counts as money.
 
 **Turning it off** is safe at any time: new calls count against the cap again, and what was already counted apart stays apart.
 
