@@ -487,7 +487,7 @@ class LiveRouter:
     def _no_best(self, view: _View) -> ApiError:
         """Explain a missing choice, preferring offer/connection reasons over the model list."""
         if _only_over_cap(view):
-            return _nothing(view)
+            return self._busy_within_cap(view) or _nothing(view)
         context = self._offer_context
         if context is not None:
             offered = (
@@ -515,6 +515,31 @@ class LiveRouter:
                 if missing_known:
                     return self._unavailable_models(missing_known)
         return _nothing(view)
+
+    def _busy_within_cap(self, view: _View) -> ApiError | None:
+        """The "busy" answer of a model that could take this once its rate limit is over.
+
+        None when no waiting model is allowed, able and affordable.
+        """
+        context = self._offer_context
+        if context is None:
+            return None
+        found = []
+        for name, answer in context.offers.busy.items():
+            offers = replace(context.offers, models={name: context.offers.models[name]})
+            resting = context.request.resting
+            catalog = offer_backed_catalog(
+                self._catalog,
+                offers,
+                request=replace(context.request, resting=frozenset()),
+                connections=context.connections,
+                plans={k: v for k, v in (context.plans or {}).items() if k not in resting},
+                today=context.today,
+            )
+            rested = LiveRouter(catalog, clock=self._clock, today=self._today)
+            if rested._look(view.ask, view.rules, view.setting, view.money, 0).best is not None:
+                found.append(answer)
+        return min(found, key=lambda answer: answer.retry_after or 0, default=None)
 
     def _unavailable(self, model: str) -> ApiError:
         diagnosis, problems = self._offer_diagnosis(model)
