@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { modelCount } from '../src/lib/model-count';
 import { setRouting } from '../src/lib/workspace-actions';
 
 const server = vi.hoisted(() => ({ api: vi.fn() }));
@@ -29,5 +30,18 @@ describe('saying at save time that there is no backup', () => {
     for (const value of [{ models_left: 2 }, { models_left: 2, warnings: [] }]) {
       expect((await saving(value)).message).toBe('Saved. Heimdall can choose from 2 models.');
     }
+  });
+});
+
+describe('counting models in words', () => {
+  beforeEach(() => server.api.mockReset());
+
+  it('says "1 model", not "1 models"', async () => {
+    expect((await saving({ models_left: 1, warnings: [] })).message).toBe(
+      'Saved. Heimdall can choose from 1 model.',
+    );
+    expect(modelCount(0)).toBe('0 models');
+    expect(modelCount(1)).toBe('1 model');
+    expect(modelCount(305)).toBe('305 models');
   });
 });

@@ -1,3 +1,4 @@
+import { modelCount } from '@/lib/model-count';
 import { RoutingForm } from '@/components/workspace/routing-form';
 import { PageHead, Shell } from '@/components/workspace/shell';
 import { connectionText } from '@/lib/connection-targets';
@@ -33,7 +34,8 @@ export default async function ModelsPage({ params }: { params: Promise<{ workspa
   return (
     <Shell email={me.email} workspace={workspace} page="/models">
       <PageHead title="Models" help={HELP}>
-        How Heimdall chooses for you. Right now it can choose from {routing.models_left} models.
+        How Heimdall chooses for you. Right now it can choose from {modelCount(routing.models_left)}
+        .
       </PageHead>
       {routing.warnings.length + gone.length > 0 ? (
         <div className="hd-notice grid gap-1">
