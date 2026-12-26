@@ -30,6 +30,7 @@ CONNECTION_MIGRATIONS = (
     "0029_connection_models_off.sql",
     "0030_plan_usage_ran_out.sql",
     "0032_plan_usage_ran_out_at.sql",
+    "0034_plan_usage_ran_out_at_after_renewal.sql",
 )
 
 
