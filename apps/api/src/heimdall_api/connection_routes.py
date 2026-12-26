@@ -4,7 +4,7 @@ import uuid
 from collections.abc import Callable, Collection
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from .access import MANAGES_PEOPLE, Access, Person, missing
@@ -119,8 +119,17 @@ def connection_routes(
         return show_connection(made)
 
     @routes.put("/order")
-    async def reorder(workspace: str, body: ConnectionOrder, me: Me) -> dict[str, Any]:
-        """Put every connection in the requested order. Only owners and admins may."""
+    async def reorder(
+        workspace: str,
+        body: ConnectionOrder,
+        me: Me,
+        seen: Annotated[list[uuid.UUID] | None, Query()] = None,
+    ) -> dict[str, Any]:
+        """Put every connection in the requested order. Only owners and admins may.
+
+        `seen` is the order the client was looking at; if it is no longer the order, nothing
+        changes. It is in the query, not the body, so that an older server ignores it.
+        """
         async with (
             database(),
             access().as_member(me, workspace, MANAGES_PEOPLE, grants=True) as (
@@ -128,7 +137,7 @@ def connection_routes(
                 _,
             ),
         ):
-            found = await store().reorder(workspace, body.connection_ids, conn=conn)
+            found = await store().reorder(workspace, body.connection_ids, seen=seen, conn=conn)
         return {"connections": [show_connection(each) for each in found]}
 
     @routes.put("/{connection}/models-off")

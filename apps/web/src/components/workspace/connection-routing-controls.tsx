@@ -100,7 +100,7 @@ export function useConnectionOrder(workspace: string, ids: readonly string[]) {
     next[from] = other;
     next[from + by] = moved;
     pressed.current = button;
-    run(reorderConnections, { workspace, order: next.join(',') });
+    run(reorderConnections, { workspace, order: next.join(','), seen: order });
   }
   return { move, pending, error };
 }
