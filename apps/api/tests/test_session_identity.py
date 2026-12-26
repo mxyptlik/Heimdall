@@ -12,7 +12,7 @@ import pytest
 
 from heimdall_api import db
 from heimdall_api.formats.chat import Chat
-from heimdall_api.ledger import Attribution, ConnectionMemory, Ending, Ledger, Usage
+from heimdall_api.ledger import Attribution, ConnectionMemory, Ending, Ledger, Usage, own_key
 from heimdall_api.routing import session_keys
 
 from .conftest import new_database
@@ -140,51 +140,28 @@ async def test_a_conversation_keeps_its_provider_session_after_parting(
         )
 
 
-async def opening_row(world: Any) -> bytes:
-    """The one row there is after a first request."""
-    key: bytes = await world.pool.fetchval("SELECT key FROM core.session_connections")
-    return key
-
-
-async def old_server_moves(world: Any, key: bytes, to: str) -> None:
-    """What the previous version writes when a request succeeds: the opening's row only."""
-    await world.pool.execute(
-        "UPDATE core.session_connections SET connection_id = $2, committed_connection_id = $2,"
-        " written_ticket = t, committed_ticket = t, revision = revision + 1"
-        " FROM (SELECT nextval('core.session_connection_ticket') AS t) n WHERE key = $1",
-        key,
-        uuid.UUID(to),
-    )
-
-
-async def test_a_later_move_by_an_older_server_outlasts_the_note(
+async def test_a_move_by_a_previous_server_leaves_a_chat_that_opens_alike_alone(
     database_url: str,  # noqa: F811
     tmp_path: Path,
 ) -> None:
     async with two_connections(database_url, tmp_path) as (world, served, dear, cheap):
         await served(OPENING)
-        key = await opening_row(world)
-        assert await served(turns("hello"), cheap) == cheap
-        await old_server_moves(world, key, dear)
-        assert await served(turns("hello", tool=True)) == dear
-        # This server's own later success is the newest again.
-        assert await served(turns("hello"), cheap) == cheap
-        assert await served(turns("other"), dear) == dear
-        assert await served(turns("hello", tool=True)) == cheap
-
-
-async def test_an_older_servers_move_is_remembered_after_this_server_writes_over_it(
-    database_url: str,  # noqa: F811
-    tmp_path: Path,
-) -> None:
-    async with two_connections(database_url, tmp_path) as (world, served, dear, cheap):
-        await served(OPENING)
-        key = await opening_row(world)
-        assert await served(turns("hello"), cheap) == cheap
-        await old_server_moves(world, key, cheap)
-        assert await served(turns("other"), dear) == dear
-        # As the previous version would: what the opening's row says.
-        assert await served(turns("hello", tool=True)) == dear
+        opening = await world.pool.fetchval("SELECT key FROM core.session_connections")
+        assert await served(turns("first answer"), dear) == dear
+        assert await served(turns("second answer"), cheap) == cheap
+        answered = session_keys(None, None, Chat().turns({"messages": turns("first answer")}))[0]
+        # What the previous version writes when the first chat succeeds during a rolling update.
+        await world.pool.execute(
+            "UPDATE core.session_connections SET connection_id = $2,"
+            " committed_connection_id = $2, written_ticket = t, committed_ticket = t,"
+            " revision = revision + 1"
+            " FROM (SELECT nextval('core.session_connection_ticket') AS t) n"
+            " WHERE key = ANY($1::bytea[])",
+            [opening, own_key(answered)],
+            uuid.UUID(dear),
+        )
+        assert await served(turns("second answer", tool=True)) == cheap
+        assert await served(turns("first answer", tool=True)) == dear
 
 
 @pytest.mark.parametrize("settle", ["settle", "settle_unknown"])

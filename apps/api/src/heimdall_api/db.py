@@ -10,6 +10,10 @@ import asyncpg
 _PACKAGED = Path(__file__).parent / "migrations"
 _SOURCE = Path(__file__).parents[2] / "migrations"
 _LOCK = 7_203_114_902
+# A migration may take far longer than a request's statement may. It still may not wait long for
+# a table's lock: everything asking for the table after it would wait too.
+_MIGRATION_S = 3600
+_LOCK_WAIT = "10s"
 
 
 ACQUIRE_S = 5
@@ -86,7 +90,9 @@ async def migrate(pool: Database) -> None:
     if not files:
         raise RuntimeError("no migrations found")
     async with pool.acquire() as conn, conn.transaction():
-        await conn.execute("SELECT pg_advisory_xact_lock($1)", _LOCK)
+        # Another server may be migrating, for as long as that takes.
+        await conn.execute(f"SELECT pg_advisory_xact_lock({_LOCK})", timeout=_MIGRATION_S)
+        await conn.execute(f"SET LOCAL lock_timeout = '{_LOCK_WAIT}'")
         await conn.execute("CREATE SCHEMA IF NOT EXISTS core")
         await conn.execute(
             "CREATE TABLE IF NOT EXISTS core.migrations"
@@ -102,7 +108,7 @@ async def migrate(pool: Database) -> None:
                 if applied[file.name] != digest:
                     raise RuntimeError(f"migration {file.name} changed after it was applied")
                 continue
-            await conn.execute(sql)
+            await conn.execute(sql, timeout=_MIGRATION_S)
             await conn.execute(
                 "INSERT INTO core.migrations (name, sha256) VALUES ($1, $2)", file.name, digest
             )

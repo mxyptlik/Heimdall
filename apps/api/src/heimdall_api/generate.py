@@ -239,7 +239,7 @@ class Answers:
                     memory.own = own_key(keys[0])
                     async with ledger_errors():
                         memory.own_connection = await self._ledger.own_connection(
-                            workspace_id, memory.own, memory.key
+                            workspace_id, memory.own
                         )
                 memory.allowed_providers = connection_policy.allowed_providers
                 memory.named_connection = named_connection

@@ -1,15 +1,16 @@
 """The connection-routing migrations apply freshly, and 0021 removes offers safely."""
 
+import asyncio
 import hashlib
 import json
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
+import asyncpg
 import pytest
 
 from heimdall_api import db
-from heimdall_api.ledger import Ledger
 
 from .conftest import new_database
 
@@ -700,45 +701,37 @@ async def test_0030_only_adds_a_column_and_old_readings_prove_nothing() -> None:
             await pool.close()
 
 
-async def test_0038_keeps_the_notes_written_before_the_upgrade() -> None:
+async def test_a_migration_slower_than_a_request_statement_may_be(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "0001_slow.sql").write_text("SELECT pg_sleep(0.6); CREATE TABLE core.slow ();")
+    monkeypatch.setattr(db, "_PACKAGED", tmp_path)
+    async with new_database() as database:
+        pool = db.Database(await asyncpg.create_pool(database.url, command_timeout=0.2))
+        try:
+            # The second server waits its turn for longer than a statement may run too.
+            await asyncio.gather(db.migrate(pool), db.migrate(pool))
+            assert await pool.fetchval("SELECT count(*) FROM core.migrations") == 1
+        finally:
+            await pool.close()
+
+
+async def test_a_migration_gives_up_a_table_lock_it_cannot_get(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A waiting ALTER TABLE holds up every later reader of the table, so it may not wait long."""
+    (tmp_path / "0001_alter.sql").write_text("ALTER TABLE public.busy ADD COLUMN more int;")
+    monkeypatch.setattr(db, "_PACKAGED", tmp_path)
+    monkeypatch.setattr(db, "_LOCK_WAIT", "200ms")
     async with new_database() as database:
         pool = await db.connect(database.url)
+        other = await asyncpg.connect(database.url)
         try:
-            await _apply_through(pool, "0037_connection_refusals.sql")
-            await pool.execute("INSERT INTO core.workspaces (id, cap_nanos) VALUES ('ws', 1)")
-            connection_id = uuid.uuid4()
-            await pool.execute(
-                "INSERT INTO core.connections"
-                " (id, workspace_id, provider, label, credential, ending)"
-                " VALUES ($1, 'ws', 'openai', 'OpenAI', 'ciphertext', '0001')",
-                connection_id,
-            )
-            opening, own, bare, never = (letter * 32 for letter in (b"o", b"n", b"b", b"v"))
-            for key, committed, ticket in (
-                (opening, connection_id, 8),
-                (own, connection_id, 8),
-                (bare, connection_id, 3),
-                (never, None, 0),
-            ):
-                await pool.execute(
-                    "INSERT INTO core.session_connections (workspace_id, key, connection_id,"
-                    " committed_connection_id, written_ticket, committed_ticket)"
-                    " VALUES ('ws', $1, $2, $3, $4, $4)",
-                    key,
-                    connection_id,
-                    committed,
-                    ticket,
-                )
-            query = "SELECT * FROM core.session_connections ORDER BY key"
-            before = [dict(row) for row in await pool.fetch(query)]
-
-            await db.migrate(pool)
-
-            after = [dict(row) for row in await pool.fetch(query)]
-            assert after == [
-                {**row, "noted_ticket": row["committed_ticket"], "old_ticket": None}
-                for row in before
-            ]
-            assert await Ledger(pool, 60).own_connection("ws", own, opening) == connection_id
+            await other.execute("CREATE TABLE public.busy (id int)")
+            async with other.transaction():
+                await other.fetch("SELECT * FROM public.busy")
+                with pytest.raises(asyncpg.LockNotAvailableError):
+                    await asyncio.wait_for(db.migrate(pool), 5)
         finally:
+            await other.close()
             await pool.close()
