@@ -157,6 +157,27 @@ class WorkspaceLists:
         )
         return None if stored is None else _OFFERS.validate_json(stored)
 
+    async def states(self, workspace: str, now: datetime) -> dict[uuid.UUID, dict[str, Any]]:
+        """How reading went for each of this workspace's connections that has been tried.
+        The error is one of the `ErrorCode` words, never anything a provider sent."""
+        rows = await self._pool.fetch(
+            "SELECT c.id, l.last_success, l.error_code FROM core.connection_model_lists l"
+            " JOIN core.connections c ON c.id = l.connection_id"
+            " WHERE c.workspace_id = $1 AND l.last_try IS NOT NULL",
+            workspace,
+        )
+        return {
+            row["id"]: {
+                "last_read": None
+                if row["last_success"] is None
+                else row["last_success"].astimezone(UTC).isoformat(),
+                "error": row["error_code"],
+                "out_of_date": row["last_success"] is not None
+                and row["last_success"] <= now - KEPT_FOR,
+            }
+            for row in rows
+        }
+
     async def ids(
         self, workspace: str, connections: Sequence[uuid.UUID], now: datetime
     ) -> dict[str, set[str]]:

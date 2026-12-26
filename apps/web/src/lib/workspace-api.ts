@@ -251,10 +251,24 @@ export interface People {
 }
 /** How a provider account is paid for: by a plan, or by what is used. */
 export type PaidBy = 'plan' | 'use';
+/** How the last reading of a connection's own model list went. */
+export interface ModelListState {
+  readonly last_read: string | null;
+  readonly error:
+    | 'key_refused'
+    | 'unreachable'
+    | 'bad_reply'
+    | 'too_large'
+    | 'key_unreadable'
+    | null;
+  readonly out_of_date: boolean;
+}
 /** A provider account connected to a workspace. The key itself is never returned. */
 export interface Connection {
   /** Models the provider refused for this key, not offered until `retry_at`. */
   readonly not_offered?: readonly { readonly model: string; readonly retry_at: string }[];
+  /** Null or absent when this account's own model list has never been tried. */
+  readonly model_list?: ModelListState | null;
   /** Models turned off on this connection. */
   readonly models_off?: readonly string[];
   readonly id: string;
