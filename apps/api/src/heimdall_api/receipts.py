@@ -164,7 +164,15 @@ def show_receipt(found: dict[str, Any]) -> dict[str, Any]:
         "outcomes": found["outcomes"],
         **outcome_of(request["signs"], [(o["source"], o["result"]) for o in found["outcomes"]]),
         "signs": request["signs"],
+        **_judged(found.get("judge")),
     }
+
+
+def _judged(found: Any) -> dict[str, Any]:
+    """Only for a request whose text was sent to the judge."""
+    if found is None:
+        return {}
+    return {"judge": {"model": found["judge"], "host": found["host"], "text_sent": True}}
 
 
 def show_tasks(found: dict[str, Any]) -> dict[str, Any]:

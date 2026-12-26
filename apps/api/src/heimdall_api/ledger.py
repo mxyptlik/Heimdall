@@ -1698,10 +1698,14 @@ class Ledger:
                 "SELECT source, result FROM core.outcomes WHERE request_id = $1 ORDER BY source",
                 request_id,
             )
+            judged = await conn.fetchrow(
+                "SELECT judge, host FROM core.judgements WHERE request_id = $1", request_id
+            )
         return {
             "request": request,
             "attempts": attempts,
             "outcomes": [dict(o) for o in outcomes],
+            "judge": None if judged is None else dict(judged),
         }
 
     async def record_outcome(

@@ -112,6 +112,8 @@ class Upstream:
     """Given the path and request, the stream to send. An Event pauses until it is set."""
     decide: Callable[[str], dict[str, Any]] | None = None
     """The answers of a decision model, given the text it was shown."""
+    host_name: str | None = None
+    """Which host a decision model says answered, if it says."""
     lookups: dict[str, Any] = field(default_factory=dict)
     looked_up: list[str] = field(default_factory=list)
     calls: list[dict[str, Any]] = field(default_factory=list)
@@ -176,6 +178,8 @@ class Upstream:
         if self.decide is not None and "questions" in request:
             said = {"model": "maker/decider-1", "answers": self.decide(request["state"])}
             said["usage"] = {"cost": 0, "input_tokens": 9}
+            if self.host_name is not None:
+                said["provider"] = self.host_name
             await self._reply(send, 200, json.dumps(said).encode())
             return
         if self.script is None or self.status != 200:

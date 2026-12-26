@@ -1,8 +1,10 @@
 import Link from 'next/link';
 import { DeleteWorkspace } from '@/components/workspace/delete-dialogs';
+import { JudgeForm } from '@/components/workspace/judge-form';
 import { OwnKeyLimit, Rename } from '@/components/workspace/people-dialogs';
 import { ReaderChoiceForm } from '@/components/workspace/reader-choice-form';
 import { PageHead, Shell } from '@/components/workspace/shell';
+import { judgeChoice } from '@/lib/judge-api';
 import { readerChoice } from '@/lib/reader-choice-api';
 import { load } from '@/lib/workspace-page';
 import { count, dollars } from '@/lib/workspace-words';
@@ -18,6 +20,7 @@ export default async function SettingsPage({ params }: Params) {
   const { me, workspace } = loaded;
   const manages = workspace.role === 'owner' || workspace.role === 'admin';
   const reader = await readerChoice(workspace.id);
+  const judge = await judgeChoice(workspace.id);
   return (
     <Shell email={me.email} workspace={workspace} page="/settings">
       <PageHead
@@ -53,6 +56,12 @@ export default async function SettingsPage({ params }: Params) {
           <p role="alert">{reader.message}</p>
         )}
       </section>
+      {judge.ok && judge.value.available ? (
+        <section aria-labelledby="judge" className="grid gap-3">
+          <h2 id="judge">Judging finished answers</h2>
+          <JudgeForm workspace={workspace.id} saved={judge.value} manages={manages} />
+        </section>
+      ) : null}
       {workspace.own_key ? (
         <section aria-labelledby="own-keys" className="grid justify-items-start gap-3">
           <h2 id="own-keys">Your own provider keys</h2>

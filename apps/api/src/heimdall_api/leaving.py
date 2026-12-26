@@ -12,6 +12,10 @@ from .errors import ApiError, invalid
 _ERASE = (
     "DELETE FROM core.outcomes o USING core.requests r"
     " WHERE r.id = o.request_id AND r.workspace_id = $1",
+    # These would go with their request or workspace all the same, as under an older server.
+    "DELETE FROM core.judgements WHERE workspace_id = $1",
+    "DELETE FROM core.judge_skips WHERE workspace_id = $1",
+    "DELETE FROM core.judge_budget WHERE workspace_id = $1",
     "DELETE FROM core.attempts WHERE workspace_id = $1",
     "DELETE FROM core.requests WHERE workspace_id = $1",
     "DELETE FROM core.sessions WHERE workspace_id = $1",
@@ -89,6 +93,7 @@ async def delete_account(access: Access, pool: Database, person: Person, typed: 
             "UPDATE core.api_keys SET created_by = NULL WHERE created_by = $1",
             "UPDATE core.key_events SET account_id = NULL WHERE account_id = $1",
             "UPDATE core.preferences SET updated_by = NULL WHERE updated_by = $1",
+            "UPDATE core.preferences SET judge_by = NULL WHERE judge_by = $1",
             "DELETE FROM core.invitations WHERE invited_by = $1"
             " OR email = (SELECT email FROM core.accounts WHERE id = $1)",
             "DELETE FROM core.logins WHERE account_id = $1",

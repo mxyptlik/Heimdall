@@ -70,7 +70,8 @@ _WITH_BALANCE = (
     " CASE WHEN $4::boolean THEN EXISTS (SELECT 1 FROM core.connections c"
     "  WHERE c.workspace_id = w.id) END AS connected,"
     " p.setting, p.models, p.blocked, p.no_training, p.pinned_model,"
-    " p.connection_mode, p.connection_targets, p.task_reader, p.updated_at,"
+    " p.connection_mode, p.connection_targets, p.task_reader,"
+    " p.judge_model, p.judge_host, p.updated_at,"
     " k.limit_nanos, k.held_nanos AS key_held,"
     " CASE WHEN k.period_start < core.period_start(k.limit_period)"
     "  THEN 0 ELSE greatest(0, k.spent_nanos - core.covered_of_key(k.id)) END AS key_spent,"
@@ -118,6 +119,9 @@ class Preferences:
     """Ordered provider/provider_group targets, never connection ids or model makers."""
     task_reader: str | None = field(default=None, compare=False)
     """The decision model: None for the server's own, "off", or one it allows. Saved apart."""
+    judge_model: str | None = field(default=None, compare=False)
+    judge_host: str | None = field(default=None, compare=False)
+    """The judge the workspace agreed to. None: it did not. Saved apart."""
 
     def __post_init__(self) -> None:
         if any(not isinstance(item, ConnectionTarget) for item in self.connection_targets):
@@ -209,6 +213,8 @@ def _read(row: asyncpg.Record) -> Preferences:
         connection_mode=row["connection_mode"],
         connection_targets=targets,
         task_reader=row["task_reader"],
+        judge_model=row["judge_model"],
+        judge_host=row["judge_host"],
     )
 
 
@@ -226,7 +232,7 @@ class PreferenceStore:
         """
         row = await (conn or self._pool).fetchrow(
             "SELECT setting, models, blocked, no_training, pinned_model, connection_mode,"
-            " connection_targets, task_reader, updated_at"
+            " connection_targets, task_reader, judge_model, judge_host, updated_at"
             " FROM core.preferences WHERE workspace_id = $1",
             workspace,
         )
@@ -375,6 +381,28 @@ class PreferenceStore:
             " ON CONFLICT (workspace_id) DO UPDATE SET task_reader = excluded.task_reader",
             workspace,
             choice,
+            by,
+            _NEVER_SAVED,
+        )
+
+    async def save_judge(
+        self,
+        workspace: str,
+        agreed: tuple[str, str] | None,
+        by: uuid.UUID,
+        conn: asyncpg.pool.PoolConnectionProxy,
+    ) -> None:
+        """Turn the judge on for a model and host, or off. Records who and when."""
+        model, host = agreed or (None, None)
+        await conn.execute(
+            "INSERT INTO core.preferences (workspace_id, judge_model, judge_host, judge_by,"
+            " judge_at, updated_by, updated_at) VALUES ($1, $2, $3, $4, now(), $4, $5)"
+            " ON CONFLICT (workspace_id) DO UPDATE SET judge_model = excluded.judge_model,"
+            " judge_host = excluded.judge_host, judge_by = excluded.judge_by,"
+            " judge_at = excluded.judge_at",
+            workspace,
+            model,
+            host,
             by,
             _NEVER_SAVED,
         )
