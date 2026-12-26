@@ -6,7 +6,7 @@ The limits themselves are kept by the ledger, in the same step that holds the mo
 
 import json
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence, Set
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -83,7 +83,7 @@ class Replacement(BaseModel):
 
 def _columns(
     asked: _Limits,
-    known: frozenset[str] | None,
+    known: Set[str] | None,
     *,
     stored_has_targets: bool = False,
 ) -> dict[str, Any]:
@@ -131,9 +131,7 @@ def _columns(
     return given
 
 
-def allowed_workspace_models(
-    chosen: Preferences, known: frozenset[str] | None = None
-) -> frozenset[str]:
+def allowed_workspace_models(chosen: Preferences, known: Set[str] | None = None) -> frozenset[str]:
     """The model leaves a key may be narrowed to by this workspace's effective policy."""
     if known is None:
         candidates = set(chosen.models)
@@ -236,7 +234,7 @@ class Keys:
         access: Access,
         *,
         preferences: PreferenceStore | None = None,
-        known: frozenset[str] | None = None,
+        known: Set[str] | None = None,
     ) -> None:
         self._access = access
         self._preferences = preferences
@@ -287,7 +285,7 @@ class Keys:
         return [show_key(r) for r in rows]
 
     async def create(
-        self, person: Person, workspace: str, asked: NewKey, known: frozenset[str] | None
+        self, person: Person, workspace: str, asked: NewKey, known: Set[str] | None
     ) -> dict[str, Any]:
         """The only reply that ever contains the key."""
         columns, secret = _columns(asked, known), make_secret()
@@ -316,7 +314,7 @@ class Keys:
         workspace: str,
         key: uuid.UUID,
         asked: KeyChange,
-        known: frozenset[str] | None,
+        known: Set[str] | None,
     ) -> dict[str, Any]:
         async with self._access.as_member(person, workspace, MANAGES_KEYS) as (conn, role):
             await _mine(conn, person, role, workspace, key)
@@ -501,7 +499,7 @@ async def _note(
 def key_routes(
     me: Callable[..., Any],
     access: Callable[[], Access],
-    models: frozenset[str] | None,
+    models: Set[str] | None,
     *,
     preferences: Callable[[], PreferenceStore] | None = None,
     cards: Sequence[Mapping[str, Any]] = (),

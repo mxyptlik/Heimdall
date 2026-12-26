@@ -28,7 +28,7 @@ from .lineup import OVER_CAP, Kind, Lineup, Lineups
 from .model_identity import resolve_model_id
 from .money import nanos_to_usd
 from .offer_catalog import OfferCatalog, diagnose_offer, offer_backed_catalog, offer_problem
-from .pool import Choice
+from .pool import Choice, Model
 from .preferences import Preferences
 from .ranking import Candidate, EffortRanker, Task
 from .routing import (
@@ -106,11 +106,9 @@ class LiveRouter:
         clock: Callable[[], float] = time.monotonic,
         today: Callable[[], date] = lambda: datetime.now(UTC).date(),
     ) -> None:
-        self._catalog = catalog
-        self._cards = {c["model_id"]: c for c in catalog.cards}
-        accepts = {name: model.efforts for name, model in catalog.models.items()}
-        self._known = EffortRanker(catalog.ranker, accepts)
-        self._lineups = Lineups(catalog, self._known)
+        self._priced: dict[str, tuple[bool, Model]] = {}
+        """Every model there has been, so that a request can still be priced after a reload."""
+        self._take(catalog)
         self._dearest = lru_cache(1024)(self._find_dearest)
         self._clock = clock
         self._today = today
@@ -118,6 +116,23 @@ class LiveRouter:
         self._not_private: dict[str, float] = {}
         """Models that no host offered to customers who refuse training, and until when."""
         self._offer_context: _OfferContext | None = None
+
+    def _take(self, catalog: Catalog) -> None:
+        cards = {c["model_id"]: c for c in catalog.cards}
+        accepts = {name: model.efforts for name, model in catalog.models.items()}
+        known = EffortRanker(catalog.ranker, accepts)
+        lineups = Lineups(catalog, known)
+        for name, model in catalog.models.items():
+            self._priced[name] = (cards[name]["supports"]["reasoning"] is True, model)
+        self._catalog, self._cards, self._known, self._lineups = catalog, cards, known, lineups
+
+    def reload(self, catalog: Catalog) -> None:
+        """Use a new catalog from the next choice on. Resting models stay resting.
+
+        Call it on the event loop's thread, so that it does not land in the middle of a choice.
+        """
+        self._take(catalog)
+        self._dearest.cache_clear()
 
     def rest(self, model: str, *, not_private: bool = False) -> None:
         """Put a model last for a while after it was unavailable.
@@ -315,11 +330,11 @@ class LiveRouter:
         return nanos_to_usd(self._cost(Candidate(choice.model, choice.effort), ask))
 
     def _cost(self, who: Candidate, ask: Ask, *, cached: bool = False) -> int:
-        thinks = self._cards[who.model]["supports"]["reasoning"] is True
+        thinks, model = self._priced[who.model]
         output = likely_output(
             _likely_answer(ask), who.effort, thinks=thinks, limit=ask.output_limit
         )
-        return self._catalog.models[who.model].expected(ask.input_tokens, output, cached=cached)
+        return model.expected(ask.input_tokens, output, cached=cached)
 
     def _go_on(self, view: _View, pin: Pin, *, seen_twice: bool) -> Decision:
         """The next request of a conversation that already has a model."""

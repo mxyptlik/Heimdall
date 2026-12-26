@@ -3,10 +3,10 @@
 import hmac
 import re
 import uuid
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping, Sequence, Set
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, overload
 
 import asyncpg
 from fastapi import APIRouter, Cookie, Depends, Header, Request, Response
@@ -43,7 +43,54 @@ PerMinute = Annotated[int, Field(ge=1, le=100_000)]
 AtOnce = Annotated[int, Field(ge=1, le=10_000)]
 
 
-@dataclass(frozen=True)
+class _CurrentCards(Sequence[Mapping[str, Any]]):
+    """The cards as they are now, for routes that keep hold of what they were given."""
+
+    def __init__(self, wishes: "Wishes") -> None:
+        self._wishes = wishes
+
+    def __len__(self) -> int:
+        return len(self._wishes.cards)
+
+    @overload
+    def __getitem__(self, index: int) -> Mapping[str, Any]: ...
+    @overload
+    def __getitem__(self, index: slice) -> Sequence[Mapping[str, Any]]: ...
+    def __getitem__(self, index: int | slice) -> Mapping[str, Any] | Sequence[Mapping[str, Any]]:
+        return self._wishes.cards[index]
+
+    def __iter__(self) -> Iterator[Mapping[str, Any]]:
+        return iter(self._wishes.cards)
+
+
+class _CurrentNames(Set[str]):
+    """The ids of the cards as they are now."""
+
+    def __init__(self, wishes: "Wishes") -> None:
+        self._wishes = wishes
+        self._cards: Sequence[Mapping[str, Any]] | None = None
+        self._found: frozenset[str] = frozenset()
+
+    def _now(self) -> frozenset[str]:
+        if (cards := self._wishes.cards) is not self._cards:
+            self._cards, self._found = cards, frozenset(str(c["model_id"]) for c in cards)
+        return self._found
+
+    @classmethod
+    def _from_iterable[T](cls, it: Iterable[T]) -> frozenset[T]:
+        return frozenset(it)
+
+    def __contains__(self, name: object) -> bool:
+        return name in self._now()
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._now())
+
+    def __len__(self) -> int:
+        return len(self._now())
+
+
+@dataclass
 class Wishes:
     """What the routes for choosing models need."""
 
@@ -51,6 +98,10 @@ class Wishes:
     cards: Sequence[Mapping[str, Any]]
     others: frozenset[str] = frozenset()
     """Further models that can be blocked."""
+
+    def reload(self, cards: Sequence[Mapping[str, Any]], others: frozenset[str]) -> None:
+        """Every route made from this reads the new cards from its next request on."""
+        self.cards, self.others = cards, others
 
 
 class Body(BaseModel):
@@ -278,14 +329,15 @@ def sign_in_routes(
         async with database():
             await access().cancel_invitation(me, workspace, _email(email))
 
-    known = None if wishes is None else frozenset(str(c["model_id"]) for c in wishes.cards)
+    known = None if wishes is None else _CurrentNames(wishes)
+    cards: Sequence[Mapping[str, Any]] = () if wishes is None else _CurrentCards(wishes)
     routes.include_router(
         key_routes(
             signed_in,
             access,
             known,
             preferences=None if wishes is None else wishes.store,
-            cards=() if wishes is None else wishes.cards,
+            cards=cards,
         )
     )
     routes.include_router(log_routes(signed_in, access, ledger))
@@ -295,7 +347,7 @@ def sign_in_routes(
     if connections is not None:
         routes.include_router(connection_routes(signed_in, access, connections, plans, known))
 
-    routes.include_router(catalog_tree_route(signed_in, () if wishes is None else wishes.cards))
+    routes.include_router(catalog_tree_route(signed_in, cards))
     return routes
 
 

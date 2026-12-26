@@ -3,7 +3,7 @@
 The list is public. It holds published facts only, and is the same for everyone.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query, Response
@@ -34,16 +34,25 @@ def _show(card: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def model_list_route(cards: Sequence[Mapping[str, Any]]) -> APIRouter:
-    routes = APIRouter()
+def _orders(cards: Sequence[Mapping[str, Any]]) -> dict[Sort, list[dict[str, Any]]]:
     by_name = sorted(map(_show, cards), key=lambda m: (m["name"].lower(), m["id"]))
-    orders: dict[Sort, list[dict[str, Any]]] = {
+    return {
         "name": by_name,
         "newest": sorted(by_name, key=lambda m: m["released"] or "", reverse=True),
         "cheapest": sorted(
             by_name, key=lambda m: m["input_usd_per_million"] + m["output_usd_per_million"]
         ),
     }
+
+
+def model_list_route(
+    cards: Sequence[Mapping[str, Any]] | Callable[[], Sequence[Mapping[str, Any]]],
+) -> APIRouter:
+    """Give a function when the cards can change. It must then return a new sequence."""
+    routes = APIRouter()
+    read = cards if callable(cards) else lambda: cards
+    sorted_from = read()
+    orders = _orders(sorted_from)
 
     @routes.get("/v1/catalog")
     async def page(
@@ -55,6 +64,9 @@ def model_list_route(cards: Sequence[Mapping[str, Any]]) -> APIRouter:
         limit: Annotated[int, Query(ge=1, le=MOST_SHOWN)] = 50,
     ) -> dict[str, Any]:
         """Each word of `search` must be in the name, and each of `can` must be true."""
+        nonlocal sorted_from, orders
+        if (now := read()) is not sorted_from:
+            sorted_from, orders = now, _orders(now)
         words = search.lower().split()
         found = [
             m
