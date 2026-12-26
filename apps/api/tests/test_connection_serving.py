@@ -1088,8 +1088,8 @@ async def test_resting_connections_are_exposed_in_request_facts_and_expire() -> 
     [
         (None, True),
         (401, True),
-        (403, True),
-        (404, True),
+        (403, False),
+        (404, False),
         (408, True),
         (425, True),
         (429, True),

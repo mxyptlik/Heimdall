@@ -27,6 +27,7 @@ from .errors import ApiError
 from .gates import Needs, Rules, customer_refuses
 from .lineup import OVER_CAP, Kind, Lineup, Lineups
 from .model_identity import resolve_model_id
+from .model_unavailable import ModelWaiting
 from .money import nanos_to_usd
 from .offer_catalog import OfferCatalog, diagnose_offer, offer_backed_catalog, offer_problem
 from .pool import Choice, Model
@@ -153,6 +154,7 @@ class LiveRouter:
         With a `workspace`, only that workspace is affected. `for_s` is how long the provider
         asked to wait: it can make the rest longer than usual, never shorter.
         """
+        self._forget_old_rests()
         resting = self._not_private if not_private else self._resting
         if workspace is not None:
             own = self._own_not_private if not_private else self._own
@@ -160,6 +162,17 @@ class LiveRouter:
         usual = NOT_PRIVATE_S if not_private else COOLDOWN_S
         until = self._clock() + max(usual, for_s or 0)
         resting[model] = max(resting.get(model, 0), until)
+
+    def _forget_old_rests(self) -> None:
+        """Drop the workspaces' rests that are over, so they do not pile up."""
+        now = self._clock()
+        for own in (self._own, self._own_not_private):
+            for workspace, rests in list(own.items()):
+                for model, until in list(rests.items()):
+                    if until <= now:
+                        del rests[model]
+                if not rests:
+                    del own[workspace]
 
     def for_workspace(self, workspace: str) -> "LiveRouter":
         """This router, also putting last what rests for this workspace alone."""
@@ -195,7 +208,7 @@ class LiveRouter:
         copied from this router. The view is for one request because its limits and cost come
         from the eligible offer for that request.
         """
-        if offers is None or not offers.has_offers or not connections:
+        if offers is None or not (offers.has_offers or offers.busy) or not connections:
             return self
         now = request.now
         day = (
@@ -243,13 +256,19 @@ class LiveRouter:
     ) -> Decision:
         """`left_nanos` is what the workspace may still spend, if that should count, and
         `busy_nanos` what its other running requests hold for the moment."""
+        target = ask.model if ask.model != AUTO else chosen.pinned_model
+        if left_nanos is not None and target is not None:
+            self._refuse_if_never_fits(ask, chosen.rules, target, left_nanos + busy_nanos)
         if ask.model != AUTO:
             resolved = resolve_model_id(ask.model)
             if resolved.aliased:
                 ask = replace(ask, model=resolved.resolved)
-            return self._named(
+            named = self._named(
                 ask, chosen.rules, requested=resolved.requested, alias_used=resolved.alias_used
             )
+            if left_nanos is not None:
+                self._wait_if_too_dear(ask, left_nanos + busy_nanos, left_nanos)
+            return named
         if chosen.pinned_model is not None and chosen.pinned_model not in self._catalog.models:
             if chosen.pinned_model in self._catalog.known:
                 if customer_refuses(chosen.pinned_model, chosen.rules) is not None:
@@ -486,9 +505,18 @@ class LiveRouter:
 
     def _no_best(self, view: _View) -> ApiError:
         """Explain a missing choice, preferring offer/connection reasons over the model list."""
-        if _only_over_cap(view):
-            return self._busy_within_cap(view) or _nothing(view)
+        if waiting := self._busy_within_cap(view):
+            return waiting
         context = self._offer_context
+        if context is not None and view.money is not None:
+            # No waiting model could ever fit: say so, as without the rest.
+            for name, answer in context.offers.busy.items():
+                rested = self._once_rested(context, name, answer)
+                found = rested._look(view.ask, view.rules, view.setting, view.money, 0)
+                if found.best is None and _only_over_cap(found):
+                    return _nothing(found)
+        if _only_over_cap(view):
+            return _nothing(view)
         if context is not None:
             offered = (
                 set(context.offers.matched)
@@ -526,22 +554,52 @@ class LiveRouter:
             return None
         found = []
         for name, answer in context.offers.busy.items():
-            offers = replace(context.offers, models={name: context.offers.models[name]})
-            resting = context.request.resting
-            catalog = offer_backed_catalog(
-                self._catalog,
-                offers,
-                request=replace(context.request, resting=frozenset()),
-                connections=context.connections,
-                plans={k: v for k, v in (context.plans or {}).items() if k not in resting},
-                today=context.today,
-            )
-            rested = LiveRouter(catalog, clock=self._clock, today=self._today)
+            rested = self._once_rested(context, name, answer)
             if rested._look(view.ask, view.rules, view.setting, view.money, 0).best is not None:
                 found.append(answer)
         return min(found, key=lambda answer: answer.retry_after or 0, default=None)
 
+    def _once_rested(self, context: _OfferContext, name: str, answer: ApiError) -> "LiveRouter":
+        """A router over one waiting model, as if nothing were resting."""
+        group = answer.group if isinstance(answer, ModelWaiting) else None
+        group = group or context.offers.models[name]
+        resting = context.request.resting
+        catalog = offer_backed_catalog(
+            self._catalog,
+            replace(context.offers, models={name: group}),
+            request=replace(context.request, resting=frozenset()),
+            connections=context.connections,
+            plans={k: v for k, v in (context.plans or {}).items() if k not in resting},
+            today=context.today,
+        )
+        return LiveRouter(catalog, clock=self._clock, today=self._today)
+
+    def _refuse_if_never_fits(self, ask: Ask, rules: Rules, model: str, money: int) -> None:
+        """A waiting model dearer than the whole cap is over the cap, not "busy"."""
+        context = self._offer_context
+        model = resolve_model_id(model).resolved
+        answer = None if context is None else context.offers.busy.get(model)
+        if context is None or answer is None or customer_refuses(model, rules) is not None:
+            return
+        rested = self._once_rested(context, model, answer)
+        if model in rested._catalog.models and rested._most(model, ask) > money:
+            message = "What is left under the spending cap is too little for this request."
+            raise ApiError(402, "BUDGET_EXCEEDED", message)
+
+    def _wait_if_too_dear(self, ask: Ask, money: int, left: int) -> None:
+        """Say "busy", not "over the cap", when only a waiting connection is cheap enough."""
+        context = self._offer_context
+        answer = None if context is None else context.offers.busy.get(ask.model)
+        if context is None or answer is None or self._most(ask.model, ask) <= left:
+            return
+        rested = self._once_rested(context, ask.model, answer)
+        if ask.model in rested._catalog.models and rested._most(ask.model, ask) <= money:
+            raise answer
+
     def _unavailable(self, model: str) -> ApiError:
+        context = self._offer_context
+        if context is not None and (waiting := context.offers.busy.get(model)):
+            return waiting
         diagnosis, problems = self._offer_diagnosis(model)
         parts: list[str] = []
         if diagnosis.choice is None:
