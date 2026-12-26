@@ -2370,6 +2370,19 @@ async def test_busy_only_when_every_candidate_waits_out_a_rate_limit(
     assert (found.status, found.code, found.retry_after) == (*expected, wait)
 
 
+async def test_another_workspaces_rate_limit_never_sets_this_ones_wait() -> None:
+    service = make_service(
+        FakeConnectionStore([connection("openai", id=cid(1))], {}),
+        FakeOfferStore({"openai": [offer("openai")]}),
+        FakePlanStore(),
+    )
+    service.rest_connection(cid(1), for_s=600, rate_limited=True)
+    service.rest_connection(cid(9), for_s=7, rate_limited=True)  # Someone else's.
+    with pytest.raises(ApiError) as refused:
+        await service.resolve("ws", model=MODEL, format_name="chat", ask=asking())
+    assert (refused.value.code, refused.value.retry_after) == ("PROVIDER_BUSY", 600)
+
+
 async def test_a_rate_limited_backup_is_skipped_and_the_first_refusal_stands() -> None:
     def busy() -> Plan:
         raise ApiError(429, "PROVIDER_BUSY", "busy", retry_after=9)
