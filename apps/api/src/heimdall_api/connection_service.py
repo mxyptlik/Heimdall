@@ -356,23 +356,18 @@ class ConnectionService:
         self._cooling = {found: until for found, until in self._cooling.items() if until > now}
         return frozenset(self._cooling)
 
-    def _busy(
+    def _without_rate_limits(
         self,
-        model: str,
         facts: RequestFacts,
         stored: Sequence[Connection],
-        offers: Sequence[Offer],
         snapshots: Sequence[PlanSnapshot],
-    ) -> ApiError | None:
-        """A 429 when only rate limits keep every candidate from serving, else None.
+    ) -> tuple[RequestFacts, list[PlanSnapshot], dict[uuid.UUID, datetime]]:
+        """The request as if no rate limit were being waited out.
 
-        The refusal that rested a connection also marks its allowance as limited, so that mark is
-        set aside too. A connection that is used up, or resting for another reason, gives None.
+        Also the snapshots that are left, and until when each set-aside one marked its connection.
         """
         # The rests are process-wide; another workspace's must not set this one's wait.
         limited = facts.resting & self._rate_limited & {item.id for item in stored}
-        if not limited:
-            return None
         marked: dict[uuid.UUID, datetime] = {}
         kept: list[PlanSnapshot] = []
         for snapshot in snapshots:
@@ -388,8 +383,27 @@ class ConnectionService:
                     marked[found] = due
                 continue
             kept.append(snapshot)
+        return replace(facts, resting=facts.resting - limited), kept, marked
+
+    def _busy(
+        self,
+        model: str,
+        facts: RequestFacts,
+        stored: Sequence[Connection],
+        offers: Sequence[Offer],
+        snapshots: Sequence[PlanSnapshot],
+    ) -> ApiError | None:
+        """A 429 when only rate limits keep every candidate from serving, else None.
+
+        The refusal that rested a connection also marks its allowance as limited, so that mark is
+        set aside too. A connection that is used up, or resting for another reason, gives None.
+        """
+        relaxed_facts, kept, marked = self._without_rate_limits(facts, stored, snapshots)
+        limited = facts.resting - relaxed_facts.resting
+        if not limited:
+            return None
         relaxed = diagnose_connections(
-            replace(facts, resting=facts.resting - limited),
+            relaxed_facts,
             stored,
             offers,
             plan_states(kept, facts.now, backoff=self._backoff),
@@ -762,15 +776,22 @@ class ConnectionService:
             snapshots = await self._plans.for_workspace(workspace, at=now)
             plans = plan_states(snapshots, now, backoff=self._backoff)
         catalog = await self._offer_catalog(stored, policy, today=now.date())
-        # The router would leave a model out and answer 503, so say "busy" before it chooses.
+        # The router would leave out a model that is only waiting out a rate limit and answer 503.
+        # Let it choose as if it were not, so its own rules (pin, allowed models) still answer
+        # first; `resolve` then says "busy" for the model it chose.
         wanted = [found for name, found in catalog.models.items() if ask.model in (AUTO, name)]
-        if facts.resting and not any(
-            diagnose_connections(facts, stored, found.offers, plans).choice for found in wanted
+        if (
+            facts.resting
+            and not any(
+                diagnose_connections(facts, stored, found.offers, plans).choice for found in wanted
+            )
+            and any(
+                self._busy(found.model_id, facts, stored, found.offers, snapshots)
+                for found in wanted
+            )
         ):
-            for found in wanted:
-                busy = self._busy(found.model_id, facts, stored, found.offers, snapshots)
-                if busy is not None:
-                    raise busy
+            facts, kept, _ = self._without_rate_limits(facts, stored, snapshots)
+            plans = plan_states(kept, facts.now, backoff=self._backoff)
         return catalog, stored, plans, facts
 
     async def _offer_catalog(
