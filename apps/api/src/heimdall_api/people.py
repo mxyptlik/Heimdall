@@ -100,15 +100,21 @@ class Wishes:
     """Further models that can be blocked."""
     public: Sequence[Mapping[str, Any]] | None = None
     """The public model list, when it shows fewer than `cards`."""
+    tree: Sequence[Mapping[str, Any]] | None = None
+    """The catalog tree's cards, when it shows more than `cards`."""
 
     def reload(
         self,
         cards: Sequence[Mapping[str, Any]],
         others: frozenset[str],
         public: Sequence[Mapping[str, Any]] | None = None,
+        tree: Sequence[Mapping[str, Any]] | None = None,
     ) -> None:
         """Every route made from this reads the new cards from its next request on."""
-        self.cards, self.others, self.public = cards, others, public
+        self.cards, self.others, self.public, self.tree = cards, others, public, tree
+
+    def in_tree(self) -> Sequence[Mapping[str, Any]]:
+        return self.cards if self.tree is None else self.tree
 
     def shown(self) -> Sequence[Mapping[str, Any]]:
         return self.cards if self.public is None else self.public
@@ -357,7 +363,9 @@ def sign_in_routes(
     if connections is not None:
         routes.include_router(connection_routes(signed_in, access, connections, plans, known))
 
-    routes.include_router(catalog_tree_route(signed_in, cards))
+    routes.include_router(
+        catalog_tree_route(signed_in, cards if wishes is None else wishes.in_tree)
+    )
     return routes
 
 

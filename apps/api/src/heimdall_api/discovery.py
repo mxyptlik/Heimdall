@@ -85,6 +85,8 @@ class Discovered:
     """`listing` for the public model list, without the repeats of models that are on it. Nothing
     else leaves them out: they are chosen and served like any other model. It also ends with
     the models whose details are pending, marked "pending". Those are for showing only."""
+    tree: tuple[Card, ...] = ()
+    """`listing` and the models that only a connection reaches, for the catalog tree."""
 
 
 def _names(offer: Offer) -> set[str]:
@@ -486,4 +488,12 @@ def discover(
         ranker=base.ranker.with_family(family),
         known=frozenset(known),
     )
-    return Discovered(routing, _marked(listing, new), (*matching, *blockers), _marked(public, new))
+    listed = {c["model_id"] for c in listing}
+    tree = [*listing, *(card for name, (card, _, _) in built.items() if name not in listed)]
+    return Discovered(
+        routing,
+        _marked(listing, new),
+        (*matching, *blockers),
+        _marked(public, new),
+        _marked(tree, new),
+    )

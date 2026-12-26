@@ -5,7 +5,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi.routing import APIRoute
 
+from heimdall_api import rediscovery
 from heimdall_api.connection_policy import ConnectionTarget
 from heimdall_api.connection_service import ConnectionService
 from heimdall_api.live import AUTO_NAMES
@@ -20,6 +22,7 @@ from .test_policy_serving import (
     save_prefs,
     two_models,
 )
+from .test_rediscovery import until
 
 __all__ = ["database_url"]
 
@@ -122,6 +125,45 @@ async def test_a_key_the_policy_excludes_gets_an_auto_only_list(
         )
         await narrow_key(world, targets=[{"kind": "provider", "id": "openai"}])
         assert await listed(world) == set()
+
+
+async def test_a_model_its_provider_refused_is_dropped(database_url: str, tmp_path: Path) -> None:
+    async with running_app(database_url, tmp_path, pool_file=False, catalog=two_models()) as world:
+        await world.connect("openrouter", KEYS["openrouter"], label="O", offers=both())
+        service = world.app.state.connection_service
+        (stored,) = await service._connections.every(world.workspace)
+        service.withdraw_model(stored.id, Y)
+        assert await listed(world) == {X}
+
+
+async def test_a_model_only_a_connection_reaches_is_in_the_catalog_tree(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rediscovery, "CHECK_SECONDS", 0.05)
+    env = {
+        "HEIMDALL_GOOGLE_CLIENT_ID": "id",
+        "HEIMDALL_GOOGLE_CLIENT_SECRET": "secret",
+        "HEIMDALL_PUBLIC_URL": "http://localhost:3000",
+    }
+    new = "openai/brand-new-1"
+    async with running_app(
+        database_url, tmp_path, pool_file=False, env=env, catalog=two_models()
+    ) as world:
+        (tree,) = [
+            r.endpoint
+            for r in world.app.routes
+            if isinstance(r, APIRoute) and r.path == "/v1/catalog/tree"
+        ]
+        offered = [offer("openai", model=new, maker="openai")]
+        await world.connect("openai", KEYS["openai"], label="D", offers=offered)
+
+        async def in_tree() -> bool:
+            return new in (await tree(None))["leaf_ids"]
+
+        await until(in_tree)
+        assert new in await listed(world)
+        # Built once for one reading of the providers' lists, not once for each request.
+        assert await tree(None) is await tree(None)
 
 
 async def test_the_heavy_work_is_off_the_event_loop(database_url: str, tmp_path: Path) -> None:

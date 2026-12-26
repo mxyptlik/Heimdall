@@ -190,8 +190,8 @@ state.
 - **Workspace-keyed refresh:** keyed model-list refresh still uses the server environment keys
   (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`/`GOOGLE_API_KEY`), not the workspace's
   stored encrypted connections.
-- **Reorder and per-model disable:** both now have API routes (see "Connection reorder" and
-  "Turning a model off on a connection" below); the web console has no controls for them yet.
+- **Reorder and per-model disable:** both have API routes (see "Connection reorder" and
+  "Turning a model off on a connection" below) and controls on the web console's connections page.
 - `/v1/models` lists, for a workspace with connections (or a connection policy), only the models
   its connections could serve: connections and models turned on, the connection policy, the model
   lists, and offers with known limits and prices. Rate limits, used-up plans, rests and a
@@ -316,8 +316,8 @@ plan-usage pages.
   needs `HEIMDALL_CONNECTION_SECRET` (at least 32 characters) to use encrypted connections.
 - Keyed refresh from stored encrypted connections (it currently uses the server environment keys
   above).
-- Web console controls for connection ordering and per-model disabling. Both have API routes
-  since Tasks 5a and 5b (below).
+- Connection ordering and per-model disabling are no longer missing: both have API routes since
+  Tasks 5a and 5b (below) and controls on the web console's connections page.
 - Some direct-provider readers still omit facts the chooser requires for every request:
   OpenAI offers have no context/output limits, Anthropic offers have input/output limits but no
   combined context window, and Anthropic/OpenAI offers have no prices (Google offers also have
