@@ -156,7 +156,7 @@ export function goneFrom(
   listed: readonly string[],
   own: readonly string[],
 ): string[] {
-  // With no catalog to compare against, nothing can be called gone.
+  // With no catalog to compare against, nothing can be called missing.
   if (listed.length === 0) return [];
   const known = new Set([...listed, ...own]);
   return saved.filter((each) => !known.has(each));

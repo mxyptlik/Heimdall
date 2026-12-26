@@ -114,6 +114,7 @@ function KeyFields({
               initial={current?.models ?? []}
               workspace={workspace}
               gone={gone}
+              goneText="Not available now"
             />
           ) : null}
         </div>
@@ -152,7 +153,7 @@ export function KeyActions({
 }: {
   workspace: string;
   current: Key;
-  /** Models this key names that can no longer be served. */
+  /** Models this key names that are not in the lists right now. */
   gone?: readonly string[];
 }) {
   const fields = { workspace, key: current.id };

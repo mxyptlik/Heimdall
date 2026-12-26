@@ -34,7 +34,7 @@ export default async function KeyPage({
     return <Problem what="Key" why={why} email={me.email} />;
   }
   const paused = key.status === 'paused';
-  // Only a key kept to a list can name a model that has since gone.
+  // Only a key kept to a list can name a model that is not there now.
   const [listed, own] = key.models.length
     ? await Promise.all([
         api<{ leaf_ids: readonly string[] }>('/v1/catalog/tree'),
@@ -93,7 +93,7 @@ export default async function KeyPage({
           <dd className="[overflow-wrap:anywhere]">
             {key.models.length
               ? key.models
-                  .map((each) => (gone.includes(each) ? `${each} (No longer available)` : each))
+                  .map((each) => (gone.includes(each) ? `${each} (Not available now)` : each))
                   .join(', ')
               : 'Any this workspace allows'}
           </dd>

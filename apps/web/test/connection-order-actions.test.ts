@@ -35,6 +35,12 @@ describe('connection actions', () => {
     expect(revalidatePath).toHaveBeenCalled();
   });
 
+  it('reads the list again when a model switch is refused', async () => {
+    api.mockResolvedValue({ ok: false, status: 404, message: 'There is no such connection.' });
+    await setModelOff(null, form({ workspace: 'w1', connection: 'c1', model: 'm/x', off: 'true' }));
+    expect(revalidatePath).toHaveBeenCalled();
+  });
+
   it('puts one model off or on', async () => {
     await setModelOff(null, form({ workspace: 'w1', connection: 'c1', model: 'm/x', off: 'true' }));
     expect(api).toHaveBeenCalledWith('/v1/workspaces/w1/connections/c1/models-off', 'PUT', {
