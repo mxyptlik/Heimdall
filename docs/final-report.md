@@ -36,7 +36,7 @@ Judged on the Python code and tests of `origin/task/t3-integration` (`335b8d5`).
 | Phase | State | Evidence | Missing |
 | --- | --- | --- | --- |
 | 1 Know the models | done | `tests/test_ranking.py::test_every_task_gets_a_full_order`, `::test_it_still_does_when_scores_prices_and_facts_are_missing` | |
-| 2 Let any agent in | partly | `tests/test_any_agent.py::test_official_clients_can_send_images`; tool tests in `test_step2.py` | The official Open Responses tests have not been run (`apps/api/README.md`) |
+| 2 Let any agent in | partly | `tests/test_any_agent.py::test_official_clients_can_send_images`; tool tests in `test_step2.py` | The official Open Responses tests have not been run (`apps/api/README.md`). The three agents each got a short reply (`system-tests/a/clients.py`), tools denied |
 | 3 Choose live | done | `tests/test_live.py::test_auto_chooses_in_every_format_with_the_reader_broken` | |
 | Checkpoint A | partly | `lab/gain.py`, `tests/test_gain.py` (free half) | The paid test and the go or stop decision |
 | 4 See how it went | partly | `signs.py`, `tests/test_signs.py::test_a_request_is_judged_by_the_one_after_it` | A test on recorded conversations from several agents, with false alarms counted. The build plan records that the signs miss most real failures |
@@ -111,6 +111,6 @@ The live budget is now $0. Only free calls are allowed, one try each.
 - **Real Google sign-in** and a **real mail service** (needs you).
 - **Railway:** there is a deploy guide, but nothing was deployed.
 - **Screen reader:** contrast, headings and names were checked by script; nobody listened with a screen reader.
-- **Real agents** (Claude Code, Codex, OpenCode) doing a real task through Heimdall.
+- **Real agents** (Claude Code, Codex, OpenCode) doing a real task through Heimdall with a real model. On 2026-12-27 each got one short reply through a local Heimdall with a stand-in model and tools denied (TL-017, partly: no file was changed).
 - **Public pages:** their claims were not all read against what the server does.
 - A database running out of disk space, and load on real production hardware.

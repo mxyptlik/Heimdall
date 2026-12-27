@@ -28,3 +28,16 @@ Run: `apps/api/.venv/bin/python system-tests/a/<file> TL-000`. Stand-ins only.
 
 TL-069 (an earlier finding) passes on 335b8d5. TL-074 failed once in the full connections.py run ("read without
 a key"), as the library already records for the full file; it passes alone and is not in this group.
+
+## TL-017, real agents, reply only (2026-12-27, product code of 335b8d5)
+
+`clients.py`; stand-in model; shell and file tools denied. Official npm packages, new home folder, proxy refusing outside calls
+(a program ignoring proxy variables would not be stopped by it).
+
+| Agent | Result | Seen |
+|---|---|---|
+| Claude Code 2.1.358 | passed | 1 request (Messages) in the log under its key; no outside call |
+| Codex 0.180.0 | passed | 1 request (Responses) in the log under its key; no outside call |
+| OpenCode 1.19.6 | passed | 2 requests (Chat) in the log under its key; tried registry.npmjs.org, refused, still replied |
+
+Not covered: the case's "change a file, run a check" step. TL-017 is therefore only partly done.

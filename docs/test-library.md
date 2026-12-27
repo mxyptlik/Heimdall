@@ -2223,7 +2223,7 @@ As of 2026-12-27: stand-ins on server code 888d3ab, and the live run above on 48
 | --- | --- | --- | --- |
 | TL-005 | partly scripted | chat round trip passed; Responses, Messages and thinking blocks not scripted | script not written |
 | TL-006 | partly scripted | inline image in chat passed; PDFs, links, other formats and the hold size not scripted | script not written |
-| TL-017 | not run | needs the real agents (Claude Code, Codex, OpenCode) installed and set up | tool (installed agents) |
+| TL-017 | partly scripted | each agent got a short reply (system-tests/a/clients.py); changing a file and running a check not scripted | tools denied in this run |
 | TL-025 | not run | named text-only model refused; `auto` with only text models not scripted | script not written |
 | TL-026 | not run | effort kept and lowered; lowering a thinking budget not scripted | script not written |
 | TL-028 | not run | not scripted: needs scripted reader answers per turn and a priced saving; covered in part by apps/api/tests/test_live.py | live call |
