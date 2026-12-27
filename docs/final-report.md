@@ -9,6 +9,43 @@
 - One new small finding from the last cases: streamed replies carry a weaker "do not store" header than the rest (TL-215).
 - It is not yet proven ready for real customers with real money. See "Not verified" below.
 
+## Where we are against the initial design
+
+**Done:** build steps 1-5; phases 1 and 3.
+**Now:** at checkpoint A (step 6 in the architecture list). The paid half of the test needs money and the live budget is $0. Parts of phases 4, 5, 7 and 8 were built without that decision.
+**Outstanding:** build steps 7 and 8, phase 6 and checkpoint B not started; steps 6 and 9, checkpoint A and phases 2, 4, 5, 7, 8 partly done.
+
+Judged on the Python code and tests of `origin/task/t3-integration` (`335b8d5`). Test names were read for this section, not re-run; the last full run is in section 1. "Done" means done against stand-in providers, not real ones.
+
+### Build steps (`docs/architecture-v2.md`)
+
+| Step | State | Evidence | Missing |
+| --- | --- | --- | --- |
+| 1 Server, ledger, hold and settle, safe repeats | done | `tests/test_step1.py::test_200_at_once_never_pass_the_cap`, `::test_same_key_at_once_makes_one_call`, `::test_no_database_means_no_call` | |
+| 2 Provider call, streaming, cancel, tools, three formats | done | `tests/test_step2.py::test_text_arrives_before_the_model_finishes`, `::test_cancelling_stops_the_provider_and_finds_the_real_cost`, `::test_three_step_tools_with_the_anthropic_client` | |
+| 3 Router v0, pinning, `auto`, receipts | done | `tests/test_step3.py::test_auto_works_in_every_format_with_a_full_receipt`, `::test_a_named_model_is_never_swapped` | |
+| 4 Keys, workspaces, sign-in, limits | done | `tests/test_step4.py::test_a_suspended_workspace_cannot_spend`, `::test_signing_in_never_leads_to_another_site` | |
+| 5 Evaluation lab | done | `tests/test_step5.py::test_every_baseline_is_reported_with_intervals`, `tests/test_step5_container.py::test_a_right_answer_passes_and_a_wrong_one_fails` | |
+| 6 Decision models compared | partly | `tests/test_step6.py` covers the comparison tool; `lab/decisions.md` says "Not decided" | One model has answered only 20 questions; the pass test is not met, and that file says this data cannot tell |
+| 7 Live check and pilot | not started | No pilot code or result; section 5 lists a few connection calls only | One request matched to the provider's bill, then 100 prompts |
+| 8 Decide | not started | No single-model holdout in `src/heimdall_api` | Needs step 7 |
+| 9 Console and savings report | partly | Console pages for keys, logs, a request and usage; `evidence.py` serves `/v1/workspaces/{workspace}/evidence` | The comparison with one model and the savings figure; no console page shows the evidence report |
+
+### Phases and checkpoints (`docs/build-plan.md`)
+
+| Phase | State | Evidence | Missing |
+| --- | --- | --- | --- |
+| 1 Know the models | done | `tests/test_ranking.py::test_every_task_gets_a_full_order`, `::test_it_still_does_when_scores_prices_and_facts_are_missing` | |
+| 2 Let any agent in | partly | `tests/test_any_agent.py::test_official_clients_can_send_images`; tool tests in `test_step2.py` | The official Open Responses tests have not been run (`apps/api/README.md`) |
+| 3 Choose live | done | `tests/test_live.py::test_auto_chooses_in_every_format_with_the_reader_broken` | |
+| Checkpoint A | partly | `lab/gain.py`, `tests/test_gain.py` (free half) | The paid test and the go or stop decision |
+| 4 See how it went | partly | `signs.py`, `tests/test_signs.py::test_a_request_is_judged_by_the_one_after_it` | A test on recorded conversations from several agents, with false alarms counted. The build plan records that the signs miss most real failures |
+| 5 Stay and move | partly | `live.py`; `tests/test_live.py::test_never_moves_inside_a_tool_call_unless_it_must`, `::test_a_conversation_stays_until_its_work_changes` | Stuck work does not move (`plan.py` only records the signs); lost context is not counted |
+| 6 Learn | not started | Nothing in `live.py`, `ranking.py` or `value.py` reads results | All of it, including the simulation |
+| Checkpoint B | not started | No whole-task comparison in `lab/` | All of it |
+| 7 Show it | partly | Console page `logs/[requestId]` has "Why this model?" | A comparison page; no new person has tried it unaided |
+| 8 Go live | partly | `tests/test_launch.py::test_readiness_follows_the_database_and_liveness_does_not`; backup cases in `system-tests/b/backup.py`; `docs/deploy-railway.md` | Nothing is deployed; monitoring on real hosting; website claims not all checked |
+
 ## 1. Merged rounds
 
 Each round had a separate check, a full test run and an old-server/new-server check before it was merged.
@@ -29,7 +66,7 @@ Each of these runs left out 26 tests. Round 3 first failed its old/new check (a 
 ## 2. Testing phase
 
 - A library of 263 cases is in `docs/test-library.md`. Its last count: **180 ticked, 83 not** (7 failing, 32 partly scripted, 44 not run). That count was taken on `888d3ab`; later results are in the `STATUS.md` files under `system-tests/` and are not all ticked in the library yet.
-- GitHub checks, including container tests and both images, were reported green on `482b9c1` (draft pull request 11).
+- GitHub checks, including container tests and both images, were reported green on `482b9c1` (draft pull request 11), and reported green by the manager on `335b8d5`.
 
 ## 3. Bug-fix rounds
 
@@ -51,8 +88,8 @@ Fake providers, one 4-core computer that also ran the test tools. These are not 
 - Storage: about 2.3 GB per million requests in the database.
 - Stored replies: did not clear on the old code; passed after the round 2 fix, with 100,000 requests.
 - Past its limit (1,600 callers, one worker) the server answers "busy" (503), with no crashes.
-- **Open:** throughput fell from about 196 requests a second at 25 callers to about 80 at 100 callers. The cause is not yet confirmed.
-- **Open:** with four workers, 1 call of 2,217 failed as "provider failed". It is probably from the fake provider; not confirmed.
+- Throughput drop from about 196 to 80 requests a second: the cause was the test's load generator, not Heimdall. With 200 callers and one server process, one generator reached 101 a second with the server using 0.52 of a core; four generator processes reached 187 a second at 0.93 of a core. No product change; the load script is still to be fixed.
+- With four workers, 1 call of 2,217 once failed as "provider failed" (502). It did not recur on a repeat of the full TL-211, which passed with no errors. The only provider was the fake one. The exact reason is unknown, as the first run's logs were not kept.
 
 ## 5. Live checks
 
