@@ -14,7 +14,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .access import LOGIN_HOURS, Access, Limits, Person, Role
-from .books import DB_ERRORS
+from .books import BUSY_RETRY_S, DB_ERRORS
 from .caller import bearer
 from .config import Settings
 from .connection_routes import connection_routes
@@ -232,7 +232,9 @@ async def database() -> AsyncIterator[None]:
     except asyncpg.DataError as exc:
         raise invalid("The request has text that cannot be stored.") from exc
     except DB_ERRORS as exc:
-        raise ApiError(503, "DATABASE_UNAVAILABLE", "Please try again soon.") from exc
+        raise ApiError(
+            503, "DATABASE_UNAVAILABLE", "Please try again soon.", retry_after=BUSY_RETRY_S
+        ) from exc
 
 
 def _private(response: Response) -> None:

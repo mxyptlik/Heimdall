@@ -13,3 +13,4 @@ Run before handing over (seconds; needs `TEST_DATABASE_URL`), from `apps/api`:
 - Limits and skips: apply blocks as well as lists, and count or explain whatever is dropped.
 - Changed an error code or message? `grep -rn` the old and new text in `apps/api/tests` and run those files.
 - A provider's words reach a caller or a log only through `refusal.said_by`; never quote `exc.reason` or `exc.body`.
+- A database that is busy gives 503 with `Retry-After`, never 500; once a hold is placed, release it on `DB_ERRORS` too, not only on `ApiError` (`tests/test_busy_server.py`).

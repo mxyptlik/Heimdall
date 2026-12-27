@@ -42,12 +42,14 @@ DB_ERRORS = (
 KEEP_BOOKS_SECONDS = 3
 OFFER_CHECK_SECONDS = 60
 LOOKUP_S = 30
+BUSY_RETRY_S = 5
 # A provider may briefly report zero before a cancelled call's bill is final.
 ZERO_COST_TRUSTED_AFTER_S = 600
 
 
 def ledger_down() -> ApiError:
-    return ApiError(503, "LEDGER_UNAVAILABLE", "Spending cannot be checked, so nothing was sent.")
+    message = "Spending cannot be checked, so nothing was sent."
+    return ApiError(503, "LEDGER_UNAVAILABLE", message, retry_after=BUSY_RETRY_S)
 
 
 def key_limit_reached() -> ApiError:

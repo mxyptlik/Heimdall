@@ -27,7 +27,7 @@ from starlette.background import BackgroundTask
 from starlette.types import Receive, Scope, Send
 
 from .adapters import Route, adapter_for
-from .books import DB_ERRORS, book
+from .books import DB_ERRORS, book, ledger_down
 from .bounded import decoded
 from .connection_policy import ConnectionPolicy
 from .connection_service import MODEL_RETRY_S, PROVIDER_BUSY, ConnectionService
@@ -486,6 +486,9 @@ class Calls:
             except ApiError:
                 await self._release(call, "PROVIDER_REFUSED")
                 raise
+            except DB_ERRORS as error:  # Refused, so nothing is owed: free the hold.
+                await self._release(call, "PROVIDER_REFUSED")
+                raise ledger_down() from error
             if backup is not None:
                 return await self._whole(backup)
             log.warning("%s refused a call: %s", _logged(call.plan), _logged_why(exc, call.plan))
@@ -559,7 +562,7 @@ class Calls:
                 self._mark_attempted(call.plan)
                 try:
                     moved = await self._fail_over_connection(call)
-                except ApiError:
+                except (ApiError, *DB_ERRORS):
                     moved = None
                 if moved is not None:
                     return await self._open_stream(moved, gone)
@@ -582,6 +585,9 @@ class Calls:
             except ApiError:
                 await self._release(call, "PROVIDER_REFUSED")
                 raise
+            except DB_ERRORS as error:
+                await self._release(call, "PROVIDER_REFUSED")
+                raise ledger_down() from error
             if backup is not None:
                 return await self._open_stream(backup, gone)
             log.warning("%s refused a call: %s", _logged(call.plan), _logged_why(exc, call.plan))
