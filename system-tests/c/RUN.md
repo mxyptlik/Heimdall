@@ -31,7 +31,7 @@ apps/api/.venv/bin/python system-tests/c/security.py
 for f in speed load growth; do apps/api/.venv/bin/python system-tests/c/$f.py; done
 ```
 
-`SCREENS_SHOTS=folder` saves a picture of each failed screen. `PERF_OUT=file` saves the numbers;
+`SCREENS_DEV=1` uses `next dev` instead of a build (slow; for writing cases). `SCREENS_SHOTS=folder` saves a picture of each failed screen. `PERF_OUT=file` saves the numbers;
 give that file as `SPEED_BASELINE` next time to check TL-204.
 
 About a minute each: the screen files (more for `screens_workspace.py` and `screens_access.py`)

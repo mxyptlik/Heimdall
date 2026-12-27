@@ -58,7 +58,7 @@ async def usage(t):
                 api = await found.owner.client.get(
                     f"{found.api}/usage", params={"period": period, "by": split}
                 )
-                rows = await tab.page.locator("table.hd-table tbody tr").count()
+                rows = await tab.page.locator("table[aria-labelledby=split] tbody tr").count()
                 assert rows == len(api.json()["groups"]), f"{period}/{split}: {rows} rows"
         tab.clean()
 
@@ -90,14 +90,11 @@ async def settings_and_account(t):
         await tab.button("Delete workspace", tab.dialog())
         await tab.page.wait_for_url("**/workspaces?all=1")
         await tab.go("/workspaces/account")
-        everywhere = tab.page.get_by_role("button", name="everywhere")
-        if await everywhere.count():
-            await everywhere.first.click()
-            await tab.see("Continue with Google")
-            await tab.page.get_by_role("link", name="Continue with Google").click()
-            await tab.go("/workspaces/account")
-        else:
-            print("  TL-199 note: no 'sign out everywhere' button found on the account page")
+        await tab.button("Sign out on every device")
+        await tab.see("Continue with Google")
+        await tab.page.get_by_role("link", name="Continue with Google").click()
+        await tab.page.wait_for_load_state("networkidle")
+        await tab.go("/workspaces/account")
         await tab.button("Delete account")
         await tab.dialog().get_by_label("To confirm").fill(found.owner.email)
         await tab.button("Delete account", tab.dialog())
@@ -111,16 +108,10 @@ async def judge_and_evidence(t):
         await tab.go(f"{found.path}/settings")
         await tab.see("Judging finished answers")
         section = tab.page.locator("section[aria-labelledby=judge]")
-        before = await section.inner_text()
-        box = section.get_by_role("checkbox")
-        if await box.count():
-            await box.first.click()
-        else:
-            await section.get_by_role("radio").last.check()
-        await section.locator("button[type=submit]").click()
-        await tab.page.wait_for_timeout(1000)
+        await section.get_by_role("button", name="Turn on").click()
+        await tab.see("Judging is on.")
         await tab.page.reload(wait_until="networkidle")
-        assert await section.inner_text() and before
+        await tab.see("Judging is on.")
         tab.clean()
     print("  TL-200 note: there is no evidence report screen; section 12 covers the API")
 
