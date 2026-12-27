@@ -818,13 +818,6 @@ def proves_used_up(snapshot: PlanSnapshot | None) -> bool:
     )
 
 
-def owes_money(snapshot: PlanSnapshot) -> bool:
-    """Whether OpenRouter's credit balance is below zero: it then refuses free models too."""
-    return snapshot.source == "openrouter-credits" and any(
-        window.remaining is not None and window.remaining < 0 for window in snapshot.windows
-    )
-
-
 def effective_state(snapshot: PlanSnapshot, at: datetime) -> PlanState:
     return effective_at(snapshot, at).state
 

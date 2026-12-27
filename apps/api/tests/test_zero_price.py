@@ -4,11 +4,12 @@ Done means:
 - An offer whose every price is zero is used through a pay-as-you-go connection that is out of
   money, and is not warned about as unreachable.
 - A priced offer is never used through it, also after the free call succeeds or is refused.
-- A negative balance stops free offers too: the provider refuses them with 402.
+- A negative balance does not: the real provider answered free calls at -0.21 (2026-12-27).
+- Once it does answer 402 to a free call, free offers rest for a while, then are tried again.
 - A rate limit and a used-up plan stop free offers too.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -17,6 +18,7 @@ import pytest
 
 from heimdall_api.choosing import costs_nothing
 from heimdall_api.connection_policy import ConnectionPolicy
+from heimdall_api.connection_service import FREE_RETRY_S
 from heimdall_api.gates import Rules
 from heimdall_api.model_listing import servable
 from heimdall_api.offer import Offer
@@ -32,7 +34,8 @@ CHAT = {"model": MODEL, "max_tokens": 10, "messages": [{"role": "user", "content
 NO_CREDIT = {"data": {"total_credits": 0, "total_usage": 0}}
 
 
-OWES = {"data": {"total_credits": 0, "total_usage": 0.5}}
+# Read from OpenRouter on 2026-12-27, when free chat calls and the free decision model answered 200.
+OWES = {"data": {"total_credits": 25, "total_usage": 25.206345808}}
 
 
 async def out_of_credit(world: Client, offers: list[Offer], credits: object = NO_CREDIT) -> None:
@@ -77,16 +80,39 @@ async def test_a_refused_free_call_says_nothing_about_the_balance(
         assert stored is not None and stored["source"] == "openrouter-credits", dict(stored or {})
 
 
-async def test_a_negative_balance_stops_free_offers_too(database_url: str, tmp_path: Path) -> None:
+@pytest.mark.parametrize(("usd", "status"), [("0", 200), ("1", 503)])
+async def test_a_negative_balance_stops_only_what_costs_money(
+    database_url: str, tmp_path: Path, usd: str, status: int
+) -> None:
     async with running_app(database_url, tmp_path, pool_file=False, catalog=two_models()) as world:
-        offered = [offer("openrouter", model=X, maker="anthropic", usd_in="0", usd_out="0")]
+        offered = [offer("openrouter", model=X, maker="anthropic", usd_in=usd, usd_out=usd)]
         await out_of_credit(world, offered, OWES)
-        reply = await world.client.post("/v1/chat/completions", json=CHAT | {"model": X})
-        assert reply.status_code != 200, reply.text
-        assert world.upstream.requests == []
+        for _ in range(2):
+            reply = await world.client.post("/v1/chat/completions", json=CHAT | {"model": X})
+            assert reply.status_code == status, reply.text
         service = world.app.state.connection_service
         found = await servable(service, world.workspace, Rules(), ConnectionPolicy(), at_once=True)
-        assert found is None or X not in found
+        assert found is not None and (X in found) is (status == 200)
+
+
+async def test_a_402_on_a_free_call_rests_the_free_offers_for_a_while(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        await out_of_credit(world, [offer("openrouter", usd_in="0", usd_out="0")], OWES)
+        answer = world.upstream.respond
+        world.upstream.respond = lambda _: httpx.Response(
+            402, json={"error": {"code": 402, "message": "Insufficient credits"}}
+        )
+        assert (await send(world)).status_code >= 400
+        world.upstream.respond = answer
+        assert (await send(world)).status_code >= 400
+        assert len(world.upstream.requests) == 1
+        service = world.app.state.connection_service
+        now = service._now
+        service._now = lambda: now() + timedelta(seconds=FREE_RETRY_S + 1)
+        reply = await send(world)
+        assert reply.status_code == 200, reply.text
 
 
 async def test_a_rate_limit_stops_free_offers_too(database_url: str, tmp_path: Path) -> None:

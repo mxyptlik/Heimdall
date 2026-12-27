@@ -40,6 +40,7 @@ from .choosing import (
     ChoiceDiagnosis,
     ConnectionChoice,
     RequestFacts,
+    costs_nothing,
     diagnose_connections,
     effective_output_tokens,
     failover_decision,
@@ -64,7 +65,6 @@ from .plan_usage import (
     PlanUsageStore,
     availability_at,
     effective_at,
-    owes_money,
     proves_used_up,
 )
 from .plan_usage import PlanState as UsagePlanState
@@ -99,6 +99,8 @@ refusal is visible to the next request in the same process. A multi-worker deplo
 worker its own cooldown, which recovery simply waits out.
 """
 
+FREE_RETRY_S = 900
+"""How long free offers rest after a 402 to one of them."""
 MODEL_RETRY_S = 6 * 60 * 60
 """How long a model its provider refused as unavailable is not offered on that connection.
 
@@ -225,9 +227,7 @@ def plan_states(
         effective = effective_at(snapshot, now, backoff=backoff)
         found[connection_id] = ChoosingPlanState(
             used_up=not availability.available,
-            no_money=not availability.available
-            and proves_used_up(effective)
-            and not owes_money(effective),
+            no_money=not availability.available and proves_used_up(effective),
             remaining=(effective.remaining if availability.state is UsagePlanState.OK else None),
             renews_at=availability.renews_at,
         )
@@ -397,6 +397,8 @@ class ConnectionService:
         """Which of the cooling connections are waiting out a rate limit."""
         self._withdrawn: dict[tuple[uuid.UUID, str], datetime] = {}
         self._model_resting: dict[tuple[uuid.UUID, str], datetime] = {}
+        self._free_resting: dict[uuid.UUID, datetime] = {}
+        """Connections whose provider asked money even for a free call."""
         self._worked_out: dict[
             tuple[str, tuple[tuple[str, str], ...]],
             tuple[Any, Any, tuple[Offer, ...], tuple[Mapping[str, Any], ...]],
@@ -442,6 +444,10 @@ class ConnectionService:
             self._rate_limited.add(connection_id)
         else:
             self._rate_limited.discard(connection_id)
+
+    def rest_free(self, connection_id: uuid.UUID) -> None:
+        """Keep a connection's free offers out for a while, after it refused one for money."""
+        self._free_resting[connection_id] = self._now() + timedelta(seconds=FREE_RETRY_S)
 
     def withdraw_model(self, connection_id: uuid.UUID, model: str) -> None:
         """Stop offering one model on one connection; the connection goes on serving others."""
@@ -507,7 +513,17 @@ class ConnectionService:
             if resting
             else set()
         )
-        kept = tuple(item for item in offers if item.connection not in withdrawn | waiting)
+        owing = {
+            item.provider
+            for item in stored
+            if (until := self._free_resting.get(item.id)) is not None and until > now
+        }
+        kept = tuple(
+            item
+            for item in offers
+            if item.connection not in withdrawn | waiting
+            and not (item.connection in owing and costs_nothing(item))
+        )
         notes = [
             f"{model} {said}: {', '.join(dropped)}"
             for said, out in (
@@ -1256,6 +1272,7 @@ class ConnectionService:
         frozen = copy.copy(self)
         frozen._withdrawn = dict(self._withdrawn)
         frozen._model_resting = dict(self._model_resting)
+        frozen._free_resting = dict(self._free_resting)
         frozen._cooling = dict(self._cooling)
         frozen._rate_limited = set(self._rate_limited)
         catalog = await _run(
@@ -1279,6 +1296,7 @@ class ConnectionService:
             {k for k, until in self._withdrawn.items() if until > now and k[0] in mine},
             {k for k, until in self._model_resting.items() if until > now and k[0] in mine},
             {(c.id, name) for c in stored for name, until in c.withdrawn if until > now},
+            {k for k, until in self._free_resting.items() if until > now and k in mine},
         )
         cards = self._cards
         read = (today, view.known, tuple(stored), out, view.cards, view.offers)

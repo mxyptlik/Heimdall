@@ -29,7 +29,7 @@ from .formats.base import Turns
 from .gates import Rules, customer_refuses
 from .offer import Offer
 from .offer_card import as_card
-from .plan_usage import availability_at, effective_at, owes_money, proves_used_up
+from .plan_usage import availability_at, effective_at, proves_used_up
 from .routing import Ask
 from .workspace_offers import Own
 
@@ -106,11 +106,10 @@ async def servable(
     # A few at a time: each holds a list in memory.
     async with service._listing:
         now = service._now()
-        # Each used-up connection, and whether it owes money.
-        spent: frozenset[tuple[uuid.UUID, bool]] = frozenset()
+        spent: frozenset[uuid.UUID] = frozenset()
         if at_once and service._plans is not None:
             spent = frozenset(
-                (uuid.UUID(str(each.connection_id)), owes_money(each))
+                uuid.UUID(str(each.connection_id))
                 for each in await service._plans.for_workspace(workspace, at=now)
                 if proves_used_up(effective_at(each, now, backoff=service._backoff))
                 and not availability_at(each, now, backoff=service._backoff).available
@@ -148,7 +147,7 @@ def _listed(
     service: ConnectionService,
     frozen: ConnectionService,
     key: _Key,
-    spent: frozenset[tuple[uuid.UUID, bool]],
+    spent: frozenset[uuid.UUID],
     stored: tuple[Connection, ...],
     shared: tuple[Offer, ...],
     listed: Mapping[str, set[str]],
@@ -182,8 +181,8 @@ def _listed(
         if rows:
             assert frozen._base is not None  # noqa: S101 - no rows are read without it
             own = frozen._evaluate(rows, shared, frozen._cards, now.date(), frozen._scores)
-        # A used-up connection paid by use gives only what costs nothing, unless it owes money.
-        plans = {found: PlanState(used_up=True, no_money=not owes) for found, owes in spent}
+        # A used-up connection paid by use gives only what costs nothing.
+        plans = {found: PlanState(used_up=True, no_money=True) for found in spent}
         names = _named(frozen, stored, raw, now, rules, policy, plans)
         names |= _own(frozen, stored, own, now, rules, policy, plans)
         kept = _Kept(frozen._cards, frozen._scores, read, frozenset(names))
