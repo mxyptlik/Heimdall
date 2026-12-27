@@ -176,6 +176,8 @@ def gridlib_evidence(counts: Path) -> list[str]:
     """Every call the server made: what was sent, and a refusal as it came (ids removed)."""
     path = counts.with_name(counts.name + ".calls.jsonl")
     lines = ["## Every provider call of this run (no headers; ids removed)", ""]
+    for each in json.loads(counts.read_text()).get("blocked", []):
+        lines.append(f"- {each['path']} {each['model']}: NOT SENT, the script's guard: {each['why']}")
     for line in path.read_text().splitlines() if path.exists() else []:
         each = json.loads(line)
         lines.append(f"- {each['path']} model {each['model']}: HTTP {each['status']}")
@@ -360,6 +362,7 @@ async def real_flow(t) -> None:
         state["stop"] = None
         state.pop("refused_here", None)
         state.pop("refused_models", None)
+        state.pop("blocked", None)
         path.with_name(path.name + ".calls.jsonl").unlink(missing_ok=True)
         path.write_text(json.dumps(state))
     else:

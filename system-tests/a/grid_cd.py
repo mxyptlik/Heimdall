@@ -135,7 +135,7 @@ async def auto(w, text: str, tool: bool) -> dict:
         found["said"] = (f"tool call {calls[0]['function']['name']}" if calls
                          else (message.get("content") or "").strip()[:80])  # fmt: skip
     else:
-        found["said"] = reply.text[:200]
+        found["said"] = reply.text[:900]
     good = reply.status_code == 200 and found["said"] and found["receipt"].get("state") == "succeeded"
     found["good"] = bool(good) and (not tool or found["said"].startswith("tool call"))
     return found

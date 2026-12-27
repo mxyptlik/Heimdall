@@ -88,6 +88,7 @@ def count_file(name: str, folder: Path | None = None, part: str = "") -> Path:
         state["stop"] = None
         state.pop("refused_here", None)
         state.pop("refused_models", None)
+        state.pop("blocked", None)
     else:
         state = {"left": left, "made": WAYS[name].most - left, "stop": None, "times": []}
     path.write_text(json.dumps(state))
@@ -108,6 +109,9 @@ def calls(counts: Path) -> list[dict]:
 def evidence(counts: dict[str, Path]) -> list[str]:
     lines = ["", "## Every provider call of this run (no headers; ids removed)", ""]
     for name, path in counts.items():
+        for each in json.loads(path.read_text()).get("blocked", []):
+            lines.append(f"- {name} {each['path']} model {each['model']}: NOT SENT, the script's "
+                         f"guard: {each['why']}")  # fmt: skip
         for each in calls(path):
             lines.append(f"- {name} {each['path']} model {each['model']}: HTTP {each['status']}")
             lines.append(f"  - sent: `{each['sent']}`")

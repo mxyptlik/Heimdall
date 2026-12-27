@@ -157,7 +157,7 @@ def _wrong(p: _Provider, request: httpx.Request) -> str | None:
     return None if right else "another model was asked for"
 
 
-def _take(p: _Provider, request: httpx.Request, chat: bool) -> None:
+def _take(p: _Provider, request: httpx.Request, chat: bool) -> httpx.Response | None:
     """Count one request, or refuse it."""
     state = json.loads(p.file.read_text())
     why = state["stop"] or (None if state["left"] > 0 else "call limit reached")
@@ -169,8 +169,15 @@ def _take(p: _Provider, request: httpx.Request, chat: bool) -> None:
     if chat and why is None:
         why = _wrong(p, request)
     if why:
-        _change(p, refused_here=why)
-        raise httpx.ConnectError(f"blocked: {why}", request=request)
+        blocked = {"path": request.url.path, "model": _model_of(request) if chat else "", "why": why}
+        _change(p, refused_here=why, blocked=[*state.get("blocked", []), blocked])
+        if not chat:
+            raise httpx.ConnectError(f"blocked: {why}", request=request)
+        return httpx.Response(
+            400,  # A fault of the request: Heimdall rests nothing and pauses nothing for it.
+            json={"error": {"code": 400, "message": f"blocked by the test script: {why}"}},
+            request=request,
+        )
     _change(
         p,
         left=state["left"] - 1,
@@ -178,6 +185,7 @@ def _take(p: _Provider, request: httpx.Request, chat: bool) -> None:
         last=time.time(),
         times=[*state["times"], time.time()],
     )
+    return None
 
 
 def _bad(p: _Provider, seen: bytes) -> str | None:
@@ -229,7 +237,8 @@ async def _guarded(self, request):
             last = json.loads(p.file.read_text()).get("last", 0)
             if not decision:
                 await asyncio.sleep(max(0.0, last + p.spacing - time.time()))
-            _take(p, request, chat)
+            if not_sent := _take(p, request, chat):
+                return not_sent
     if _STANDIN:
         request.headers["x-standin-host"] = host
         request.headers["host"] = f"127.0.0.1:{_STANDIN}"
