@@ -8,9 +8,11 @@ Done means:
 - No warning when 2 can be served, or when nothing limits the choice.
 """
 
+import time
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 from heimdall_api import rediscovery
@@ -96,3 +98,29 @@ async def test_a_failed_check_never_fails_a_save(
 
         monkeypatch.setattr(world.app.state.answers, "reachable", broken)
         assert no_backup(await put(world, models=[X, Y])) is None
+
+
+async def test_a_used_up_plan_is_no_way_to_serve_a_model_now(
+    database_url: str, tmp_path: Path
+) -> None:
+    env = {"HEIMDALL_OPERATOR_KEY": OPERATOR_KEY}
+    async with running_app(
+        database_url, tmp_path, pool_file=False, env=env, catalog=two_models()
+    ) as world:
+        await world.connect(
+            "opencode-go",
+            KEYS["opencode-go"],
+            label="Plan",
+            offers=[offer("opencode-go", model=X, maker="anthropic")],
+        )
+        assert no_backup(await put(world, pinned_model=X)) is None
+        world.upstream.respond = lambda _: httpx.Response(
+            429,
+            headers={"x-ratelimit-reset": str(int((time.time() + 3600) * 1000))},
+            json={"error": {"type": "usage_limit_reached", "message": "Usage limit reached"}},
+        )
+        assert (await ask(world)).status_code >= 400
+        said = no_backup(await put(world, pinned_model=X))
+        assert said is not None and X in said
+        # The model is still listed: a used-up plan comes back by itself.
+        assert X in await listed(world)

@@ -769,7 +769,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 - Mode: stand-in
 - Setup: Limit 2, slow stand-in.
 - Steps: Send 3 together.
-- Expected: Third 429 `TOO_MANY_RUNNING` with `Retry-After`; slot freed after finish, cancel or crash.
+- Expected: Third 429 `TOO_MANY_RUNNING` with `Retry-After`; slot freed after finish or crash, and when a stream is cancelled. A non-streamed call keeps its slot after the caller leaves, until the provider answers or times out (TL-140).
 
 ### TL-092 Unknown cost
 
@@ -2186,3 +2186,4 @@ Quick command: see [builder-checklist.md](builder-checklist.md). The full cases 
 | One member could take all 10 database connections | Heavy reads without a bound | At most 4 lists or totals at once, 2 per workspace, the rest wait holding no connection; every GET route must be classed. Evidence keeps its own limit |
 | Text kept or sent after a key was revoked; one key replaying another's answer | Stored answers looked up without the key | One place reads a stored answer; a revoked key gets 401 and the log, receipt and CSV never show the text (`test_keys.py`) |
 | Timing tests failed only on a busy machine | Wall-clock limits | Pattern, lineup and selection limits count processor time. `test_reader.py` and `test_red_team.py` still use the clock: run them alone before calling a failure real |
+| No `NO_BACKUP_NOW` when the pinned model's only plan was used up (TL-069) | The warning reused the model list, which ignores what passes by itself | `test_backup_warning.py` refuses one plan and reads the warning and the list |

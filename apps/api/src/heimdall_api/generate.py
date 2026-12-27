@@ -112,11 +112,14 @@ class Answers:
         return narrowed(chosen, key)
 
     async def reachable(self, workspace: str, chosen: Preferences) -> set[str] | None:
-        """The models that can serve this workspace now, or None if that cannot be told."""
+        """The models that can serve this workspace now, or None if that cannot be told.
+
+        Unlike `/v1/models`, a used-up plan counts: this is what the backup warning reads.
+        """
         if self._live is None or self._connections is None:
             return None
         policy = chosen.connection_policy
-        found = await servable(self._connections, workspace, chosen.rules, policy)
+        found = await servable(self._connections, workspace, chosen.rules, policy, at_once=True)
         # With no connections the server's own models serve.
         return set(self._live.allowed(chosen.rules)) if found is None else found
 

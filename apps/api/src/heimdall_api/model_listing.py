@@ -3,7 +3,8 @@
 Only settings count: connections turned on, models turned off or refused by their provider, the
 connection policy, and offers with known limits and prices. What passes by
 itself (rate limits, used-up plans, resting connections) does not change the list. Nor does a
-request's own size or tools.
+request's own size or tools. The NO_BACKUP_NOW warning asks what can serve `at_once`, which also
+leaves out connections proven to be used up.
 
 The names are kept until something they were worked out from changes, and are worked out on one
 thread of their own: not the default pool, which DNS uses, nor those that serve requests.
@@ -27,6 +28,7 @@ from .formats.base import Turns
 from .gates import Rules, customer_refuses
 from .offer import Offer
 from .offer_card import as_card
+from .plan_usage import availability_at, effective_at, proves_used_up
 from .routing import Ask
 from .workspace_offers import Own
 
@@ -78,9 +80,8 @@ def _digest(*parts: Sequence[object]) -> bytes:
 
 
 _WORK = ThreadPoolExecutor(max_workers=1, thread_name_prefix="listing")
-_KEPT: WeakKeyDictionary[ConnectionService, dict[tuple[str, Rules, ConnectionPolicy], _Kept]] = (
-    WeakKeyDictionary()
-)
+_Key = tuple[str, Rules, ConnectionPolicy, bool]
+_KEPT: WeakKeyDictionary[ConnectionService, dict[_Key, _Kept]] = WeakKeyDictionary()
 """Only `_WORK`'s one thread reads or writes it."""
 
 
@@ -89,6 +90,8 @@ async def servable(
     workspace: str,
     rules: Rules,
     policy: ConnectionPolicy,
+    *,
+    at_once: bool = False,
 ) -> set[str] | None:
     """The names, or None when the workspace has no connections and nothing restricts it.
 
@@ -102,6 +105,14 @@ async def servable(
     # A few at a time: each holds a list in memory.
     async with service._listing:
         now = service._now()
+        if at_once and service._plans is not None:
+            spent = {
+                str(each.connection_id)
+                for each in await service._plans.for_workspace(workspace, at=now)
+                if proves_used_up(effective_at(each, now, backoff=service._backoff))
+                and not availability_at(each, now, backoff=service._backoff).available
+            }
+            stored = tuple(replace(c, enabled=False) if str(c.id) in spent else c for c in stored)
         shared = await service._stored_offers(stored)
         listed: dict[str, set[str]] = {}
         rows: list[Any] = []
@@ -121,7 +132,7 @@ async def servable(
             _listed,
             service,
             frozen,
-            (workspace, rules, policy),
+            (workspace, rules, policy, at_once),
             stored,
             shared,
             listed,
@@ -133,7 +144,7 @@ async def servable(
 def _listed(
     service: ConnectionService,
     frozen: ConnectionService,
-    key: tuple[str, Rules, ConnectionPolicy],
+    key: _Key,
     stored: tuple[Connection, ...],
     shared: tuple[Offer, ...],
     listed: Mapping[str, set[str]],
@@ -161,7 +172,7 @@ def _listed(
         or kept.scores is not frozen._scores
         or kept.read != read
     ):
-        _, rules, policy = key
+        _, rules, policy, _ = key
         raw = tuple(o for o in shared if o.connection not in listed or o.id in listed[o.connection])
         own: Mapping[str, Sequence[Own]] = {}
         if rows:
