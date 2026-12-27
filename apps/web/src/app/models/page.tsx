@@ -49,7 +49,8 @@ export default function ModelsPage() {
         </Lede>
         <div className="mt-6">
           <Notice>
-            The facts and scores here are a snapshot. They do not update themselves yet.
+            The facts and scores here are a snapshot. Only newly sold models are added by
+            themselves.
           </Notice>
         </div>
       </PageHero>

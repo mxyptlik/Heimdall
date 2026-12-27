@@ -13,6 +13,8 @@ Run before handing over (seconds; needs `TEST_DATABASE_URL`), from `apps/api`:
 - Limits and skips: apply blocks as well as lists, and count or explain whatever is dropped.
 - Changed an error code or message? `grep -rn` the old and new text in `apps/api/tests` and run those files.
 - Provider errors, streamed or not, go through `calls._provider_error` (server key: our words and status only); database failures are `db.DB_ERRORS` answered by `db.busy_reply`.
-- Provider errors, streamed or not, go through `calls._provider_error` (server key: our words and status only); database failures are `db.DB_ERRORS` answered by `db.busy_reply`.
 - A database that is busy gives 503 with `Retry-After`, never 500; once a hold is placed, release it on `DB_ERRORS` too, not only on `ApiError` (`tests/test_busy_server.py`).
 - A clean-up on a timer changes rows with `Database.batched` (`LIMIT`), never in one statement, and one failing step does not stop the next.
+- A block holding a database connection passes it on (`conn=`) and never waits for a second one.
+- "Used up" is about money or an allowance: check what costs nothing, and that a hold which is not money blocks nobody's money check.
+- Every reply is `no-store` (the guard adds it) except `/v1/catalog`; never name another `Cache-Control`.

@@ -455,7 +455,7 @@ suite.skip("TL-072", "not scripted: three list reads are an hour apart at the sh
 async def refresh(t):
     on = await t.start(HEIMDALL_OFFER_INTERVAL_S="60")
     for _ in range(100):
-        if any(r["method"] == "GET" and r["host"] != "provider" for r in t.standin.seen):
+        if any(r["method"] == "GET" and r["host"] == "openrouter.ai" for r in t.standin.seen):
             break
         await asyncio.sleep(0.1)
     assert any(r["host"] == "openrouter.ai" for r in t.standin.seen), "nothing was refreshed"
@@ -483,6 +483,8 @@ async def maker_keys(t):
     assert hosts <= read, f"keyed lists not read: {hosts - read}"
     assert not any(k in server.logs() for k in keys.values()), "a key is in the log"
     await server.stop()
+    # Earlier cases' connections read their own lists with their own keys, which is allowed.
+    await t.sql("DELETE FROM core.connections")
     t.standin.seen.clear()
     await t.start(HEIMDALL_OFFER_INTERVAL_S="60")
     await asyncio.sleep(8)

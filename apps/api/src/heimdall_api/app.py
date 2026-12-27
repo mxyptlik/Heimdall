@@ -25,6 +25,7 @@ from .books import (
 )
 from .calls import Calls, Plan
 from .catalog import SCORECARD, read_cards
+from .choosing import costs_nothing
 from .config import ConfigError, Settings, load_settings
 from .connection_service import ConnectionService
 from .connections import ConnectionStore
@@ -44,6 +45,7 @@ from .mail import Mailer
 from .model_list import model_list_route
 from .model_listing import servable
 from .money import nanos_to_usd
+from .offer import Offer
 from .offer_store import OfferStore
 from .people import Wishes, operator_routes, show_own_key, sign_in_routes
 from .plan_routes import (
@@ -53,7 +55,7 @@ from .plan_routes import (
     record_call_success,
     record_serving_usage,
 )
-from .plan_usage import PlanUsageStore, refusal_proves_used_up
+from .plan_usage import PlanUsageStore, proves_used_up, refusal_proves_used_up
 from .preferences import PreferenceStore, connection_policy_for
 from .provider import OpenRouter, ProviderRefused
 from .reader import make_readers
@@ -189,7 +191,19 @@ def create_app(settings: Settings) -> FastAPI:
             rests = live or table
             assert rests is not None  # noqa: S101 - load_settings makes one of them
 
+            async def says_nothing_of_the_balance(plan: Plan) -> bool:
+                """A free call through a connection with no money left, answered or refused."""
+                return (
+                    plan.connection_paid_by == "use"
+                    and plan.connection_id is not None
+                    and isinstance(plan.pricing, Offer)
+                    and costs_nothing(plan.pricing)
+                    and proves_used_up(await plan_usage.get(plan.connection_id))
+                )
+
             async def observe_refusal(plan: Plan, exc: ProviderRefused) -> bool:
+                if await says_nothing_of_the_balance(plan):
+                    return False
                 await record_call_refusal(
                     plan_usage,
                     connection_id=plan.connection_id,
@@ -207,11 +221,12 @@ def create_app(settings: Settings) -> FastAPI:
             async def observe_success(
                 plan: Plan, usage: Mapping[str, Any], workspace: str | None
             ) -> None:
-                await record_call_success(
-                    plan_usage,
-                    connection_id=plan.connection_id,
-                    provider=plan.connection_provider,
-                )
+                if not await says_nothing_of_the_balance(plan):
+                    await record_call_success(
+                        plan_usage,
+                        connection_id=plan.connection_id,
+                        provider=plan.connection_provider,
+                    )
                 await record_serving_usage(
                     plan_usage,
                     connection_id=plan.connection_id,

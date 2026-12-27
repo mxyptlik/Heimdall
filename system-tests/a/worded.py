@@ -1,6 +1,4 @@
 """TL-107 and TL-232 as the library now words them.
-
-system-tests/b/keys.py and isolation.py still assert the earlier wording.
 """
 
 import asyncio

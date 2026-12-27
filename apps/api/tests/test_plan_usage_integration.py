@@ -1359,6 +1359,16 @@ async def test_success_observation_clears_error_limit_but_not_known_renewal(
     assert stored.renews_at == NOW + timedelta(hours=1)
 
 
+async def test_many_try_now_presses_at_once_all_answer(world: World) -> None:
+    """Twice the pool's size: a press must not hold one connection while it takes another."""
+    world.now[0] = NOW
+    ours = await world.workspace()
+    go = await world.create(ours, "opencode-go", "Go", "sk-try-now-many-unique-key-00001")
+    async with asyncio.timeout(8):
+        replies = await asyncio.gather(*(world.try_now(ours, go.id) for _ in range(20)))
+    assert {reply.status_code for reply in replies} == {409}, replies[0].text
+
+
 async def test_try_now_roles_scope_and_conflicts(world: World) -> None:
     world.now[0] = NOW
     ours, theirs = await world.workspace(), await world.workspace()

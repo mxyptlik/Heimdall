@@ -1116,7 +1116,7 @@ class _Relay(Response):
     ) -> None:
         super().__init__(
             media_type="text/event-stream",
-            headers={**call.headers, "Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            headers={**call.headers, "Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
         del self.headers["content-length"]
         self._calls = calls

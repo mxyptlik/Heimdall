@@ -1441,10 +1441,30 @@ class Ledger:
                 raise KeyRevoked
         payer = self._own(attribution)
         if payer != "plan":  # No money limit applies to a plan connection.
+            # Nor does a plan call still running count against what pays by use: two that run
+            # out together would each refuse the other its paid fallback.
+            plans = await conn.fetchrow(
+                "SELECT coalesce(sum(held_nanos) FILTER (WHERE own_key), 0)::bigint AS own,"
+                " coalesce(sum(held_nanos) FILTER (WHERE api_key_id = $2), 0)::bigint AS key"
+                " FROM core.attempts WHERE workspace_id = $1 AND state = 'held'"
+                " AND connection_paid_by = 'plan'",
+                workspace,
+                hold.api_key,
+            )
+            assert plans is not None  # noqa: S101 - a sum always gives one row
+            if plans["key"] and not within_limit:
+                within_limit = await conn.fetchval(
+                    "SELECT held_nanos - $2 + greatest(0, spent_nanos - core.covered_of_key(id))"
+                    " <= limit_nanos FROM core.api_keys WHERE id = $1",
+                    hold.api_key,
+                    plans["key"],
+                )
             if not payer:
                 if not limits["within_cap"]:
                     raise OverCap
-            elif not await conn.fetchval("SELECT core.own_within_limit($1, $2)", workspace, nanos):
+            elif not await conn.fetchval(
+                "SELECT core.own_within_limit($1, $2)", workspace, nanos - plans["own"]
+            ):
                 raise OverOwnLimit
             if not within_limit:
                 raise OverKeyLimit

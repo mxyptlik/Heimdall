@@ -27,7 +27,7 @@ A user can put connections in their own order or turn one off for a model.
 | Anthropic key  | An error. `retry-after` on a rate limit is only a retry/wait hint for `next_check_at`, not a renewal; Anthropic's explicit rate-limit reset headers can set `renews_at`. A spending limit has no reset                                                                |
 | OpenRouter key | The credits endpoint gives credits used and left; no renewal time is documented. Errors may carry an explicit `metadata.resets_at`; `Retry-After` is only a retry/wait hint                                                                                           |
 
-Where the renewal time is unknown, try again now and then with growing waits (15 minutes, doubling up to 8 hours by default), and show "unknown", not a guess. `Retry-After` never becomes a renewal time: it schedules `next_check_at` with `renews_at = None`.
+A pay-as-you-go connection that is out of money or past a spending limit still serves offers whose every price is zero; a rate limit stops them too, and a used-up plan serves nothing. Where the renewal time is unknown, try again now and then with growing waits (15 minutes, doubling up to 8 hours by default), and show "unknown", not a guess. `Retry-After` never becomes a renewal time: it schedules `next_check_at` with `renews_at = None`.
 
 ## Not the same thing twice
 

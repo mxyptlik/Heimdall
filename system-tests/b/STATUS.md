@@ -51,3 +51,19 @@ Run on 2026-12-27, same code (335b8d5), stand-ins only. Cases that neither group
 
 `test_workspace_lists.py`, `test_live.py`, `test_keys.py` and `test_one_trip.py` were rerun: 100 passed.
 `judge-form.test.tsx`: 4 passed.
+
+## TL-186, public pages and docs read against the server (2026-12-27, code of bugfix-3)
+
+Read: the pages under `apps/web/src/app`, the landing components, `content/docs`, `README.md` and
+`apps/api/README.md`. Only these three claims were changed. Console errors and dead links: the screen
+cases of group c, not rerun. Web tests for links and docs pages: 12 passed.
+
+| Where | Before | After | Code |
+|---|---|---|---|
+| `/models` notice | "They do not update themselves yet." | "Only newly sold models are added by themselves." | `rediscovery.py`, `discovery.py` (hourly lists add new models; scorecard cards keep their facts) |
+| `content/docs/concepts/model-profiles.md` | "These facts are a snapshot and do not update themselves." | "These facts are a snapshot: newly sold models are added by themselves, but the facts for the rest do not update." | the same |
+| `content/docs/reference/errors.md`, `KEY_HAS_NO_CONNECTION` | "The key's saved choice of connections is not valid." / "No. Change the key" | "The key's connections are not valid or not allowed here." / "No. Change the key or the workspace" | `preferences.py` `connection_policy_for` (also raised when the workspace allows none of them) |
+
+Not changed, seen: the error table has no row for `DATABASE_UNAVAILABLE`, `MODELS_UNAVAILABLE` or
+`INTERNAL`. `/trust` says spending stops at the cap, which is true unless the server sets
+`HEIMDALL_OWN_KEY_SPEND=on`; then plan calls are not stopped (said in the cost guide).

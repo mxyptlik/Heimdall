@@ -30,7 +30,7 @@ Every error has a code and a message, in the shape your client expects.
 | `MODEL_NOT_ALLOWED`      | 403    | Your rules do not allow the model you named.                             | No                                        |
 | `WORKSPACE_SUSPENDED`    | 403    | The workspace is suspended.                                              | No. Ask whoever runs the server           |
 | `CONNECTION_NOT_ALLOWED` | 403    | The connection the request named is not allowed for it.                  | No                                        |
-| `KEY_HAS_NO_CONNECTION`  | 403    | The key's saved choice of connections is not valid.                      | No. Change the key                        |
+| `KEY_HAS_NO_CONNECTION`  | 403    | The key's connections are not valid or not allowed here.                 | No. Change the key or the workspace       |
 | `MODEL_NOT_FOUND`        | 404    | There is no such model.                                                  | No                                        |
 | `REQUEST_TOO_SLOW`       | 408    | The request took too long to arrive.                                     | Yes                                       |
 | `REQUEST_IN_PROGRESS`    | 409    | The first request with that `Idempotency-Key` is still running.          | Yes, shortly                              |

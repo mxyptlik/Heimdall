@@ -178,7 +178,10 @@ def connection_routes(
         """Let an owner/admin probe an unknown-renewal limit now. No key or body is used."""
         async with (
             database(),
-            access().as_member(me, workspace, MANAGES_PEOPLE, grants=True),
+            access().as_member(me, workspace, MANAGES_PEOPLE, grants=True) as (
+                conn,
+                _,
+            ),
         ):
             if plans is None:
                 raise ApiError(
@@ -186,11 +189,11 @@ def connection_routes(
                     "PLAN_USAGE_UNAVAILABLE",
                     "Plan usage is not available on this server.",
                 )
-            found = await store().every(workspace)
+            found = await store().every(workspace, conn=conn)
             target = next((each for each in found if each.id == connection), None)
             if target is None:
                 raise missing("connection")
-            snapshot = await plans().request_probe(connection, workspace=workspace)
+            snapshot = await plans().request_probe(connection, workspace=workspace, conn=conn)
         return show_connection_plan(target, snapshot)
 
     @routes.patch("/{connection}")

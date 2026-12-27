@@ -1270,6 +1270,8 @@ async def test_streaming_connection_settles_calculated_cost(
             },
         )
         assert response.status_code == 200, response.text
+        assert response.headers["cache-control"] == "no-store"
+        assert response.headers["x-accel-buffering"] == "no"
         assert b"hello" in response.content
         found, shown = await receipt_for(world, response)
         (attempt,) = found["attempts"]

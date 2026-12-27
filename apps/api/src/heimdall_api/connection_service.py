@@ -223,6 +223,7 @@ def plan_states(
         effective = effective_at(snapshot, now, backoff=backoff)
         found[connection_id] = ChoosingPlanState(
             used_up=not availability.available,
+            no_money=not availability.available and proves_used_up(effective),
             remaining=(effective.remaining if availability.state is UsagePlanState.OK else None),
             renews_at=availability.renews_at,
         )

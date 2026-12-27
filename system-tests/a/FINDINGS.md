@@ -1,5 +1,7 @@
 # Findings, group a
 
+TL-222 and the try-now pool exhaustion below are fixed in bugfix-3; the cases pass.
+
 ## TL-069: no `NO_BACKUP_NOW` when the pinned model's only connection is used up
 
 Passes on 335b8d5.

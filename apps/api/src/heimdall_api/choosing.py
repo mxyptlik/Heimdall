@@ -135,6 +135,8 @@ class PlanState:
     """
 
     used_up: bool = False
+    no_money: bool = False
+    """Used up because the money or spending limit is gone, so what costs nothing still works."""
     remaining: Decimal | None = None
     renews_at: datetime | None = None
 
@@ -406,6 +408,12 @@ def effective_output_tokens(request: RequestFacts, offer: Offer) -> int:
     return request.output_tokens
 
 
+def costs_nothing(offer: Offer) -> bool:
+    """Whether every price of an offer is zero, the prompt's and the answer's among them."""
+    named = {price.what for price in offer.prices}
+    return {"input", "output"} <= named and all(price.usd == 0 for price in offer.prices)
+
+
 def _privacy_blocked(request: RequestFacts, offer: Offer) -> _Blocked | None:
     if not request.no_training:
         return None
@@ -582,6 +590,10 @@ def _candidate_for(
         )
 
     plan = plans.get(connection.id, PlanState())
+    matching = [offer for offer in offers if offer.connection == connection.provider]
+    if plan.exhausted and plan.no_money and provider.paid_by == "use":
+        free = [offer for offer in matching if costs_nothing(offer)]
+        matching, plan = (free, PlanState()) if free else (matching, plan)
     if plan.exhausted:
         when = "" if plan.renews_at is None else f" until {_utc(plan.renews_at).isoformat()}"
         if provider.paid_by == "plan":
@@ -600,7 +612,6 @@ def _candidate_for(
             ),
         )
 
-    matching = [offer for offer in offers if offer.connection == connection.provider]
     if not matching:
         return _excluded(
             connection,
