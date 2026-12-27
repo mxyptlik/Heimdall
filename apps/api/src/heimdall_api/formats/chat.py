@@ -221,7 +221,7 @@ class Chat(Format):
         if data.get("error") or broken:
             outcome.failed = True
         elif data.get("object") != "chat.completion.chunk":
-            outcome.finished = bool(choices)
+            outcome.finished = outcome.finished or bool(choices)
 
     def token_usage(
         self, outcome: Outcome

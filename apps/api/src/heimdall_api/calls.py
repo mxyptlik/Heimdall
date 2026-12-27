@@ -5,6 +5,7 @@ provider or is cancelled by the caller.
 """
 
 import asyncio
+import codecs
 import hashlib
 import inspect
 import json
@@ -453,6 +454,14 @@ def _in_its_place(call: Call, event: bytes) -> bytes:
     return call.fmt.error_event(ours.code, ours.message)
 
 
+def _read_left_out(fmt: Format, data: bytes, outcome: Outcome) -> None:
+    """Keep the usage a left out event carries. It cannot end or fail the stream."""
+    state = outcome.finished, outcome.failed
+    with suppress(ValueError, ArithmeticError, RecursionError):
+        fmt.read_event(data, outcome)
+    outcome.finished, outcome.failed = state
+
+
 async def _caller_gone(request: Request) -> None:
     while (await request.receive())["type"] != "http.disconnect":
         pass
@@ -773,6 +782,7 @@ class Calls:
         splitter = Splitter()
         told = False  # whether the caller has had our error event, after which nothing follows
         left_out = False
+        first = True
 
         async def pass_on(event: bytes) -> None:
             if event:
@@ -781,15 +791,20 @@ class Calls:
                 await send({"type": "http.response.body", "body": event, "more_body": True})
 
         async def relay(event: bytes) -> None:
-            nonlocal told, left_out
+            nonlocal told, left_out, first
+            if first:
+                first, event = False, event.removeprefix(codecs.BOM_UTF8)
             out = b"" if told else _screened(call.fmt, event)
+            unknown = out == b"" and not told
             if out is None:
                 told, out = True, _in_its_place(call, event)
             elif not out and not told and not left_out:
                 left_out = True
                 log.warning("left out an event from %s: %s", _logged(call.plan), _kind(event))
             data = data_of(event)
-            if data is not None:
+            if data is not None and unknown:
+                _read_left_out(call.fmt, data, outcome)
+            elif data is not None:
                 try:
                     call.fmt.read_event(data, outcome)
                 except (ValueError, ArithmeticError, RecursionError):

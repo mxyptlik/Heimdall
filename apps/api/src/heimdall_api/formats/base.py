@@ -374,7 +374,8 @@ class Format:
         raise NotImplementedError
 
     def read_event(self, data: bytes, outcome: Outcome) -> None:
-        self.read(json.loads(data, parse_float=Decimal), outcome)
+        if data != b"[DONE]":  # Only Chat ends with it; elsewhere it says nothing.
+            self.read(json.loads(data, parse_float=Decimal), outcome)
 
     def token_usage(
         self, outcome: Outcome

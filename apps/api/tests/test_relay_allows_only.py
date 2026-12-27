@@ -157,3 +157,48 @@ async def test_an_unknown_event_is_left_out_and_the_stream_goes_on(
 async def test_nothing_follows_an_error(bad: bytes) -> None:
     said, _ = await pump(Chat(), bad + b"\n\n" + CHAT_STREAM, None)
     assert said == Chat().error_event("PROVIDER_FAILED", "The provider failed part-way.")
+
+
+@pytest.mark.parametrize(
+    "name, added",
+    [
+        ("messages", b"event: heartbeat\ndata: {}\n\n"),
+        ("messages", _data({"cost": "0"})),
+        ("responses", b"event: heartbeat\ndata: {}\n\n"),
+        ("responses", _data({"cost": "0"})),
+        ("chat", _data("hb")),
+    ],
+)
+async def test_a_left_out_event_cannot_fail_the_stream(name: str, added: bytes) -> None:
+    good = stream_reply(name)
+    said, outcome = await pump(BY_NAME[name], added + good, None)
+    assert said == good and outcome.finished and not outcome.failed
+
+
+async def test_usage_in_a_left_out_event_is_kept() -> None:
+    added = b"event: other\n" + _data({"usage": {"prompt_tokens": 7}})
+    said, outcome = await pump(Chat(), added, None)
+    assert outcome.usage == {"prompt_tokens": 7} and b"prompt_tokens" not in said
+
+
+async def test_a_cost_chunk_after_done_adds_no_error() -> None:
+    stream = CHAT_STREAM + _data({"choices": [], "cost": "0"})
+    said, outcome = await pump(Chat(), stream, None)
+    assert said == stream and outcome.finished and not outcome.failed
+
+
+@pytest.mark.parametrize("name", ["messages", "responses"])
+async def test_done_after_another_formats_stream_is_quiet(
+    name: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    stream = stream_reply(name) + b"data: [DONE]\n\n"
+    said, outcome = await pump(BY_NAME[name], stream, None)
+    assert said == stream and outcome.finished and not outcome.failed
+    assert "ended early" not in caplog.text
+
+
+@pytest.mark.parametrize("name", FORMATS)
+async def test_a_leading_byte_order_mark_is_dropped(name: str) -> None:
+    good = stream_reply(name)
+    said, outcome = await pump(BY_NAME[name], b"\xef\xbb\xbf" + good, None)
+    assert said == good and outcome.finished and not outcome.failed
