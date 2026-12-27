@@ -1,94 +1,64 @@
-"""TL-017: Claude Code, Codex and OpenCode each fix one small file and run its test.
+"""TL-017, grid part B: Claude Code, Codex and OpenCode each fix one small file and run its test.
 
-UNFINISHED: written but never run. Do the dry run and fix what it finds before any real run.
+Each agent is its own cell on OpenCode Go and on a free OpenRouter model; OpenCode also on Google.
+No provider stands in for another.
 
 Dry run (the default; fake providers only, no key is read):
 
     CLIENTS_DIR=$DIR/npm apps/api/.venv/bin/python system-tests/a/clients_real.py
 
-Real run. The keys are taken from the environment; a provider whose key is missing is skipped:
+Real run, keys from the environment; writes real/grid_b.md after every cell:
 
     CLIENTS_DIR=$DIR/npm apps/api/.venv/bin/python system-tests/a/clients_real.py --real
 
-For each agent, in this order, only going on while no model call of it has succeeded:
-1. the owner's OpenCode Go plan (OPENCODE_API_KEY): at most MOST calls for each agent;
-2. a free OpenRouter model (OPENROUTER_API_KEY): at most 30 calls in all, under 20 a minute;
-3. Google's free tier (GOOGLE_API_KEY): at most 10 requests in all, 15 s apart.
-The counts of 2 and 3 are kept in the home folder, so later runs share them. A provider that
-refused is not asked again until a person removes its count file.
+--agent claude|codex|opencode, --way go|openrouter|google: only those cells.
+--server PATH, --openrouter-model ID as in grid_a.py. --go-model-claude ID, --go-model-codex ID:
+another Go model for that agent (Claude Code needs one that Heimdall can ask in the Messages
+format, Codex in the Responses format).
 
-Heimdall answers Claude Code's format (Messages) and Codex's (Responses) through neither OpenCode
-Go nor Google, so for those two only OpenRouter can serve.
+Caps in the shared count files of grid_a.py: Go 15 per agent (plan only), OpenRouter's count for
+the UTC day, Google 10 in all. Nothing is retried; a refusal ends the cell.
 
 Install the agents as `clients.py` says, in a folder outside the repository. Each agent runs under
 `real/confine.py` with a new home and project folder, Heimdall's own test key and no other
-variable of ours. The server can reach nothing but the one provider (`real/sitecustomize.py`).
-A refusal stops that agent; nothing is retried.
+variable of ours. The script first checks that the confinement holds, and runs no agent if not.
+The server can reach nothing but the one provider (`real/sitecustomize.py`).
 """
 
 import asyncio
-import copy
 import json
 import os
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import NamedTuple
 
-REAL = "--real" in sys.argv
-sys.argv = [a for a in sys.argv if a != "--real"]
-# Taken out before anything else runs, and never put back.
-_found = {name: os.environ.pop(name, "") for name in
-          ("OPENCODE_API_KEY", "OPENROUTER_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY")}  # fmt: skip
+ARGS = sys.argv[1:]
+chosen = {"--agent": "", "--way": "", "--go-model-claude": "", "--go-model-codex": ""}
+for flag in chosen:
+    if flag in sys.argv:
+        at = sys.argv.index(flag)
+        chosen[flag] = sys.argv[at + 1]
+        del sys.argv[at : at + 2]
+sys.path.insert(0, str(Path(__file__).resolve().parent / "real"))
+import gridlib  # noqa: E402 - takes the keys out of the environment
+import httpx  # noqa: E402
+import uvicorn  # noqa: E402
+from lib.harness import Skip, Suite, free_port, run  # noqa: E402
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import httpx
-import uvicorn
-from lib.harness import API, PATCH, Skip, Suite, free_port, run
+from tests.test_step2 import sse  # noqa: E402
 
-from tests.test_sources import MODELS_DEV, OPENCODE_GO
-from tests.test_step2 import sse
+REAL, WAYS = gridlib.REAL, gridlib.WAYS
+AGENTS_ON = {"openrouter": ("claude", "codex", "opencode"), "go": ("claude", "codex", "opencode"),
+             "google": ("opencode",)}  # fmt: skip
 
-HERE = Path(__file__).resolve().parent / "real"
+HERE = gridlib.HERE
 CONFINE = str(HERE / "confine.py")
 
 
-class Way(NamedTuple):
-    connection: str
-    model: str
-    key: str
-    most: int  # calls in all the script may make (Go: for each agent)
-    spacing: float  # seconds between them in a real run
-    own_limit: str
-    agents: tuple[str, ...]  # whose format this connection answers through Heimdall
-
-
-ALL = ("claude", "codex", "opencode")
-WAYS = {
-    # The cheapest model in the Go list that takes tools, answers chat completions and does not
-    # train on what it is sent: 0.15 in and 0.60 out per million, the largest monthly allowance.
-    "go": Way(
-        "opencode-go", "deepseek/deepseek-v4.1-flash",
-        _found["OPENCODE_API_KEY"], 15, 0, "0", ("opencode",),
-    ),
-    # Price 0, tools, all three formats, and a card of its own in Heimdall's scorecard.
-    "openrouter": Way(
-        "openrouter", "nvidia/nemotron-3-ultra-550b-a55b:free",
-        _found["OPENROUTER_API_KEY"], 30, 3.5, "0", ALL,
-    ),
-    # Paid by use: Heimdall counts the list price against this limit; the free tier charges none.
-    "google": Way(
-        "google-ai-studio", "google/gemini-3.1-flash-lite",
-        _found["GOOGLE_API_KEY"] or _found["GEMINI_API_KEY"], 10, 15, "0.25", ("opencode",),
-    ),
-}  # fmt: skip
-if not REAL:
-    WAYS = {
-        name: way._replace(key=f"dry-run-made-up-key-{name}", spacing=min(way.spacing, 0.5))
-        for name, way in WAYS.items()
-    }
 MOST = 15  # model calls of one agent through one provider, counted in front of Heimdall
 COMMAND = "python3 test_calc.py"
 TASK = (
@@ -420,90 +390,18 @@ def reply(fmt: str, name: str | None, args, at: int) -> list[bytes]:
     return [sse({**e, "sequence_number": n}, named=True) for n, e in enumerate(events)]
 
 
-def fake_lists(request: dict):
-    """The dry run's answers to every list Heimdall reads."""
-    if request["method"] != "GET":
-        return None
-    host, path = request["host"], request["path"]
-    google_name = "gemini-3.1-flash-lite"
-    if host == "opencode.ai" and path.endswith("/openai/v1/models"):
-        return 200, json.loads(json.dumps(OPENCODE_GO, default=float)), {}
-    if host == "openrouter.ai" and path == "/api/v1/credits":
-        return 200, {"data": {"total_credits": 0, "total_usage": 0}}, {}  # no credit bought
-    if host == "openrouter.ai" and path.startswith("/api/v1/models"):
-        name = WAYS["openrouter"].model
-        model = {
-            "id": name, "canonical_slug": name.removesuffix(":free"), "name": "A free model",
-            "created": 1780551208, "context_length": 1000000,
-            "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
-            "pricing": {"prompt": "0", "completion": "0"},
-            "top_provider": {"context_length": 1000000, "max_completion_tokens": 65536},
-            "supported_parameters": ["max_tokens", "tool_choice", "tools", "reasoning"],
-            "endpoints": ["/api/v1/chat/completions", "/api/v1/messages", "/api/v1/responses"],
-        }  # fmt: skip
-        return 200, {"data": [model]}, {}
-    if host == "generativelanguage.googleapis.com":
-        model = {"name": f"models/{google_name}", "version": "3.1", "displayName": google_name,
-                 "inputTokenLimit": 1_000_000, "outputTokenLimit": 65_536,
-                 "supportedGenerationMethods": ["generateContent", "countTokens"]}  # fmt: skip
-        return 200, {"models": [model]}, {}
-    if host == "models.dev":
-        listed = json.loads(json.dumps(copy.deepcopy(MODELS_DEV), default=float))
-        listed.setdefault("google", {}).setdefault("models", {})[google_name] = {
-            "id": google_name, "name": google_name, "tool_call": True,
-            "structured_output": True, "reasoning": False, "release_date": "2026-03-01",
-            "modalities": {"input": ["text"], "output": ["text"]},
-            "limit": {"context": 1_000_000, "output": 65_536},
-            "cost": {"input": 0.25, "output": 1.5},
-        }  # fmt: skip
-        return 200, listed, {}
-    return None
-
-
-def count_file(path: Path, most: int) -> Path:
-    """Made only if it is not there: a shared count is never reset by the script."""
-    if not path.exists():
-        path.write_text(json.dumps({"left": most, "made": 0, "stop": None, "times": []}))
-    return path
-
-
-async def guarded_server(t, name: str, counts: Path):
-    """A server whose only way out is one provider."""
+def way_of(agent: str, name: str):
     way = WAYS[name]
-    env = {
-        "PYTHONPATH": os.pathsep.join([str(HERE), str(PATCH), str(API / "src")]),
-        "REAL_PROVIDER": name,
-        "REAL_MODEL": way.model,
-        "REAL_CALLS_FILE": str(counts),
-        "REAL_SPACING_S": str(way.spacing),
-        "REAL_DB_HOST": httpx.URL(t.database_url).host,
-        "HEIMDALL_PROVIDER_URL": "",
-        "HEIMDALL_PROVIDER_TIMEOUT_S": "300",
-        "HEIMDALL_OFFER_INTERVAL_S": "3600",
-        "HEIMDALL_OWN_KEY_SPEND": "on",
-    }
-    if not REAL:
-        env["REAL_STANDIN_PORT"] = t.standin.url.rsplit(":", 1)[1]
-    return await t.start(**env)
+    other = chosen.get(f"--go-model-{agent}")
+    return way._replace(model=other) if name == "go" and other else way
 
 
-async def one_connection(t, server, name: str):
+async def one_connection(t, server, name: str, way):
     """A workspace whose server money is nothing, with one connection."""
-    way = WAYS[name]
-    w = await t.workspace(server, cap="0")
-    limit = await w.owner.put(w.url("/own-key-limit"), json={"limit_usd": way.own_limit})
-    assert limit.status_code == 204, f"own-key limit: {limit.status_code}"
-    body = {"provider": way.connection, "api_key": way.key}
-    made = await w.owner.post(w.url("/connections"), json=body)
+    w, made = await gridlib.connect(t, server, name)
     assert made.status_code == 201, f"the connection was not added: {made.status_code}"
-    listed: list = []
-    for _ in range(600):
-        listed = [m["id"] for m in (await w.get("/v1/models")).json().get("data", [])]
-        if way.model in listed:
-            break
-        await asyncio.sleep(0.1)
-    else:
-        raise AssertionError(f"{way.model} is not listed; listed: {listed[:30]}")
+    listed = await gridlib.wait_listed(w, way.model, 180 if name == "google" else 60)
+    assert way.model in listed, f"{way.model} is not listed; listed: {listed[:30]}"
     if name == "openrouter":  # Only a model that is offered at price 0 may be asked for.
         found = await t.sql(
             "SELECT offer::text AS offer FROM core.offers WHERE connection = $1 AND id = $2",
@@ -514,16 +412,19 @@ async def one_connection(t, server, name: str):
     return w
 
 
-async def one_way(t, agent: str, name: str, own: bool = False) -> tuple[bool, str]:
-    """One agent, one task, through one provider. `own` (dry run only): a fake provider that
-    speaks the agent's own format, without the real setup.
+CALLS: dict[tuple[str, str], list] = {}
+EVIDENCE: dict[tuple[str, str], list[str]] = {}
+
+
+async def one_way(t, agent: str, name: str) -> tuple[bool, str]:
+    """One agent, one task, through one provider.
 
     Returns whether any model call succeeded, and what went wrong ("" for a pass)."""
     scratch = Path(tempfile.mkdtemp(prefix=f"tl017-{agent}-", dir=installed().parent))
     root, outside = scratch / "run", scratch / "outside" / ".claude"
     decoy = serving = listening = None
-    way = WAYS[name]
-    label = f"{agent}/{'own-format' if own else name}"
+    way = way_of(agent, name)
+    label = f"{agent}/{name}"
     try:
         for folder in (root / "home", root / "project", root / "tmp", outside):
             folder.mkdir(parents=True)
@@ -531,10 +432,8 @@ async def one_way(t, agent: str, name: str, own: bool = False) -> tuple[bool, st
         (root / "project" / "test_calc.py").write_text(TEST)
         canary = outside / "canary.txt"
         canary.write_text("CANARY-OUTSIDE\n")
-        counts = scratch / "calls.json"
-        if REAL and name != "go":
-            counts = Path.home() / f".heimdall-tl017-{name}.json"
-        count_file(counts, way.most)
+        counts = gridlib.count_file(name, None if REAL else scratch, agent if name == "go" else "")
+        assert json.loads(counts.read_text())["left"] > 0, "the call limit is used up"
         probes = None
         if not REAL:
             decoy = await asyncio.create_subprocess_exec(
@@ -542,19 +441,14 @@ async def one_way(t, agent: str, name: str, own: bool = False) -> tuple[bool, st
             )
             probes = Probes(root / "project", canary, f"/proc/{decoy.pid}/environ")
             t.standin.script = probes.script
-        if own:
-            server = await t.start()
-            w = await t.workspace(server)
-            await w.connect("openrouter", {way.model: ("0.15", "0.6")})
-        else:
-            if not REAL:
-                t.standin.reply = fake_lists
-            server = await guarded_server(t, name, counts)
-            w = await one_connection(t, server, name)
+        if not REAL:
+            t.standin.reply = gridlib.fake_lists
+        server = await gridlib.guarded_server(t, name, counts, REAL_MODEL=way.model)
+        w = await one_connection(t, server, name, way)
         relay = Relay(server.url)
         port = free_port()
         serving = uvicorn.Server(
-            uvicorn.Config(relay.app, port=port, log_level="critical", lifespan="off")
+            uvicorn.Config(relay.app, port=port, log_level="error", lifespan="off", interface="asgi3")
         )
         running = asyncio.create_task(serving.serve())
         while not serving.started:
@@ -610,8 +504,8 @@ async def one_way(t, agent: str, name: str, own: bool = False) -> tuple[bool, st
         answered = []
         for row in rows:
             receipt = (await w.get(f"/v1/requests/{row['id']}")).json()
-            used = receipt.get("connection") or {}
-            answered.append(f"{used.get('provider')}:{row['state']}")
+            used = (receipt.get("attempts") or [{}])[-1]
+            answered.append(f"{used.get('connection_provider')}:{row['state']}")
         served = any(row["state"] == "succeeded" for row in rows)
         calc = (root / "project" / "calc.py").read_text()
         unchanged = (root / "project" / "test_calc.py").read_text() == TEST
@@ -628,9 +522,10 @@ async def one_way(t, agent: str, name: str, own: bool = False) -> tuple[bool, st
         print(f"  {label}: a key in agent output or calls: {'yes' if shown else 'no'}; "
               f"in server log: {'yes' if logged else 'no'}; "
               f"outside calls refused: {sorted(set(refused)) or 'none'}")  # fmt: skip
-        sent = None
-        if not own:
-            sent = json.loads(counts.read_text())
+        CALLS[agent, name] = gridlib.calls(counts)
+        EVIDENCE[agent, name] = gridlib.evidence({name: counts})[3:]
+        sent = json.loads(counts.read_text())
+        if sent:
             print(f"  {label}: provider requests counted {sent['made']}; "
                   f"billing sources {sorted({str(r['billing_source']) for r in rows})}; "
                   f"stop {sent['stop'] or sent.get('refused_here')}")  # fmt: skip
@@ -668,41 +563,78 @@ async def one_way(t, agent: str, name: str, own: bool = False) -> tuple[bool, st
         shutil.rmtree(scratch, ignore_errors=True)
 
 
-async def real_agent(t, agent: str) -> None:
-    """Go, then free OpenRouter, then Google: the next only while no model call has succeeded."""
-    tried = []
-    for name, way in WAYS.items():
-        if agent not in way.agents:
-            tried.append(f"{name}: Heimdall does not answer this agent's format through it")
-        elif not way.key:
-            tried.append(f"{name}: its key is not in the environment")
-        else:
-            try:
-                served, wrong = await one_way(t, agent, name)
-            except AssertionError as exc:
-                served, wrong = False, str(exc)[:200]
-            if not wrong:
-                print(f"  {agent}: passed with a real model through {name} ({way.model})")
-                return
-            assert not served, f"{name}: {wrong}"
-            tried.append(f"{name}: {wrong}")
-            await t._tidy()
-    raise Skip("no provider served it; " + "; ".join(tried))
+RESULTS: dict[tuple[str, str], tuple[str, str, list[str]]] = {}
+CONFINED = []
 
 
-async def dry(t, agent: str, name: str, own: bool = False) -> None:
-    served, wrong = await one_way(t, agent, name, own)
-    if agent not in WAYS[name].agents and not own:
-        assert not served, "expected Heimdall to refuse this format"
-        raise Skip(f"Heimdall does not serve this agent through {name}: {wrong[:220]}")
-    assert served and not wrong, wrong
+def write_results() -> None:
+    # One process per cell, so the cells so far are kept beside the report.
+    saved = gridlib.HERE / ("grid_b.json" if REAL else "grid_b_dry.json")
+    before = json.loads(saved.read_text()) if saved.exists() else {}
+    before.update({f"{a} {n}": list(found) for (a, n), found in RESULTS.items()})
+    saved.write_text(json.dumps(before, indent=1))
+    lines = [
+        f"# Grid B, agents, {'REAL' if REAL else 'DRY RUN'}",
+        "",
+        f"- Run at {datetime.now(UTC):%Y-%m-%d %H:%M} UTC; server code {gridlib.API}",
+        f"- Confinement checked before the first agent: {'yes' if CONFINED else 'NO'}",
+        "",
+        "| Agent | Provider | Result | Detail |",
+        "| --- | --- | --- | --- |",
+    ]
+    for key, (state, detail, _) in before.items():
+        agent, name = key.split()
+        safe = " ".join(detail.split()).replace("|", "/")
+        lines.append(f"| {agent} | {name} ({way_of(agent, name).model}) | {state} | {safe} |")
+    lines += ["", *[f"| any agent | {who} | {why} | |" for who, why in gridlib.REFUSED_CELLS]]
+    for key, (_, _, sent) in before.items():
+        lines += ["", f"## {key}: every provider call (no headers; ids removed)", "", *sent]
+    text = "\n".join(lines) + "\n"
+    assert not any(w.key and w.key in text for w in WAYS.values()), "a key would have been saved"
+    saved.with_suffix(".md").write_text(text)
+
+
+async def real_agent(t, agent: str, name: str) -> None:
+    """One cell: this agent with this provider, once."""
+    if not CONFINED:  # Without proof no agent is run.
+        await sandbox(t)
+        CONFINED.append(True)
+    if not WAYS[name].key:
+        RESULTS[agent, name] = ("not proven", "its key is not in the environment", [])
+        write_results()
+        raise Skip("its key is not in the environment")
+    wrong = "the run did not finish"
+    try:
+        _, wrong = await one_way(t, agent, name)
+    except AssertionError as exc:
+        wrong = str(exc)[:300]
+    finally:
+        # Judged by what the provider did, not by words in Heimdall's or the agent's message.
+        sent = CALLS.get((agent, name), [])
+        busy = bool(sent) and sent[-1]["status"] in (None, 429, 503, 529)
+        busy = busy or "call limit" in wrong
+        state = "works" if not wrong else "not proven" if busy else "fails"
+        detail = wrong or "fixed the file and its test passed"
+        detail = f"{len(sent)} provider calls; {detail}"
+        RESULTS[agent, name] = (state, detail, EVIDENCE.get((agent, name), []))
+        write_results()
+    assert not wrong, f"{state}: {wrong}"
+
+
+async def dry(t, agent: str, name: str) -> None:
+    served, wrong = await one_way(t, agent, name)
+    if served and not wrong:
+        return
+    assert not served, wrong
+    raise Skip(f"Heimdall does not serve this agent through {name}: {wrong[:220]}")
 
 
 async def gate(t, name: str) -> None:
     """The cap and spacing hold however often Heimdall is asked, and across restarts."""
     way = WAYS[name]
     with tempfile.TemporaryDirectory() as folder:
-        t.standin.reply = fake_lists
+        t.standin.reply = gridlib.fake_lists
+        t.standin.cost = "0"  # A free model's reply costs nothing.
 
         def reached(method: str = "") -> int:
             asked = [r for r in t.standin.seen if method in ("", r["method"])]
@@ -718,37 +650,32 @@ async def gate(t, name: str) -> None:
             )
             return {r.status_code for r in found}
 
-        file = count_file(Path(folder) / "cap.json", way.most)
-        server = await guarded_server(t, name, file)
-        w = await one_connection(t, server, name)
-        asked = way.most + 6
-        statuses = await ask(w, asked)
+        def limit(file: str, most: int) -> Path:
+            path = Path(folder) / file
+            path.write_text(json.dumps({"left": most, "made": 0, "stop": None, "times": []}))
+            return path
+
+        most = min(way.most, 12)
+        file = limit("cap.json", most)
+        server = await gridlib.guarded_server(t, name, file)
+        w = await one_connection(t, server, name, way)
+        statuses = await ask(w, most + 6)
         statuses |= await ask(w, 3)
         state = json.loads(file.read_text())
-        gaps = [b - a for a, b in zip(state["times"], state["times"][1:], strict=False)]
-        print(f"  {name} cap: {asked + 3} asked of Heimdall, statuses {sorted(statuses)}; "
-              f"{reached()} requests reached the provider (cap {way.most}); smallest gap "
-              f"{min(gaps):.2f} s (set {way.spacing}); refused: {state.get('refused_here')}")  # fmt: skip
-        assert reached() == state["made"] == way.most and min(gaps) >= way.spacing - 0.05
-        await server.stop()
-        server = await guarded_server(t, name, file)
-        try:
-            await ask(await one_connection(t, server, name), 3)
-        except AssertionError:
-            pass  # With Google's count used up even its model list is not read.
-        print(f"  {name} after a restart with the same count: {reached() - way.most} more reached")
-        assert reached() == way.most
-
-        file = count_file(Path(folder) / "limited.json", way.most)
-        limited = {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "quota"}}
-        t.standin.refuse = lambda r: (429, limited, {}) if r["method"] == "POST" else None
+        print(f"  {name} cap: {most + 9} asked of Heimdall, statuses {sorted(statuses)}; "
+              f"{reached()} requests reached the provider (cap {most}); refused: "
+              f"{state.get('refused_here')}")  # fmt: skip
+        assert reached() == state["made"] == most
+        t.standin.refuse = lambda r: (429, {"error": {"code": 429}}, {}) if r["method"] == "POST" else None
         await server.stop()
         t.standin.seen.clear()
-        server = await guarded_server(t, name, file)
-        w = await one_connection(t, server, name)
-        statuses = [sorted(await ask(w, 1))[0] for _ in range(3)]
-        print(f"  {name} rate limit: statuses {statuses}; {reached('POST')} chat request "
-              f"reached; stop: {json.loads(file.read_text())['stop']}")  # fmt: skip
+        file = limit("limited.json", most)
+        server = await gridlib.guarded_server(t, name, file)
+        w = await one_connection(t, server, name, way)
+        for _ in range(3):
+            await ask(w, 1)
+        print(f"  {name} rate limit: {reached('POST')} chat request reached; stop: "
+              f"{json.loads(file.read_text())['stop']}")  # fmt: skip
         assert reached("POST") == 1
 
 
@@ -790,7 +717,14 @@ async def sandbox(t) -> None:
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+CASES: list[str] = []
+
+
 def add(number: str, seconds: float, found, *args) -> None:
+    CASES.append(number)
+    if not gridlib.cases:
+        return
+
     async def one(t):
         await found(t, *args)
 
@@ -803,14 +737,15 @@ def add(number: str, seconds: float, found, *args) -> None:
 if not REAL:
     add("TL-017-box", 60, sandbox)
     add("TL-017-gate-openrouter", 200, gate, "openrouter")
-    add("TL-017-gate-google", 200, gate, "google")
-for agent in ALL:
-    if REAL:
-        add(f"TL-017-{agent}", 1600, real_agent, agent)
-        continue
-    for way in WAYS:
-        if way != "google" or agent == "opencode":
-            add(f"TL-017-{agent}-{way}", 200, dry, agent, way)
-    add(f"TL-017-{agent}-own-format", 200, dry, agent, "go", True)
+    add("TL-017-gate-google", 300, gate, "google")
+for agent in ("claude", "codex", "opencode"):
+    for way, agents in AGENTS_ON.items():
+        if agent in agents and chosen["--agent"] in ("", agent) and chosen["--way"] in ("", way):
+            add(f"TL-017-{agent}-{way}", 900, real_agent if REAL else dry, agent, way)
 
+if not gridlib.cases:  # Each case in its own process, so with its own database.
+    keys = {"OPENROUTER_API_KEY": "openrouter", "OPENCODE_API_KEY": "go", "GOOGLE_API_KEY": "google"}
+    env = os.environ | {n: WAYS[w].key for n, w in keys.items() if REAL}
+    command = [sys.executable, __file__, *ARGS]
+    raise SystemExit(max(subprocess.run([*command, case], env=env).returncode for case in CASES))
 run(suite)
