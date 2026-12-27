@@ -79,7 +79,6 @@ async def sign_up(t):
         assert not (await who.get("/auth/me")).json()["workspaces"], "second workspace in 30 days"
 
 
-suite.skip("TL-115b", "101 sign-ups in a day: slow, covered by unit tests")
 
 
 @suite.case("TL-116")
@@ -280,7 +279,6 @@ async def delete_workspace(t):
     await running
 
 
-suite.skip("TL-126b", "rows erased after 5 minutes: longer than a case may run")
 
 
 @suite.case("TL-127")

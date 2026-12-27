@@ -264,6 +264,5 @@ async def broken_success(t):
     assert Decimal(usage["spent"]) > 0, usage
 
 
-suite.skip("TL-257", "needs more than 600 s of sending")
 
 run(suite)

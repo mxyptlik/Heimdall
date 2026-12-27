@@ -6,6 +6,10 @@ mail. Calls to any other host are redirected to the stand-in or blocked. The har
 token, mail and server setting from its own environment before it starts anything. No real keys are read.
 `a/smoke.py` checks the harness itself.
 
+## Backup cases
+
+`b/backup.py` needs `pg_dump` and `pg_restore` of the server's major version on `PATH`.
+
 ## Run one group
 
 Needs PostgreSQL and `TEST_DATABASE_URL` (a user that may create databases), and the API's

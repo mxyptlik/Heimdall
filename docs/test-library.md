@@ -37,7 +37,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-001 OpenAI Chat, not streamed
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Common.
 - Steps: POST `/v1/chat/completions` with `auto`.
@@ -45,7 +45,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-002 OpenAI Responses
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Common.
 - Steps: POST `/v1/responses`.
@@ -53,7 +53,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-003 Anthropic Messages
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Common.
 - Steps: POST `/v1/messages`.
@@ -61,7 +61,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-004 Streaming in all three formats
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Common.
 - Steps: Send `stream: true` to each path.
@@ -85,7 +85,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-007 Request size limits
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Common.
 - Steps: Send 33 MB to a model path, 200 KB to a settings path, and over 300,000 items.
@@ -93,7 +93,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-008 Slow request body
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Common.
 - Steps: Stop sending the body for 31 s.
@@ -101,7 +101,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-009 Unknown field
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Common.
 - Steps: Add an unknown field.
@@ -109,7 +109,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-010 Unsupported features
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Common.
 - Steps: Send `previous_response_id`; a provider tool alone; a provider tool beside a normal tool.
@@ -117,7 +117,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-011 Idempotency replay
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Common.
 - Steps: Send twice with one `Idempotency-Key`.
@@ -125,7 +125,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-012 Idempotency misuse
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Stand-in answers slowly.
 - Steps: Reuse a key while running; reuse it with another body; send a 201-character key.
@@ -133,7 +133,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-013 Output limit default
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Common.
 - Steps: Omit the output limit; then set one.
@@ -141,7 +141,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-014 `/v1/models`
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Connections with some models off, refused and blocked.
 - Steps: List with key `K1`.
@@ -149,7 +149,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-015 `/v1/models` after a change (queued models-cpu)
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: As above.
 - Steps: Block a model, turn one off, remove a connection, narrow the key; list after each.
@@ -157,7 +157,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-016 `/v1/catalog` and tree
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Common.
 - Steps: Use `search`, `can`, `sort`, `offset`, `limit`; then `/v1/catalog/tree` signed in and signed out.
@@ -173,7 +173,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-018 Health check
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Common.
 - Steps: GET `/healthz` with the database up, then stopped.
@@ -183,7 +183,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-019 Settings best, balanced, cheapest
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Fixed scorecard; no list.
 - Steps: Set each setting and send the same task.
@@ -191,7 +191,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-020 `auto:best`, `auto:balanced`, `auto:save`
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Workspace set to balanced.
 - Steps: Send each name.
@@ -199,7 +199,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-021 `Heimdall-Task` header
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Reader on.
 - Steps: Send a listed task name, then `Bad Name!`.
@@ -207,7 +207,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-022 `Heimdall-Risk`
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Common.
 - Steps: Send none, `high`, and `low`.
@@ -215,7 +215,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-023 Named model
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Stand-in fails that model.
 - Steps: Name the model.
@@ -223,7 +223,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-024 Nothing reaches the pass mark
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: List only two weak models.
 - Steps: Send a hard task.
@@ -247,7 +247,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-027 Conversation stays on its model
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Named session.
 - Steps: Send ten turns of one task.
@@ -279,7 +279,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-031 Unnamed conversations
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: No `Heimdall-Session`.
 - Steps: Run two that open alike, then each body and header identifier in turn.
@@ -287,7 +287,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-032 Backup models
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Stand-in refuses the chosen model before billing.
 - Steps: Send `auto`, without and with keep-data-out-of-training.
@@ -295,7 +295,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-033 Pinned model on and off
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Common.
 - Steps: Pin a model, make it fail, then clear the pin.
@@ -303,7 +303,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-034 My models and Never use
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Common.
 - Steps: Set a list, block one of it, save a list with fewer than two usable.
@@ -319,7 +319,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-036 Keep data out of training on and off
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Stand-in records the provider payload.
 - Steps: Toggle and send `auto` and a named model without a private host.
@@ -327,7 +327,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-037 Hand-written table (`HEIMDALL_POOL_FILE`) set and unset
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: A table file.
 - Steps: Start with it; then with a workspace that has its own list.
@@ -345,7 +345,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-039 Reader off
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: `HEIMDALL_TASK_READER` unset.
 - Steps: Send requests.
@@ -353,7 +353,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-040 Reader on
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Stand-in `/decisions`.
 - Steps: Send a new task, a follow-up and a complaint.
@@ -361,7 +361,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-041 Workspace reader choice: default, off, listed model
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Server has a reader and `HEIMDALL_TASK_READER_CHOICES`.
 - Steps: Choose each on Settings and by `PUT .../routing/reader`.
@@ -369,7 +369,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-042 Chosen reader later removed
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Workspace chose a model; restart without it.
 - Steps: Send requests.
@@ -385,7 +385,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-044 Reader skipped
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Reader on.
 - Steps: Send a tool result, and a request with `Heimdall-Task`.
@@ -393,7 +393,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-045 Reader context limit
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Stand-in records input.
 - Steps: Send a long history with tool output.
@@ -411,7 +411,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-047 Add each of the seven providers
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: `HEIMDALL_CONNECTION_SECRET` set.
 - Steps: Add OpenRouter, OpenAI, Anthropic, Google, OpenCode Go, OpenCode Zen, Vercel; send through each.
@@ -419,7 +419,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-048 Connection secret unset
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: No secret.
 - Steps: Open Connections; add one.
@@ -427,7 +427,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-049 Duplicate and malformed connection
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: One OpenAI connection.
 - Steps: Add another OpenAI; add with a 7-character key.
@@ -443,7 +443,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-051 `Heimdall-Connection` header
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: As above.
 - Steps: Name each connection, then another workspace's id.
@@ -451,7 +451,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-052 Plan used up, known renewal
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Plan returns its limit error with a reset time; paid account for the same model.
 - Steps: Send.
@@ -467,7 +467,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-054 `try-now` refusals
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: One unlimited, one with a known future reset.
 - Steps: Call `try-now` on each.
@@ -475,7 +475,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-055 `Retry-After` is only a hint
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: 429 with `Retry-After`, no reset.
 - Steps: Read the usage page.
@@ -491,7 +491,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-057 Switch to paid on and off
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Used-up plan and a paid connection.
 - Steps: Toggle the connection's auto switch; send `auto`, then name it.
@@ -499,7 +499,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-058 Connection enabled and disabled
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Two connections.
 - Steps: Disable one and send; enable it.
@@ -507,7 +507,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-059 Model turned off on a connection
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Model at two connections.
 - Steps: Turn it off on one, then both; turn off an unknown model; turn on again.
@@ -515,7 +515,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-060 Reorder connections
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Three connections.
 - Steps: Reorder by API and UI; send partial, repeated, foreign ids.
@@ -523,7 +523,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-061 Reorder from an outdated order
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Two browsers.
 - Steps: Both reorder from the same view.
@@ -531,7 +531,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-062 Policy any, prefer, only
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: OpenRouter, OpenCode Go and Zen.
 - Steps: Set each mode with providers and the `opencode` group; clear targets.
@@ -547,7 +547,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-064 All connections rate limited
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Every connection returns 429, with a usable, a missing, a malformed and an expired `Retry-After`.
 - Steps: Send.
@@ -555,7 +555,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-065 Bad key
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Connection key refused with 401.
 - Steps: Send; view Connections.
@@ -563,7 +563,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-066 Provider out of money
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: 402 from the workspace's account.
 - Steps: Send.
@@ -571,7 +571,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-067 Model refused by a key
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Clear 403/404 "cannot use this model".
 - Steps: Send twice; restart; read the list.
@@ -579,7 +579,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-068 Unclear 403 or 404
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Bare 403.
 - Steps: Send.
@@ -619,7 +619,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-073 Offer refresh on and off
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: `HEIMDALL_OFFER_INTERVAL_S` 60, then 0, then 30.
 - Steps: Start and watch.
@@ -635,7 +635,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-075 Legacy path with no connections
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Workspace without connections.
 - Steps: Send.
@@ -659,7 +659,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-078 Failover between two providers
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Two stand-in connections; turn the model off on one.
 - Steps: Send before and after.
@@ -709,7 +709,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-084 Hold, then settle
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Common.
 - Steps: Send and watch the balance.
@@ -717,7 +717,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-085 Workspace cap reached
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Cap too small for the next hold.
 - Steps: Send.
@@ -725,7 +725,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-086 Budget held by running calls
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Room for one slow call.
 - Steps: Send a second in a running conversation.
@@ -733,7 +733,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-087 Two calls hit the cap together
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Room for exactly one hold; two workers.
 - Steps: Send both at the same instant, 50 times.
@@ -741,7 +741,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-088 Two calls hit a key limit together
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Key limit with room for one.
 - Steps: As above.
@@ -749,7 +749,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-089 Key limit periods
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Limits with none, day, week, month.
 - Steps: Fill, then move the clock past the UTC boundary.
@@ -757,7 +757,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-090 Requests per minute (server, workspace, key)
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Limit 5.
 - Steps: Send 10 at once.
@@ -789,7 +789,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-094 Provider bills over the hold
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Stand-in reports a higher cost.
 - Steps: Send.
@@ -797,7 +797,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-095 Own-key spending off
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: `HEIMDALL_OWN_KEY_SPEND` unset.
 - Steps: Send on own connections.
@@ -821,7 +821,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-098 What may still stop a plan call
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: On; plan connection.
 - Steps: Suspend; revoke, pause, expire the key; fill running and per-minute limits.
@@ -829,7 +829,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-099 Switch turned off again
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Amounts already counted apart.
 - Steps: Restart with it off; send.
@@ -845,7 +845,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-101 Operator sets caps and suspends
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: `HEIMDALL_OPERATOR_KEY` set, then unset.
 - Steps: Create, cap and suspend a workspace; change the cap, rate and running limit of the environment workspace.
@@ -855,7 +855,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-102 Create and use
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Developer.
 - Steps: Create a key.
@@ -863,7 +863,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-103 Mistyped, unknown, revoked, expired key
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: One of each.
 - Steps: Call with each.
@@ -871,7 +871,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-104 Access call, read, full
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Three keys.
 - Steps: Call a model; read the log, receipts, usage history.
@@ -879,7 +879,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-105 Pause and resume
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Key in use.
 - Steps: Pause, call, resume.
@@ -903,7 +903,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-108 Replace with grace 0 and 24 h
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Key with spend and a limit.
 - Steps: Replace.
@@ -911,7 +911,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-109 Revoke while a call streams
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Slow stream.
 - Steps: Revoke mid-stream.
@@ -919,7 +919,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-110 Change limits while calls run
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Ten running.
 - Steps: Lower the limit, rate, models.
@@ -935,7 +935,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-112 Key history
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Several changes.
 - Steps: Read key events as owner and developer.
@@ -945,7 +945,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-113 Sign-in off and on
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Google settings unset, then all three, then one missing.
 - Steps: Start; `GET /auth/options`.
@@ -953,7 +953,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-114 Invited person signs in
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Stand-in identity service.
 - Steps: Invite, sign in.
@@ -961,7 +961,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-115 Sign-up off and on
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: `HEIMDALL_SIGN_UP_CAP_USD` unset, then 0.50.
 - Steps: New address signs in; 101st in a day; same person after deleting.
@@ -969,7 +969,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-116 Session lifetime and sign-out
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Two browsers.
 - Steps: Idle 2 h; age 12 h; sign in again; sign out everywhere.
@@ -977,7 +977,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-117 Cross-site request
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Signed in.
 - Steps: POST with a wrong `Origin`.
@@ -985,7 +985,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-118 Role matrix
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: One person per role.
 - Steps: Try every `/v1/workspaces/{id}` route with each, a non-member and a program key.
@@ -993,7 +993,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-119 Owner rules
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: One owner, one admin.
 - Steps: Admin invites or changes an owner; last owner demotes self or leaves.
@@ -1001,7 +1001,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-120 Two owners demote each other at once
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Exactly two owners.
 - Steps: Send both together, 50 times.
@@ -1017,7 +1017,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-122 Remove a person while their keys are calling
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Developer with a running stream and open invitations.
 - Steps: Remove them.
@@ -1025,7 +1025,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-123 Change a role while they act
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Admin mid-session.
 - Steps: Demote to viewer, then they save.
@@ -1033,7 +1033,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-124 Leave workspace
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Member.
 - Steps: Leave.
@@ -1041,7 +1041,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-125 Delete account
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Person in two workspaces.
 - Steps: Delete while sole owner; then after naming another owner.
@@ -1049,7 +1049,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-126 Delete workspace
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Workspace with keys, connections, log, a running call.
 - Steps: Owner types a wrong name, then the right one.
@@ -1065,7 +1065,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-128 Rename workspace
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Admin and viewer.
 - Steps: Rename.
@@ -1091,7 +1091,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-131 Two users change settings at once
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Two admins.
 - Steps: Save routing from the same `version`.
@@ -1099,7 +1099,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-132 Two people share one API key
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: One key, two clients, different conversations.
 - Steps: Run 100 turns each in parallel.
@@ -1107,7 +1107,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-133 Several people in one workspace
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Four roles active together.
 - Steps: Call and edit keys, models and connections concurrently.
@@ -1115,7 +1115,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-134 Two workspaces side by side
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: `W1`, `W2` with different keys, rules and connections; same session name and first message.
 - Steps: Run load on both.
@@ -1123,7 +1123,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-135 Cross-workspace ids
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Ids of `W1`'s requests, keys, members, connections.
 - Steps: Use them from `W2` by key and by sign-in.
@@ -1131,7 +1131,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-136 Same idempotency key in two workspaces
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: As above.
 - Steps: Send the same key value.
@@ -1139,7 +1139,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-137 Change connections while calls run
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Steady load on a connection.
 - Steps: Add, disable, reorder, turn models off, delete it.
@@ -1147,7 +1147,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-138 Change model rules while calls run
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Steady load with sticky conversations.
 - Steps: Block the model in use; pin another.
@@ -1157,7 +1157,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-139 Cancel a stream
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Slow stream.
 - Steps: Close it mid-way.
@@ -1173,7 +1173,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-141 Provider cuts a stream
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Stand-in drops the connection.
 - Steps: Stream.
@@ -1181,7 +1181,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-142 Provider silent
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Short `HEIMDALL_PROVIDER_IDLE_S` and `_TIMEOUT_S`.
 - Steps: Stall before the request is sent, before response headers, and mid-stream; streamed and not.
@@ -1189,7 +1189,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-143 Graceful stop
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Calls running.
 - Steps: SIGTERM.
@@ -1197,7 +1197,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-144 Hard kill
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Calls running.
 - Steps: SIGKILL, restart.
@@ -1213,7 +1213,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-146 Several workers
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: `HEIMDALL_WORKERS=4`; also 0 and 65.
 - Steps: Repeat the cap, rate and sticky cases.
@@ -1221,7 +1221,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-147 Bad settings stop start-up
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Each variable malformed in turn; short keys; equal keys; http provider URL.
 - Steps: Start.
@@ -1231,7 +1231,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-148 Database down before a call
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Stop PostgreSQL.
 - Steps: Send; restart it; send.
@@ -1239,7 +1239,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-149 Database lost mid-call
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Slow call.
 - Steps: Stop PostgreSQL, then let the reply end.
@@ -1247,7 +1247,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-150 Database slow or connections exhausted
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Hold locks or fill the pool.
 - Steps: Send load.
@@ -1263,7 +1263,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-152 Migrations on empty and on old data
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Empty database; a copy at the previous release.
 - Steps: Start two servers together.
@@ -1271,7 +1271,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-153 Rolling update
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Old and new server on one database under load.
 - Steps: Replace one at a time.
@@ -1279,7 +1279,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-154 Roll back
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Newer schema.
 - Steps: Run the previous version.
@@ -1287,7 +1287,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-155 Backup and restore
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Data with connections and spend.
 - Steps: `pg_dump`, restore to a new database, start with the same settings.
@@ -1295,7 +1295,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-156 Restore with a wrong connection secret
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Restored data.
 - Steps: Start with another secret and send.
@@ -1329,7 +1329,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-160 Log content and filters
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Mixed traffic.
 - Steps: `GET /v1/requests` with `key`, `state`, `model`, `since`, `before`, `limit`.
@@ -1337,7 +1337,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-161 Receipt
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Calls with `traceparent`, agent name, `User-Agent`.
 - Steps: Read receipts.
@@ -1353,7 +1353,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-163 Task log
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Multi-task conversation.
 - Steps: `GET .../tasks`.
@@ -1361,7 +1361,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-164 Outcome report
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: A finished request.
 - Steps: POST `tests`, `user`, `judge`; a bad source; another workspace's id.
@@ -1369,7 +1369,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-165 Usage totals
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Known traffic including unknown costs and reader calls.
 - Steps: Signed in: history by day, week, month, year; by model, key, task, connection, person. With a program key: the same without person.
@@ -1377,7 +1377,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-166 CSV export
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Key names beginning with `=`, with commas and quotes.
 - Steps: Download.
@@ -1385,7 +1385,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-167 No text or secrets anywhere
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Unique markers in prompts, answers and provider keys.
 - Steps: Run all paths including errors; search database and logs.
@@ -1395,7 +1395,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-168 Report contents
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Seeded requests, signs, outcomes, costs.
 - Steps: `GET /v1/workspaces/{id}/evidence` for `week`, `month`, `quarter`.
@@ -1403,7 +1403,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-169 Minimum 30
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: 29, then 30 reports.
 - Steps: Read.
@@ -1411,7 +1411,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-170 Counting caps
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: One key sends 100 successes; one conversation likewise.
 - Steps: Read.
@@ -1419,7 +1419,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-171 Caller-named kinds apart
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Requests with `Heimdall-Task`, some continued without it.
 - Steps: Read.
@@ -1427,7 +1427,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-172 Report isolation and roles
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: `W1`, `W2` data.
 - Steps: Read as each role, an outsider, a key.
@@ -1445,7 +1445,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-174 Off by default, and server switch
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Fake judge; fresh workspace; then no budget or settings; then kill switch.
 - Steps: Send 200 requests each.
@@ -1461,7 +1461,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-176 Call is pinned and private
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Fake judge records requests.
 - Steps: Judge a sample.
@@ -1477,7 +1477,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-178 Secrets removed and text never stored
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Markers: API keys, tokens, private key block.
 - Steps: Judge, also with failures and a restart.
@@ -1485,7 +1485,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-179 What is judged
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Sample 100%.
 - Steps: `auto`, named model, tool-call reply, failed, truncated, oversize, caller-named kind.
@@ -1493,7 +1493,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-180 Sample and caps
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Default 5%.
 - Steps: 2,000 requests over one key and conversation, then over many.
@@ -1501,7 +1501,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-181 Judge money apart
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Small judge budgets; exhausted workspace cap.
 - Steps: Judge, exceed budget, start a new month, make the judge fail or omit cost.
@@ -1509,7 +1509,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-182 Judge never delays or changes picks
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Judge takes 60 s or is down.
 - Steps: Send load; compare picks with judging off.
@@ -1517,7 +1517,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-183 Verdicts in the report
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Fake answers yes, no, cannot_tell, probability 0.69, refusal.
 - Steps: Read report and receipt.
@@ -1525,7 +1525,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-184 Old server deletes a workspace with judge rows
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Old server, new data.
 - Steps: Delete on the old server.
@@ -1551,7 +1551,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-187 Docs pages and search
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 05929c2 (screen group run)
 - Mode: stand-in
 - Setup: As above.
 - Steps: Open `/docs`, guides, reference; search; copy a snippet.
@@ -1559,7 +1559,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-188 Status page
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 05929c2 (screen group run)
 - Mode: stand-in
 - Setup: Server up, then down.
 - Steps: Open `/status`.
@@ -1567,7 +1567,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-189 Error pages
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 05929c2 (screen group run)
 - Mode: stand-in
 - Setup: Any.
 - Steps: Unknown address; server down on a workspace page.
@@ -1575,7 +1575,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-190 Sign-in, sign-out and workspace list
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 05929c2 (screen group run)
 - Mode: stand-in
 - Setup: Stand-in identity.
 - Steps: Open `/workspaces`, switch workspace, sign out.
@@ -1607,7 +1607,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-194 Models page
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 05929c2 (screen group run)
 - Mode: stand-in
 - Setup: Admin and viewer.
 - Steps: Setting, lists, pinned, connection policy and order, never-use, training toggle; two tabs save.
@@ -1623,7 +1623,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-196 People page
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 05929c2 (screen group run)
 - Mode: stand-in
 - Setup: Each role.
 - Steps: Invite, change role, cancel, remove, leave.
@@ -1631,7 +1631,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-197 Requests list and detail
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 05929c2 (screen group run)
 - Mode: stand-in
 - Setup: Over one page of traffic.
 - Steps: Filter, page, open one, download CSV.
@@ -1639,7 +1639,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-198 Usage page
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 05929c2 (screen group run)
 - Mode: stand-in
 - Setup: Varied traffic; then none.
 - Steps: Each period and split.
@@ -1655,7 +1655,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-200 Judge and evidence screens (queued)
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 05929c2 (screen group run)
 - Mode: stand-in
 - Setup: As built.
 - Steps: Turn judging on and off on the Settings page; read the evidence report (no screen for it: use the API).
@@ -1671,7 +1671,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-202 Double click and lost answer
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 05929c2 (screen group run)
 - Mode: stand-in
 - Setup: Slow or dropped API.
 - Steps: Click save twice; drop the reply.
@@ -1679,7 +1679,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-203 Hostile names
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 05929c2 (screen group run)
 - Mode: stand-in
 - Setup: Workspace, key, connection named with HTML and very long text.
 - Steps: View every screen and the invite mail.
@@ -1785,7 +1785,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-216 Injection and server-side fetch
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Hostile ids and filters; image URLs; score and provider URLs.
 - Steps: Send.
@@ -1793,7 +1793,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-217 Guessing keys and sign-in abuse
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Many wrong keys; forged callback and state.
 - Steps: Send.
@@ -1803,7 +1803,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-218 Idempotency key repeated by another API key (under check)
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Two `call` keys of different developers in `W1`.
 - Steps: K1 completes a request; K2 repeats its exact body and idempotency key.
@@ -1811,7 +1811,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-219 Identical first requests at the same instant
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Several workers.
 - Steps: Send 50 identical first requests with one idempotency key together.
@@ -1819,7 +1819,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-220 Retry after uncertain billing
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Stand-in accepts, then loses the reply.
 - Steps: Restart, retry with the same idempotency key.
@@ -1827,7 +1827,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-221 Two calls hit the own-key limit together
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Own-key spending on; two paid connections and two keys; room for one hold.
 - Steps: Send through both at once.
@@ -1867,7 +1867,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-226 Developer against another developer's key
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Two developers in `W1`.
 - Steps: Edit, replace and revoke each other's key by id; then as owner and admin.
@@ -1875,7 +1875,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-227 Key made while its maker is removed
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Developer creating or replacing a key.
 - Steps: Race it against removal, in both orders.
@@ -1883,7 +1883,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-228 Key stopped between admission and sending
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Slow task reader.
 - Steps: Pause, revoke or expire the key after admission.
@@ -1891,7 +1891,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-229 One workspace's refusals stay its own
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Two workspaces, same provider and model, own connections; several workers.
 - Steps: Give `W1` a model refusal or quota error.
@@ -1899,7 +1899,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-230 Sticky state and a restricted key
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: A broad and a restricted key in `W1`.
 - Steps: Start a named session with the broad key, continue it with the restricted one.
@@ -1909,7 +1909,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-231 Overlapping turns in one conversation
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Two clients, one key, one session.
 - Steps: Start turns that choose different models and connections; finish the newer first.
@@ -1925,7 +1925,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-233 Old and new secret at once
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Key replaced with a grace period (up to 168 h); one allowance and running slot left.
 - Steps: Call with both; replace again before the grace ends.
@@ -1933,7 +1933,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-234 Invitations to two workspaces, two sign-ins at once
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: One address invited to `W1` and `W2`.
 - Steps: Complete two sign-ins together; repeat with one invitation cancelled.
@@ -1941,7 +1941,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-235 Invitation for an existing member
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Member with a pending invitation for another role.
 - Steps: Sign in; repeat after 7 days.
@@ -1949,7 +1949,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-236 Rules tightened while a request is failing over
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Slow certain refusal, with backups.
 - Steps: Block the backup, narrow the key or turn on no-training, then release the refusal.
@@ -1965,7 +1965,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-238 Pinned model across two connections
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Same model on two connections, pinned.
 - Steps: Refuse the first before billing; repeat naming it in `Heimdall-Connection`.
@@ -1973,7 +1973,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-239 Idempotency key after release and after expiry
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: No backup.
 - Steps: Get an uncharged refusal, restore, retry the same key. Separately retry a success after 24 h.
@@ -1981,7 +1981,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-240 Disconnect during stream opening
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Controllable handshake.
 - Steps: Leave before the request is sent; then after sending, before headers.
@@ -1989,7 +1989,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-241 Disconnect exactly at the final event
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Stream with usage and end event.
 - Steps: Disconnect around the last event many times.
@@ -1997,7 +1997,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-242 Client that stops reading
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Normal clients beside it.
 - Steps: Stop reading without closing; measure the others (p50, p95, p99 time to first byte and completion).
@@ -2005,7 +2005,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-243 Broken or huge provider success
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Stand-in after HTTP 200.
 - Steps: Truncated JSON, bad compression, a stream event over 32 MiB, a reply over 64 MiB.
@@ -2023,7 +2023,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-245 Old and new server share a sticky conversation
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Mixed versions.
 - Steps: New saves a connection, old moves it, new continues; repeat with overlap.
@@ -2039,7 +2039,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-247 Migration 0033 on a busy ledger
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Database before 0033 with transactions holding the ledger tables.
 - Steps: Start the new server; then release the locks and start again.
@@ -2047,7 +2047,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-248 Old instance restarts with an old `HEIMDALL_API_KEY` (under check)
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Two instances during key rotation.
 - Steps: Start one with the new key, restart the other with the old setting; try both keys and limits.
@@ -2065,7 +2065,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-250 `GET /v1/usage`
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Spend and a hold; own-key spending on and off.
 - Steps: Call with a key.
@@ -2073,7 +2073,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-251 Operator list, routing and decision model
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Operator key set.
 - Steps: `GET /v1/operator/workspaces`; read and write `.../{id}/routing` and `/routing/reader`.
@@ -2081,7 +2081,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-252 Model aliases
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Lists and restrictions using canonical ids.
 - Steps: Call by short name (such as `gpt-5`) and by full id, allowed and not allowed.
@@ -2089,7 +2089,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-253 `x-api-key` and `Authorization`
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Two keys.
 - Steps: Send each header, both with different keys, `bearer` in any case.
@@ -2097,7 +2097,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-254 Changing an outcome
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: A finished request; `call`, `full`, `read` keys.
 - Steps: Report `tests` twice and `user` once, also at the same time; try each key.
@@ -2105,7 +2105,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-255 Evidence calculation (queued)
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Seeded data.
 - Steps: Give both `tests` and `user`; mix signs and reports; use each period; more than 100 caller-named kinds.
@@ -2113,7 +2113,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-256 Usage groups
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Over 100 groups; keys with no person.
 - Steps: History by each split, with key and person filters together.
@@ -2121,7 +2121,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-257 Total body deadline
 
-- Status: [ ]
+- Status: [x] 2026-12-27, b5ae45a
 - Mode: stand-in
 - Setup: Client sending small pieces every few seconds.
 - Steps: Keep sending past 600 s.
@@ -2161,7 +2161,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-262 "Select all shown"
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 05929c2 (screen group run)
 - Mode: stand-in
 - Setup: Models page and key form with several pages of models.
 - Steps: Press it; fail a later page; cancel by changing the filter; tick by hand while loading.
@@ -2169,11 +2169,102 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-263 Sign-in problem messages
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 05929c2 (screen group run)
 - Mode: stand-in
 - Setup: `/workspaces`.
 - Steps: Cause a failed sign-out, unavailable identity service, recent sign-up and daily sign-up limit.
 - Expected: Each shows its own message.
+
+## Cases not fully run
+
+As of 2026-12-27, stand-ins only, server code of 888d3ab. 179 of 263 cases are ticked; 84 are not: 6 failing, 30 partly scripted, 48 not run. Scripts are in `system-tests/`. Backup cases need `pg_dump` and `pg_restore` 16 on `PATH` (unpacked from the PostgreSQL apt packages into `~/.local/pg16`, no sudo).
+
+| Case | State | Reason | Needs |
+| --- | --- | --- | --- |
+| TL-005 | partly scripted | chat round trip passed; Responses, Messages and thinking blocks not scripted | script not written |
+| TL-006 | partly scripted | inline image in chat passed; PDFs, links, other formats and the hold size not scripted | script not written |
+| TL-017 | not run | needs the real agents (Claude Code, Codex, OpenCode) installed and set up | tool (installed agents) |
+| TL-025 | not run | named text-only model refused; `auto` with only text models not scripted | script not written |
+| TL-026 | not run | effort kept and lowered; lowering a thinking budget not scripted | script not written |
+| TL-028 | not run | not scripted: needs scripted reader answers per turn and a priced saving; covered in part by apps/api/tests/test_live.py | live call |
+| TL-029 | not run | moved after being removed; a price change after an idle hour is not scripted | script not written |
+| TL-030 | not run | not scripted: needs a way to change prices mid tool loop | script not written |
+| TL-035 | partly scripted | one company, similar prices and no image model passed; NO_TOOLS not scripted | script not written |
+| TL-038 | not run | not scripted: needs a signed or well-formed score file served to the server | script not written |
+| TL-043 | partly scripted | broken and unreadable readers passed; slow, unsure and per-request fee not scripted | script not written |
+| TL-046 | partly scripted | stand-in part passed; the live OpenRouter part is not run | live call |
+| TL-050 | partly scripted | plan first then cheapest passed; two plans by renewal date not scripted | script not written |
+| TL-053 | partly scripted | unknown renewal and try-now passed; the doubling waits need hours or a moved clock | script not written |
+| TL-056 | partly scripted | moving back between turns passed; inside a tool loop not scripted | script not written |
+| TL-063 | not run | an uncharged 503 moves on; time-outs and refused sockets not scripted | script not written |
+| TL-069 | failing | product failure, see system-tests/a/FINDINGS.md (bugfix-1 has a fix, not run here) | product fix or decision |
+| TL-070 | not run | not scripted: needs per-key stand-in model lists and waiting for the list reader; covered in part by apps/api/tests/test_model_listing.py | script not written |
+| TL-071 | not run | not scripted: model list reader failures; see apps/api/tests/test_list_failures.py | script not written |
+| TL-072 | not run | not scripted: three list reads are an hour apart at the shortest setting | script not written |
+| TL-074 | partly scripted | set and unset passed alone (failed once inside the full file: timing of the restarted server); a cross-host redirect is not scripted | script not written |
+| TL-076 | partly scripted | stand-in part passed; the live OpenRouter call is not run | live call |
+| TL-077 | partly scripted | stand-in part passed; the live Vercel call is not run | live call |
+| TL-079 | not run | live (Google): no live calls in this run | live call |
+| TL-080 | not run | live (Google): no live calls in this run | live call |
+| TL-081 | not run | live (Google): no live calls in this run | live call |
+| TL-082 | not run | live OpenCode: no live calls in this run | live call |
+| TL-083 | not run | live OpenCode: no live calls in this run | live call |
+| TL-091 | not run | finish and cancel free the slot; a crashed server's slot is not scripted | script not written |
+| TL-092 | not run | whole hold counted; the later correction by lookup is not scripted | script not written |
+| TL-093 | not run | plain tokens exact; cache tokens and the long-prompt threshold not scripted | script not written |
+| TL-096 | partly scripted | own limit and key limit passed; after a plan switch and as backup not scripted | script not written |
+| TL-097 | not run | plan served with no money left; covered/balance billing sources not scripted | script not written |
+| TL-100 | partly scripted | API behaviour passed; what the page shows needs a browser | browser script |
+| TL-106 | failing | product failure, see b/FINDINGS.md (bugfix-1 has a fix, not run here) | product fix or decision |
+| TL-107 | failing | open: expected code differs, see b/FINDINGS.md | product fix or decision |
+| TL-111 | partly scripted | deleting the environment workspace from the site: it has no site member | script not written |
+| TL-121 | partly scripted | mail over TLS on 587 and 465: the stand-in mail server has no TLS | tool (TLS mail stand-in) |
+| TL-127 | partly scripted | own-key limit while suspended: needs own-key spending on; see money cases | script not written |
+| TL-129 | not run | needs owner: a real Google OAuth client | owner |
+| TL-130 | not run | needs owner: a real mail service | owner |
+| TL-140 | partly scripted | leaving before anything is sent needs a hook inside the server | server hook |
+| TL-145 | partly scripted | refused model and plan limit across restart: see connection cases | script not written |
+| TL-151 | not run | needs a database on a small volume of its own | tool (own disk volume) |
+| TL-157 | not run | CI: needs the api.yml run (no Docker here) | CI |
+| TL-158 | not run | CI: needs the api.yml run (no Docker here) | CI |
+| TL-159 | not run | CI: needs Docker and a workflow step that is missing | CI |
+| TL-162 | partly scripted | stuck, repeating, bad_call, complaint signs: scripted in apps/api tests | script not written |
+| TL-173 | failing | took 4 to 5 s against a 2 s limit while a suite was running; needs a quiet machine | quiet machine |
+| TL-175 | partly scripted | needs a browser: what the consent screen says | browser script |
+| TL-177 | failing | product failure, see b/FINDINGS.md (bugfix-1 has a fix, not run here) | product fix or decision |
+| TL-185 | not run | the real judge is live; the stand-in part is TL-176 and TL-183 | live call |
+| TL-186 | partly scripted | screen cases passed; the pages' claims must be read against the server | script not written |
+| TL-191 | partly scripted | screen cases passed; own-key spending off not scripted | script not written |
+| TL-192 | partly scripted | screen cases passed; only the snippet and address per agent | script not written |
+| TL-193 | partly scripted | screen cases passed; models, connections, expiry, key limit and revoke in the dialogs not scripted | script not written |
+| TL-195 | partly scripted | screen cases passed; auto switch, disable, reorder, models off, remove, plan and usage lines not scripted | script not written |
+| TL-199 | partly scripted | screen cases passed; own-key spending off not scripted | script not written |
+| TL-201 | partly scripted | screen cases passed; contrast and screen-reader wording not scripted | script not written |
+| TL-204 | not run | speed, load or growth: only smoke-run; needs a quiet machine with no suite running (manager runs it) | quiet machine |
+| TL-205 | not run | speed, load or growth: only smoke-run; needs a quiet machine with no suite running (manager runs it) | quiet machine |
+| TL-206 | not run | speed, load or growth: only smoke-run; needs a quiet machine with no suite running (manager runs it) | quiet machine |
+| TL-207 | not run | speed, load or growth: only smoke-run; needs a quiet machine with no suite running (manager runs it) | quiet machine |
+| TL-208 | not run | speed, load or growth: only smoke-run; needs a quiet machine with no suite running (manager runs it) | quiet machine |
+| TL-209 | not run | speed, load or growth: only smoke-run; needs a quiet machine with no suite running (manager runs it) | quiet machine |
+| TL-210 | not run | speed, load or growth: only smoke-run; needs a quiet machine with no suite running (manager runs it) | quiet machine |
+| TL-211 | not run | speed, load or growth: only smoke-run; needs a quiet machine with no suite running (manager runs it) | quiet machine |
+| TL-212 | not run | speed, load or growth: only smoke-run; needs a quiet machine with no suite running (manager runs it) | quiet machine |
+| TL-213 | not run | speed, load or growth: only smoke-run; needs a quiet machine with no suite running (manager runs it) | quiet machine |
+| TL-214 | not run | speed, load or growth: only smoke-run; needs a quiet machine with no suite running (manager runs it) | quiet machine |
+| TL-215 | partly scripted | headers passed; the Secure cookie flag needs https | tool (https) |
+| TL-222 | not run | needs two plan providers with usage stand-ins; see apps/api tests | script not written |
+| TL-223 | not run | script not written: needs a moved clock across midnight UTC | script not written |
+| TL-224 | not run | script not written: needs a stored unknown cost from yesterday and a delayed lookup | script not written |
+| TL-225 | not run | script not written: needs two workers on a delayed cost lookup | script not written |
+| TL-232 | failing | open: needs a decision, see b/FINDINGS.md | product fix or decision |
+| TL-237 | not run | script not written: needs delayed list and plan reads | script not written |
+| TL-244 | not run | script not written: needs several workers and a plan usage stand-in | script not written |
+| TL-246 | not run | needs a plan provider's usage stand-in; covered by apps/api tests | script not written |
+| TL-249 | not run | speed, load or growth: only smoke-run; needs a quiet machine with no suite running (manager runs it) | quiet machine |
+| TL-258 | partly scripted | editing the environment key: it belongs to a workspace with no site member | script not written |
+| TL-259 | not run | invalid values stop start-up; waits following the settings and a restart mid-schedule not scripted | script not written |
+| TL-260 | not run | bad paths stop start-up and an unwritable one does not; custom path written and cache used with the source down need a well-formed score file | script not written |
+| TL-261 | partly scripted | HEIMDALL_HOST and HEIMDALL_PORT passed; the website settings need a build | script not written |
 
 ## Early checks for mistakes already made
 
