@@ -31,3 +31,14 @@ both at the plan when it answers 429.
 Likely cause: a plan attempt's hold counts in `own_held_nanos` (`core.own_part`, migration 0033),
 so each call's move to the paid connection is checked while the other's plan hold is still there.
 The library's "two plans" cannot be made through the API: a workspace has one plan provider.
+
+## `try-now`: 20 presses at once exhaust the database pool (seen while scripting TL-244)
+
+Not part of TL-244's expectations; the case itself passes. 20 concurrent `try-now` requests from
+one owner: 14 answer 503 `DATABASE_BUSY` after about 10 s, and the server's bookkeeping times
+out meanwhile. 10 or fewer are fine.
+
+Reproduce: `PRESSES=10 apps/api/.venv/bin/python system-tests/a/plans.py` (two admins, 20 presses).
+
+Likely cause: `connection_routes.try_now` keeps one pool connection (`access().as_member`) while
+`store().every` and `plans().request_probe` each take another; the pool holds 10.

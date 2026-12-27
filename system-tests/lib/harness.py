@@ -552,6 +552,9 @@ async def _run(suite: Suite, only: set[str]) -> int:
         sys.exit("TEST_DATABASE_URL is required")
     folder = Path(tempfile.mkdtemp(prefix="heimdall-system-"))
     admin = await asyncpg.connect(base)
+    # A stopped run still tidies up: servers are in their own groups and would outlive it.
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        asyncio.get_running_loop().add_signal_handler(sig, asyncio.current_task().cancel)
     name = f"heimdall_system_{uuid.uuid4().hex[:12]}"
     await admin.execute(f'CREATE DATABASE "{name}"')
     test = Test(suite, folder)
