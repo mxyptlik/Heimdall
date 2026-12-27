@@ -172,6 +172,19 @@ def listed_model(name: str) -> dict:
     }  # fmt: skip
 
 
+def gridlib_evidence(counts: Path) -> list[str]:
+    """Every call the server made: what was sent, and a refusal as it came (ids removed)."""
+    path = counts.with_name(counts.name + ".calls.jsonl")
+    lines = ["## Every provider call of this run (no headers; ids removed)", ""]
+    for line in path.read_text().splitlines() if path.exists() else []:
+        each = json.loads(line)
+        lines.append(f"- {each['path']} model {each['model']}: HTTP {each['status']}")
+        lines.append(f"  - sent: `{each['sent']}`")
+        if "reply" in each:
+            lines.append(f"  - reply: `{' '.join(each['reply'].split())}`")
+    return lines
+
+
 def count_file(path: Path, most: int = MOST) -> Path:
     """Made only if it is not there: a shared count is never reset by the script."""
     if not path.exists():
@@ -294,22 +307,27 @@ async def flow(t, counts: Path) -> None:
     try:
         state = json.loads(count_file(counts).read_text())
         assert not state["stop"] and state["left"] >= 2, f"the shared count forbids a run: {state['stop']}"
-        server = await guarded_server(t, counts)
+        # A refused model is not asked again, and does not stop the others.
+        server = await guarded_server(t, counts, REAL_PER_MODEL="1")
         w, offered, listed = await free_workspace(t, server)
         head += [f"- Workspace list (offered): {', '.join(offered)}", f"- /v1/models lists: {', '.join(listed)}"]
         for at, (name, text, tools) in enumerate(TASKS):
             state = json.loads(counts.read_text())
-            if state["stop"] or state.get("refused_here") or state["left"] < 2:
-                problem = f"stopped before '{name}': {state['stop'] or state.get('refused_here') or 'no calls left'}"
+            if state["stop"] or state["left"] < 2:
+                problem = f"stopped before '{name}': {state['stop'] or 'no calls left'}"
                 break
             if at and REAL:
                 await asyncio.sleep(10)
+            before = state["made"]
             good, part = await one_task(w, name, text, tools)
+            if not good and json.loads(counts.read_text())["made"] == before:
+                # No provider call was made (Heimdall may be resting the connection): a new
+                # workspace asks once. That repeats no provider call.
+                parts.append(part + "\nNo provider call was made; asked once from a new workspace.\n")
+                w, _, _ = await free_workspace(t, server)
+                good, part = await one_task(w, name, text, tools)
             proven += good
             parts.append(part)
-            if "HTTP 200" not in part:
-                problem = f"stopped after '{name}': the request failed"
-                break
     except Exception as exc:  # The result file must say what happened.
         problem = f"{type(exc).__name__}: {str(exc)[:600]}"
     finally:
@@ -326,6 +344,9 @@ async def flow(t, counts: Path) -> None:
         if server is not None:
             found = [line for line in server.logs().splitlines() if "task not read" in line]
             head += [f"- Server log: {line[-160:]}" for line in found[:5]]
+        refused = state.get("refused_models", {})
+        head.append(f"- Models refused in this run: {refused or 'none'}")
+        parts += gridlib_evidence(counts)
         write_result("\n".join([*head, "", *parts]).rstrip() + "\n")
     assert not problem and proven == len(TASKS) and not leaked, problem or f"{proven} proven"
 
@@ -338,6 +359,8 @@ async def real_flow(t) -> None:
         state = json.loads(path.read_text())
         state["stop"] = None
         state.pop("refused_here", None)
+        state.pop("refused_models", None)
+        path.with_name(path.name + ".calls.jsonl").unlink(missing_ok=True)
         path.write_text(json.dumps(state))
     else:
         used = 2 if day == "2026-12-27" else 0

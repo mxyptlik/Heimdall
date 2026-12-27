@@ -42,7 +42,8 @@ from lib.harness import Suite, run  # noqa: E402
 
 suite = Suite()
 if PART == "c":
-    gridlib.OPENROUTER_MODELS.append("nvidia/nemotron-3.5-super-vl:free")
+    gridlib.OPENROUTER_MODELS += ["nvidia/nemotron-3.5-super-vl:free", "z-ai/glm-5.3:free",
+                                  "google/gemma-4-31b-it:free"]  # fmt: skip
 MODELS = {name: [gridlib.WAYS[name].model] for name in NAMES}
 if "openrouter" in MODELS:
     MODELS["openrouter"] = list(gridlib.OPENROUTER_MODELS)
@@ -92,7 +93,25 @@ def fake(request: dict):
 
 
 def stops(counts: dict[str, Path]) -> str:
-    return "; ".join(f"{n}: {why}" for n, p in counts.items() if (why := gridlib.why_stopped(p)))
+    found = [f"{n}: {why}" for n, p in counts.items() if (why := gridlib.why_stopped(p))]
+    for n, p in counts.items():
+        refused = json.loads(p.read_text()).get("refused_models", {})
+        found += [f"{n} {model}: {why}" for model, why in refused.items()]
+    return "; ".join(found)
+
+
+def sent(counts: dict[str, Path]) -> list[dict]:
+    return [each for path in counts.values() for each in gridlib.calls(path)]
+
+
+def verdict(good: bool, new: list[dict], counts: dict[str, Path]) -> str:
+    """Busy, rate limited or never called is "not proven"; a plain refusal is "fails"."""
+    if good:
+        return "works"
+    busy = any(each["status"] in (None, 429, 503, 529) for each in new)
+    if busy or (not new and gridlib.is_limit(stops(counts) or "limit")):
+        return "not proven"
+    return "fails"
 
 
 async def auto(w, text: str, tool: bool) -> dict:
@@ -160,6 +179,7 @@ async def setup(t, folder: Path | None, rows: list, head: list):
         extra["GOOGLE_API_KEY"] = gridlib.WAYS["google"].key
         head.append('- The server also has the Google key (GOOGLE_API_KEY): without it "auto" '
                     "does not use a Google connection at all")  # fmt: skip
+    extra["REAL_PER_MODEL"] = "1"  # One busy model does not stop its provider's others.
     server = await gridlib.guarded_many(t, ways, **extra)
     w = await t.workspace(server, cap="0")
     limit = await w.owner.put(w.url("/own-key-limit"), json={"limit_usd": "0.25"})
@@ -196,10 +216,13 @@ async def part_c(t, w, counts, connected, rows: list) -> None:
     for at, (name, text) in enumerate(TASKS):
         if at and gridlib.REAL:
             await asyncio.sleep(8)
+        before = len(sent(counts))
         found = await auto(w, text, name == "tool call")
         if found["good"]:
             answered.add(found["attempts"][-1]["connection_provider"])
-        state = "works" if found["good"] else "not proven" if gridlib.is_limit(stops(counts)) else "fails"
+        # Counted by provider, so the new entries are those past the old number of each.
+        new = sent(counts)
+        state = verdict(found["good"], new if len(new) > before else [], counts)
         rows.append((f"auto: {name}", state, describe(found) + (f"; stopped: {stops(counts)}" if stops(counts) else "")))
     for name in connected:
         picked = gridlib.WAYS[name].connection in answered
