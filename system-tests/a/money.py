@@ -2,11 +2,14 @@
 
 import asyncio
 import sys
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from lib.harness import CHAT, OPERATOR_KEY, PATHS, Skip, Suite, run
+from lib.harness import CHAT, OPERATOR_KEY, PATHS, Skip, Suite, run, text_stream
+
+from heimdall_api.offer import Price, When
 
 suite = Suite()
 OP = {"Authorization": f"Bearer {OPERATOR_KEY}"}
@@ -181,7 +184,7 @@ async def per_minute(t):
     ok(await w.post(PATHS["chat"], CHAT))
 
 
-@suite.case("TL-091")
+@suite.case("TL-091", seconds=120)
 async def at_once(t):
     w = await table(t, concurrent_requests=2)
     t.standin.delay = 1.5
@@ -189,40 +192,151 @@ async def at_once(t):
     assert sorted(r.status_code for r in replies) == [200, 200, 429], [r.text[:80] for r in replies]
     refused = next(r for r in replies if r.status_code == 429)
     assert code(refused)[1] == "TOO_MANY_RUNNING" and refused.headers.get("retry-after")
-    t.standin.delay = 5
+    t.standin.delay = 3
     left = [asyncio.create_task(w.post(PATHS["chat"], CHAT)) for _ in range(2)]
     await asyncio.sleep(0.8)
     for each in left:
         each.cancel()
     # A call that is not streamed runs to its end for the bill, and holds its slot until then.
-    await asyncio.sleep(6)
+    assert code(await w.post(PATHS["chat"], CHAT))[1] == "TOO_MANY_RUNNING"
+    await asyncio.sleep(3)
     t.standin.delay = 0
     ok(await w.post(PATHS["chat"], CHAT))
-    raise Skip("finish and cancel free the slot; a crashed server's slot is not scripted")
+    # A cancelled stream frees its slot at once.
+    await set_running(w, 1)
+    never = asyncio.Event()
+    t.standin.script = lambda path, body: [text_stream("chat")[0], never]
+    async with w.server.client.stream(
+        "POST", PATHS["chat"], json={**CHAT, "stream": True},
+        headers={"Authorization": f"Bearer {w.key}"},
+    ) as live:
+        assert live.status_code == 200
+        chunks = live.aiter_bytes()  # kept: dropping the iterator would close the stream
+        await anext(chunks)
+        assert code(await w.post(PATHS["chat"], CHAT))[1] == "TOO_MANY_RUNNING"
+    t.standin.script = None
+    await w.settled()
+    ok(await w.post(PATHS["chat"], CHAT))
+    # A crashed server's slot: the lease runs out and the next server frees it.
+    t.standin.delay = 30
+    lost = asyncio.create_task(w.post(PATHS["chat"], CHAT))
+    before = len(t.standin.calls)
+    while len(t.standin.calls) == before:
+        await asyncio.sleep(0.05)
+    await w.server.stop()
+    await asyncio.gather(lost, return_exceptions=True)
+    t.standin.delay = 0
+    w.server = await t.start(pool_file=True)
+    early = await w.post(PATHS["chat"], CHAT)
+    assert code(early)[1] == "TOO_MANY_RUNNING", early.text
+    await t.sql("UPDATE core.attempts SET lease_expires_at = now() WHERE state = 'held'")
+    await w.settled()
+    ok(await w.post(PATHS["chat"], CHAT))
 
 
-@suite.case("TL-092")
+async def set_running(w, number):
+    made = await w.server.client.patch(
+        f"/v1/operator/workspaces/{w.id}", json={"concurrent_requests": number}, headers=OP
+    )
+    assert made.status_code == 204, made.text
+
+
+def silent(t, generation=None):
+    """Make the stand-in answer with no usage, so the cost stays unknown."""
+    said = {k: v for k, v in t.standin.usual("/chat/completions", {}).items() if k != "usage"}
+    said["id"] = generation
+    if generation is None:
+        del said["id"]
+    head = {"x-generation-id": generation} if generation else {}
+    t.standin.reply = lambda r: (200, said, head) if r["method"] == "POST" else None
+
+
+def asked(t, generation):
+    return [r for r in t.standin.seen if r["method"] == "GET" and r["query"] == f"id={generation}"]
+
+
+async def until(check, seconds=30):
+    for _ in range(int(seconds * 10)):
+        if await check():
+            return
+        await asyncio.sleep(0.1)
+    raise AssertionError("not reached in time")
+
+
+async def spent_is(w, amount):
+    async def check():
+        return Decimal((await w.usage())["spent"]) == Decimal(amount)
+
+    await until(check)
+
+
+@suite.case("TL-092", seconds=150)
 async def unknown_cost(t):
     w = await table(t)
     held = await held_by_one(t, w)
-    await t.sql("UPDATE core.workspaces SET spent_nanos = 0 WHERE id = $1", w.id)
-    # No cost and no token counts: nothing to work the cost out from.
-    silent = {k: v for k, v in t.standin.usual("/chat/completions", {}).items() if k != "usage"}
-    t.standin.reply = lambda r: (200, silent, {}) if r["method"] == "POST" else None
-    ok(await w.post(PATHS["chat"], CHAT))
-    assert Decimal((await w.settled())["spent"]) == held
-    raise Skip("whole hold counted; the later correction by lookup is not scripted")
+    price = {"total_cost": 0.000321}
+
+    async def fresh(generation):
+        await t.sql("UPDATE core.workspaces SET spent_nanos = 0 WHERE id = $1", w.id)
+        silent(t, generation)
+        ok(await w.post(PATHS["chat"], CHAT))
+        await spent_is(w, held)
+
+    # The lookup answers later: the hold is corrected.
+    await fresh("gen-late")
+
+    async def tried():
+        return bool(asked(t, "gen-late"))
+
+    await until(tried)
+    assert Decimal((await w.usage())["spent"]) == held
+    t.standin.lookups["gen-late"] = price
+    await spent_is(w, "0.000321")
+    # No provider request id: nothing to ask about, the hold stays.
+    await fresh(None)
+    # The lookup answers only after 24 h: the hold stays.
+    await fresh("gen-old")
+    await t.sql("UPDATE core.attempts SET finished_at = now() - interval '25 hours'"
+                " WHERE provider_request_id = 'gen-old'")
+    t.standin.lookups["gen-old"] = price
+    await asyncio.sleep(8)
+    assert Decimal((await w.usage())["spent"]) == held
+    # A provider that cannot be asked (a direct connection): the hold stays.
+    other = await t.workspace()
+    await other.connect("openai", {GPT: ("1", "2")})
+    silent(t, "gen-direct")
+    t.standin.lookups["gen-direct"] = price
+    ok(await other.chat(GPT))
+    first = (await other.settled())["spent"]
+    await asyncio.sleep(8)
+    assert not asked(t, "gen-direct") and (await other.usage())["spent"] == first != "0.000321000"
 
 
 @suite.case("TL-093")
 async def calculated(t):
     w = await t.workspace()
-    await w.connect("anthropic", {"anthropic/claude-sonnet-5": ("3", "15")})
-    reply = ok(await w.chat("anthropic/claude-sonnet-5", fmt="messages"))
-    attempt = (await w.receipt(reply))["attempts"][-1]
-    assert attempt["cost_source"] == "calculated", attempt
-    assert Decimal(attempt["cost"]) == Decimal("0.000072"), attempt
-    raise Skip("plain tokens exact; cache tokens and the long-prompt threshold not scripted")
+    model = "anthropic/claude-sonnet-5"
+    await w.connect("anthropic")
+    long = When(above_tokens=1000)
+    prices = tuple(
+        Price(what=what, usd=Decimal(usd), when=when)
+        for what, usd, when in (
+            ("input", "3", When()), ("output", "15", When()),
+            ("cache_read", "0.3000001", When()), ("cache_write", "3.750001", When()),
+            ("input", "6", long), ("output", "30", long),
+            ("cache_read", "0.6", long), ("cache_write", "7.5", long),
+        )
+    )  # fmt: skip
+    await t.offers("anthropic", {model: ("3", "15")}, prices=prices)
+    for fresh, expected in ((600, "0.002370002"), (601, "0.004746000")):
+        usage = {"input_tokens": fresh, "cache_read_input_tokens": 300,
+                 "cache_creation_input_tokens": 100, "output_tokens": 7}  # fmt: skip
+        said = {**t.standin.usual("/messages", {"model": model}), "usage": usage}
+        t.standin.reply = lambda r, said=said: (200, said, {}) if r["method"] == "POST" else None
+        reply = ok(await w.chat(model, fmt="messages"))
+        attempt = (await w.receipt(reply))["attempts"][-1]
+        assert attempt["cost_source"] == "calculated", attempt
+        assert attempt["cost"] == expected, f"{fresh}: {attempt['cost']}"
 
 
 @suite.case("TL-094")
@@ -256,10 +370,15 @@ async def own_off(t):
     assert Decimal(after["spent"]) > 0 and "own_key" not in after, after
 
 
-@suite.case("TL-096")
+def paid_calls(t):
+    return [r["host"] for r in t.standin.calls if r["host"] == "openrouter.ai"]
+
+
+@suite.case("TL-096", seconds=90)
 async def own_on(t):
     w = await own(t, "on")
     assert (await own_limit(w, "1")).status_code == 204
+    await set_cap(w, "0")  # The cap is not what pays for these.
     ok(await w.chat(GPT))
     after = await w.settled()
     assert after["spent"] == "0.000000000" and Decimal(after["own_key"]["spent"]) > 0, after
@@ -269,7 +388,70 @@ async def own_on(t):
     assert (await own_limit(w, "1")).status_code == 204
     key = (await w.new_key(limit_usd="0"))["key"]
     assert code(await w.chat(GPT, key=key)) == (402, "KEY_LIMIT_EXCEEDED")
-    raise Skip("own limit and key limit passed; after a plan switch and as backup not scripted")
+
+    # After a plan switch, and as the backup of a paid connection that fails.
+    for first, status, body in (
+        ("opencode-go", 429, {"error": {"code": "usage_limit_reached", "message": "limit"}}),
+        ("openai", 503, {"error": {"message": "down"}}),
+    ):
+        w = await own(t, "on", plan=first)
+        await w.connect("openrouter", {GPT: ("2", "4")})
+        await set_cap(w, "0")
+        host = "opencode.ai" if first == "opencode-go" else "api.openai.com"
+        later = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+        t.standin.refuse = lambda r, host=host, status=status, body=body, later=later: (
+            (status, body, {"x-ratelimit-reset": later})
+            if r["method"] == "POST" and r["host"] == host
+            else None
+        )
+        assert (await own_limit(w, "1")).status_code == 204
+        before = len(paid_calls(t))
+        ok(await w.chat(GPT))
+        after = await w.settled()
+        assert len(paid_calls(t)) == before + 1, f"{first}: the other connection was not used"
+        assert after["spent"] == "0.000000000" and Decimal(after["own_key"]["spent"]) > 0, after
+        limited = (await w.new_key(limit_usd="0"))["key"]
+        refused = await w.chat(GPT, key=limited)
+        assert code(refused) == (402, "KEY_LIMIT_EXCEEDED"), f"{first}: {refused.text}"
+        assert (await own_limit(w, "0")).status_code == 204
+        refused = await w.chat(GPT)
+        assert refused.status_code == 402, f"{first}: {refused.status_code} {refused.text}"
+        assert len(paid_calls(t)) == before + 1, f"{first}: paid past the limit"
+        t.standin.refuse = None
+
+
+@suite.case("TL-225", seconds=90)
+async def two_lookups(t):
+    server = await t.start(HEIMDALL_OWN_KEY_SPEND="on", HEIMDALL_WORKERS="2")
+    w = await t.workspace(server)
+    await w.connect("openrouter", {GPT: ("1", "2")})
+    assert (await own_limit(w, "1")).status_code == 204
+    key = await w.new_key(limit_usd="1")
+    both, waiting = asyncio.Event(), []
+
+    async def hold(request):
+        if request["method"] == "GET" and request["path"].endswith("/generation"):
+            waiting.append(request)
+            if len(waiting) >= 2:
+                both.set()
+            await asyncio.wait_for(both.wait(), 20)
+
+    t.standin.hold = hold
+    t.standin.lookups["gen-two"] = {"total_cost": 0.000321}
+    silent(t, "gen-two")
+    ok(await w.chat(GPT, key=key["key"]))
+
+    async def met():
+        return both.is_set()
+
+    await until(met, 40)
+    await asyncio.sleep(3)  # Both workers have written what they were told.
+    usage = await w.usage()
+    assert (usage["spent"], usage["held"]) == ("0.000000000", "0.000000000"), usage
+    assert usage["own_key"]["spent"] == "0.000321000", usage
+    listed = (await w.owner.get(w.url("/keys"))).json()
+    keys = listed["keys"] if "keys" in listed else listed["data"]
+    assert next(k for k in keys if k["id"] == key["id"])["spent"] == "0.000321000", keys
 
 
 @suite.case("TL-097")
@@ -280,7 +462,7 @@ async def own_plan(t):
     ok(await w.chat(GPT))
     after = await w.settled()
     assert after["spent"] == "0.000000000", after
-    raise Skip("plan served with no money left; covered/balance billing sources not scripted")
+    # Which billing words are covered: apps/api/tests/test_own_key_spend.py.
 
 
 @suite.case("TL-098")
