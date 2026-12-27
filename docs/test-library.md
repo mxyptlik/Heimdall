@@ -24,6 +24,40 @@ Add a row for every live case run, including failed calls that were charged.
 | Date | Case | Provider | Model | Cost | Total |
 | --- | --- | --- | --- | --- | --- |
 | - | start | - | - | $0.00 | $0.00 |
+| 2026-12-27 | TL-076 (line 1) | OpenRouter | mistralai/mistral-nemo | $0.00 | $0.00 |
+| 2026-12-27 | TL-077 (line 7) | Vercel | openai/gpt-oss-20b | $0.00 | $0.00 |
+| 2026-12-27 | TL-080 | Google | model list | $0.00 | $0.00 |
+| 2026-12-27 | TL-079 | Google | gemini-2.5-flash-lite | $0.00 | $0.00 |
+| 2026-12-27 | TL-081 | Google | model list and gemini-2.5-flash-lite, made-up key | $0.00 | $0.00 |
+| 2026-12-27 | TL-082 | OpenCode Go | usage only | $0.00 | $0.00 |
+
+### Live run 2026-12-27 (plan `live-test-plan.md`, server code 482b9c1)
+
+Total cost $0.000000; nothing held. No key value and no prompt in the server log.
+
+| Line | Case | Provider | Model | Result and what was seen | Cost |
+| --- | --- | --- | --- | --- | --- |
+| 1 | TL-076 | OpenRouter | mistralai/mistral-nemo | fail: provider 402, shown as PROVIDER_REFUSED, not billed; connection then marked used up (account condition) | $0 |
+| 2 | TL-076 | OpenRouter | mistralai/mistral-nemo | not run: blocked by line 1 | $0 |
+| 3 | TL-076 | OpenRouter | openai/gpt-oss-20b | fail: refused inside Heimdall (connection_used_up), no provider call | $0 |
+| 4 | TL-046, TL-185 | OpenRouter | perplexity/pplx-decider-v1.2 | not run: blocked by line 1 | $0 |
+| 5 | TL-046, TL-185 | OpenRouter | auto | not run: blocked by line 1 | $0 |
+| 6 | TL-185 | OpenRouter | perplexity/pplx-decider-v1.2 | not run: blocked by line 1 | $0 |
+| 7 | TL-077 | Vercel | openai/gpt-oss-20b | fail: provider 403, the gateway wants a payment method on the account; PROVIDER_REJECTED, not billed | $0 |
+| 7a | TL-077 | OpenRouter or Vercel | openai/gpt-oss-20b | not run: neither connection can serve (lines 1 and 7) | $0 |
+| 7b | TL-077 | OpenRouter or Vercel | openai/gpt-oss-20b | not run: as 7a | $0 |
+| 8 | TL-080 | Google | model list | pass: list read without error; the account's Gemini models in /v1/models | $0 |
+| 9 | TL-079 | Google | gemini-2.5-flash-lite | fail: provider 404 although the model is in the account's list; PROVIDER_REFUSED, not billed; not repeated | $0 |
+| 10 | TL-081 | Google | model list, made-up key | pass: list read refused (key_refused) | $0 |
+| 11 | TL-081 | Google | gemini-2.5-flash-lite, made-up key | partial: refused inside Heimdall, zero cost, key not logged; the error says no offer through Google and does not name the bad key | $0 |
+| 12 | TL-082 | OpenCode Go | deepseek/deepseek-v4.1-flash | not run: weekly plan window used up until 2026-12-28 00:00 UTC; refused inside Heimdall; try-now not pressed | $0 |
+| 13 | TL-082 | OpenCode Go | usage | pass: three windows, each with percent and reset | $0 |
+| 14 | TL-083 | OpenCode Zen | openai/gpt-5-nano | not run: no offer of this model through Zen (refused inside Heimdall); the substitute call was blocked by the test runner's permission check | $0 |
+
+Seen on the way, not fixed:
+
+- Line 9: Google's error message is kept neither in the reply nor in the log, so the cause of the 404 is unknown. The model is then rested for that workspace for some hours.
+- Line 7: the provider's message is passed to the caller as it is, including a dashboard address that names the provider account.
 
 ## Common setup
 
@@ -675,7 +709,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-080 Live: Google model list
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 482b9c1 (live)
 - Mode: live (Google)
 - Setup: As above.
 - Steps: Wait for the list read; read Connections and `/v1/models`.
@@ -2177,7 +2211,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ## Cases not fully run
 
-As of 2026-12-27, stand-ins only, server code of 888d3ab. 179 of 263 cases are ticked; 84 are not: 6 failing, 30 partly scripted, 48 not run. Scripts are in `system-tests/`. Backup cases need `pg_dump` and `pg_restore` 16 on `PATH` (unpacked from the PostgreSQL apt packages into `~/.local/pg16`, no sudo).
+As of 2026-12-27: stand-ins on server code 888d3ab, and the live run above on 482b9c1. 180 of 263 cases are ticked; 83 are not: 7 failing, 32 partly scripted, 44 not run. Scripts are in `system-tests/`. Backup cases need `pg_dump` and `pg_restore` 16 on `PATH` (unpacked from the PostgreSQL apt packages into `~/.local/pg16`, no sudo).
 
 | Case | State | Reason | Needs |
 | --- | --- | --- | --- |
@@ -2192,7 +2226,7 @@ As of 2026-12-27, stand-ins only, server code of 888d3ab. 179 of 263 cases are t
 | TL-035 | partly scripted | one company, similar prices and no image model passed; NO_TOOLS not scripted | script not written |
 | TL-038 | not run | not scripted: needs a signed or well-formed score file served to the server | script not written |
 | TL-043 | partly scripted | broken and unreadable readers passed; slow, unsure and per-request fee not scripted | script not written |
-| TL-046 | partly scripted | stand-in part passed; the live OpenRouter part is not run | live call |
+| TL-046 | partly scripted | live part not run: OpenRouter refused payment (402) in the live run | provider credit |
 | TL-050 | partly scripted | plan first then cheapest passed; two plans by renewal date not scripted | script not written |
 | TL-053 | partly scripted | unknown renewal and try-now passed; the doubling waits need hours or a moved clock | script not written |
 | TL-056 | partly scripted | moving back between turns passed; inside a tool loop not scripted | script not written |
@@ -2202,13 +2236,12 @@ As of 2026-12-27, stand-ins only, server code of 888d3ab. 179 of 263 cases are t
 | TL-071 | not run | not scripted: model list reader failures; see apps/api/tests/test_list_failures.py | script not written |
 | TL-072 | not run | not scripted: three list reads are an hour apart at the shortest setting | script not written |
 | TL-074 | partly scripted | set and unset passed alone (failed once inside the full file: timing of the restarted server); a cross-host redirect is not scripted | script not written |
-| TL-076 | partly scripted | stand-in part passed; the live OpenRouter call is not run | live call |
-| TL-077 | partly scripted | stand-in part passed; the live Vercel call is not run | live call |
-| TL-079 | not run | live (Google): no live calls in this run | live call |
-| TL-080 | not run | live (Google): no live calls in this run | live call |
-| TL-081 | not run | live (Google): no live calls in this run | live call |
-| TL-082 | not run | live OpenCode: no live calls in this run | live call |
-| TL-083 | not run | live OpenCode: no live calls in this run | live call |
+| TL-076 | partly scripted | stand-in part passed; live call refused by OpenRouter (402, payment) | provider credit |
+| TL-077 | partly scripted | stand-in part passed; live Vercel call refused (403, account needs a payment method) | account setup |
+| TL-079 | failing | live call failed: Google answered 404 for a listed model | product check |
+| TL-081 | partly scripted | list read refused and zero cost passed; the error to the caller does not name the bad key | product fix or decision |
+| TL-082 | partly scripted | usage windows passed; no call, weekly plan window used up | plan reset |
+| TL-083 | not run | not run: planned model has no Zen offer; substitute not run | live call |
 | TL-091 | not run | finish and cancel free the slot; a crashed server's slot is not scripted | script not written |
 | TL-092 | not run | whole hold counted; the later correction by lookup is not scripted | script not written |
 | TL-093 | not run | plain tokens exact; cache tokens and the long-prompt threshold not scripted | script not written |
@@ -2232,7 +2265,7 @@ As of 2026-12-27, stand-ins only, server code of 888d3ab. 179 of 263 cases are t
 | TL-173 | failing | took 4 to 5 s against a 2 s limit while a suite was running; needs a quiet machine | quiet machine |
 | TL-175 | partly scripted | needs a browser: what the consent screen says | browser script |
 | TL-177 | failing | product failure, see b/FINDINGS.md (bugfix-1 has a fix, not run here) | product fix or decision |
-| TL-185 | not run | the real judge is live; the stand-in part is TL-176 and TL-183 | live call |
+| TL-185 | not run | not run: OpenRouter refused payment (402) in the live run | provider credit |
 | TL-186 | partly scripted | screen cases passed; the pages' claims must be read against the server | script not written |
 | TL-191 | partly scripted | screen cases passed; own-key spending off not scripted | script not written |
 | TL-192 | partly scripted | screen cases passed; only the snippet and address per agent | script not written |
