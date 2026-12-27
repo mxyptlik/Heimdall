@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager, suppress
 from datetime import timedelta
 from typing import Annotated, Any, Literal
 
+import asyncpg
 import httpx
 from fastapi import Depends, FastAPI, Header, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -16,7 +17,14 @@ from pydantic import BaseModel, ConfigDict
 
 from . import caller, db
 from .access import Access, Key, Limits
-from .books import DB_ERRORS, keep_books, keep_offers, ledger_down, ledger_errors
+from .books import (
+    BUSY_RETRY_S,
+    DB_ERRORS,
+    keep_books,
+    keep_offers,
+    ledger_down,
+    ledger_errors,
+)
 from .calls import Calls, Plan
 from .catalog import SCORECARD, read_cards
 from .config import ConfigError, Settings, load_settings
@@ -80,6 +88,19 @@ class OutcomeReport(BaseModel):
     model_config = ConfigDict(extra="forbid")
     source: Literal["tests", "user", "judge"]
     result: Literal["success", "failure"]
+
+
+_BUSY: tuple[type[Exception], ...] = (
+    TimeoutError,
+    ConnectionError,
+    asyncpg.PostgresConnectionError,
+    asyncpg.InsufficientResourcesError,  # too many connections
+    asyncpg.CannotConnectNowError,
+    asyncpg.InternalClientError,
+    asyncpg.QueryCanceledError,
+    asyncpg.LockNotAvailableError,
+    asyncpg.DeadlockDetectedError,
+)
 
 
 def create_app(settings: Settings) -> FastAPI:
@@ -394,6 +415,18 @@ def create_app(settings: Settings) -> FastAPI:
     @app.exception_handler(RequestValidationError)
     async def on_bad_input(request: Request, _: RequestValidationError) -> JSONResponse:
         return error(request, invalid("The request is not in the expected form."))
+
+    async def on_busy(request: Request, exc: Exception) -> JSONResponse:
+        """The database had no free connection, or did not answer in time. Model requests
+        handle this themselves once anything has been sent, so nothing here was billed."""
+        log.warning("database busy or unreachable: %s", type(exc).__name__)
+        message = "The server is busy. Please try again in a few seconds."
+        return error(
+            request, ApiError(503, "DATABASE_UNAVAILABLE", message, retry_after=BUSY_RETRY_S)
+        )
+
+    for busy in _BUSY:
+        app.add_exception_handler(busy, on_busy)
 
     @app.exception_handler(Exception)
     async def on_unexpected(request: Request, _: Exception) -> JSONResponse:
