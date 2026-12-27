@@ -3,12 +3,15 @@
 Requests are written the way OpenRouter reads them. Whatever a provider would not accept is left
 out here and named, so that the receipt says so.
 
+- Messages keeps its own shape; `output_config.effort` takes low to max.
+  https://platform.claude.com/docs/en/build-with-claude/effort
 - Google takes `reasoning_effort`; other levels than these are refused by some of its models.
   https://ai.google.dev/gemini-api/docs/openai
 - OpenAI takes `reasoning_effort` in Chat, and its own `reasoning` in Responses.
 - Vercel takes OpenRouter's `reasoning` object.
   https://vercel.com/docs/ai-gateway/sdks-and-apis/openai-chat-completions/reasoning
-- OpenCode documents no effort setting for Chat, so none is sent. https://opencode.ai/docs/go/
+- OpenCode documents no effort setting for Chat, so none is sent. Its Messages and Responses
+  addresses take those formats' own. https://opencode.ai/docs/go/
 """
 
 from .formats.base import Format, Json
@@ -18,38 +21,79 @@ OPENROUTER_ONLY = frozenset(
 )
 """Besides `provider` and `plugins`, which every other adapter already takes out."""
 _TAKES_ALL = frozenset({None, "openrouter", "vercel"})
-_CHAT_EFFORTS = {
-    "google-ai-studio": frozenset({"low", "medium", "high"}),
-    "openai": frozenset({"none", "minimal", "low", "medium", "high", "xhigh", "max"}),
+_OPENAI = frozenset({"none", "minimal", "low", "medium", "high", "xhigh", "max"})
+_CLAUDE = frozenset({"low", "medium", "high", "xhigh", "max"})
+_EFFORTS: dict[str, dict[str, frozenset[str]]] = {
+    "chat": {"openai": _OPENAI, "google-ai-studio": frozenset({"low", "medium", "high"})},
+    "messages": {"anthropic": _CLAUDE, "opencode-go": _CLAUDE, "opencode-zen": _CLAUDE},
+    "responses": {"openai": _OPENAI, "opencode-go": _OPENAI, "opencode-zen": _OPENAI},
 }
+"""The levels each connection takes, by format. One that is not here takes none."""
 
 
 def fit_provider(provider: str | None, fmt: Format, sent: Json) -> tuple[list[str], bool]:
     """Change `sent` for this provider.
 
-    Returns the names of what was left out, and False if the effort was among it.
+    Returns the names of what was left out, and False if no effort setting is left because of it.
     """
-    # Messages is Anthropic's own shape, which its adapters pass on as it is.
-    if provider in _TAKES_ALL or fmt.name == "messages":
+    if provider in _TAKES_ALL:
         return [], True
+    takes = _EFFORTS.get(fmt.name, {}).get(provider or "", frozenset())
     left: list[str] = []
-    kept_effort = True
-    if fmt.name == "chat":
-        asked = sent.pop("reasoning", None)
-        if asked is not None:
-            effort = asked.get("effort")
-            if effort in _CHAT_EFFORTS.get(provider or "", ()):
-                sent.setdefault("reasoning_effort", effort)
-                left += [f"reasoning.{name}" for name in asked if name != "effort"]
+    refused = False
+
+    def taken(effort: object) -> bool:
+        return isinstance(effort, str) and effort in takes
+
+    if fmt.name == "messages":
+        # Anthropic's own shape: `thinking` and the cache marks are part of it.
+        config = sent.get("output_config")
+        if isinstance(config, dict) and "effort" in config and not taken(config["effort"]):
+            rest = {name: value for name, value in config.items() if name != "effort"}
+            sent.pop("output_config")
+            if rest:
+                sent["output_config"] = rest
+            left.append("output_config.effort")
+            refused = True
+        extensions = frozenset({"session_id"})
+    else:
+        if fmt.name == "chat":
+            if "reasoning_effort" in sent and not taken(sent["reasoning_effort"]):
+                del sent["reasoning_effort"]
+                left.append("reasoning_effort")
+                refused = True
+            asked = sent.pop("reasoning", None)
+            if asked is not None:
+                if taken(asked.get("effort")):
+                    sent.setdefault("reasoning_effort", asked["effort"])
+                    left += [f"reasoning.{name}" for name in asked if name != "effort"]
+                else:
+                    left.append("reasoning")
+                    refused = True
+            if _drop_cache_hints(sent):
+                left.append("cache_control")
+        elif (asked := sent.get("reasoning")) is not None:
+            # Responses' own object has an effort and a summary; the rest is OpenRouter's.
+            kept = {name: value for name, value in asked.items() if name in ("effort", "summary")}
+            if "effort" in kept and not taken(kept["effort"]):
+                del kept["effort"]
+                refused = True
+            left += [f"reasoning.{name}" for name in asked if name not in kept]
+            if kept:
+                sent["reasoning"] = kept
             else:
+                del sent["reasoning"]
+                left = [name for name in left if not name.startswith("reasoning.")]
                 left.append("reasoning")
-                kept_effort = False
-        if _drop_cache_hints(sent):
-            left.append("cache_control")
-    for name in sorted(OPENROUTER_ONLY - {"reasoning"}):
+        extensions = OPENROUTER_ONLY - {"reasoning"}
+    for name in sorted(extensions):
         if sent.pop(name, None) is not None and name not in left:
             left.append(name)
-    return left, kept_effort
+    still = (
+        "reasoning_effort" in sent or "output_config" in sent and "effort" in sent["output_config"]
+    )
+    still = still or "thinking" in sent or "effort" in (sent.get("reasoning") or {})
+    return left, still or not refused
 
 
 def _drop_cache_hints(sent: Json) -> bool:
