@@ -12,7 +12,13 @@ Real run. Keys come from the environment; writes real/grid_a_<provider>.md:
     /workspaces/b-oc/apps/api/.venv/bin/python system-tests/a/grid_a.py --real --provider openrouter
 
 --provider openrouter|go|google|all. --server PATH (default /workspaces/b-oc).
---openrouter-model ID: another ":free" model.
+--openrouter-model ID: the ":free" model asked first.
+
+OpenRouter's free models are often busy, so its cells walk through several, of different makers:
+ONE call to each, the next cell still to be proven, until all three have worked. A model that
+refused is not asked again; a refusal about the account ends the column.
+
+Every provider call is listed in the result file: what was sent, and a refusal as it came.
 
 Caps, in ~/.heimdall-grid-*.json and shared with the other grid scripts: OpenRouter 45 calls a
 UTC day, Google 10 requests (its model list reads too), Go 15 (plan only). Nothing is retried.
@@ -24,10 +30,41 @@ import os
 import subprocess
 import sys
 import tempfile
+import urllib.request
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
+# Free models that take tools, one maker after another; a maker's second model comes last.
+FREE = (
+    "z-ai/glm-5.3:free",
+    "google/gemma-4-31b-it:free",
+    "prime-intellect/intellect-4:free",
+    "liquid/lfm-3-1.7b:free",
+    "particle-ai/particle-1:free",
+    "recursive/flint-v1.1:free",
+    "scaledown/toolcall:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3.5-super-vl:free",
+    "google/gemma-4-26b-a4b-it:free",
+)
+
+
+def public_free() -> set[str] | None:
+    """The models with price 0 and tools in OpenRouter's public list. No key is sent."""
+    if "--real" not in sys.argv:
+        return None
+    with urllib.request.urlopen("https://openrouter.ai/api/v1/models", timeout=30) as reply:
+        listed = json.load(reply)["data"]
+    return {
+        m["id"] for m in listed
+        if "tools" in m.get("supported_parameters", []) and m.get("pricing")
+        and all(float(v) == 0 for k, v in m["pricing"].items() if k != "discount" and v is not None)
+    }  # fmt: skip
+
+
+# Asked before the harness, which the next import loads, closes this process to other hosts.
+PUBLIC_FREE = public_free()
 sys.path.insert(0, str(Path(__file__).resolve().parent / "real"))
 import gridlib  # noqa: E402 - takes the keys out of the environment
 from lib.harness import Suite, run  # noqa: E402
@@ -36,6 +73,11 @@ from tests.test_step2 import sse  # noqa: E402
 
 suite = Suite()
 CELLS = ("connect", "list models", "plain reply", "streamed reply", "tool call")
+FIRST = gridlib.args.openrouter_model
+gridlib.OPENROUTER_MODELS[:] = [
+    m for m in dict.fromkeys((FIRST, *FREE))
+    if m.endswith(":free") and (PUBLIC_FREE is None or m in PUBLIC_FREE)
+]  # fmt: skip
 WEATHER = {
     "type": "function",
     "function": {
@@ -76,6 +118,16 @@ def fake_stream(path: str, body: dict) -> list[bytes]:
         {**base, "choices": [], "usage": usage},
     ]
     return [sse(c) for c in chunks] + [b"data: [DONE]\n\n"]
+
+
+def refusals(request: dict):
+    body = request["body"] or {}
+    if request["method"] != "POST" or body.get("model") not in gridlib.OPENROUTER_MODELS[:2]:
+        return None
+    status = 404 if body["model"] == gridlib.OPENROUTER_MODELS[0] else 429
+    said = {"error": {"code": status, "message": f"made up: {status}",
+                      "metadata": {"raw": "x"}}, "user_id": "user_abcdefgh12345"}  # fmt: skip
+    return status, said, {}
 
 
 async def call(w, way, kind: str):
@@ -175,6 +227,58 @@ async def check(t, w, way, name: str, kind: str, connection_id: str) -> tuple[bo
     return not wrong, detail if not wrong else f"{'; '.join(wrong)}; {detail}"
 
 
+def outcome(entry: dict | None, good: bool) -> str:
+    if good:
+        return "works"
+    if entry is None or entry["status"] in (None, 429, 503, 529):
+        return "not proven"
+    return "fails"
+
+
+async def rotate(t, server, w, way, connection_id: str, listed: list, counts, cells, extra) -> None:
+    """One call to each model, for the first cell not yet proven, until all three are."""
+    extra.append("Models tried, one call each:")
+    worst = dict.fromkeys(CELLS[2:], "not proven")
+    notes = {kind: [] for kind in CELLS[2:]}
+    for model in gridlib.OPENROUTER_MODELS:
+        left = [kind for kind in CELLS[2:] if cells[kind][0] != "works"]
+        if not left or json.loads(counts.read_text())["stop"]:
+            break
+        if model not in listed:
+            extra.append(f"  {model}: not listed by Heimdall")
+            continue
+        kind = left[0]
+        asked = way._replace(model=model)
+        before = len(gridlib.calls(counts))
+        good, detail = await check(t, w, asked, "openrouter", kind, connection_id)
+        if len(gridlib.calls(counts)) == before and not good:
+            # Heimdall made no call (it may rest the connection): ask from a new workspace.
+            extra.append(f"  {model}: Heimdall made no provider call: {' '.join(detail.split())[:200]}")
+            w, made = await gridlib.connect(t, server, "openrouter")
+            connection_id = made.json()["id"]
+            await gridlib.wait_listed(w, model, 60)
+            good, detail = await check(t, w, asked, "openrouter", kind, connection_id)
+        new = gridlib.calls(counts)[before:]
+        entry = new[-1] if new else None
+        state = outcome(entry, good)
+        status = entry["status"] if entry else "no call"
+        extra.append(f"  {model}: {kind}: {state} (provider HTTP {status})")
+        notes[kind].append(f"{model}: {detail}")
+        if state == "works":
+            cells[kind] = ("works", f"{model}: {detail}")
+            continue
+        if state == "fails":
+            worst[kind] = "fails"
+        cells[kind] = (worst[kind], "; ".join(notes[kind]))
+        if why := json.loads(counts.read_text()).get("refused_here"):
+            extra.append(f"  the script's guard refused: {why}")
+            break
+    stop = json.loads(counts.read_text())["stop"]
+    for kind in CELLS[2:]:
+        if cells[kind][1] == "not reached":
+            cells[kind] = ("not proven", stop or "no model left to try")
+
+
 async def provider(t, name: str, folder: Path | None) -> None:
     way = gridlib.WAYS[name]
     cells = {cell: ("not proven", "not reached") for cell in CELLS}
@@ -198,7 +302,12 @@ async def fill(t, name, way, folder, cells: dict, extra: list) -> None:
         if not gridlib.REAL:
             t.standin.reply = fake_chat
             t.standin.script = fake_stream
-        server = await gridlib.guarded_server(t, name, counts)
+            if name == "openrouter":  # The first is refused and the second busy.
+                t.standin.refuse = refusals
+        more = {}
+        if name == "openrouter":
+            more = {"REAL_PER_MODEL": "1", "REAL_MODEL": ",".join(gridlib.OPENROUTER_MODELS)}
+        server = await gridlib.guarded_server(t, name, counts, **more)
         w, made = await gridlib.connect(t, server, name)
         if made.status_code != 201:
             cells["connect"] = ("fails", f"HTTP {made.status_code}: {made.text[:200]}")
@@ -208,7 +317,7 @@ async def fill(t, name, way, folder, cells: dict, extra: list) -> None:
         listed = await gridlib.wait_listed(w, way.model, 180 if name == "google" else 60)
         models = [m for m in listed if not m.startswith("auto")]
         stored = await t.sql("SELECT id FROM core.offers WHERE connection = $1", way.connection)
-        if way.model not in listed:
+        if way.model not in listed and name != "openrouter":
             why = gridlib.why_stopped(counts)
             state = "not proven" if gridlib.is_limit(why) else "fails"
             cells["list models"] = (state, f"{way.model} is not listed; listed {models[:20]}; {why}")
@@ -220,6 +329,9 @@ async def fill(t, name, way, folder, cells: dict, extra: list) -> None:
                 f"Heimdall; deepseek/deepseek-v4.1-flash listed: "
                 f"{'deepseek/deepseek-v4.1-flash' in listed}"
             )
+        if name == "openrouter":
+            await rotate(t, server, w, way, made.json()["id"], listed, counts, cells, extra)
+            return
         for kind in CELLS[2:]:
             good, detail = await check(t, w, way, name, kind, made.json()["id"])
             why = gridlib.why_stopped(counts)
@@ -267,6 +379,7 @@ def write(t, name, way, cells, extra, counts, server) -> None:
         safe = " ".join(detail.split()).replace("|", "/")
         lines.append(f"| {cell} | {state} | {safe} |")
     lines += [""] + [f"| {who} | {why} |" for who, why in gridlib.REFUSED_CELLS]
+    lines += gridlib.evidence({name: counts}) if counts else []
     text = "\n".join(lines) + "\n"
     if (way.key and way.key in text) or (way.key and way.key in log):
         raise SystemExit("the key appears in the result or the server log; nothing saved")

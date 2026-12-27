@@ -253,6 +253,7 @@ async def grid(t, folder: Path | None) -> None:
             safe = " ".join(detail.split()).replace("|", "/")
             lines.append(f"| {cell} | {state} | {safe} |")
         lines += [""] + [f"| {who} | {why} |" for who, why in gridlib.REFUSED_CELLS]
+        lines += gridlib.evidence(counts)
         text = "\n".join(lines) + "\n"
         log = server.logs() if server else ""
         if any(way.key and (way.key in text or way.key in log) for way in gridlib.WAYS.values()):

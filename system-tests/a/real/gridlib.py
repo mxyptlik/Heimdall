@@ -87,10 +87,33 @@ def count_file(name: str, folder: Path | None = None, part: str = "") -> Path:
         state = json.loads(path.read_text())
         state["stop"] = None
         state.pop("refused_here", None)
+        state.pop("refused_models", None)
     else:
         state = {"left": left, "made": WAYS[name].most - left, "stop": None, "times": []}
     path.write_text(json.dumps(state))
+    notes(path).unlink(missing_ok=True)  # The evidence is of this run only.
     return path
+
+
+def notes(counts: Path) -> Path:
+    return counts.with_name(counts.name + ".calls.jsonl")
+
+
+def calls(counts: Path) -> list[dict]:
+    """What the server sent in this run, and what was refused."""
+    path = notes(counts)
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def evidence(counts: dict[str, Path]) -> list[str]:
+    lines = ["", "## Every provider call of this run (no headers; ids removed)", ""]
+    for name, path in counts.items():
+        for each in calls(path):
+            lines.append(f"- {name} {each['path']} model {each['model']}: HTTP {each['status']}")
+            lines.append(f"  - sent: `{each['sent']}`")
+            if "reply" in each:
+                lines.append(f"  - reply: `{' '.join(each['reply'].split())}`")
+    return lines
 
 
 def why_stopped(counts: Path) -> str:

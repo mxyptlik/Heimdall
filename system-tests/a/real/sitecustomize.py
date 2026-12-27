@@ -16,6 +16,12 @@ That file outlives the server and the script, so neither a retry nor another run
 REAL_PROVIDER may name several, with commas. REAL_MODEL, REAL_CALLS_FILE and REAL_SPACING_S are
 then given for each as NAME_<PROVIDER>, so each has its own count and its own stop.
 
+Every counted call is noted in <count file>.calls.jsonl: the body we send (never a header), the
+status, and for a status that is not 2xx the reply as it came, with ids taken out.
+
+With REAL_PER_MODEL set, a refusal stops only the model asked, not its provider, unless it is
+about the account (401, 402, 403 or the daily limit).
+
 With REAL_STANDIN_PORT set (the dry run) every allowed call goes to the stand-in instead.
 """
 
@@ -34,6 +40,13 @@ _READER = os.environ.get("REAL_READER", "")
 _WINDOW = float(os.environ.get("REAL_WINDOW_S", "60"))
 _PER_WINDOW = int(os.environ.get("REAL_PER_WINDOW", "19"))
 _DECISIONS = "/api/v1/decisions"
+_PER_MODEL = bool(os.environ.get("REAL_PER_MODEL"))
+_IDS = re.compile(
+    r"\b(?:gen|req|chatcmpl|resp|msg|user|org|key|acct|proj)[-_][A-Za-z0-9_-]{6,}"
+    r"|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b[0-9a-f]{24,}\b"
+    r"|(?:sk|AIza)[-_A-Za-z0-9]{12,}"
+)
+_ID_FIELDS = re.compile(r'("(?:user|user_id|session_id|request_id|prompt_cache_key)"\s*:\s*)"[^"]*"')
 _LOCAL = {"127.0.0.1", "localhost", "::1", "0.0.0.0", "::", ""}
 _PRICE_LISTS = {"models.dev", "raw.githubusercontent.com"}
 # host, chat paths, the start of every path that may be read
@@ -101,6 +114,37 @@ def _stop(p: _Provider, why: str) -> None:
     _change(p, stop=json.loads(p.file.read_text())["stop"] or why)
 
 
+def _clean(raw: bytes, most: int = 3000) -> str:
+    text = raw.decode("utf-8", "replace")
+    return _IDS.sub("[id]", _ID_FIELDS.sub(r'\1"[id]"', text))[:most]
+
+
+def _model_of(request: httpx.Request) -> str:
+    try:
+        return str(json.loads(request.content).get("model", ""))
+    except ValueError:
+        return ""
+
+
+def _note(p: _Provider, request: httpx.Request, status: int | None, reply: bytes) -> None:
+    entry = {"path": request.url.path, "model": _model_of(request), "status": status,
+             "sent": _clean(request.content, 2000)}  # fmt: skip
+    if status is None or not 200 <= status < 300:
+        entry["reply"] = _clean(reply)
+    with p.file.with_name(p.file.name + ".calls.jsonl").open("a") as out:
+        out.write(json.dumps(entry) + "\n")
+
+
+def _refused(p: _Provider, request: httpx.Request, why: str, status: int | None, seen: bytes):
+    whole = status in (401, 402, 403) or b"per-day" in seen or b"per day" in seen
+    if not _PER_MODEL or whole:
+        _stop(p, why)
+        return
+    state = json.loads(p.file.read_text())
+    models = {**state.get("refused_models", {}), _model_of(request): why}
+    _change(p, refused_models=models)
+
+
 def _wrong(p: _Provider, request: httpx.Request) -> str | None:
     body = json.loads(request.content)
     asked = str(body.get("model", ""))
@@ -117,6 +161,8 @@ def _take(p: _Provider, request: httpx.Request, chat: bool) -> None:
     """Count one request, or refuse it."""
     state = json.loads(p.file.read_text())
     why = state["stop"] or (None if state["left"] > 0 else "call limit reached")
+    if why is None and chat and _model_of(request) in state.get("refused_models", {}):
+        why = "this model was refused already"
     if why is None and p.who == "openrouter":
         if sum(time.time() - at < _WINDOW for at in state["times"]) >= _PER_WINDOW:
             why = "too many calls in a minute"
@@ -144,18 +190,22 @@ def _bad(p: _Provider, seen: bytes) -> str | None:
 
 
 class _Watched(httpx.AsyncByteStream):
-    def __init__(self, p: _Provider, inner: httpx.AsyncByteStream) -> None:
-        self.p, self.inner = p, inner
+    def __init__(self, p: _Provider, request: httpx.Request, reply: httpx.Response) -> None:
+        self.p, self.request, self.status = p, request, reply.status_code
+        self.inner = reply.stream
+        self.seen, self.done = b"", False
 
     async def __aiter__(self):
-        tail = b""
         async for part in self.inner:
-            tail = (tail + part)[-20000:]
-            if why := _bad(self.p, tail):
-                _stop(self.p, why)
+            self.seen = (self.seen + part)[-20000:]
+            if why := _bad(self.p, self.seen):
+                _refused(self.p, self.request, why, None, self.seen)
             yield part
 
     async def aclose(self) -> None:
+        if not self.done:
+            self.done = True
+            _note(self.p, self.request, self.status, self.seen)
         await self.inner.aclose()
 
 
@@ -186,14 +236,21 @@ async def _guarded(self, request):
         request.url = request.url.copy_with(scheme="http", host="127.0.0.1", port=int(_STANDIN))
     try:
         reply = await _send(self, request)
-    except Exception:
+    except Exception as exc:
         if counted:
-            _stop(p, "the call failed")
+            _note(p, request, None, type(exc).__name__.encode())
+            _refused(p, request, "the call failed", None, b"")
         raise
     if counted:
-        if reply.status_code != 200:
-            _stop(p, f"the provider answered {reply.status_code}")
-        reply.stream = _Watched(p, reply.stream)
+        if reply.status_code != 200:  # Read now, so that the stop is in force at once.
+            body = b"".join([part async for part in reply.stream])
+            await reply.stream.aclose()
+            _note(p, request, reply.status_code, body)
+            why = f"the provider answered {reply.status_code}"
+            _refused(p, request, why, reply.status_code, body)
+            reply.stream = httpx.ByteStream(body)
+        else:
+            reply.stream = _Watched(p, request, reply)
     return reply
 
 
