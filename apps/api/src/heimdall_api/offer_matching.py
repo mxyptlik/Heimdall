@@ -31,8 +31,11 @@ Variant guards:
   the free card.
 - Aliases never match: an offer with `alias_of` set, or an id or canonical id starting with
   ``~``, returns `None`. A name that moves on to newer models has no fixed identity.
-- Ambiguity is no match: if two or more card entries in `cards` match (including duplicate
-  entries with the same model id), `match_card` returns `None`.
+- A provider may state two names for one offer. The more exact one wins in two cases only: the
+  canonical id is the offer's own name with a date after it, or the offer's own name is the
+  canonical id with ``-fast`` after it. So a list that says `x` is `x-1214` is believed.
+- Ambiguity is no match, otherwise: if two or more card entries in `cards` match (including
+  duplicate entries with the same model id), `match_card` returns `None`.
 - No normalization is performed. Whitespace, letter case and punctuation must already be
   identical.
 
@@ -46,6 +49,7 @@ another offer for the same model. Groups come back in a deterministic order: mat
 `(connection, offer.id, read_at)` and their input position.
 """
 
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -161,6 +165,24 @@ def _candidate(offer: Offer, card: Card) -> bool:
     return False
 
 
+_DATED = re.compile(r"-(\d{4}|\d{8}|20\d\d-\d\d-\d\d)")
+
+
+def _more_exact(offer: Offer, matches: list[Card]) -> list[Card]:
+    """Of the two names the offer states for itself, the one that says more, if one does."""
+    canonical = offer.canonical_id
+    literal = offer.id if "/" in offer.id else f"{offer.maker}/{offer.id}"
+    if canonical is None or {_card_model_id(card) for card in matches} != {canonical, literal}:
+        return matches
+    if canonical.startswith(literal) and _DATED.fullmatch(canonical[len(literal) :]):
+        wanted = canonical
+    elif literal == f"{canonical}-fast":
+        wanted = literal
+    else:
+        return matches
+    return [card for card in matches if _card_model_id(card) == wanted]
+
+
 def match_card(offer: Offer, cards: Iterable[Card]) -> Card | None:
     """The one card the offer provably names, or None when none or several could match."""
     if _is_alias(offer):
@@ -174,6 +196,8 @@ def match_card(offer: Offer, cards: Iterable[Card]) -> Card | None:
         matches = [card for card in cards if _card_model_id(card) == override]
     else:
         matches = [card for card in cards if _candidate(offer, card)]
+        if len(matches) > 1:
+            matches = _more_exact(offer, matches)
     return matches[0] if len(matches) == 1 else None
 
 
