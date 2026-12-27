@@ -548,4 +548,54 @@ async def operator(t):
     assert gone.status_code == 404, gone.status_code
 
 
+@suite.case("TL-222", seconds=90)
+async def plans_run_out_together(t):
+    # One workspace can have only one plan connection, so "two plans" is two calls that are both
+    # on the plan when it runs out, with money for one pay-as-you-go fallback.
+    w = await own(t, "on", plan="opencode-go")
+    await w.connect("openrouter", {GPT: ("1", "2")})
+    assert (await own_limit(w, "1")).status_code == 204
+    both, on_plan, release = asyncio.Event(), [], asyncio.Event()
+
+    async def hold(request):
+        if request["method"] != "POST":
+            return
+        if request["host"] == "opencode.ai":
+            on_plan.append(request)
+            if len(on_plan) >= 2:
+                both.set()
+            await asyncio.wait_for(both.wait(), 20)
+        else:
+            await asyncio.wait_for(release.wait(), 20)
+
+    later = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+    ran_out = {"error": {"code": "usage_limit_reached", "message": "usage limit reached"}}
+    t.standin.refuse = lambda r: (
+        (429, ran_out, {"x-ratelimit-reset": later}) if r["host"] == "opencode.ai" else None
+    )
+    # Room for one fallback's hold only: measured on a call that goes straight to it.
+    one = await own(t, "on", plan="openrouter")
+    assert (await own_limit(one, "1")).status_code == 204
+    t.standin.delay = 1
+    probe = asyncio.create_task(one.chat(GPT))
+    held = Decimal(0)
+    while not held:
+        await asyncio.sleep(0.05)
+        held = Decimal((await one.usage())["own_key"]["held"])
+    ok(await probe)
+    t.standin.delay = 0
+    assert (await own_limit(w, f"{held * Decimal('1.5'):.9f}")).status_code == 204
+    t.standin.hold = hold
+    calls = [asyncio.create_task(w.chat(GPT)) for _ in range(2)]
+    done, _ = await asyncio.wait(calls, timeout=15, return_when=asyncio.FIRST_COMPLETED)
+    assert done, "neither call was turned away while the other was running"
+    release.set()
+    replies = await asyncio.gather(*calls)
+    got = sorted(r.status_code for r in replies)
+    assert got[0] == 200 and got[1] in (402, 429), [(r.status_code, r.text[:160]) for r in replies]
+    assert len(on_plan) == 2 and len(paid_calls(t)) == 2, (len(on_plan), len(paid_calls(t)))
+    after = await w.settled()
+    assert after["own_key"]["held"] == "0.000000000" and after["held"] == "0.000000000", after
+
+
 run(suite)
