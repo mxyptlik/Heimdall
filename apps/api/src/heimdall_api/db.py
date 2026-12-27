@@ -27,6 +27,30 @@ ACQUIRE_S = 5
 HEAVY_AT_ONCE = 4
 HEAVY_PER_WORKSPACE = 2
 HEAVY_WAIT_S = 10
+DB_ERRORS = (
+    OSError,
+    TimeoutError,
+    asyncpg.PostgresError,
+    asyncpg.InterfaceError,
+    asyncpg.InternalClientError,  # raised when a connection dies between two steps
+)
+"""What counts as the database failing, wherever only the database can have raised it."""
+NOT_AN_OUTAGE: tuple[type[Exception], ...] = (
+    asyncpg.DataError,  # a value that cannot be sent or stored is a fault here
+    asyncpg.exceptions._base.DataError,
+)
+BUSY_RETRY_S = 5
+_BUSY_SAYS = {
+    "DATABASE_UNAVAILABLE": "The server is busy. Please try again in a few seconds.",
+    "LEDGER_UNAVAILABLE": "Spending cannot be checked, so nothing was sent.",
+}
+
+
+def busy_reply(code: str = "DATABASE_UNAVAILABLE") -> ApiError:
+    """The one answer for a database that cannot be used now: try again, nothing was billed."""
+    return ApiError(503, code, _BUSY_SAYS[code], retry_after=BUSY_RETRY_S)
+
+
 _CONNECTION_LOST = (
     ConnectionError,
     asyncpg.PostgresConnectionError,
@@ -112,10 +136,26 @@ async def _nothing(_: object) -> None:
     """
 
 
+async def _open(*args: Any, **kwargs: Any) -> Any:
+    """A server that cannot be reached is a lost connection, whatever the system calls it."""
+    try:
+        return await asyncpg.connect(*args, **kwargs)
+    except (ConnectionError, TimeoutError):
+        raise
+    except OSError as exc:  # A name not found, or several addresses that all failed.
+        raise ConnectionError(str(exc)) from exc
+
+
 async def connect(url: str) -> Database:
     return Database(
         await asyncpg.create_pool(
-            url, min_size=1, max_size=10, timeout=5, command_timeout=10, reset=_nothing
+            url,
+            min_size=1,
+            max_size=10,
+            timeout=5,
+            command_timeout=10,
+            reset=_nothing,
+            connect=_open,
         )
     )
 

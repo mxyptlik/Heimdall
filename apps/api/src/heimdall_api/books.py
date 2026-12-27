@@ -5,12 +5,12 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 
-import asyncpg
 import httpx
 
 from .access import Access, suspended, unauthenticated
 from .adapters import LOOKUP_PROVIDERS, Adapter
 from .connection_service import ConnectionService
+from .db import DB_ERRORS, busy_reply
 from .errors import ApiError
 from .leaving import erase_deleted
 from .ledger import (
@@ -32,24 +32,25 @@ from .refresh import Refresher
 
 log = logging.getLogger("heimdall")
 
-DB_ERRORS = (
-    OSError,
-    TimeoutError,
-    asyncpg.PostgresError,
-    asyncpg.InterfaceError,
-    asyncpg.InternalClientError,  # raised when a connection dies between two steps
-)
 KEEP_BOOKS_SECONDS = 3
 OFFER_CHECK_SECONDS = 60
 LOOKUP_S = 30
-BUSY_RETRY_S = 5
 # A provider may briefly report zero before a cancelled call's bill is final.
 ZERO_COST_TRUSTED_AFTER_S = 600
 
 
 def ledger_down() -> ApiError:
-    message = "Spending cannot be checked, so nothing was sent."
-    return ApiError(503, "LEDGER_UNAVAILABLE", message, retry_after=BUSY_RETRY_S)
+    return busy_reply("LEDGER_UNAVAILABLE")
+
+
+@asynccontextmanager
+async def database_errors() -> AsyncIterator[None]:
+    """Around work that only reads the database, where any OSError is the database's."""
+    try:
+        yield
+    except DB_ERRORS as exc:
+        log.warning("database busy or unreachable: %s", type(exc).__name__)
+        raise busy_reply() from exc
 
 
 def key_limit_reached() -> ApiError:

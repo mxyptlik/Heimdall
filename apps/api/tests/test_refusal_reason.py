@@ -8,7 +8,7 @@ from typing import Any, cast
 
 import pytest
 
-from heimdall_api.calls import Plan, _refused
+from heimdall_api.calls import Plan, _provider_error
 from heimdall_api.errors import ApiError
 from heimdall_api.provider import ProviderRefused
 from heimdall_api.refusal import said_by
@@ -136,27 +136,27 @@ def test_it_is_cheap_on_large_and_hostile_text() -> None:
 
 @pytest.mark.parametrize("status", [400, 401, 402, 403, 404, 429, 503])
 def test_no_provider_text_reaches_a_caller_of_the_servers_own_key(status: int) -> None:
-    error = _refused(said("Limit reached, used most", status), plan(None))
+    error = _provider_error(said("Limit reached, used most", status), plan(None))
     assert "Limit reached" not in error.message and "provider said" not in error.message
 
 
 @pytest.mark.parametrize("status", [402, 403])
 def test_payment_needed_reads_well_without_the_link(status: int) -> None:
     exc = said("Add a payment method at https://vercel.com/acme/billing", status)
-    error = _refused(exc, plan())
+    error = _provider_error(exc, plan())
     assert "payment method or more credit" in error.message and "acme" not in error.message
 
 
 @pytest.mark.parametrize("provider", ["google-ai-studio", "openai", "anthropic", "openrouter"])
 async def test_every_adapter_keeps_the_reason_of_a_refused_key(provider: str) -> None:
     exc = await refusal(provider, 401, {"error": {"message": "The key was revoked."}})
-    error = _refused(exc, plan(provider))
+    error = _provider_error(exc, plan(provider))
     assert "refused the key" in error.message and "The key was revoked." in error.message
 
 
 async def test_googles_bad_key_is_named() -> None:
     wrong = [{"error": {"code": 400, "message": "API key not valid. Please pass a valid API key."}}]
-    error = _refused(await refusal("google-ai-studio", 400, wrong), plan("google-ai-studio"))
+    error = _provider_error(await refusal("google-ai-studio", 400, wrong), plan("google-ai-studio"))
     assert "refused the key" in error.message
 
 
@@ -172,7 +172,7 @@ async def test_a_listed_but_refused_model_is_explained() -> None:
         connection_id=uuid.uuid4(),
         connection_provider="google-ai-studio",
     )
-    error = _refused(exc, sent)
+    error = _provider_error(exc, sent)
     assert "not available to the key" in error.message
     assert "no longer available to new users" in error.message
 
@@ -180,7 +180,7 @@ async def test_a_listed_but_refused_model_is_explained() -> None:
 @pytest.mark.parametrize("status", [402, 429, 503])
 def test_money_and_passing_trouble_are_not_a_missing_model(status: int) -> None:
     exc = said("Model m-1 is not available", status, code="model_not_found")
-    assert "not available to the key" not in _refused(exc, plan()).message
+    assert "not available to the key" not in _provider_error(exc, plan()).message
 
 
 class RefusedList:

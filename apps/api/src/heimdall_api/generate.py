@@ -15,8 +15,8 @@ from fastapi import Request, Response
 from . import caller
 from .access import Access, Key
 from .books import (
-    DB_ERRORS,
     book,
+    database_errors,
     key_limit_reached,
     ledger_errors,
     own_limit_reached,
@@ -31,6 +31,7 @@ from .connection_service import (
 from .connection_service import (
     named_connection as parse_named_connection,
 )
+from .db import DB_ERRORS
 from .errors import ApiError, invalid
 from .formats import Format, Json
 from .gates import customer_refuses
@@ -272,19 +273,20 @@ class Answers:
             routing = mine
             through_plan: frozenset[str] | None = None
             if self._connections is not None:
-                routing, through_plan = await self._connections.view_for(
-                    mine,
-                    workspace_id,
-                    format_name=fmt.name,
-                    ask=ask,
-                    no_training=wishes.no_training,
-                    named_connection=named_connection,
-                    conversation_connection=sticky_connection,
-                    connection_policy=connection_policy,
-                    pinned=wishes.pinned_model,
-                    # No money limit refuses a plan, so it rules out no model a plan serves.
-                    find_plan_served=self._ledger.own_key_spend and left is not None,
-                )
+                async with database_errors():
+                    routing, through_plan = await self._connections.view_for(
+                        mine,
+                        workspace_id,
+                        format_name=fmt.name,
+                        ask=ask,
+                        no_training=wishes.no_training,
+                        named_connection=named_connection,
+                        conversation_connection=sticky_connection,
+                        connection_policy=connection_policy,
+                        pinned=wishes.pinned_model,
+                        # No money limit refuses a plan, so it rules out no model a plan serves.
+                        find_plan_served=self._ledger.own_key_spend and left is not None,
+                    )
             try:
                 decide = partial(
                     routing.decide, ask, pin, wishes, setting, left, held, through_plan
@@ -327,24 +329,10 @@ class Answers:
                 or not (refused.status == 402 or refused.code == NO_SUITABLE_CONNECTION)
             ):
                 return refused
-            waiting = await self._connections.plan_wait(
-                workspace_id,
-                models=list(models) if ask.model == AUTO else [ask.model],
-                format_name=fmt.name,
-                ask=ask,
-                no_training=wishes.no_training,
-                named_connection=named_connection,
-                conversation_connection=sticky_connection,
-                connection_policy=connection_policy,
-            )
-            return waiting or refused
-
-        serving: Serving | None = None
-        if self._connections is not None:
-            try:
-                serving = await self._connections.resolve(
+            async with database_errors():
+                waiting = await self._connections.plan_wait(
                     workspace_id,
-                    model=chosen.choice.model,
+                    models=list(models) if ask.model == AUTO else [ask.model],
                     format_name=fmt.name,
                     ask=ask,
                     no_training=wishes.no_training,
@@ -352,6 +340,22 @@ class Answers:
                     conversation_connection=sticky_connection,
                     connection_policy=connection_policy,
                 )
+            return waiting or refused
+
+        serving: Serving | None = None
+        if self._connections is not None:
+            try:
+                async with database_errors():
+                    serving = await self._connections.resolve(
+                        workspace_id,
+                        model=chosen.choice.model,
+                        format_name=fmt.name,
+                        ask=ask,
+                        no_training=wishes.no_training,
+                        named_connection=named_connection,
+                        conversation_connection=sticky_connection,
+                        connection_policy=connection_policy,
+                    )
             except ApiError as exc:
                 raise await or_wait_for_plan(exc) from exc
         if serving is None:

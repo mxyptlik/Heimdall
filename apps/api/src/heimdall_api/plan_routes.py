@@ -28,8 +28,8 @@ from typing import Any
 
 import httpx
 
-from .books import DB_ERRORS
 from .connections import Connection, ConnectionStore, show_connection
+from .db import DB_ERRORS
 from .plan_usage import (
     BACKOFF_CAP,
     BACKOFF_FACTOR,

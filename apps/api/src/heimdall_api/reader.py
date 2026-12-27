@@ -26,7 +26,8 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from .books import DB_ERRORS, book
+from .books import book
+from .db import DB_ERRORS
 from .decider import CAUTION, Decider, number_up_to
 from .formats import cost_nanos
 from .ledger import Ending, Hold, KeyRevoked, Ledger, OverCap, Suspended, TooManyRunning, Usage

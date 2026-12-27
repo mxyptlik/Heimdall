@@ -27,12 +27,13 @@ from starlette.background import BackgroundTask
 from starlette.types import Receive, Scope, Send
 
 from .adapters import Route, adapter_for
-from .books import DB_ERRORS, book, ledger_down
+from .books import book, ledger_down
 from .bounded import decoded
 from .connection_policy import ConnectionPolicy
 from .connection_service import MODEL_RETRY_S, PROVIDER_BUSY, ConnectionService
 from .connections import BY_ID
 from .costs import cost_of
+from .db import DB_ERRORS
 from .errors import ApiError
 from .formats import Format, Outcome
 from .judge import Sample
@@ -212,61 +213,61 @@ def retry_after_s(exc: ProviderRefused, now: datetime | None = None) -> int | No
     return math.ceil(min(seconds, MOST_WAIT_S)) if seconds > 0 else None
 
 
-def _refused(exc: ProviderRefused, plan: Plan) -> ApiError:
-    if exc.privacy and plan.no_training:
-        return ApiError(
-            403,
-            "NO_PRIVATE_HOST",
-            f"{plan.model} was not used: this workspace refuses companies that store prompts or"
-            " train on them, and no other company runs this model. Choose another model, or"
-            " change that setting in the workspace.",
-        )
+def _provider_error(exc: ProviderRefused, plan: Plan, *, midstream: bool = False) -> ApiError:
+    """The one answer and the one log line for a provider's error, streamed or not.
+
+    With the server's own key the caller gets our words and the status only. With the workspace's
+    own connection the reason is added, when `said_by` finds nothing private in it.
+    """
+    theirs = None if getattr(plan.serving, "own", False) else said_by(exc, plan)
+    why = _why(exc) if theirs is None else f"{_why(exc)}: {theirs}"
+    log.warning("%s refused a call: %s", _logged(plan), why)
+    if midstream:
+        return ApiError(502, "PROVIDER_FAILED", _FAILED + _quoted(exc, plan), billed="maybe")
     if exc.privacy:
-        return ApiError(
-            403,
-            "NO_PRIVATE_HOST",
-            f"{plan.model} was not used: the privacy settings of the OpenRouter account behind"
-            " this server do not allow it. Choose another model, or ask whoever runs the server.",
+        whose = (
+            "this workspace refuses companies that store prompts or train on them, and no other"
+            " company runs this model. Choose another model, or change that setting in the"
+            " workspace."
+            if plan.no_training
+            else "the privacy settings of the OpenRouter account behind this server do not allow"
+            " it. Choose another model, or ask whoever runs the server."
         )
+        return ApiError(403, "NO_PRIVATE_HOST", f"{plan.model} was not used: {whose}")
+    wait = retry_after_s(exc)
     if exc.status == 429:
-        return ApiError(
-            429,
-            "PROVIDER_BUSY",
-            "The provider is busy. Try again shortly." + _quoted(exc, plan),
-            retry_after=retry_after_s(exc),
-        )
-    status, code, message = (
-        (400, "PROVIDER_REJECTED", "The provider rejected this.")
-        if exc.reason
-        else (502, "PROVIDER_REFUSED", "The provider did not accept the request.")
-    )
-    known = BY_ID.get(plan.connection_provider or "")
-    name = "The provider" if known is None else known.name
-    if _model_refused(plan, exc):
-        message = (
-            f"{name} says {plan.model} is not available to the key of this connection, although"
-            " it may still list it. It is not offered on that connection for"
-            f" {MODEL_RETRY_S // 3600} hours."
-        )
-    elif exc.status == 402 or (exc.status == 403 and _wants_money(exc)):
-        message = (
-            f"{name} did not accept the request: the account wants a payment method or more credit."
-        )
-    elif exc.status in (400, 413) and _TOO_LONG.search(exc.reason or ""):
+        status, code, message = 429, "PROVIDER_BUSY", "The provider is busy. Try again shortly."
+    elif exc.reason:
+        status, code, message = 400, "PROVIDER_REJECTED", "The provider rejected this."
+        wait = None
+    else:
+        status, code = 502, "PROVIDER_REFUSED"
+        message = "The provider did not accept the request."
+    if exc.status in (400, 413) and _TOO_LONG.search(exc.reason or ""):
         message = "The request is too long for this model."
-    elif _key_refused(exc):
-        message = (
-            "The provider refused this server's key. Ask whoever runs the server."
-            if plan.connection_id is None
-            else f"{name} refused the key of this connection. Check the key, or remove the"
-            " connection and add it again."
-        )
-    return ApiError(
-        status,
-        code,
-        message + _quoted(exc, plan),
-        retry_after=None if exc.reason else retry_after_s(exc),
-    )
+    if plan.connection_id is None:
+        if exc.status is not None:
+            message += f" (provider status {exc.status})"
+    else:
+        known = BY_ID.get(plan.connection_provider or "")
+        name = "The provider" if known is None else known.name
+        if _model_refused(plan, exc):
+            message = (
+                f"{name} says {plan.model} is not available to the key of this connection,"
+                " although it may still list it. It is not offered on that connection for"
+                f" {MODEL_RETRY_S // 3600} hours."
+            )
+        elif exc.status == 402 or (exc.status == 403 and _wants_money(exc)):
+            message = (
+                f"{name} did not accept the request: the account wants a payment method or more"
+                " credit."
+            )
+        elif _key_refused(exc):
+            message = (
+                f"{name} refused the key of this connection. Check the key, or remove the"
+                " connection and add it again."
+            )
+    return ApiError(status, code, message + _quoted(exc, plan), retry_after=wait)
 
 
 # What Google says, with a 400, to a key that is not one.
@@ -347,6 +348,35 @@ _TOO_LONG = re.compile(
 )
 LAST_WORDS_S = 5
 """How long to try to tell a caller, who may have stopped reading, that a stream failed."""
+
+
+def _error_in(said: object) -> object:
+    """The error a reply or an event carries, in the places the three formats put one."""
+    if not isinstance(said, dict):
+        return None
+    choices = said.get("choices")
+    places = [said, said.get("response"), *(choices if isinstance(choices, list) else [])]
+    return next(filter(None, (p.get("error") for p in places if isinstance(p, dict))), None)
+
+
+def _reported(error: object, plan: Plan) -> ApiError:
+    """The answer for an error a provider reported in a reply it had already started."""
+    refused = ProviderRefused(None, body=json.dumps({"error": error}).encode())
+    return _provider_error(refused, plan, midstream=True)
+
+
+def _without_their_error(call: Call, event: bytes, data: bytes) -> bytes:
+    """The event as it came, unless it reports an error: a provider's words may name an account."""
+    said: Any = None
+    if data != b"[DONE]":
+        said = json.loads(data)  # Already read once, so it parses.
+    alone = Outcome()
+    call.fmt.read_event(data, alone)
+    error = _error_in(said)
+    if not (alone.failed or error or b"event: error" in event.splitlines()):
+        return event
+    ours = _reported(error or said, call.plan)
+    return call.fmt.error_event(ours.code, ours.message)
 
 
 async def _caller_gone(request: Request) -> None:
@@ -505,9 +535,8 @@ class Calls:
                 raise ledger_down() from error
             if backup is not None:
                 return await self._whole(backup)
-            log.warning("%s refused a call: %s", _logged(call.plan), _logged_why(exc, call.plan))
             await self._release(call, "NO_PRIVATE_HOST" if exc.privacy else "PROVIDER_REFUSED")
-            raise _refused(exc, call.plan) from exc
+            raise _provider_error(exc, call.plan) from exc
         except (
             ProviderUncertain,
             TimeoutError,
@@ -522,6 +551,9 @@ class Calls:
             raise ApiError(502, "PROVIDER_FAILED", _FAILED, billed="maybe") from exc
         if outcome.failed or not outcome.finished:
             await self._finish(call, outcome, "unknown", "PROVIDER_FAILED", None)
+            said = _error_in(json.loads(content))
+            if said is not None:
+                raise _reported(said, call.plan)
             raise ApiError(502, "PROVIDER_FAILED", _FAILED, billed="maybe")
         await self._finish(call, outcome, "succeeded", None, content)
         await self._succeed(call, outcome)
@@ -604,9 +636,8 @@ class Calls:
                 raise ledger_down() from error
             if backup is not None:
                 return await self._open_stream(backup, gone)
-            log.warning("%s refused a call: %s", _logged(call.plan), _logged_why(exc, call.plan))
             await self._release(call, "NO_PRIVATE_HOST" if exc.privacy else "PROVIDER_REFUSED")
-            raise _refused(exc, call.plan) from exc
+            raise _provider_error(exc, call.plan) from exc
         except ProviderUncertain as exc:
             self._mark_attempted(call.plan)
             self._rest_transient_connection(call.plan)
@@ -671,6 +702,7 @@ class Calls:
                 call.fmt.read_event(data, outcome)
                 if call.sample is not None:
                     call.sample.event(data)
+                event = _without_their_error(call, event, data)
             if call.keep_reply:
                 kept.extend(event)
             await send({"type": "http.response.body", "body": event, "more_body": True})

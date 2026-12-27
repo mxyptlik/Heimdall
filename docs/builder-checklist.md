@@ -12,6 +12,6 @@ Run before handing over (seconds; needs `TEST_DATABASE_URL`), from `apps/api`:
 - "Can it be served": a warning or status about now counts used-up plans; a model list does not. Test both with one refused plan.
 - Limits and skips: apply blocks as well as lists, and count or explain whatever is dropped.
 - Changed an error code or message? `grep -rn` the old and new text in `apps/api/tests` and run those files.
-- A provider's words reach a caller or a log only through `refusal.said_by`, which drops the whole reason at any doubt; add a case there, never a redaction pattern, and never quote them for the server's own key.
-- A provider's words reach a caller or a log only through `refusal.said_by`; never quote `exc.reason` or `exc.body`.
+- Provider errors, streamed or not, go through `calls._provider_error` (server key: our words and status only); database failures are `db.DB_ERRORS` answered by `db.busy_reply`.
+- Provider errors, streamed or not, go through `calls._provider_error` (server key: our words and status only); database failures are `db.DB_ERRORS` answered by `db.busy_reply`.
 - A database that is busy gives 503 with `Retry-After`, never 500; once a hold is placed, release it on `DB_ERRORS` too, not only on `ApiError` (`tests/test_busy_server.py`).

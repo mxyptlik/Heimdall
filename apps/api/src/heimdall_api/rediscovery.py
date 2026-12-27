@@ -11,9 +11,9 @@ from contextlib import suppress
 from datetime import UTC, date, datetime
 from typing import Any
 
-from .books import DB_ERRORS
 from .catalog import Catalog
 from .connection_service import NO_SUITABLE_CONNECTION
+from .db import DB_ERRORS
 from .discovery import Discovered, Sightings, discover
 from .errors import ApiError
 from .offer import Offer

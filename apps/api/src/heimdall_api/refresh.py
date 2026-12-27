@@ -12,11 +12,10 @@ from hashlib import sha256
 from typing import Protocol
 from urllib.parse import SplitResult, urlencode, urljoin, urlsplit
 
-import asyncpg
 import httpx
 
 from .bounded import ACCEPTED, TooLarge, Unreadable, decoded
-from .db import Database
+from .db import DB_ERRORS, Database
 from .offer_store import LostLease, OfferStore, ReadingState, RefreshResult
 from .sources import REFERENCES, fill
 from .sources._common import Paging
@@ -39,12 +38,6 @@ DEFAULT_INTERVAL = timedelta(hours=1)
 DEFAULT_LEASE = timedelta(seconds=60)
 ALERT_AFTER = (timedelta(days=1), fill.LONGEST)
 """When a reference list has been unreadable this long, someone has to know."""
-STORE_ERRORS = (
-    OSError,
-    asyncpg.PostgresError,
-    asyncpg.InterfaceError,
-    asyncpg.InternalClientError,
-)
 READ_ERRORS = (
     ValueError,
     TypeError,
@@ -220,7 +213,7 @@ class Refresher:
             return await self.store.apply_reading(
                 source.connection, token, at, reading.offers, reading.skipped
             )
-        except (*STORE_ERRORS, *READ_ERRORS) as exc:
+        except (*DB_ERRORS, *READ_ERRORS) as exc:
             # A list that is refused, or takes too long, must not stop the other connections.
             message = f"The list could not be stored ({type(exc).__name__})."
             return await self._failed(source, token, at, message)

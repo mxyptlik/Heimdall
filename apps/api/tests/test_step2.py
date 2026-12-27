@@ -220,7 +220,8 @@ async def test_provider_error_inside_a_stream(
     gateway = await start()
     path, body = ask("chat")
     reply = await gateway.client.post(path, json=body)
-    assert reply.content.endswith(broken)  # the provider's own error, once
+    assert broken not in reply.content and b"lost" not in reply.content
+    assert reply.content.count(b"PROVIDER_FAILED") == 1
     await gateway.settled(HOLD_STREAM)
     (row,) = await database.rows("SELECT state FROM core.requests")
     assert row["state"] == "unknown"
@@ -443,5 +444,5 @@ async def test_a_rejection_of_the_servers_own_key_shows_no_provider_text(
     path, body = ask("messages")
     reply = await gateway.client.post(path, json=body)
     assert (reply.status_code, reply.json()["type"]) == (400, "error")
-    assert reply.json()["error"]["message"] == "The provider rejected this."
+    assert reply.json()["error"]["message"] == "The provider rejected this. (provider status 400)"
     assert (await gateway.usage())["spent"] == ZERO

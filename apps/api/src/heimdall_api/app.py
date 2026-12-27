@@ -2,13 +2,13 @@
 
 import asyncio
 import logging
+import socket
 import uuid
 from collections.abc import AsyncIterator, Coroutine, Mapping
 from contextlib import asynccontextmanager, suppress
 from datetime import timedelta
 from typing import Annotated, Any, Literal
 
-import asyncpg
 import httpx
 from fastapi import Depends, FastAPI, Header, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -18,8 +18,6 @@ from pydantic import BaseModel, ConfigDict
 from . import caller, db
 from .access import Access, Key, Limits
 from .books import (
-    BUSY_RETRY_S,
-    DB_ERRORS,
     keep_books,
     keep_offers,
     ledger_down,
@@ -30,6 +28,7 @@ from .catalog import SCORECARD, read_cards
 from .config import ConfigError, Settings, load_settings
 from .connection_service import ConnectionService
 from .connections import ConnectionStore
+from .db import DB_ERRORS, NOT_AN_OUTAGE, busy_reply
 from .discovery import Discovered
 from .errors import ApiError, invalid
 from .formats import FORMATS, Format
@@ -90,17 +89,9 @@ class OutcomeReport(BaseModel):
     result: Literal["success", "failure"]
 
 
-_BUSY: tuple[type[Exception], ...] = (
-    TimeoutError,
-    ConnectionError,
-    asyncpg.PostgresConnectionError,
-    asyncpg.InsufficientResourcesError,  # too many connections
-    asyncpg.CannotConnectNowError,
-    asyncpg.InternalClientError,
-    asyncpg.QueryCanceledError,
-    asyncpg.LockNotAvailableError,
-    asyncpg.DeadlockDetectedError,
-)
+# A plain OSError may be anything, so only its database forms are taken here; `db.connect`
+# turns the rest into ConnectionError.
+_BUSY = (ConnectionError, socket.gaierror, *(e for e in DB_ERRORS if e is not OSError))
 
 
 def create_app(settings: Settings) -> FastAPI:
@@ -420,10 +411,7 @@ def create_app(settings: Settings) -> FastAPI:
         """The database had no free connection, or did not answer in time. Model requests
         handle this themselves once anything has been sent, so nothing here was billed."""
         log.warning("database busy or unreachable: %s", type(exc).__name__)
-        message = "The server is busy. Please try again in a few seconds."
-        return error(
-            request, ApiError(503, "DATABASE_UNAVAILABLE", message, retry_after=BUSY_RETRY_S)
-        )
+        return error(request, busy_reply())
 
     for busy in _BUSY:
         app.add_exception_handler(busy, on_busy)
@@ -431,6 +419,9 @@ def create_app(settings: Settings) -> FastAPI:
     @app.exception_handler(Exception)
     async def on_unexpected(request: Request, _: Exception) -> JSONResponse:
         return error(request, ApiError(500, "INTERNAL", "Something went wrong.", billed="maybe"))
+
+    for bug in NOT_AN_OUTAGE:
+        app.add_exception_handler(bug, on_unexpected)
 
     async def key_used(
         authorization: Annotated[str, Header()] = "", x_api_key: Annotated[str, Header()] = ""

@@ -3,6 +3,7 @@ it refuses is never sent, held or charged."""
 
 import asyncio
 import json
+import socket
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -185,3 +186,29 @@ async def test_a_busy_database_during_failover_releases_the_hold(
 
 async def _never() -> None:
     await asyncio.Event().wait()
+
+
+@pytest.mark.parametrize(
+    "lost",
+    [
+        OSError("Multiple exceptions: [Errno 111] a, [Errno 111] b"),
+        socket.gaierror(-3, "Temporary failure in name resolution"),
+        asyncpg.InterfaceError("pool is closing"),
+    ],
+)
+async def test_every_lost_database_connection_is_a_busy_reply(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lost: Exception
+) -> None:
+    async with serving(tmp_path) as (app, client):
+        monkeypatch.setattr(app.state.connections, "every", fails(lost))
+        assert_busy(await client.post("/v1/chat/completions", json=CHAT), "DATABASE_UNAVAILABLE")
+        balance = await app.state.ledger.balance("ws-busy")
+        assert (balance.held_nanos, balance.spent_nanos) == (0, 0)
+
+
+async def test_an_unreachable_database_is_a_connection_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(asyncpg, "connect", fails(OSError("Multiple exceptions: a, b")))
+    with pytest.raises(ConnectionError):
+        await db.connect("postgresql://nobody@127.0.0.1:1/none")

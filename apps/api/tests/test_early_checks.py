@@ -371,3 +371,94 @@ def test_only_the_refusal_module_quotes_a_provider() -> None:
     quoting = re.compile(r"\{(?:exc|refused)\.(?:reason|body)\b")
     found = [path.name for path in SRC.rglob("*.py") if quoting.search(path.read_text())]
     assert found == []
+
+
+# --- Provider and database errors each go through one place --------------------------------------
+
+_PROVIDER_ERROR_PLACES = {
+    # Classification and records only: nothing of the text reaches a caller.
+    "app.py:observe_refusal",
+    "plan_routes.py:record_provider_refusal",
+    "judge.py:_send",  # Heimdall's own calls, not the caller's.
+    "reader.py:_work",
+    "_common.py:read_entries",  # not a provider refusal: why an entry of a list was skipped
+    # The one function, its helpers, the two ways into it, and the backup's log line.
+    "calls.py:_provider_error",
+    "calls.py:_key_refused",
+    "calls.py:_wants_money",
+    "calls.py:_model_refused",
+    "calls.py:_without_their_error",
+    "calls.py:_logged_why",
+    "calls.py:_whole",
+    "calls.py:_open_stream",
+    "calls.py:_pump",
+    "calls.py:_fall_back",
+    "calls.py:_quoted",
+}
+
+
+def _provider_error_places() -> set[str]:
+    found: set[str] = set()
+
+    def walk(node: ast.AST, name: str, file: str) -> None:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            name = node.name
+        touches = (
+            isinstance(node, ast.Attribute)
+            and node.attr in ("reason", "body")
+            and isinstance(node.value, ast.Name)
+            and node.value.id in ("exc", "refused")
+        )
+        touches |= isinstance(node, ast.Call) and (
+            getattr(node.func, "attr", getattr(node.func, "id", ""))
+            in ("said_by", "message_in", "error_event")
+        )
+        touches |= (
+            isinstance(node, ast.ExceptHandler)
+            and node.type is not None
+            and "ProviderRefused" in ast.dump(node.type)
+            and node.name is not None
+        )
+        if touches:
+            found.add(f"{file}:{name}")
+        for child in ast.iter_child_nodes(node):
+            walk(child, name, file)
+
+    for path in SRC.rglob("*.py"):
+        if path.name != "refusal.py":
+            walk(ast.parse(path.read_text()), "", path.name)
+    return found
+
+
+def test_a_new_place_that_could_relay_a_provider_error_is_noticed() -> None:
+    """Send the error through `calls._provider_error`, or say here why it reaches no caller."""
+    assert _provider_error_places() == _PROVIDER_ERROR_PLACES
+
+
+# Files that may name the database library's own errors: each handles one precise case.
+_NAMES_DATABASE_ERRORS = {
+    "db.py",
+    "app.py",
+    "connections.py",
+    "ledger.py",
+    "people.py",
+    "plan_usage.py",
+    "preferences.py",
+    "workspace_lists.py",
+}
+
+
+def test_what_counts_as_the_database_failing_is_said_once() -> None:
+    """Use `db.DB_ERRORS` and `db.busy_reply`; only `db.connect` may open a connection."""
+    named, replies, opened = set(), set(), set()
+    for path in SRC.rglob("*.py"):
+        text = path.read_text()
+        if re.search(r"asyncpg\.(exceptions\.)?\w*(Error|Exception)\b", text):
+            named.add(path.name)
+        if re.search(r"503,\s*\"(DATABASE|LEDGER)_UNAVAILABLE", text):
+            replies.add(path.name)
+        if re.search(r"asyncpg\.(connect|create_pool)\(", text):
+            opened.add(path.name)
+    assert named - _NAMES_DATABASE_ERRORS == set()
+    assert replies == set()
+    assert opened == {"db.py"}
