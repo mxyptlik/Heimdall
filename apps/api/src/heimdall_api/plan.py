@@ -21,6 +21,7 @@ from .offer import Offer
 from .offer_catalog import model_for_offer
 from .pool import Choice, Model
 from .provider import data_rule, host_rules
+from .provider_fields import fit_provider
 from .routing import EXPECTED_OUTPUT_TOKENS, Ask, Pin
 from .signs import COMPLAINT, signs
 
@@ -183,6 +184,9 @@ def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules:
     fmt.fit_thinking(sent, limit)
     media = rules.media
     fmt.prepare(sent, media)
+    left_out, effort_sent = fit_provider(rules.connection_provider, fmt, sent)
+    if not effort_sent:
+        effort = None
     payload = serialise(sent)
     most = model.most_tokens(
         len(payload) - media.sent_bytes + OVERHEAD_TOKENS,
@@ -198,6 +202,9 @@ def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules:
         "data_collection": data_rule(rules.no_training),
         "held": nanos_to_usd(held),
     }
+    if left_out:
+        named = decision.get("ignored_fields", [])
+        decision["ignored_fields"] = [*named, *(n for n in left_out if n not in named)]
     if rules.offer is not None:
         evidence = {
             "id": rules.offer.id,

@@ -19,3 +19,4 @@ Run before handing over (seconds; needs `TEST_DATABASE_URL`), from `apps/api`:
 - "Used up" is about money or an allowance: check what costs nothing. A money check never leaves a running hold out; wait for it to go instead (`Ledger.replace`), and a price that was dropped or unknown is never free.
 - Every reply is `no-store` (the guard adds it) except `/v1/catalog`; never name another `Cache-Control`.
 - A provider's model list offers a format our connection does not declare? `tests/test_opencode_doors.py` fails; refresh `tests/recorded/` when a list changes, and wire the format rather than adding it to the skip list.
+- A field or setting added to what is sent is in the form each connection accepts (`provider_fields.py`), or left out and named on the receipt; OpenRouter's names are not everyone's.

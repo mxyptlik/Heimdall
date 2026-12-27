@@ -2396,3 +2396,41 @@ async def test_a_rate_limited_backup_is_skipped_and_the_first_refusal_stands() -
         keep_reply=False,
     )
     assert await calls._fall_back(call, ProviderRefused(503)) is None
+
+
+async def test_a_google_connection_is_never_sent_openrouters_reasoning_object() -> None:
+    connections = FakeConnectionStore([connection("google-ai-studio", id=cid(1))], {cid(1): "k"})
+    service = make_service(
+        connections, FakeOfferStore({"google-ai-studio": [offer("google-ai-studio")]})
+    )
+    serving = await service.resolve("ws", model=MODEL, format_name="chat", ask=asking())
+    assert serving is not None
+    plan = plan_for(serving)
+    rules = plan.replan  # The same after a failover.
+    assert rules is not None
+    made = make_plan(
+        Chat(),
+        {"model": MODEL, "messages": [{"role": "user", "content": "hi"}]},
+        Choice(MODEL, "low"),
+        10,
+        PlanRules(
+            {MODEL: MODEL_SPEC},
+            False,
+            {"ignored_fields": ["x"]},
+            None,
+            None,
+            None,
+            False,
+            RequestMedia(),
+            10,
+            None,
+            offer=serving.choice.offer,
+            route=serving.route,
+            connection_id=cid(1),
+            connection_provider="google-ai-studio",
+            serving=serving,
+        ),
+    )
+    sent = json.loads(made.payload)
+    assert "reasoning" not in sent and sent["reasoning_effort"] == "low"
+    assert made.decision["ignored_fields"] == ["x"]
