@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from lib.harness import Skip, Suite, run
+from lib.harness import OPERATOR_KEY, Skip, Suite, run
 
 suite = Suite()
 GPT = "openai/gpt-5"
@@ -116,7 +116,8 @@ async def several(t):
     assert await served_by(w) == plan["id"], "the plan should be first"
     await w.owner.delete(w.url(f"/connections/{plan['id']}"))
     assert await served_by(w) == cheap["id"], "then the cheapest paid one"
-    raise Skip("plan first then cheapest passed; two plans by renewal date not scripted")
+    # Two plans by renewal date cannot be made through the API (one plan provider):
+    # apps/api/tests/test_choosing_connections.py::test_plan_prefers_earliest_renewal_...
 
 
 @suite.case("TL-051")
@@ -165,7 +166,7 @@ async def used_up_unknown(t):
     assert shown.get("renews_at") is None, shown
     tried = await w.owner.post(w.url(f"/connections/{plan['id']}/try-now"))
     assert tried.status_code < 300, tried.text
-    raise Skip("unknown renewal and try-now passed; the doubling waits need hours or a moved clock")
+    # The doubling waits: apps/api/tests/test_plan_usage*.py (moved clock).
 
 
 @suite.case("TL-054")
@@ -199,7 +200,7 @@ async def renews(t):
     await asyncio.sleep(32)  # past the stored renewal and the server's own 30 s rest
     assert await served_by(w) == plan["id"], "a new conversation should use the renewed plan"
     assert await served_by(w, headers=head) == plan["id"], "should move back between turns"
-    raise Skip("moving back between turns passed; inside a tool loop not scripted")
+    # Inside a tool loop: test_integration_e2e.py (moves back only between tool calls).
 
 
 @suite.case("TL-057")
@@ -309,17 +310,53 @@ async def policy(t):
     assert await served_by(w) == go["id"]
 
 
-@suite.case("TL-063")
+async def sent(w, stream):
+    """One call by name in a new conversation."""
+    return await w.chat(GPT, stream=stream)
+
+
+@suite.case("TL-063", seconds=120)
 async def provider_down(t):
-    w, a, b = await two(t)
-    t.standin.refuse = refusing(a, 503)
+    # 503 is certainly uncharged: the other connection serves, and the failing one rests.
     for stream in (False, True):
-        reply = ok(await w.chat(GPT, stream=stream, headers={"Heimdall-Session": f"down{stream}"}))
+        w, a, b = await two(t)
+        t.standin.refuse = refusing(a, 503)
+        reply = ok(await sent(w, stream))
         assert (await w.receipt(reply))["attempts"][-1]["connection_id"] == b["id"]
-    before = len(t.standin.calls)
-    assert await served_by(w) == b["id"]
-    assert len(t.standin.calls) == before + 1, "the failing connection was not rested"
-    raise Skip("an uncharged 503 moves on; time-outs and refused sockets not scripted")
+        before = len(t.standin.calls)
+        assert await served_by(w) == b["id"]
+        assert len(t.standin.calls) == before + 1, "the failing connection was not rested"
+    t.standin.refuse = None
+    # A refused socket is uncharged too.
+    closed = await t.start(STANDIN_CLOSED="api.openai.com")
+    for stream in (False, True):
+        w, a, b = await two(t, server=closed)
+        reply = ok(await sent(w, stream))
+        assert (await w.receipt(reply))["attempts"][-1]["connection_id"] == b["id"]
+        assert (await w.settled())["spent"] == "0.000100000"
+    # A 500 and a time-out may have been billed: not tried elsewhere, the hold counts, then rests.
+    slow = await t.start(HEIMDALL_PROVIDER_TIMEOUT_S="3")
+    for kind in ("500", "timeout"):
+        for stream in (False, True):
+            w, a, b = await two(t, server=slow)
+            if kind == "500":
+                t.standin.refuse = refusing(a, 500)
+            else:
+
+                async def hold(request, a=a):
+                    if request["method"] == "POST" and with_key(request, a):
+                        await asyncio.sleep(8)
+
+                t.standin.hold = hold
+            before = len(t.standin.calls)
+            reply = await sent(w, stream)
+            label = f"{kind} stream={stream}"
+            assert reply.status_code >= 500, f"{label}: {reply.status_code} {reply.text[:200]}"
+            assert len(t.standin.calls) == before + 1, f"{label}: retried"
+            usage = await w.settled()
+            assert float(usage["spent"]) > 0, f"{label}: hold not counted {usage}"
+            assert await served_by(w) == b["id"], f"{label}: the failing connection was not rested"
+            t.standin.refuse = t.standin.hold = None
 
 
 @suite.case("TL-064")
@@ -411,9 +448,6 @@ async def no_backup(t):
     assert "NO_BACKUP_NOW" in shown.text, shown.text[:400]
 
 
-suite.skip("TL-070", "not scripted: needs per-key stand-in model lists and waiting for the list reader; "
-           "covered in part by apps/api/tests/test_model_listing.py")
-suite.skip("TL-071", "not scripted: model list reader failures; see apps/api/tests/test_list_failures.py")
 suite.skip("TL-072", "not scripted: three list reads are an hour apart at the shortest setting")
 
 
@@ -500,6 +534,61 @@ async def failover(t):
     assert await served_by(w) == a["id"]
     ok(await turn(w, a, True))
     assert await served_by(w) == b["id"]
+
+
+@suite.case("TL-145", seconds=90)
+async def restart(t):
+    server = await t.start()
+    # A refused model and a used-up plan.
+    w, plan, paid = await plan_and_paid(t)
+    w.server = server
+    refused = await t.workspace(server)
+    only = await refused.connect("openai", {GPT: PRICE})
+    body = {"error": {"code": "model_not_found", "type": "invalid_request_error",
+                      "message": "The model `gpt-5` does not exist or you do not have access to it."}}
+    plan_w = await t.workspace(server)
+    go = await plan_w.connect("opencode-go", {GPT: PRICE})
+    await plan_w.connect("openrouter", {GPT: PRICE})
+    t.standin.refuse = lambda r: (
+        (404, body, {}) if r["method"] == "POST" and with_key(r, only)
+        else (429, RAN_OUT, in_an_hour()) if r["method"] == "POST" and with_key(r, go)
+        else None
+    )  # fmt: skip
+    for _ in range(2):
+        assert (await refused.chat(GPT)).status_code >= 400
+    ok(await plan_w.chat(GPT))
+    limited = await plan_of(plan_w, go)
+    assert limited["renews_at"], limited
+    # A suspended workspace.
+    stopped = await t.workspace(server)
+    path = f"/v1/operator/workspaces/{stopped.id}"
+    operator = {"Authorization": f"Bearer {OPERATOR_KEY}"}
+    made = await server.client.patch(path, json={"status": "suspended"}, headers=operator)
+    assert made.status_code == 204, made.text
+    # A conversation, and a short rest (503).
+    resting, first, second = await two(t, server=server)
+    head = {"Heimdall-Session": "kept"}
+    assert await served_by(resting, headers=head) == first["id"]
+    t.standin.refuse = refusing(first, 503)
+    assert await served_by(resting) == second["id"]
+    t.standin.refuse = None
+    assert await served_by(resting) == second["id"], "not resting before the restart"
+
+    await server.stop()
+    again = await t.start()
+    for each in (refused, plan_w, stopped, resting):
+        each.server = again
+        owner = t.browser(again)  # the same signed-in session
+        owner.cookies = each.owner.cookies
+        each.owner = owner
+    assert GPT in await not_offered(refused, only), "the refused model was forgotten"
+    assert (await plan_of(plan_w, go))["renews_at"] == limited["renews_at"]
+    before = len(t.standin.calls)
+    assert await served_by(plan_w) != go["id"]
+    assert len(t.standin.calls) == before + 1, "the used-up plan was tried again"
+    reply = await stopped.chat(GPT)
+    assert code(reply) == (403, "WORKSPACE_SUSPENDED"), reply.text
+    assert await served_by(resting) == first["id"], "the short rest was kept"
 
 
 for number in ("TL-079", "TL-080", "TL-081"):

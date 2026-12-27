@@ -20,6 +20,7 @@ workspace, keys and connections. Everything here is made up; nothing leaves this
 """
 
 import asyncio
+import contextlib
 import json
 import os
 import shutil
@@ -89,6 +90,7 @@ class StandIn:
       script    function(path, body) -> list of bytes / asyncio.Event / "cut" (streamed calls)
       decide    function(state_text) -> answers of the decision model
       delay     seconds before a model call is answered
+      hold      async function(request), awaited before any request is answered
       cost      what OpenRouter-shaped replies say the call cost (None: say nothing)
       lists     {host: json body} answered to GET requests for that host
       lookups   {generation id: data} answered to the cost lookup
@@ -107,6 +109,7 @@ class StandIn:
         self.script: Callable | None = None
         self.decide: Callable | None = None
         self.delay = 0.0
+        self.hold: Callable | None = None
         self.decider_host = "stand-in-host"  # the host a decision reply says answered
         self.cost: str | None = "0.0001"
         self.lists: dict[str, Any] = {}
@@ -177,6 +180,8 @@ class StandIn:
             work.cancel()
 
     async def _serve(self, request: dict[str, Any], send: Any) -> None:
+        if self.hold:
+            await self.hold(request)
         for hook in (self.refuse, self.reply):
             found = hook(request) if hook else None
             if found:
@@ -255,15 +260,22 @@ class Server:
     async def stop(self, sig: int = signal.SIGKILL) -> None:
         """SIGKILL is a hard kill; SIGTERM a graceful stop."""
         if self.process.poll() is None:
-            self.process.send_signal(sig)
+            if sig == signal.SIGKILL:
+                self._kill_group()
+            else:
+                self.process.send_signal(sig)
             for _ in range(700):
                 if self.process.poll() is not None:
                     break
                 await asyncio.sleep(0.1)
-            if self.process.poll() is None:
-                self.process.kill()
-                self.process.wait()
+        self._kill_group()  # worker processes outlive a parent that died first
+        self.process.wait()
         await self.client.aclose()
+
+    def _kill_group(self) -> None:
+        """The server was started as the leader of its own process group."""
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(self.process.pid, signal.SIGKILL)
 
 
 class Workspace:
@@ -402,6 +414,7 @@ class Test:
                 stdout=out,
                 stderr=out,
                 cwd=self.folder,
+                start_new_session=True,
             )
         server = Server(process, f"http://127.0.0.1:{port}", log, settings)
         self._servers.append(server)
@@ -539,6 +552,9 @@ async def _run(suite: Suite, only: set[str]) -> int:
         sys.exit("TEST_DATABASE_URL is required")
     folder = Path(tempfile.mkdtemp(prefix="heimdall-system-"))
     admin = await asyncpg.connect(base)
+    # A stopped run still tidies up: servers are in their own groups and would outlive it.
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        asyncio.get_running_loop().add_signal_handler(sig, asyncio.current_task().cancel)
     name = f"heimdall_system_{uuid.uuid4().hex[:12]}"
     await admin.execute(f'CREATE DATABASE "{name}"')
     test = Test(suite, folder)
