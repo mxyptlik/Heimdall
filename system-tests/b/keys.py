@@ -91,6 +91,7 @@ async def model_list(t):
 async def connection_targets(t):
     w = await t.workspace()
     await w.connect("openai", {"openai/gpt-5": ("1", "2")})
+    await w.connect("openrouter", {"openai/gpt-5": ("1", "2")})
     refused = await w.owner.post(
         w.url("/keys"), json={"name": "p", "connection_mode": "prefer"}
     )
@@ -102,10 +103,15 @@ async def connection_targets(t):
     t.standin.calls.clear()
     expect(await w.chat("openai/gpt-5", key=key["key"]), 200)
     assert t.standin.calls[-1]["host"] == "api.openai.com", t.standin.calls[-1]["host"]
+    others = [{"kind": "provider", "id": "openrouter"}]
+    expect(await w.routing(connection_mode="only", connection_targets=others), 200)
+    expect(await w.chat("openai/gpt-5", key=key["key"]), 403, "KEY_HAS_NO_CONNECTION")
+    expect(await w.routing(connection_mode="any", connection_targets=[]), 200)
     found = (await w.owner.get(w.url("/connections"))).json()
     listed = found["connections"] if isinstance(found, dict) else found
-    expect(await w.owner.delete(w.url(f"/connections/{listed[0]['id']}")), 204)
-    expect(await w.chat("openai/gpt-5", key=key["key"]), 403, "KEY_HAS_NO_CONNECTION")
+    openai = next(each for each in listed if each["provider"] == "openai")
+    expect(await w.owner.delete(w.url(f"/connections/{openai['id']}")), 204)
+    expect(await w.chat("openai/gpt-5", key=key["key"]), 503, "NO_SUITABLE_CONNECTION")
 
 
 @suite.case("TL-108")

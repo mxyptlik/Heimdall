@@ -33,6 +33,7 @@ A missing renewal time is ``None`` ("unknown"), never a made-up date.
 from __future__ import annotations
 
 import hashlib
+import contextlib
 import json
 import re
 import uuid
@@ -2033,6 +2034,7 @@ class PlanUsageStore:
         *,
         workspace: str | None = None,
         at: datetime | None = None,
+        conn: asyncpg.pool.PoolConnectionProxy | None = None,
     ) -> PlanSnapshot:
         """Make a still-active unknown-renewal limit due now without clearing it or its attempts.
 
@@ -2041,7 +2043,8 @@ class PlanUsageStore:
         """
         wanted = self._uuid(connection_id)
         moment = self._now() if at is None else _aware_utc(at)
-        async with self._pool.acquire() as conn, conn.transaction():
+        held = contextlib.nullcontext(conn) if conn else self._pool.acquire()
+        async with held as conn, conn.transaction():
             known = await conn.fetchval(
                 "SELECT 1 FROM core.connections"
                 " WHERE id = $1 AND ($2::text IS NULL OR workspace_id = $2)",

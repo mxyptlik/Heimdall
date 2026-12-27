@@ -353,6 +353,21 @@ async def test_a_switch_from_plan_to_paid_is_checked_and_counted(pool: db.Databa
         await reserve(ledger, workspace, key, 31, paid())
 
 
+@pytest.mark.parametrize(("own", "limit"), [(150, None), (None, 150)])
+async def test_two_plan_calls_that_run_out_together_leave_room_for_one_paid_call(
+    pool: db.Database, own: int | None, limit: int | None
+) -> None:
+    """A plan's hold is no money, so it must not refuse another call's paid fallback."""
+    workspace, key = await ready(pool, cap=0, own=own, limit=limit)
+    ledger = Ledger(pool, 60, True)
+    holds = [await reserve(ledger, workspace, key, 100, paid("plan")) for _ in range(2)]
+    fresh = [Hold(hold.request_id, uuid.uuid4(), key) for hold in holds]
+    await ledger.replace(holds[0], "m2", 100, {}, None, fresh=fresh[0], attribution=paid())
+    with pytest.raises(OverOwnLimit if own else OverKeyLimit):
+        await ledger.replace(holds[1], "m2", 100, {}, None, fresh=fresh[1], attribution=paid())
+    assert (await totals(pool, workspace))[2] == 200  # One paid hold and the plan's.
+
+
 async def test_no_gate_is_left_in_the_database(pool: db.Database) -> None:
     assert await pool.fetchval("SELECT to_regclass('core.plan_gates')") is None
     for name in ("plan_unchecked", "plan_reset", "plan_money", "note_plan_gate"):

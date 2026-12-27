@@ -13,6 +13,7 @@ thread of their own: not the default pool, which DNS uses, nor those that serve 
 import asyncio
 import copy
 import hashlib
+import uuid
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -20,7 +21,7 @@ from datetime import datetime
 from typing import Any, NamedTuple
 from weakref import WeakKeyDictionary
 
-from .choosing import RequestFacts, diagnose_connections
+from .choosing import PlanState, RequestFacts, diagnose_connections
 from .connection_policy import ConnectionPolicy
 from .connection_service import ConnectionService, _without_off, facts_for_request
 from .connections import Connection
@@ -105,14 +106,14 @@ async def servable(
     # A few at a time: each holds a list in memory.
     async with service._listing:
         now = service._now()
+        spent: frozenset[uuid.UUID] = frozenset()
         if at_once and service._plans is not None:
-            spent = {
-                str(each.connection_id)
+            spent = frozenset(
+                uuid.UUID(str(each.connection_id))
                 for each in await service._plans.for_workspace(workspace, at=now)
                 if proves_used_up(effective_at(each, now, backoff=service._backoff))
                 and not availability_at(each, now, backoff=service._backoff).available
-            }
-            stored = tuple(replace(c, enabled=False) if str(c.id) in spent else c for c in stored)
+            )
         shared = await service._stored_offers(stored)
         listed: dict[str, set[str]] = {}
         rows: list[Any] = []
@@ -133,6 +134,7 @@ async def servable(
             service,
             frozen,
             (workspace, rules, policy, at_once),
+            spent,
             stored,
             shared,
             listed,
@@ -145,6 +147,7 @@ def _listed(
     service: ConnectionService,
     frozen: ConnectionService,
     key: _Key,
+    spent: frozenset[uuid.UUID],
     stored: tuple[Connection, ...],
     shared: tuple[Offer, ...],
     listed: Mapping[str, set[str]],
@@ -154,7 +157,7 @@ def _listed(
     """The kept names, or new ones when anything they were worked out from has changed."""
     mine = {c.id for c in stored}
     read = _digest(
-        (now.date(),),
+        (now.date(), sorted(spent)),
         stored,
         shared,
         sorted((provider, sorted(ids)) for provider, ids in listed.items()),
@@ -178,8 +181,10 @@ def _listed(
         if rows:
             assert frozen._base is not None  # noqa: S101 - no rows are read without it
             own = frozen._evaluate(rows, shared, frozen._cards, now.date(), frozen._scores)
-        names = _named(frozen, stored, raw, now, rules, policy)
-        names |= _own(frozen, stored, own, now, rules, policy)
+        # A connection known to be used up gives only what costs nothing, if it is paid by use.
+        plans = {found: PlanState(used_up=True, no_money=True) for found in spent}
+        names = _named(frozen, stored, raw, now, rules, policy, plans)
+        names |= _own(frozen, stored, own, now, rules, policy, plans)
         kept = _Kept(frozen._cards, frozen._scores, read, frozenset(names))
     kept_lists[key] = kept  # Newest last.
     held = sum(len(each.names) for each in kept_lists.values())
@@ -209,6 +214,7 @@ def _own(
     now: datetime,
     rules: Rules,
     policy: ConnectionPolicy,
+    plans: Mapping[uuid.UUID, PlanState],
 ) -> set[str]:
     """The same checks as `_named` for what only the workspace's own lists hold.
 
@@ -227,7 +233,8 @@ def _own(
             open_ = {o.offer.connection for o in offers if o.open_weight()}
             allowed = tuple(offer for offer in allowed if offer.connection in open_)
         if any(
-            diagnose_connections(facts, stored, allowed, {}).choice is not None for facts in asked
+            diagnose_connections(facts, stored, allowed, plans).choice is not None
+            for facts in asked
         ):
             found.add(model)
     return found
@@ -240,6 +247,7 @@ def _named(
     now: datetime,
     rules: Rules,
     policy: ConnectionPolicy,
+    plans: Mapping[uuid.UUID, PlanState],
 ) -> set[str]:
     # A model resting after a refusal comes back by itself, so it stays listed.
     catalog = service._offer_catalog(stored, policy, raw, today=now.date(), resting=False)
@@ -249,7 +257,7 @@ def _named(
         if customer_refuses(model, rules) is not None:
             continue
         for facts in asked:  # A client may use any of the three formats.
-            choice = catalog.diagnose(model, facts, stored).choice
+            choice = catalog.diagnose(model, facts, stored, plans).choice
             if choice is None:
                 continue
             if not rules.open_weights_only or as_card(choice.offer, group.card)["open_weight"]:

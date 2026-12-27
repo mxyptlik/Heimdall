@@ -309,13 +309,15 @@ async def failed_newer_not_sticky(t):
     w = await t.workspace()
     expect(await w.routing(setting="save"), 200)
     first = expect(await turn(w), 200).headers["heimdall-model"]
-    expect(await w.routing(pinned_model=STRONG), 200)
-    t.standin.refuse = lambda r: (500, {"error": {}}, {})
-    assert (await turn(w)).status_code >= 500
-    t.standin.refuse = None
-    expect(await w.routing(pinned_model=None), 200)
-    after = expect(await turn(w), 200).headers["heimdall-model"]
-    assert after == first, (first, after)
+    # A refusal bills nothing, so the failed choice is dropped; a 500 may have billed, so kept.
+    for status, expected in ((400, first), (500, STRONG)):
+        expect(await w.routing(pinned_model=STRONG), 200)
+        t.standin.refuse = lambda r, status=status: (status, {"error": {}}, {})
+        assert (await turn(w)).status_code >= 400
+        t.standin.refuse = None
+        expect(await w.routing(pinned_model=None), 200)
+        after = expect(await turn(w), 200).headers["heimdall-model"]
+        assert after == expected, (status, first, after)
     pending = await t.sql("SELECT count(*) AS n FROM core.requests WHERE state = 'running'")
     assert pending[0]["n"] == 0, pending
 

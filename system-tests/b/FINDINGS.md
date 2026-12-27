@@ -1,5 +1,7 @@
 # Group b findings
 
+Bugfix-3: TL-106, TL-107, TL-177 and TL-232 pass against the case text in docs/test-library.md; the entries below are history.
+
 The assertions below fail on purpose. They have not been bent. Reproduce one with
 `apps/api/.venv/bin/python system-tests/b/<file>.py <TL number>`.
 

@@ -61,6 +61,7 @@ Total cost $0.000000; nothing held. No key value and no prompt in the server log
 
 Seen on the way, not fixed:
 
+- Free OpenRouter check on 335b8d5 (price-0 model): not run at the provider. Heimdall refused it itself (`connection_used_up`, the account has no credit), so no call was made, $0. Fixed in bugfix-3; not yet repeated live.
 - Line 9: Google's error message is kept neither in the reply nor in the log, so the cause of the 404 is unknown. The model is then rested for that workspace for some hours.
 - Line 7: the provider's message is passed to the caller as it is, including a dashboard address that names the provider account.
 
@@ -108,7 +109,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-005 Tool call round trip
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Stand-in returns a tool call, then text.
 - Steps: Send the request, then the tool result, in each format.
@@ -116,7 +117,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-006 Images and files by link and inline
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Common.
 - Steps: Send an image and a PDF in each format.
@@ -270,7 +271,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-025 No model can take it
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: List only text models.
 - Steps: Send an image.
@@ -278,7 +279,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-026 Effort levels
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Models with several efforts.
 - Steps: Send without effort, with each effort, and with an output limit under 8,000.
@@ -302,7 +303,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-029 Move after an hour idle
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Session last used over an hour ago (set in the database).
 - Steps: Change prices so another model is best; send.
@@ -310,7 +311,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-030 No move between tool call and result
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Open tool call.
 - Steps: Make another model cheaper; send the tool result.
@@ -350,7 +351,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-035 Routing warnings
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Common.
 - Steps: Save lists with no image model, no tool model, one company, similar prices.
@@ -374,7 +375,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-038 Score file off, on, broken
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: `HEIMDALL_SCORES_URL` unset, then a stand-in file, then a broken one.
 - Steps: Observe picks.
@@ -416,7 +417,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-043 Reader slow, unsure, broken, or with a per-request fee
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Stand-in variants.
 - Steps: Send requests.
@@ -474,7 +475,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-050 Same model at several providers
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: A model at two paid connections and one plan.
 - Steps: Send `auto` and the model by name.
@@ -498,7 +499,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-053 Plan used up, unknown renewal
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Limit error with no reset time.
 - Steps: Watch checks over time; press `try-now`.
@@ -522,7 +523,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-056 Plan renews
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Conversation moved to paid; plan renewed.
 - Steps: Send the next turn outside and inside a tool loop.
@@ -578,7 +579,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-063 Provider down
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Model at two connections; the first returns 500, times out, refuses the connection.
 - Steps: Send, streamed and not.
@@ -626,7 +627,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-069 `NO_BACKUP_NOW` warning
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Pinned model with its one connection used up.
 - Steps: Save or read routing.
@@ -634,7 +635,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-070 Workspace model lists on and off
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Stand-in lists differ by key.
 - Steps: Run with `HEIMDALL_WORKSPACE_LISTS` 1, then 0, then offer refresh 0.
@@ -642,7 +643,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-071 Model list failures shown (queued list-failures)
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: List read fails: key refused, unreachable, bad reply, too large, unreadable key; then over 7 days old.
 - Steps: View Connections as each role.
@@ -666,7 +667,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-074 Server maker keys set and unset
 
-- Status: [ ]
+- Status: [x] 2026-12-27, bugfix-3
 - Mode: stand-in
 - Setup: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, Google key.
 - Steps: Refresh.
@@ -805,7 +806,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-091 Calls running at once
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Limit 2, slow stand-in.
 - Steps: Send 3 together.
@@ -813,7 +814,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-092 Unknown cost
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Provider omits cost or the call times out.
 - Steps: Send; later make the lookup answer.
@@ -821,7 +822,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-093 Cost calculated from tokens
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Direct adapter returns tokens only.
 - Steps: Send, including cache tokens and a long prompt at the threshold.
@@ -845,7 +846,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-096 Own-key spending on, paid connection
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: On; own limit set.
 - Steps: Send until full, also after a plan switch and as backup.
@@ -853,7 +854,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-097 Own-key spending on, plan connection
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: On; every money limit exhausted.
 - Steps: Send on a plan.
@@ -927,7 +928,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-106 Key model list
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Workspace list and narrower key list.
 - Steps: Call `auto` and a model outside it; then block all of the key's models.
@@ -935,7 +936,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-107 Key connection targets
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Two providers.
 - Steps: Narrow the key to one; send `connection_mode: prefer`.
@@ -1245,7 +1246,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-145 State after restart
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Refused model, plan limit, suspension, sessions.
 - Steps: Restart.
@@ -1385,7 +1386,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-162 Signs and results
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Scripted conversations for each sign.
 - Steps: Read receipts.
@@ -1509,7 +1510,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-177 Excluded host
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Workspace or key connection policy without the judge host.
 - Steps: Send.
@@ -1623,7 +1624,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-191 Overview
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: New and used workspace; own-key spending on and off.
 - Steps: Open it per role.
@@ -1631,7 +1632,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-192 Connect an agent
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: `HEIMDALL_AGENT_URL` set and unset.
 - Steps: Pick each agent; copy.
@@ -1639,7 +1640,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-193 Keys list and key page
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Each role.
 - Steps: Create, limit, models, connections, expiry, pause, replace, revoke.
@@ -1655,7 +1656,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-195 Connections page
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Each provider; plan and paid.
 - Steps: Add with auto switch on and off, rename, disable, reorder, models off, remove.
@@ -1687,7 +1688,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-199 Settings and account pages
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Owner.
 - Steps: Rename, decision model, own-key limit, delete workspace, account usage, sign out everywhere, delete account.
@@ -1703,7 +1704,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-201 Theme, narrow screen, keyboard, screen reader
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: All screens.
 - Steps: Light and dark, 320 px, keyboard only, reduced motion.
@@ -1875,7 +1876,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-222 Two plans run out together, money for one fallback
 
-- Status: [ ]
+- Status: [x] 2026-12-27, bugfix-3
 - Mode: stand-in
 - Setup: Two used-up plans with paid fallback.
 - Steps: Make both fail at the same moment.
@@ -1891,7 +1892,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-224 Late cost correction after a period reset
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Unknown cost yesterday; daily limit.
 - Steps: Deliver the corrected cost today.
@@ -1899,7 +1900,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-225 Two workers look up the same unknown cost
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: OpenRouter or Vercel stand-in.
 - Steps: Both workers get the lookup at once.
@@ -1957,7 +1958,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-232 Older turn succeeds, newer one fails
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: As above.
 - Steps: Fail or cancel the newer pending turn; repeat with a crash.
@@ -1997,7 +1998,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-237 Late list or plan read after re-adding a connection
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Delayed model-list and plan reads.
 - Steps: Delete the connection, add the provider with another key, release the old read.
@@ -2053,7 +2054,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-244 `try-now` races
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Unknown-renewal plan; several workers and admins.
 - Steps: Press `try-now` while the scheduled check runs and a renewal is observed.
@@ -2071,7 +2072,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-246 Plan runs out again, recorded by an old server
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Mixed versions; plan renewed.
 - Steps: Record a new run-out through the old server; then only update the retry schedule.
@@ -2169,7 +2170,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-258 Key expiry, grace and environment key
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: Owner.
 - Steps: Make a never-expiring key, expiry 365 and 366 days, grace 168 and 169 h; edit the environment key.
@@ -2177,7 +2178,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-259 Plan back-off settings
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: `HEIMDALL_PLAN_BACKOFF_START_S`, `_FACTOR`, `_CAP_S` non-default and invalid.
 - Steps: Watch checks, restart mid-schedule.
@@ -2185,7 +2186,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-260 Score file cache
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: `HEIMDALL_SCORES_URL` and `HEIMDALL_SCORES_FILE`.
 - Steps: Custom path; relative path or a directory; unwritable file; restart with a cache and the source down.
@@ -2193,7 +2194,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-261 Address and build settings
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 335b8d5
 - Mode: stand-in
 - Setup: `HEIMDALL_HOST`, `HEIMDALL_PORT`, `HEIMDALL_API_URL`, `HEIMDALL_SITE_URL`, `HEIMDALL_WEB_BUILD_DIR`.
 - Steps: Build and start with non-default values.
@@ -2217,66 +2218,33 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ## Cases not fully run
 
-As of 2026-12-27: stand-ins on server code 888d3ab, and the live run above on 482b9c1. 180 of 263 cases are ticked; 83 are not: 7 failing, 32 partly scripted, 44 not run. Scripts are in `system-tests/`. Backup cases need `pg_dump` and `pg_restore` 16 on `PATH` (unpacked from the PostgreSQL apt packages into `~/.local/pg16`, no sudo).
+As of 2026-12-27: stand-ins on server code 888d3ab, groups of cases again on 335b8d5 and bugfix-3, and the live run above on 482b9c1. 226 of 263 cases are ticked; 37 are not: 1 failing, 14 partly scripted, 22 not run. Scripts are in `system-tests/`. Backup cases need `pg_dump` and `pg_restore` 16 on `PATH` (unpacked from the PostgreSQL apt packages into `~/.local/pg16`, no sudo).
 
 | Case | State | Reason | Needs |
 | --- | --- | --- | --- |
-| TL-005 | partly scripted | chat round trip passed; Responses, Messages and thinking blocks not scripted | script not written |
-| TL-006 | partly scripted | inline image in chat passed; PDFs, links, other formats and the hold size not scripted | script not written |
 | TL-017 | not run | needs the real agents (Claude Code, Codex, OpenCode) installed and set up | tool (installed agents) |
-| TL-025 | not run | named text-only model refused; `auto` with only text models not scripted | script not written |
-| TL-026 | not run | effort kept and lowered; lowering a thinking budget not scripted | script not written |
 | TL-028 | not run | not scripted: needs scripted reader answers per turn and a priced saving; covered in part by apps/api/tests/test_live.py | live call |
-| TL-029 | not run | moved after being removed; a price change after an idle hour is not scripted | script not written |
-| TL-030 | not run | not scripted: needs a way to change prices mid tool loop | script not written |
-| TL-035 | partly scripted | one company, similar prices and no image model passed; NO_TOOLS not scripted | script not written |
-| TL-038 | not run | not scripted: needs a signed or well-formed score file served to the server | script not written |
-| TL-043 | partly scripted | broken and unreadable readers passed; slow, unsure and per-request fee not scripted | script not written |
 | TL-046 | partly scripted | live part not run: OpenRouter refused payment (402) in the live run | provider credit |
-| TL-050 | partly scripted | plan first then cheapest passed; two plans by renewal date not scripted | script not written |
-| TL-053 | partly scripted | unknown renewal and try-now passed; the doubling waits need hours or a moved clock | script not written |
-| TL-056 | partly scripted | moving back between turns passed; inside a tool loop not scripted | script not written |
-| TL-063 | not run | an uncharged 503 moves on; time-outs and refused sockets not scripted | script not written |
-| TL-069 | failing | product failure, see system-tests/a/FINDINGS.md (bugfix-1 has a fix, not run here) | product fix or decision |
-| TL-070 | not run | not scripted: needs per-key stand-in model lists and waiting for the list reader; covered in part by apps/api/tests/test_model_listing.py | script not written |
-| TL-071 | not run | not scripted: model list reader failures; see apps/api/tests/test_list_failures.py | script not written |
 | TL-072 | not run | not scripted: three list reads are an hour apart at the shortest setting | script not written |
-| TL-074 | partly scripted | set and unset passed alone (failed once inside the full file: timing of the restarted server); a cross-host redirect is not scripted | script not written |
 | TL-076 | partly scripted | stand-in part passed; live call refused by OpenRouter (402, payment) | provider credit |
 | TL-077 | partly scripted | stand-in part passed; live Vercel call refused (403, account needs a payment method) | account setup |
 | TL-079 | partly scripted | live call passed on 8b76681 (google/gemini-3.1-flash-lite, cost calculated); not confirmed here that it was streamed and matched Google's token counts | confirm those two |
 | TL-081 | partly scripted | list read refused and zero cost passed; the error to the caller does not name the bad key | product fix or decision |
 | TL-082 | partly scripted | usage windows passed; no call, weekly plan window used up | plan reset |
 | TL-083 | not run | planned model has no Zen offer; substitute qwen3.8-omni-flash refused with 402, cost 0 | provider credit |
-| TL-091 | not run | finish and cancel free the slot; a crashed server's slot is not scripted | script not written |
-| TL-092 | not run | whole hold counted; the later correction by lookup is not scripted | script not written |
-| TL-093 | not run | plain tokens exact; cache tokens and the long-prompt threshold not scripted | script not written |
-| TL-096 | partly scripted | own limit and key limit passed; after a plan switch and as backup not scripted | script not written |
-| TL-097 | not run | plan served with no money left; covered/balance billing sources not scripted | script not written |
 | TL-100 | partly scripted | API behaviour passed; what the page shows needs a browser | browser script |
-| TL-106 | failing | product failure, see b/FINDINGS.md (bugfix-1 has a fix, not run here) | product fix or decision |
-| TL-107 | failing | open: expected code differs, see b/FINDINGS.md | product fix or decision |
 | TL-111 | partly scripted | deleting the environment workspace from the site: it has no site member | script not written |
 | TL-121 | partly scripted | mail over TLS on 587 and 465: the stand-in mail server has no TLS | tool (TLS mail stand-in) |
 | TL-127 | partly scripted | own-key limit while suspended: needs own-key spending on; see money cases | script not written |
 | TL-129 | not run | needs owner: a real Google OAuth client | owner |
 | TL-130 | not run | needs owner: a real mail service | owner |
 | TL-140 | partly scripted | leaving before anything is sent needs a hook inside the server | server hook |
-| TL-145 | partly scripted | refused model and plan limit across restart: see connection cases | script not written |
 | TL-151 | not run | needs a database on a small volume of its own | tool (own disk volume) |
 | TL-159 | not run | CI: needs Docker and a workflow step that is missing | CI |
-| TL-162 | partly scripted | stuck, repeating, bad_call, complaint signs: scripted in apps/api tests | script not written |
 | TL-173 | failing | took 4 to 5 s against a 2 s limit while a suite was running; needs a quiet machine | quiet machine |
 | TL-175 | partly scripted | needs a browser: what the consent screen says | browser script |
-| TL-177 | failing | product failure, see b/FINDINGS.md (bugfix-1 has a fix, not run here) | product fix or decision |
 | TL-185 | not run | not run: OpenRouter refused payment (402) in the live run | provider credit |
 | TL-186 | partly scripted | screen cases passed; the pages' claims must be read against the server | script not written |
-| TL-191 | partly scripted | screen cases passed; own-key spending off not scripted | script not written |
-| TL-192 | partly scripted | screen cases passed; only the snippet and address per agent | script not written |
-| TL-193 | partly scripted | screen cases passed; models, connections, expiry, key limit and revoke in the dialogs not scripted | script not written |
-| TL-195 | partly scripted | screen cases passed; auto switch, disable, reorder, models off, remove, plan and usage lines not scripted | script not written |
-| TL-199 | partly scripted | screen cases passed; own-key spending off not scripted | script not written |
-| TL-201 | partly scripted | screen cases passed; contrast and screen-reader wording not scripted | script not written |
 | TL-204 | not run | speed, load or growth: only smoke-run; needs a quiet machine with no suite running (manager runs it) | quiet machine |
 | TL-205 | not run | speed, load or growth: only smoke-run; needs a quiet machine with no suite running (manager runs it) | quiet machine |
 | TL-206 | not run | speed, load or growth: only smoke-run; needs a quiet machine with no suite running (manager runs it) | quiet machine |
@@ -2289,19 +2257,8 @@ As of 2026-12-27: stand-ins on server code 888d3ab, and the live run above on 48
 | TL-213 | not run | speed, load or growth: only smoke-run; needs a quiet machine with no suite running (manager runs it) | quiet machine |
 | TL-214 | not run | speed, load or growth: only smoke-run; needs a quiet machine with no suite running (manager runs it) | quiet machine |
 | TL-215 | partly scripted | headers passed; the Secure cookie flag needs https | tool (https) |
-| TL-222 | not run | needs two plan providers with usage stand-ins; see apps/api tests | script not written |
 | TL-223 | not run | script not written: needs a moved clock across midnight UTC | script not written |
-| TL-224 | not run | script not written: needs a stored unknown cost from yesterday and a delayed lookup | script not written |
-| TL-225 | not run | script not written: needs two workers on a delayed cost lookup | script not written |
-| TL-232 | failing | open: needs a decision, see b/FINDINGS.md | product fix or decision |
-| TL-237 | not run | script not written: needs delayed list and plan reads | script not written |
-| TL-244 | not run | script not written: needs several workers and a plan usage stand-in | script not written |
-| TL-246 | not run | needs a plan provider's usage stand-in; covered by apps/api tests | script not written |
 | TL-249 | not run | speed, load or growth: only smoke-run; needs a quiet machine with no suite running (manager runs it) | quiet machine |
-| TL-258 | partly scripted | editing the environment key: it belongs to a workspace with no site member | script not written |
-| TL-259 | not run | invalid values stop start-up; waits following the settings and a restart mid-schedule not scripted | script not written |
-| TL-260 | not run | bad paths stop start-up and an unwritable one does not; custom path written and cache used with the source down need a well-formed score file | script not written |
-| TL-261 | partly scripted | HEIMDALL_HOST and HEIMDALL_PORT passed; the website settings need a build | script not written |
 
 ## Early checks for mistakes already made
 
@@ -2317,3 +2274,7 @@ Quick command: see [builder-checklist.md](builder-checklist.md). The full cases 
 | No `NO_BACKUP_NOW` when the pinned model's only plan was used up (TL-069) | The warning reused the model list, which ignores what passes by itself | `test_backup_warning.py` refuses one plan and reads the warning and the list |
 | Blocking all of a key's models answered 400 as if the request were at fault (TL-106) | The key's list was narrowed by the workspace's list but not its blocks | `test_policy_serving.py` blocks them and expects 403 `KEY_HAS_NO_MODEL` |
 | A judge sample dropped for an excluded host was not counted (TL-177) | The policy check returned before anything was recorded | `test_judge.py` checks the skip count for each excluding policy |
+| A price-0 model was refused on a connection with no credit (live OpenRouter) | "Out of money" shut the whole connection | `test_zero_price.py` sends free and priced offers through an empty connection |
+| Two calls running out on a plan together got no paid fallback (TL-222) | Each plan hold, which is no money, counted against the other's money check | `test_own_key_spend.py` moves two plan holds to paid with room for one |
+| 20 `try-now` presses emptied the database pool | A connection held while two more were taken | `test_early_checks.py` reads every block that holds one for a call without `conn=` |
+| A streamed reply said `no-cache`, so a cache could keep it (TL-215) | It named its own header over the guard's default | `test_early_checks.py` reads every `Cache-Control` named in the server |

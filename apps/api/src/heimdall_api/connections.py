@@ -223,8 +223,10 @@ class ConnectionStore:
             raise invalid("A connection name can be at most 100 characters.")
         return label or provider.name
 
-    async def every(self, workspace: str) -> list[Connection]:
-        rows = await self._pool.fetch(
+    async def every(
+        self, workspace: str, conn: asyncpg.pool.PoolConnectionProxy | None = None
+    ) -> list[Connection]:
+        rows = await (conn or self._pool).fetch(
             f"SELECT {_COLUMNS}, ARRAY(SELECT (r.model, r.until)"  # noqa: S608
             "  FROM core.connection_refusals r WHERE r.connection_id = c.id) AS withdrawn"
             " FROM core.connections c WHERE workspace_id = $1"

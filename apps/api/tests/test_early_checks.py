@@ -485,3 +485,50 @@ def test_every_timed_clean_up_is_bounded() -> None:
                 ):
                     unbounded.append(f"{path.name}:{node.name}: {text.value[:60]}")
     assert seen == timed and unbounded == []
+
+
+# --- A request never holds one database connection while it waits for another -------------------
+
+_HOLDS = ("as_member(", ".acquire(")
+
+
+def _second_connections(source: str) -> list[str]:
+    """Awaited calls inside a block that holds a connection which are not given that one."""
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.AsyncWith):
+            continue
+        entered = [ast.unparse(item.context_expr) for item in node.items]
+        if not any(mark in text or text == "member" for text in entered for mark in _HOLDS):
+            continue
+        for part in node.body:
+            for waited in ast.walk(part):
+                if not (isinstance(waited, ast.Await) and isinstance(waited.value, ast.Call)):
+                    continue
+                call = waited.value
+                given = [ast.unparse(a) for a in (*call.args, *(k.value for k in call.keywords))]
+                name = ast.unparse(call.func)
+                on_it = name.startswith(("conn.", "connection.", "runner."))
+                if not (on_it or "conn" in given or name == "apply"):
+                    found.append(name)
+    return found
+
+
+def test_no_block_holding_a_database_connection_waits_for_a_second_one() -> None:
+    found = {
+        f"{path.name}:{name}"
+        for path in SRC.rglob("*.py")
+        for name in _second_connections(path.read_text())
+    }
+    assert found == set(), "pass conn= on: enough callers at once empty the pool and all wait"
+
+
+def test_only_the_model_catalog_may_be_stored_by_a_cache() -> None:
+    """The guard adds `no-store` only where a reply names nothing else, so read every naming."""
+    said = re.compile(r"""["']Cache-Control["']\]?\s*[:=,]\s*["']([^"']*)["']""")
+    found = {
+        (path.name, value) for path in SRC.rglob("*.py") for value in said.findall(path.read_text())
+    }
+    assert {(name, value) for name, value in found if value != "no-store"} == {
+        ("model_list.py", "public, max-age=300")
+    }
