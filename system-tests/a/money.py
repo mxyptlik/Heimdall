@@ -24,6 +24,7 @@ def ok(reply):
 
 
 async def table(t, cap="1", env=None, **limits):
+    await t.clear_model_lists()
     server = await t.start(pool_file=True, **(env or {}))
     return await t.workspace(server, cap=cap, **limits)
 
@@ -66,15 +67,28 @@ async def cap(t):
 
 @suite.case("TL-086")
 async def busy(t):
-    w = await table(t)
-    held = await held_by_one(t, w)
-    await set_cap(w, f"{held + Decimal(COST) + Decimal('0.0001'):.9f}")
-    head = {"Heimdall-Session": "busy"}
-    t.standin.delay = 2
-    running = asyncio.create_task(w.post(PATHS["chat"], CHAT, headers=head))
-    await asyncio.sleep(0.8)
-    second = await w.post(PATHS["chat"], CHAT, headers=head)
-    assert code(second) == (429, "BUDGET_BUSY"), second.text
+    w = await t.workspace()
+    saved = await w.routing(models=[GPT, "openai/gpt-5-mini"])
+    assert saved.status_code == 200, saved.text
+    head = {"Heimdall-Session": "busy", "Heimdall-Task": "change-codebase"}
+    asked = [{"role": "user", "content": "read the file"}]
+    first = ok(await w.post(PATHS["chat"], {"model": "auto", "messages": asked}, headers=head))
+    spent = Decimal((await w.settled())["spent"])
+    t.standin.delay = 3
+    running = asyncio.create_task(w.chat(GPT, max_tokens=8000))
+    for _ in range(40):
+        await asyncio.sleep(0.05)
+        held = Decimal((await w.usage())["held"])
+        if held:
+            break
+    assert held, "nothing was held"
+    await set_cap(w, f"{spent + held + Decimal('0.000001'):.9f}")
+    call = {"id": "c1", "type": "function", "function": {"name": "f", "arguments": "{}"}}
+    asked += [{"role": "assistant", "content": None, "tool_calls": [call]},
+              {"role": "tool", "tool_call_id": "c1", "content": "text"}]  # fmt: skip
+    second = await w.post(PATHS["chat"], {"model": "auto", "max_tokens": 100, "messages": asked},
+                          headers=head)  # fmt: skip
+    assert code(second) == (429, "BUDGET_BUSY"), (first.headers["heimdall-model"], second.text)
     ok(await running)
 
 
@@ -180,7 +194,8 @@ async def at_once(t):
     await asyncio.sleep(0.8)
     for each in left:
         each.cancel()
-    await asyncio.sleep(1)
+    # A call that is not streamed runs to its end for the bill, and holds its slot until then.
+    await asyncio.sleep(6)
     t.standin.delay = 0
     ok(await w.post(PATHS["chat"], CHAT))
     raise Skip("finish and cancel free the slot; a crashed server's slot is not scripted")
@@ -191,7 +206,9 @@ async def unknown_cost(t):
     w = await table(t)
     held = await held_by_one(t, w)
     await t.sql("UPDATE core.workspaces SET spent_nanos = 0 WHERE id = $1", w.id)
-    t.standin.cost = None
+    # No cost and no token counts: nothing to work the cost out from.
+    silent = {k: v for k, v in t.standin.usual("/chat/completions", {}).items() if k != "usage"}
+    t.standin.reply = lambda r: (200, silent, {}) if r["method"] == "POST" else None
     ok(await w.post(PATHS["chat"], CHAT))
     assert Decimal((await w.settled())["spent"]) == held
     raise Skip("whole hold counted; the later correction by lookup is not scripted")

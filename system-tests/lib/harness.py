@@ -504,6 +504,11 @@ class Test:
         finally:
             await conn.close()
 
+    async def clear_model_lists(self) -> None:
+        """A `pool_file` server will not start while any workspace has a saved model list."""
+        if (await self.sql("SELECT to_regclass('core.preferences')"))[0][0]:
+            await self.sql("DELETE FROM core.preferences")
+
     async def _tidy(self) -> None:
         for client in self._open:
             await client.aclose()

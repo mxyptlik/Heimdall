@@ -36,7 +36,8 @@ async def off(t):
     reply = ok(await w.chat("auto", "please translate this made-up sentence"))
     assert reads(t) == []
     assert "task-reader" not in json.dumps(await w.receipt(reply))
-    assert not await t.sql("SELECT 1 FROM core.requests WHERE api = 'task-reader'")
+    assert not await t.sql(
+        "SELECT 1 FROM core.requests WHERE api = 'task-reader' AND workspace_id = $1", w.id)
 
 
 @suite.case("TL-040")
@@ -59,7 +60,8 @@ async def on(t):
     for field in ("new_task", "task_before", "uses_earlier_work"):
         assert any(field in s for s in seen), f"{field} on no receipt"
     await w.settled()
-    assert await t.sql("SELECT 1 FROM core.requests WHERE api = 'task-reader'")
+    assert await t.sql(
+        "SELECT 1 FROM core.requests WHERE api = 'task-reader' AND workspace_id = $1", w.id)
     for name in await t.sql("SELECT tablename FROM pg_tables WHERE schemaname = 'core'"):
         found = await t.sql(f"SELECT 1 FROM core.{name[0]} x WHERE x::text LIKE '%zebra-marker%'")
         assert not found, f"request words stored in core.{name[0]}"
@@ -162,7 +164,8 @@ async def kinds(t):
         assert task in json.dumps(await w.receipt(reply)), f"{task} not on the receipt"
     await w.settled()
     costs = await t.sql("SELECT a.cost_nanos FROM core.attempts a JOIN core.requests r"
-                        " ON r.id = a.request_id WHERE r.api = 'task-reader'")
+                        " ON r.id = a.request_id WHERE r.api = 'task-reader'"
+                        " AND r.workspace_id = $1", w.id)
     assert [r[0] for r in costs] == [1000] * 3, costs
     raise Skip("stand-in part passed; the live OpenRouter part is not run")
 

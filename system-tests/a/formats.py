@@ -21,13 +21,14 @@ def code(reply):
 
 async def table(t, **env):
     """A workspace on a server with the small hand-written table."""
+    await t.clear_model_lists()
     return await t.workspace(await t.start(pool_file=True, **env))
 
 
 async def recorded(w, reply):
     found = await w.receipt(reply)
     assert found["state"] == "succeeded", found
-    assert [a["state"] for a in found["attempts"]] == ["succeeded"], found["attempts"]
+    assert [a["state"] for a in found["attempts"]] == ["settled"], found["attempts"]
     await w.settled()
     return found
 
@@ -143,7 +144,7 @@ async def slow_body(t):
     head = (f"POST /v1/chat/completions HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {w.key}"
             "\r\nContent-Type: application/json\r\nContent-Length: 500\r\n\r\n{")
     writer.write(head.encode())
-    got = await asyncio.wait_for(reader.read(2000), 45)
+    got = await asyncio.wait_for(reader.readuntil(b"}}"), 45)  # headers and body come apart
     writer.close()
     assert b" 408 " in got and b"REQUEST_TOO_SLOW" in got, got[:200]
     assert t.standin.calls == []
@@ -281,6 +282,7 @@ suite.skip("TL-017", "needs the real agents (Claude Code, Codex, OpenCode) insta
 
 @suite.case("TL-018")
 async def health(t):
+    await t.clear_model_lists()
     server = await t.start(pool_file=True)
     assert (await server.client.get("/healthz")).json() == {"status": "ok"}
     admin_name = server.env["HEIMDALL_DATABASE_URL"].rsplit("/", 1)[1]

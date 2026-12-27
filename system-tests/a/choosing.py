@@ -96,6 +96,7 @@ async def weak_list(t):
 
 @suite.case("TL-025")
 async def cannot_take(t):
+    await t.clear_model_lists()
     w = await t.workspace(await t.start(pool_file=True))
     png = "data:image/png;base64,aGVsbG8="
     content = [{"type": "image_url", "image_url": {"url": png}}]
@@ -146,7 +147,7 @@ async def idle(t):
     await listed(w, GPT, MINI)
     head = TASK | {"Heimdall-Session": "idle"}
     first = ok(await w.chat("auto", headers=head))
-    await t.sql("UPDATE core.sessions SET last_used_at = now() - interval '2 hours'")
+    await t.sql("UPDATE core.sessions SET used_at = now() - interval '2 hours'")
     await listed(w, *[m for m in (GPT, MINI, "openai/gpt-5-nano") if m != first])
     second = await w.chat("auto", headers=head)
     assert ok(second) != first, "stayed on a model no longer listed"
@@ -254,9 +255,12 @@ async def training(t):
 
 @suite.case("TL-037")
 async def table_file(t):
+    await t.clear_model_lists()
     server = await t.start(pool_file=True)
     w = await t.workspace(server)
-    assert ok(await w.chat("auto", headers={"Heimdall-Task": "classify"})) == "test/cheap"
+    reply = await w.chat("auto", headers={"Heimdall-Task": "classify"})
+    # The table's rule is the cheapest listed for the task, which is test/plain.
+    assert ok(reply) == "test/plain", (await w.receipt(reply))["decision"]
     catalog = await t.workspace(await t.server())
     await listed(catalog, GPT, MINI)
     log = await t.refuses_to_start(HEIMDALL_POOL_FILE=server.env["HEIMDALL_POOL_FILE"])

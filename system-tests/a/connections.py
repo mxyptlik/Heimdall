@@ -4,6 +4,7 @@ import asyncio
 import json
 import sys
 import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -19,6 +20,11 @@ HOSTS = {
     "opencode-zen": "opencode.ai", "vercel": "ai-gateway.vercel.sh",
 }  # fmt: skip
 RAN_OUT = {"error": {"code": "usage_limit_reached", "message": "usage limit reached"}}
+
+
+def in_an_hour():
+    """x-ratelimit-reset is a time (ISO or epoch milliseconds), not a number of seconds."""
+    return {"x-ratelimit-reset": (datetime.now(UTC) + timedelta(hours=1)).isoformat()}
 
 
 def code(reply):
@@ -140,7 +146,7 @@ async def plan_of(w, made):
 
 @suite.case("TL-052")
 async def used_up_known(t):
-    w, plan, paid = await plan_and_paid(t, {"x-ratelimit-reset": "3600"})
+    w, plan, paid = await plan_and_paid(t, in_an_hour())
     reply = ok(await w.chat(GPT))
     found = await w.receipt(reply)
     assert found["attempts"][-1]["connection_id"] == paid["id"]
@@ -164,7 +170,7 @@ async def used_up_unknown(t):
 
 @suite.case("TL-054")
 async def try_refused(t):
-    w, plan, paid = await plan_and_paid(t, {"x-ratelimit-reset": "3600"})
+    w, plan, paid = await plan_and_paid(t, in_an_hour())
     free = await w.owner.post(w.url(f"/connections/{plan['id']}/try-now"))
     assert code(free) == (409, "NOT_LIMITED"), free.text
     ok(await w.chat(GPT))
@@ -183,14 +189,14 @@ async def retry_after_hint(t):
     assert shown.get("renews_at") is None, f"Retry-After taken as a renewal time: {shown}"
 
 
-@suite.case("TL-056")
+@suite.case("TL-056", seconds=90)
 async def renews(t):
-    w, plan, paid = await plan_and_paid(t, {"x-ratelimit-reset": "3600"})
+    soon = (datetime.now(UTC) + timedelta(seconds=5)).isoformat()
+    w, plan, paid = await plan_and_paid(t, {"x-ratelimit-reset": soon})
     head = {"Heimdall-Session": "renew"}
     assert await served_by(w, headers=head) == paid["id"]
     t.standin.refuse = None
-    past = "now() - interval '1 minute'"
-    await t.sql(f"UPDATE core.plan_usage SET renews_at = {past}, next_check_at = {past}")
+    await asyncio.sleep(32)  # past the stored renewal and the server's own 30 s rest
     assert await served_by(w) == plan["id"], "a new conversation should use the renewed plan"
     assert await served_by(w, headers=head) == plan["id"], "should move back between turns"
     raise Skip("moving back between turns passed; inside a tool loop not scripted")
@@ -198,7 +204,7 @@ async def renews(t):
 
 @suite.case("TL-057")
 async def auto_switch(t):
-    w, plan, paid = await plan_and_paid(t, {"x-ratelimit-reset": "3600"})
+    w, plan, paid = await plan_and_paid(t, in_an_hour())
     path = w.url(f"/connections/{paid['id']}")
     assert (await w.owner.patch(path, json={"auto_switch": False})).status_code == 200
     off = await w.chat(GPT)
@@ -277,7 +283,7 @@ async def policy(t):
     router = await w.connect("openrouter", {GPT: PRICE})
     go = await w.connect("opencode-go", {GPT: PRICE})
     await w.connect("opencode-zen", {GPT: PRICE})
-    target = [{"provider": "openrouter"}]
+    target = [{"kind": "provider", "id": "openrouter"}]
     saved = await w.routing(connection_mode="only", connection_targets=target)
     assert saved.status_code == 200, saved.text
     assert await served_by(w) == router["id"]
@@ -388,7 +394,7 @@ async def no_backup(t):
     plan = await w.connect("opencode-go", {GPT: PRICE})
     saved = await w.routing(pinned_model=GPT)
     assert saved.status_code == 200, saved.text
-    t.standin.refuse = refusing(plan, 429, RAN_OUT, {"x-ratelimit-reset": "3600"})
+    t.standin.refuse = refusing(plan, 429, RAN_OUT, in_an_hour())
     await w.chat("auto")
     shown = await w.owner.get(w.url("/routing"))
     assert "NO_BACKUP_NOW" in shown.text, shown.text[:400]
@@ -423,6 +429,9 @@ async def maker_keys(t):
     keys = {"OPENAI_API_KEY": "sk-made-up-openai-list", "ANTHROPIC_API_KEY": "sk-made-up-ant-list",
             "GEMINI_API_KEY": "sk-made-up-google-list"}
     hosts = {"api.openai.com", "api.anthropic.com", "generativelanguage.googleapis.com"}
+    if (await t.sql("SELECT to_regclass('core.offer_readings')"))[0][0]:
+        # Earlier cases read or stored these lists, so none would be due again yet.
+        await t.sql("UPDATE core.offer_readings SET next_due = NULL, lease_until = NULL, lease_token = NULL")
     server = await t.start(HEIMDALL_OFFER_INTERVAL_S="60", **keys)
     await asyncio.sleep(8)
     read = {r["host"] for r in t.standin.seen}
