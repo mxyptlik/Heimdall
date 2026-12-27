@@ -129,7 +129,7 @@ def _model_of(request: httpx.Request) -> str:
 def _note(p: _Provider, request: httpx.Request, status: int | None, reply: bytes) -> None:
     entry = {"path": request.url.path, "model": _model_of(request), "status": status,
              "sent": _clean(request.content, 2000)}  # fmt: skip
-    if status is None or not 200 <= status < 300:
+    if status is None or not 200 <= status < 300 or "decisions" in str(entry):  # Also what the decision model said.
         entry["reply"] = _clean(reply)
     with p.file.with_name(p.file.name + ".calls.jsonl").open("a") as out:
         out.write(json.dumps(entry) + "\n")

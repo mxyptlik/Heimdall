@@ -41,9 +41,10 @@ import gridlib  # noqa: E402 - takes the keys out of the environment
 from lib.harness import Suite, run  # noqa: E402
 
 suite = Suite()
-if PART == "c":
-    gridlib.OPENROUTER_MODELS += ["nvidia/nemotron-3.5-super-vl:free", "z-ai/glm-5.3:free",
-                                  "google/gemma-4-31b-it:free"]  # fmt: skip
+if PART == "c":  # Models that answered for real in grid A, and one not yet tried.
+    gridlib.OPENROUTER_MODELS[:] = ["liquid/lfm-3-1.7b:free", "recursive/flint-v1.1:free",
+                                    "nvidia/nemotron-3.5-lightning:free",
+                                    "nvidia/nemotron-3.5-super-vl:free"]  # fmt: skip
 if PART == "d":  # Models that answered in grid A, not the one broken upstream.
     gridlib.OPENROUTER_MODELS[:] = ["nvidia/nemotron-3.5-lightning:free", "liquid/lfm-3-1.7b:free"]
 MODELS = {name: [gridlib.WAYS[name].model] for name in NAMES}
@@ -215,9 +216,9 @@ async def setup(t, folder: Path | None, rows: list, head: list):
 
 async def part_c(t, w, counts, connected, rows: list) -> None:
     answered = set()
-    for at, (name, text) in enumerate(TASKS):
-        if at and gridlib.REAL:
-            await asyncio.sleep(8)
+    for name, text in TASKS:
+        if gridlib.REAL:
+            await asyncio.sleep(21)  # The free decision model has a token limit.
         before = len(sent(counts))
         found = await auto(w, text, name == "tool call")
         if found["good"]:
