@@ -23,6 +23,7 @@ from .offer import Offer
 from .offer_catalog import model_for_offer
 from .pool import Choice, Model
 from .provider import data_rule, host_rules
+from .provider_fields import fit_provider
 from .routing import EXPECTED_OUTPUT_TOKENS, Ask, Pin
 from .signs import COMPLAINT, signs
 
@@ -202,6 +203,9 @@ def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules:
     wire.fit_thinking(sent, limit)
     media = rules.media
     wire.prepare(sent, media)
+    left_out, effort_sent = fit_provider(rules.connection_provider, wire, sent)
+    if not effort_sent:
+        effort = None
     payload = serialise(sent)
     most = model.most_tokens(
         len(payload) - media.sent_bytes + OVERHEAD_TOKENS,
@@ -220,8 +224,10 @@ def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules:
     if bridge is not None:
         bridge = replace(bridge, left_out=tuple(sorted(left)))
         decision["translated"] = {"from": fmt.name, "to": "chat"}
-        said = decision.get("ignored_fields") or []
-        decision["ignored_fields"] = [*said, *(n for n in bridge.left_out if n not in said)]
+        left_out = [*bridge.left_out, *left_out]
+    if left_out:
+        named = decision.get("ignored_fields") or []
+        decision["ignored_fields"] = list(dict.fromkeys([*named, *left_out]))
     if rules.offer is not None:
         evidence = {
             "id": rules.offer.id,

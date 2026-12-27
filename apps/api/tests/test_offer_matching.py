@@ -274,9 +274,9 @@ def test_real_reader_offers_match_only_their_exact_card() -> None:
     gemini = by_id(opencode.read_zen(OPENCODE_ZEN, SOURCE_READ_AT), "gemini-3.6-flash")
     assert match_card(gemini, cards.values()) is cards["google/gemini-3.6-flash"]
 
-    # Its short id fits one card and its canonical id another, so ambiguity gives no match.
+    # Its short id fits one card, and its canonical id the dated card of that name: the dated one.
     deepseek = by_id(opencode.read_go(OPENCODE_GO, SOURCE_READ_AT), "deepseek-v4.1-flash")
-    assert match_card(deepseek, cards.values()) is None
+    assert match_card(deepseek, cards.values()) is cards["deepseek/deepseek-v4.1-flash-1214"]
 
     hyphenated = by_id(opencode.read_go(OPENCODE_GO, SOURCE_READ_AT), "claude-haiku-5-5")
     assert match_card(hyphenated, cards.values()) is None

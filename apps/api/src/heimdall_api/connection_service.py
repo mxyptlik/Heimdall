@@ -457,9 +457,12 @@ class ConnectionService:
         except Exception as error:
             log.warning("saving a model refusal failed: %s", type(error).__name__)
 
-    def rest_model(self, connection_id: uuid.UUID, model: str) -> None:
-        """Keep one model off one connection for the short cooldown; its others go on."""
-        until = self._now() + timedelta(seconds=self._cooldown_s)
+    def rest_model(self, connection_id: uuid.UUID, model: str, *, for_s: int | None = None) -> None:
+        """Keep one model off one connection; its others go on.
+
+        For the short cooldown, or longer if the provider asked for a longer wait.
+        """
+        until = self._now() + timedelta(seconds=max(self._cooldown_s, for_s or 0))
         self._model_resting[(connection_id, model)] = until
 
     def not_offered(
@@ -654,6 +657,10 @@ class ConnectionService:
         shared = await self._stored_offers(stored)
         if self._lists is None or self._offers is None or not stored:
             return _View(shared, known=bool(shared))
+        # Some lists need a key, which the server may not have. The user's own is then the
+        # only source, so `auto` picks from it too: the models that have a card.
+        read = {o.connection for o in shared}
+        unread = [c.id for c in stored if c.enabled and c.provider not in read]
         ids = [item.id for item in stored]
         listed = await self._lists.ids(workspace, ids, now)
         shared = tuple(
@@ -661,9 +668,13 @@ class ConnectionService:
         )
         known = bool(shared) or bool(listed)
         names = {name for name in wanted if name is not None and name != AUTO}
-        if not listed or not names or self._base is None:
+        any_carded = AUTO in wanted and bool(unread)
+        if not listed or not (names or any_carded) or self._base is None:
             return _View(shared, known=known)
-        own = await self._lists.offers_named(workspace, ids, now, names)
+        own = await self._lists.offers_named(workspace, ids, now, names) if names else []
+        if any_carded:
+            carded = {str(card["model_id"]) for card in self._cards}
+            own += await self._lists.offers_named(workspace, unread, now, carded)
         if not own:
             return _View(shared, known=known)
         merged = await merge(shared, own, _as_read)
@@ -1237,7 +1248,8 @@ class ConnectionService:
             snapshots = await self._plans.for_workspace(workspace, at=now)
             plans = plan_states(snapshots, now, backoff=self._backoff)
         # A model only this workspace's lists show is never one that `auto` picks by itself:
-        # it is loaded only when the request names it or the workspace has pinned it.
+        # it is loaded only when the request names it or the workspace has pinned it. A provider
+        # whose list the server cannot read at all is the exception (see `_view`).
         view = await self._view(workspace, stored, now, (ask.model, pinned))
         # A big catalog would stall every other request, so it is built in a thread, on a copy
         # of what a refusal may change meanwhile.

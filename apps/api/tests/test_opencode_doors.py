@@ -14,7 +14,7 @@ from heimdall_api.adapters import adapter_for, route_for
 from heimdall_api.choosing import _base_url_matches
 from heimdall_api.connections import BY_ID
 from heimdall_api.formats import FORMATS
-from heimdall_api.formats.base import Outcome
+from heimdall_api.formats.base import Format, Outcome
 from heimdall_api.sources.opencode import _doors
 
 RECORDED = Path(__file__).parent / "recorded"
@@ -44,7 +44,7 @@ def test_every_listed_format_is_declared_at_its_listed_address(provider: str) ->
 
 @pytest.mark.parametrize("provider", sorted(LISTS))
 @pytest.mark.parametrize("fmt", FORMATS, ids=lambda f: f.name)
-async def test_each_format_is_sent_to_the_listed_address(provider: str, fmt) -> None:
+async def test_each_format_is_sent_to_the_listed_address(provider: str, fmt: Format) -> None:
     seen: list[httpx.Request] = []
 
     async def handler(request: httpx.Request) -> httpx.Response:
