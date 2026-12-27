@@ -11,3 +11,4 @@ Run before handing over (seconds; needs `TEST_DATABASE_URL`), from `apps/api`:
 - Timing tests: measure processor time or count calls, not the clock; a clock limit must be run alone (`uv run --locked pytest <file>::<test>`, nothing else running) before it is called a failure.
 - "Can it be served": a warning or status about now counts used-up plans; a model list does not. Test both with one refused plan.
 - Limits and skips: apply blocks as well as lists, and count or explain whatever is dropped.
+- Changed an error code or message? `grep -rn` the old and new text in `apps/api/tests` and run those files.
