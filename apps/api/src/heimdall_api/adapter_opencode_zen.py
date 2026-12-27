@@ -6,6 +6,7 @@ from typing import Any, Protocol, cast
 
 import httpx
 
+from .connections import opencode_call
 from .formats.base import Format
 from .ledger import Usage
 from .provider import ProviderRefused, ProviderUncertain, Upstream, payment_status, read_all
@@ -42,8 +43,7 @@ class OpenCodeZenAdapter:
     async def open(
         self, fmt: Format, body: bytes, *, stream: bool, sent: asyncio.Event | None = None
     ) -> Upstream:
-        if fmt.name != "chat":
-            raise ValueError(f"unsupported format: {fmt.name}")
+        url, extra = opencode_call(self._base, fmt.name, fmt.path)
         started = sent or asyncio.Event()
 
         async def watch(step: str, _: dict[str, Any]) -> None:
@@ -53,10 +53,11 @@ class OpenCodeZenAdapter:
         timeout = httpx.Timeout(self._idle if stream else None, connect=10, pool=30)
         request = self._client.build_request(
             "POST",
-            self._base + fmt.path,
+            url,
             content=_without_openrouter_rules(body),
             headers={
                 **self._headers,
+                **extra,
                 "Content-Type": "application/json",
                 "Accept-Encoding": "identity",
             },

@@ -1,4 +1,4 @@
-"""OpenCode Go: OpenAI-compatible chat with a session header per conversation."""
+"""OpenCode Go: Chat, Messages and Responses, with a session header per conversation."""
 
 import asyncio
 import json
@@ -7,6 +7,7 @@ from typing import Any, Protocol, cast
 
 import httpx
 
+from .connections import opencode_call
 from .formats.base import Format
 from .ledger import Usage
 from .provider import ProviderRefused, ProviderUncertain, Upstream, payment_status, read_all
@@ -87,8 +88,7 @@ class OpenCodeGoAdapter:
     async def open(
         self, fmt: Format, body: bytes, *, stream: bool, sent: asyncio.Event | None = None
     ) -> Upstream:
-        if fmt.name != "chat":
-            raise ValueError(f"OpenCode Go only serves chat completions, not {fmt.name}")
+        url, extra = opencode_call(self._base, fmt.name, fmt.path)
         started = sent or asyncio.Event()
 
         async def watch(step: str, _: dict[str, Any]) -> None:
@@ -99,11 +99,12 @@ class OpenCodeGoAdapter:
         timeout = httpx.Timeout(self._idle if stream else None, connect=10, pool=30)
         request = self._client.build_request(
             "POST",
-            self._base + fmt.path,
+            url,
             content=_without_openrouter_fields(body),
             headers={
                 "Authorization": self._authorization,
                 "x-opencode-session": session,
+                **extra,
                 "Content-Type": "application/json",
                 "Accept-Encoding": "identity",
             },

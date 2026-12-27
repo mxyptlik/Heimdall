@@ -459,13 +459,18 @@ def _check_offer(
             f"The offer has no door for {request.format}.",
         )
     door = next(
-        (door for door in matching_format if _base_url_matches(door.base_url, provider.base_url)),
+        (
+            door
+            for door in matching_format
+            if _base_url_matches(door.base_url, provider.url_for(request.format))
+        ),
         None,
     )
     if door is None:
         return _Blocked(
             "door_base_url_mismatch",
-            f"The offer's {request.format} door does not point at {provider.base_url}.",
+            f"The offer's {request.format} door does not point at"
+            f" {provider.url_for(request.format)}.",
         )
 
     privacy = _privacy_blocked(request, offer)
