@@ -7,17 +7,20 @@ Done means:
 - A rate limit and a used-up plan stop free offers too.
 """
 
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
 import httpx
 import pytest
 
+from heimdall_api.choosing import costs_nothing
 from heimdall_api.connection_policy import ConnectionPolicy
 from heimdall_api.gates import Rules
 from heimdall_api.model_listing import servable
 from heimdall_api.offer import Offer
 from heimdall_api.plan_usage import PlanState, parse_openrouter_credits
+from heimdall_api.sources import openrouter, vercel
 
 from .test_integration_e2e import KEYS, MODEL, Client, offer, running_app
 from .test_policy_serving import X, database_url, two_models
@@ -103,3 +106,32 @@ async def test_a_free_model_behind_an_empty_balance_can_be_served_now(
         service = world.app.state.connection_service
         found = await servable(service, world.workspace, Rules(), ConnectionPolicy(), at_once=True)
         assert found is not None and (X in found) is listed
+
+
+@pytest.mark.parametrize(
+    "unknown",
+    [
+        {"request": "-1"},
+        {"new_fee": "0.01"},
+        {"overrides": [{"min_context": 1000, "prompt": "0.001"}]},
+        {"overrides": [{"min_prompt_tokens": -1, "prompt": "0.001"}]},
+        {"request": "0.01"},
+    ],
+)
+def test_a_price_that_is_not_understood_is_never_free(unknown: dict[str, object]) -> None:
+    free = {"prompt": "0", "completion": "0"}
+    for pricing, costs in ((free, True), (free | unknown, False)):
+        entry = {"id": "a/b", "name": "b", "pricing": pricing}
+        (read,) = openrouter.read_models({"data": [entry]}, datetime.now(UTC)).offers
+        assert costs_nothing(read) is costs, pricing
+
+
+@pytest.mark.parametrize(
+    "unknown",
+    [{"web_search": "-1"}, {"new_fee": "1"}, {"speech_input_character_cost": "0.001"}],
+)
+def test_a_vercel_price_that_is_not_understood_is_never_free(unknown: dict[str, str]) -> None:
+    pricing = {"input": "0", "output": "0"} | unknown
+    entry = {"id": "a/b", "name": "b", "type": "language", "pricing": pricing}
+    (read,) = vercel.read_models({"data": [entry]}, datetime.now(UTC)).offers
+    assert not costs_nothing(read), read.not_understood

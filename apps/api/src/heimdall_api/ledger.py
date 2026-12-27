@@ -4,10 +4,11 @@ A call holds its worst-case cost before it is sent. A known cost replaces the ho
 unknown cost keeps the whole hold as spent, because silence never proves a call was free.
 """
 
+import asyncio
 import hashlib
 import json
 import uuid
-from collections.abc import Collection
+from collections.abc import Awaitable, Callable, Collection
 from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -17,10 +18,16 @@ import asyncpg
 from .db import ANY_DB_ERRORS, BATCH, Database
 
 RESPONSE_TTL_HOURS = 24
+PAID_WAIT_S = 4.0
+"""The longest a refused fallback waits for plan calls to let go of their holds."""
+
+type Pause = Callable[[float], Awaitable[bool]]
+"""Waits that many seconds, or less and answers True when the caller has left."""
 
 
 class OverCap(Exception):
-    pass
+    may_free = False
+    """Only holds of plan calls still running stand in the way, so room may open shortly."""
 
 
 class OverKeyLimit(OverCap):
@@ -1441,33 +1448,20 @@ class Ledger:
                 raise KeyRevoked
         payer = self._own(attribution)
         if payer != "plan":  # No money limit applies to a plan connection.
-            # Nor does a plan call still running count against what pays by use: two that run
-            # out together would each refuse the other its paid fallback.
-            plans = await conn.fetchrow(
-                "SELECT coalesce(sum(held_nanos) FILTER (WHERE own_key), 0)::bigint AS own,"
-                " coalesce(sum(held_nanos) FILTER (WHERE api_key_id = $2), 0)::bigint AS key"
-                " FROM core.attempts WHERE workspace_id = $1 AND state = 'held'"
-                " AND connection_paid_by = 'plan'",
-                workspace,
-                hold.api_key,
-            )
-            assert plans is not None  # noqa: S101 - a sum always gives one row
-            if plans["key"] and not within_limit:
-                within_limit = await conn.fetchval(
-                    "SELECT held_nanos - $2 + greatest(0, spent_nanos - core.covered_of_key(id))"
-                    " <= limit_nanos FROM core.api_keys WHERE id = $1",
-                    hold.api_key,
-                    plans["key"],
-                )
             if not payer:
-                if not limits["within_cap"]:
-                    raise OverCap
-            elif not await conn.fetchval(
-                "SELECT core.own_within_limit($1, $2)", workspace, nanos - plans["own"]
-            ):
-                raise OverOwnLimit
-            if not within_limit:
-                raise OverKeyLimit
+                within = limits["within_cap"]
+            else:
+                within = await conn.fetchval(
+                    "SELECT core.own_within_limit($1, $2)", workspace, nanos
+                )
+            if not (within and within_limit):
+                refused: OverCap = (
+                    OverKeyLimit() if within else OverOwnLimit() if payer else OverCap()
+                )
+                refused.may_free = await self._plan_holds_in_the_way(
+                    conn, hold, workspace, nanos, payer, within, within_limit
+                )
+                raise refused
         running = await conn.fetchval(
             "SELECT count(*) FROM core.attempts WHERE workspace_id = $1 AND state = 'held'",
             workspace,
@@ -1494,6 +1488,56 @@ class Ledger:
             attribution.paid_by if attribution is not None else None,
             attribution.fallback if attribution is not None else False,
             bool(payer),
+        )
+
+    async def _plan_holds_in_the_way(
+        self,
+        conn: asyncpg.pool.PoolConnectionProxy,
+        hold: Hold,
+        workspace: str,
+        nanos: int,
+        payer: str,
+        within: bool,
+        within_limit: bool,
+    ) -> bool:
+        """Whether every limit just passed would hold without the running plan calls' holds.
+
+        It only says whether waiting can help. No limit is ever passed on the strength of it.
+        """
+        plans = await conn.fetchrow(
+            "SELECT coalesce(sum(held_nanos) FILTER (WHERE own_key), 0)::bigint AS own,"
+            " coalesce(sum(held_nanos) FILTER (WHERE NOT own_key), 0)::bigint AS cap,"
+            " coalesce(sum(held_nanos) FILTER (WHERE api_key_id = $2), 0)::bigint AS key"
+            " FROM core.attempts WHERE workspace_id = $1 AND state = 'held'"
+            " AND connection_paid_by = 'plan'",
+            workspace,
+            hold.api_key,
+        )
+        assert plans is not None  # noqa: S101 - a sum always gives one row
+        # The workspace and key already count this hold, and are rolled back with it.
+        if not within:
+            if payer:
+                fits = await conn.fetchval(
+                    "SELECT core.own_within_limit($1, $2)", workspace, nanos - plans["own"]
+                )
+            else:
+                fits = await conn.fetchval(
+                    "SELECT (held_nanos - own_held_nanos) + (spent_nanos - own_spent_nanos)"
+                    " - $2 <= cap_nanos FROM core.workspaces WHERE id = $1",
+                    workspace,
+                    plans["cap"],
+                )
+            if not fits:
+                return False
+        if within_limit:
+            return True
+        return bool(
+            await conn.fetchval(
+                "SELECT held_nanos - $2 + greatest(0, spent_nanos - core.covered_of_key(id))"
+                " <= limit_nanos FROM core.api_keys WHERE id = $1",
+                hold.api_key,
+                plans["key"],
+            )
         )
 
     async def tasks(
@@ -1591,8 +1635,66 @@ class Ledger:
         fresh: Hold,
         attribution: Attribution | None = None,
         memory: ConnectionMemory | None = None,
+        wait: Pause | None = None,
+        until: float | None = None,
     ) -> None:
-        """Swap a call that certainly cost nothing for one to another model, in one step."""
+        """Swap a call that certainly cost nothing for one to another model, in one step.
+
+        With `wait`, a refusal that only running plan calls cause is tried again until `until`
+        on the event loop's clock. No database connection is held in between.
+        """
+        loop = asyncio.get_running_loop()
+        if until is None:
+            until = loop.time() + PAID_WAIT_S
+        pause, yielded = 0.05, False
+        while True:
+            try:
+                await self._swap(
+                    hold,
+                    model,
+                    hold_nanos,
+                    decision,
+                    session,
+                    fresh=fresh,
+                    attribution=attribution,
+                    memory=memory,
+                )
+                return
+            except OverCap as refused:
+                left = until - loop.time()
+                if wait is None or not refused.may_free or left <= 0:
+                    raise
+                if not yielded:
+                    # Two calls that ran out together would otherwise wait for each other.
+                    await self._give_up_hold(hold)
+                    yielded = True
+                if await wait(min(pause, left)):
+                    raise
+                pause = min(pause * 2, 0.5)
+
+    async def _give_up_hold(self, hold: Hold) -> None:
+        """Hold nothing for a call that certainly cost nothing. It stays open."""
+        async with self._pool.acquire(timeout=10) as conn, conn.transaction():
+            attempt = await self._lock(conn, hold.attempt_id)
+            if attempt["state"] != "held":
+                return
+            await self._move(conn, attempt, 0)
+            await conn.execute(
+                "UPDATE core.attempts SET held_nanos = 0 WHERE id = $1", attempt["id"]
+            )
+
+    async def _swap(
+        self,
+        hold: Hold,
+        model: str,
+        hold_nanos: int,
+        decision: dict[str, Any],
+        session: Session | None,
+        *,
+        fresh: Hold,
+        attribution: Attribution | None,
+        memory: ConnectionMemory | None,
+    ) -> None:
         stored = memory or self._memories.get(hold.request_id)
         if stored is None and session is not None and session.connection_id is not None:
             before = (

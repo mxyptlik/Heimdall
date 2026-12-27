@@ -409,7 +409,12 @@ def effective_output_tokens(request: RequestFacts, offer: Offer) -> int:
 
 
 def costs_nothing(offer: Offer) -> bool:
-    """Whether every price of an offer is zero, the prompt's and the answer's among them."""
+    """Whether every price of an offer is zero, the prompt's and the answer's among them.
+
+    A price the reader dropped or did not know is unknown, and unknown is never free.
+    """
+    if any(path.startswith(("pricing", "cost")) for path in offer.not_understood):
+        return False
     named = {price.what for price in offer.prices}
     return {"input", "output"} <= named and all(price.usd == 0 for price in offer.prices)
 

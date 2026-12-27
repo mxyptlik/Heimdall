@@ -192,13 +192,15 @@ def _detail_when(when: When, detail: str | None) -> When:
     return merged if merged is not None else when
 
 
-def _prices(pricing: Mapping[str, Any]) -> tuple[Price, ...]:
+def _prices(pricing: Mapping[str, Any], problems: set[str]) -> tuple[Price, ...]:
     lines: dict[tuple[str, str, When], Price] = {}
 
     def add(what: str, value: Any, per: Unit, when: When, *, per_token: bool = True) -> None:
         usd = money(value, per_token=per_token)
         if usd is not None:
             lines.setdefault((what, per, when), Price(what=what, usd=usd, per=per, when=when))
+        elif value is not None:
+            problems.add(f"pricing.{what}")
 
     def walk(node: Mapping[str, Any], when: When) -> None:
         for key, what in _CORE_PRICES:
@@ -342,6 +344,12 @@ def _one(entry: Mapping[str, Any], read_at: datetime) -> Offer:
     modalities = mapping(entry.get("modalities"))
     reads, writes = read_modalities(entry, modalities)
     zdr, no_training = entry.get("zdr"), entry.get("no_training")
+    problems: set[str] = set()
+    pricing = mapping(entry.get("pricing"))
+    prices = _prices(pricing, problems)
+    # Charged per character, which no price line can say.
+    if (speech := pricing.get("speech_input_character_cost")) is not None and money(speech) != 0:
+        problems.add("pricing.speech_input_character_cost")
     regions = listing(entry.get("regions"))
     deprecated = unix_day(entry.get("deprecated_at"), milliseconds=True)
     stage: Literal["deprecated"] | None = "deprecated" if deprecated is not None else None
@@ -382,8 +390,8 @@ def _one(entry: Mapping[str, Any], read_at: datetime) -> Offer:
             ),
         ),
         paid_by="use",
-        prices=_prices(mapping(entry.get("pricing"))),
-        not_understood=unknown_paths(entry, READ, IGNORED),
+        prices=prices,
+        not_understood=tuple(sorted(set(unknown_paths(entry, READ, IGNORED)) | problems)),
     )
 
 

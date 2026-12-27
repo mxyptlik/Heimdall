@@ -540,7 +540,7 @@ async def test_backup_model_plan_uses_backup_offers_facts() -> None:
         def __init__(self) -> None:
             self.calls: list[Call] = []
 
-        async def whole(self, call: Call) -> Response:
+        async def whole(self, call: Call, request: Any = None) -> Response:
             self.calls.append(call)
             return Response(b"{}", media_type="application/json")
 

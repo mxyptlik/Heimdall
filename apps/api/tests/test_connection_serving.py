@@ -1887,7 +1887,7 @@ async def test_answers_models_auto_choice_through_eligible_connection_offers() -
                 def __init__(self) -> None:
                     self.plans: list[Plan] = []
 
-                async def whole(self, call: Call) -> Response:
+                async def whole(self, call: Call, request: Any = None) -> Response:
                     self.plans.append(call.plan)
                     return Response(b"{}", media_type="application/json")
 

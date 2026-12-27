@@ -39,6 +39,7 @@ from .errors import ApiError
 from .formats import Format, Outcome
 from .judge import Sample
 from .ledger import (
+    PAID_WAIT_S,
     Attribution,
     ConnectionMemory,
     CostSource,
@@ -152,6 +153,9 @@ class Call:
     """Who is asking."""
     sample: Sample | None = field(default=None, repr=False, compare=False)
     """What is held for the judge, if this request was drawn for it."""
+    gone: asyncio.Task[None] | None = field(default=None, repr=False, compare=False)
+    """Done once the caller has left, where something already listens for that."""
+    request: Request | None = field(default=None, repr=False, compare=False)
 
     @property
     def headers(self) -> dict[str, str]:
@@ -467,6 +471,22 @@ async def _caller_gone(request: Request) -> None:
         pass
 
 
+async def _pause(call: "Call", seconds: float) -> bool:
+    """Wait, or less when the caller leaves, and say whether they have."""
+    gone = call.gone
+    if gone is None and call.request is not None:
+        gone = asyncio.create_task(_caller_gone(call.request))
+    if gone is None:
+        await asyncio.sleep(seconds)
+        return False
+    try:
+        done, _ = await asyncio.wait({gone}, timeout=seconds)
+        return bool(done)
+    finally:
+        if gone is not call.gone:
+            gone.cancel()
+
+
 # Answers True when the refusal shows the connection's plan ran out.
 RefusalObserver = Callable[[Plan, ProviderRefused], Awaitable[bool | None]]
 # Given the reply's raw usage and who asked.
@@ -584,8 +604,10 @@ class Calls:
         idle = self._timeout if self._idle_timeout_s is None else self._idle_timeout_s
         return adapter_for(self._client, _in_conversation(plan, plan.route), idle)
 
-    async def whole(self, call: Call) -> Response:
-        # Finishes even if the caller leaves: it is paid for either way.
+    async def whole(self, call: Call, request: Request | None = None) -> Response:
+        # Finishes even if the caller leaves: it is paid for either way. `request` only ends a
+        # wait for room to pay, before anything more is sent.
+        call = replace(call, request=request)
         return await asyncio.shield(self._spawn(self._whole(call)))
 
     async def _whole(self, call: Call) -> Response:
@@ -653,6 +675,7 @@ class Calls:
     async def stream(self, call: Call, request: Request) -> Response:
         """Wait for the provider to accept, then relay its events as they arrive."""
         gone = asyncio.create_task(_caller_gone(request))
+        call = replace(call, gone=gone)
         opening = self._spawn(self._open_stream(call, gone))
         try:
             call, upstream = await asyncio.shield(opening)
@@ -853,7 +876,9 @@ class Calls:
         """After a certain refusal, try another connection first, then a backup model."""
         self._rest_connection(call.plan, exc)
         unpaid: list[str] = []
-        moved = await self._fail_over_connection(call, unpaid)
+        # One wait for room to pay, however many ways are tried.
+        until = asyncio.get_running_loop().time() + PAID_WAIT_S
+        moved = await self._fail_over_connection(call, unpaid, until)
         if moved is not None:
             return moved
         if (
@@ -916,6 +941,8 @@ class Calls:
                         plan.session,
                         fresh=fresh,
                         attribution=plan.attribution,
+                        wait=partial(_pause, call),
+                        until=until,
                     )
                 else:
                     await self._ledger.replace(
@@ -926,6 +953,8 @@ class Calls:
                         plan.session,
                         fresh=fresh,
                         attribution=plan.attribution,
+                        wait=partial(_pause, call),
+                        until=until,
                         memory=plan.connection_memory,
                     )
             except OverCap:
@@ -955,7 +984,7 @@ class Calls:
         return None
 
     async def _fail_over_connection(
-        self, call: Call, unpaid: list[str] | None = None
+        self, call: Call, unpaid: list[str] | None = None, until: float | None = None
     ) -> Call | None:
         """Move to the next eligible connection for the same model after a certain refusal."""
         if (
@@ -1017,6 +1046,8 @@ class Calls:
                         new_plan.session,
                         fresh=fresh,
                         attribution=new_plan.attribution,
+                        wait=partial(_pause, call),
+                        until=until,
                     )
                 else:
                     await self._ledger.replace(
@@ -1027,6 +1058,8 @@ class Calls:
                         new_plan.session,
                         fresh=fresh,
                         attribution=new_plan.attribution,
+                        wait=partial(_pause, call),
+                        until=until,
                         memory=new_plan.connection_memory,
                     )
             except OverCap:

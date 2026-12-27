@@ -533,4 +533,4 @@ class Answers:
             ),
         )
         calls: Calls = self._calls
-        return await (calls.stream(call, request) if stream else calls.whole(call))
+        return await (calls.stream(call, request) if stream else calls.whole(call, request))

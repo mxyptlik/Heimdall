@@ -284,8 +284,10 @@ def _override_when(item: Mapping[str, Any], prefix: str, problems: set[str]) -> 
         return None
 
 
-def _price(what: str, value: Any, per: Unit, when: When) -> Price | None:
+def _price(what: str, value: Any, per: Unit, when: When, problems: set[str]) -> Price | None:
     usd = money(value)
+    if usd is None and value is not None:
+        problems.add(f"cost.{what}")
     return None if usd is None else Price(what=what, usd=usd, per=per, when=when)
 
 
@@ -300,7 +302,7 @@ def _cache_lines(
         read_what = f"{base}_{direction}_cache_read"
         write_what = f"{base}_{direction}_cache_write"
     found: list[Price] = []
-    line = _price(read_what, cache.get("read"), "million_tokens", when)
+    line = _price(read_what, cache.get("read"), "million_tokens", when, problems)
     if line is not None:
         found.append(line)
     write = cache.get("write")
@@ -311,11 +313,11 @@ def _cache_lines(
             if kept is None or applicable is None:
                 problems.add(f"{prefix}.cache.write.{label}")
                 continue
-            line = _price(write_what, value, "million_tokens", applicable)
+            line = _price(write_what, value, "million_tokens", applicable, problems)
             if line is not None:
                 found.append(line)
     elif write is not None:
-        line = _price(write_what, write, "million_tokens", when)
+        line = _price(write_what, write, "million_tokens", when, problems)
         if line is not None:
             found.append(line)
     return found
@@ -330,7 +332,7 @@ def _direction_lines(
         return []
     what = direction if base == "text" else f"{base}_{direction}"
     found: list[Price] = []
-    line = _price(what, node.get("price"), per, When())
+    line = _price(what, node.get("price"), per, When(), problems)
     if line is not None:
         found.append(line)
     found.extend(_cache_lines(base, direction, node.get("cache"), prefix, When(), problems))
@@ -339,8 +341,9 @@ def _direction_lines(
             continue
         when = _override_when(item, prefix, problems)
         if when is None:
+            problems.add(f"{prefix}.overrides[]")
             continue
-        line = _price(what, item.get("price"), per, when)
+        line = _price(what, item.get("price"), per, when, problems)
         if line is not None:
             found.append(line)
         found.extend(_cache_lines(base, direction, item.get("cache"), prefix, when, problems))

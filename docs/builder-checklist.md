@@ -16,5 +16,5 @@ Run before handing over (seconds; needs `TEST_DATABASE_URL`), from `apps/api`:
 - A database that is busy gives 503 with `Retry-After`, never 500; once a hold is placed, release it on `DB_ERRORS` too, not only on `ApiError` (`tests/test_busy_server.py`).
 - A clean-up on a timer changes rows with `Database.batched` (`LIMIT`), never in one statement, and one failing step does not stop the next.
 - A block holding a database connection passes it on (`conn=`) and never waits for a second one.
-- "Used up" is about money or an allowance: check what costs nothing, and that a hold which is not money blocks nobody's money check.
+- "Used up" is about money or an allowance: check what costs nothing. A money check never leaves a running hold out; wait for it to go instead (`Ledger.replace`), and a price that was dropped or unknown is never free.
 - Every reply is `no-store` (the guard adds it) except `/v1/catalog`; never name another `Cache-Control`.

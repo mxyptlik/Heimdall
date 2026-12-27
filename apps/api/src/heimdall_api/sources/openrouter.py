@@ -142,13 +142,16 @@ def _when(item: Mapping[str, Any]) -> When | None:
     return When(**fields) if fields else When()
 
 
-def _prices_from(pricing: Mapping[str, Any], when: When) -> list[Price]:
+def _prices_from(
+    pricing: Mapping[str, Any], when: When, problems: set[str], prefix: str
+) -> list[Price]:
     found: list[Price] = []
     for key, (what, per, per_token, kept) in _PRICE_FIELDS.items():
         if key not in pricing:
             continue
         usd: Decimal | None = money(pricing[key], per_token=per_token)
         if usd is None:
+            problems.add(f"{prefix}.{key}")
             continue
         applicable = when
         if kept is not None:
@@ -159,14 +162,14 @@ def _prices_from(pricing: Mapping[str, Any], when: When) -> list[Price]:
     return found
 
 
-def _prices(pricing: Mapping[str, Any]) -> tuple[Price, ...]:
-    lines = _prices_from(pricing, When())
+def _prices(pricing: Mapping[str, Any], problems: set[str]) -> tuple[Price, ...]:
+    lines = _prices_from(pricing, When(), problems, "pricing")
     for item in listing(pricing.get("overrides")):
-        if not isinstance(item, Mapping):
+        when = _when(item) if isinstance(item, Mapping) else None
+        if when is None:
+            problems.add("pricing.overrides[]")
             continue
-        when = _when(item)
-        if when is not None:
-            lines.extend(_prices_from(item, when))
+        lines.extend(_prices_from(item, when, problems, "pricing.overrides[]"))
     return dedupe_prices(lines)
 
 
@@ -238,6 +241,8 @@ def _one(entry: Mapping[str, Any], read_at: datetime) -> Offer:
     elif params is not None:
         reasoning_supported = reasoning_word
     alias = mapping(entry.get("alias_target"))
+    problems: set[str] = set()
+    prices = _prices(mapping(entry.get("pricing")), problems)
     return Offer(
         connection=CONNECTION,
         id=item_id,
@@ -263,8 +268,8 @@ def _one(entry: Mapping[str, Any], read_at: datetime) -> Offer:
         ),
         doors=_doors(listing(entry.get("endpoints"))),
         paid_by="use",
-        prices=_prices(mapping(entry.get("pricing"))),
-        not_understood=unknown_paths(entry, READ, IGNORED),
+        prices=prices,
+        not_understood=tuple(sorted(set(unknown_paths(entry, READ, IGNORED)) | problems)),
     )
 
 
