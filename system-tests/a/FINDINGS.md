@@ -2,6 +2,8 @@
 
 ## TL-069: no `NO_BACKUP_NOW` when the pinned model's only connection is used up
 
+Passes on 335b8d5.
+
 Expected (test library, and `docs/connection-routing.md`: warns when the pinned model "cannot be
 served now"): reading the routing choices shows the warning. Got `"warnings": []`.
 

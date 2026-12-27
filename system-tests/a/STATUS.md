@@ -26,4 +26,5 @@ Run: `apps/api/.venv/bin/python system-tests/a/<file> TL-000`. Stand-ins only.
 | TL-107 (new wording) | passed | worded.py; b/keys.py still asserts the old code |
 | TL-232 (new wording) | passed | worded.py; b/isolation.py still asserts the old behaviour |
 
-TL-069 (FINDINGS.md) was not part of this round.
+TL-069 (an earlier finding) passes on 335b8d5. TL-074 failed once in the full connections.py run ("read without
+a key"), as the library already records for the full file; it passes alone and is not in this group.
