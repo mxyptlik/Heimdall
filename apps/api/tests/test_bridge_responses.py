@@ -146,3 +146,26 @@ async def test_what_codex_really_sends_is_translated(
         assert results and results[0] == "call_1"
         assert {t["type"] for t in sent["tools"]} == {"function"}
         assert not {"store", "include", "reasoning", "prompt_cache_key"} & set(sent) - {"reasoning"}
+
+
+@pytest.mark.parametrize("name", ["codex-0.180.0-auto", "codex-0.180.0-gpt-5.5"])
+async def test_the_receipt_names_every_codex_tool_that_is_dropped(
+    database_url: str,  # noqa: F811
+    tmp_path: Path,
+    name: str,
+) -> None:
+    turn = json.loads((CLIENTS / f"{name}.json").read_text())[0]
+    async with running_app(database_url, tmp_path) as world:
+        await connected(world)
+        world.upstream.respond = lambda _: streamed({"content": "done"})
+        body = {**turn["body"], "model": MODEL}
+        reply = await world.client.post("/v1/responses", json=body, headers=turn["headers"])
+        found, _ = await receipt_for(world, reply)
+        said = json.dumps(found)
+        kept = {t["function"]["name"] for t in world.upstream.bodies[-1]["tools"]}
+        dropped = [t for t in turn["body"]["tools"] if t.get("name") not in kept]
+        assert dropped
+        for tool in dropped:
+            assert f"tools.{tool['type']}" in said
+            for named in [tool, *tool.get("tools", [])]:
+                assert named.get("name", "") in said

@@ -105,6 +105,20 @@ def _refuse(name: str) -> NoReturn:
     raise invalid(f"'{name}' is not supported: {_REFUSED[name]}")
 
 
+def _dropped(tool: Json) -> str:
+    """How the receipt names a tool that was left out: its kind, its name and what it grouped."""
+
+    def clean(value: Any) -> str:
+        return _NAME.sub("_", str(value))[:40]
+
+    said = f"tools.{clean(tool.get('type'))}"
+    if tool.get("name"):
+        said += f":{clean(tool['name'])}"
+    grouped = tool.get("tools")
+    names = [clean(t["name"]) for t in grouped or [] if isinstance(t, dict) and t.get("name")]
+    return f"{said}({','.join(names)})"[:300] if names else said
+
+
 def keep(value: Any, allowed: Iterable[str], where: str, ignored: list[str]) -> Json:
     """Leave out the fields we do not know, and note their names."""
     if not isinstance(value, dict):
@@ -284,7 +298,7 @@ class Format:
             kind = _NAME.sub("_", str(lost[0].get("type")))[:40]
             raise invalid(f"tools: '{kind}' is not supported, only tools the agent runs itself")
         body["tools"] = kept
-        ignored += [f"tools.{_NAME.sub('_', str(t.get('type')))[:40]}" for t in lost]
+        ignored += [_dropped(t) for t in lost]
 
     def check_tool(self, tool: Json, ignored: list[str]) -> None:
         raise NotImplementedError
