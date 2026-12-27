@@ -162,7 +162,7 @@ async def setup(t, folder: Path | None, rows: list, head: list):
             continue
         counts[name] = gridlib.count_file(name, folder, PART if name == "go" else "")
         ways[name] = (MODELS[name], counts[name])
-    assert len(ways) >= 2, "fewer than two providers have a key"
+    assert len(ways) >= (1 if extra_args["--providers"] and PART == "c" else 2), "fewer than two providers have a key"
     reader = PART == "c" and "openrouter" in ways
     extra = {}
     if reader:
