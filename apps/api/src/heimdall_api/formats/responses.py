@@ -30,6 +30,10 @@ from .base import (
 )
 
 
+def _normal(reply: Json) -> bool:
+    return reply.get("error") is None and reply.get("status") != "failed"
+
+
 class Responses(Format):
     name = "responses"
     path = "/responses"
@@ -157,6 +161,19 @@ class Responses(Format):
         error = {"code": code, "message": message, "billed": "maybe"}
         body = {"type": "response.failed", "response": {"status": "failed", "error": error}}
         return b"event: response.failed\ndata: " + dump(body) + b"\n\n"
+
+    def is_reply(self, said: Any) -> bool:
+        return isinstance(said, dict) and said.get("object") == "response" and _normal(said)
+
+    def is_event(self, name: bytes | None, said: Any) -> bool:
+        kind = said.get("type") if isinstance(said, dict) else None
+        if not isinstance(kind, str) or name not in (None, kind.encode()):
+            return False
+        typed = kind.startswith("response.") and not kind.endswith((".failed", ".error"))
+        if not (typed or kind in ("keepalive", "ping")):
+            return False
+        reply = said.get("response")
+        return said.get("error") is None and (not isinstance(reply, dict) or _normal(reply))
 
     def read(self, data: Any, outcome: Outcome) -> None:
         if not isinstance(data, dict):

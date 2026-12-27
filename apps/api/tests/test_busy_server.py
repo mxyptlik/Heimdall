@@ -18,6 +18,7 @@ from heimdall_api import db
 from heimdall_api.app import create_app
 from heimdall_api.calls import Call, Calls
 from heimdall_api.config import load_settings
+from heimdall_api.db import DB_ERRORS
 from heimdall_api.errors import ApiError
 from heimdall_api.formats.chat import Chat
 from heimdall_api.ledger import Hold, Ledger
@@ -212,3 +213,25 @@ async def test_an_unreachable_database_is_a_connection_error(
     monkeypatch.setattr(asyncpg, "connect", fails(OSError("Multiple exceptions: a, b")))
     with pytest.raises(ConnectionError):
         await db.connect("postgresql://nobody@127.0.0.1:1/none")
+
+
+def test_only_an_unusable_database_counts_as_busy() -> None:
+    errors = asyncpg.exceptions
+    for busy in (
+        errors.ConnectionDoesNotExistError,
+        errors.CannotConnectNowError,
+        errors.AdminShutdownError,
+        errors.TooManyConnectionsError,
+        errors.QueryCanceledError,
+        errors.LockNotAvailableError,
+        errors.DeadlockDetectedError,
+        errors.SerializationError,
+    ):
+        assert issubclass(busy, DB_ERRORS), busy
+    for bug in (
+        errors.UndefinedColumnError,
+        errors.PostgresSyntaxError,
+        errors.UniqueViolationError,
+        errors.RaiseError,
+    ):
+        assert not issubclass(bug, DB_ERRORS), bug

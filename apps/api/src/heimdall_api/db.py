@@ -30,11 +30,25 @@ HEAVY_WAIT_S = 10
 DB_ERRORS = (
     OSError,
     TimeoutError,
-    asyncpg.PostgresError,
+    asyncpg.PostgresConnectionError,
     asyncpg.InterfaceError,
     asyncpg.InternalClientError,  # raised when a connection dies between two steps
+    asyncpg.exceptions.InsufficientResourcesError,  # too many connections, disk or memory full
+    asyncpg.exceptions.OperatorInterventionError,  # shutting down, starting, statement timeout
+    asyncpg.exceptions.TransactionRollbackError,  # deadlock, serialization
+    asyncpg.exceptions.LockNotAvailableError,
+    asyncpg.exceptions.IdleInTransactionSessionTimeoutError,
+    asyncpg.exceptions.IdleSessionTimeoutError,
+    asyncpg.exceptions.ReadOnlySQLTransactionError,  # writing to a standby during a failover
+    asyncpg.exceptions.PostgresSystemError,
+    asyncpg.exceptions.ObjectNotInPrerequisiteStateError,  # not accepting connections
+    asyncpg.exceptions.InvalidCatalogNameError,  # the database is not there
+    asyncpg.exceptions.InvalidAuthorizationSpecificationError,  # the login is refused
 )
-"""What counts as the database failing, wherever only the database can have raised it."""
+"""The database cannot be used now, wherever only the database can have raised these. A fault in
+a statement or in the data is not one of them."""
+ANY_DB_ERRORS = (*DB_ERRORS, asyncpg.PostgresError)
+"""For work that must go on, or tidy up, whatever the database said."""
 NOT_AN_OUTAGE: tuple[type[Exception], ...] = (
     asyncpg.DataError,  # a value that cannot be sent or stored is a fault here
     asyncpg.exceptions._base.DataError,

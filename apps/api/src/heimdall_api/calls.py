@@ -33,7 +33,7 @@ from .connection_policy import ConnectionPolicy
 from .connection_service import MODEL_RETRY_S, PROVIDER_BUSY, ConnectionService
 from .connections import BY_ID
 from .costs import cost_of
-from .db import DB_ERRORS
+from .db import ANY_DB_ERRORS, DB_ERRORS
 from .errors import ApiError
 from .formats import Format, Outcome
 from .judge import Sample
@@ -338,6 +338,11 @@ def _why(exc: ProviderRefused) -> str:
 _FAILED = "The provider failed part-way."
 # Auth and transient refusals: the connection cools down and another model may still answer.
 # Request faults (400, 413, 422) are the caller's request, so they never rest the connection.
+_SSE_NUMBER = re.compile(rb"(id|retry): ?[0-9]{0,20}")
+_SSE_FIELD = re.compile(rb"[A-Za-z_-]{1,40}(:.*)?")
+# Keep-alives such as ": keep-alive" and ": OPENROUTER PROCESSING": words, no digits or links.
+_PLAIN_COMMENT = re.compile(rb":[A-Za-z _-]{0,40}")
+_PLAIN_KIND = re.compile(r"[a-z_.]{1,60}")
 _SECONDS = re.compile(r"[0-9]{1,20}(\.[0-9]{1,9})?")
 _UNAVAILABLE = frozenset({None, 401, 403, 404, 408, 425, 429, 500, 502, 503, 504, 529})
 # What one request can bring about: the model or what was asked, not the key or the provider.
@@ -365,17 +370,86 @@ def _reported(error: object, plan: Plan) -> ApiError:
     return _provider_error(refused, plan, midstream=True)
 
 
-def _without_their_error(call: Call, event: bytes, data: bytes) -> bytes:
-    """The event as it came, unless it reports an error: a provider's words may name an account."""
-    said: Any = None
-    if data != b"[DONE]":
-        said = json.loads(data)  # Already read once, so it parses.
-    alone = Outcome()
-    call.fmt.read_event(data, alone)
-    error = _error_in(said)
-    if not (alone.failed or error or b"event: error" in event.splitlines()):
-        return event
-    ours = _reported(error or said, call.plan)
+def _error_shaped(name: bytes | None, said: object) -> bool:
+    """Whether an event reports an error, in any place one of the formats puts it."""
+    if name == b"error":
+        return True
+    if not isinstance(said, dict):
+        return False
+    if said.get("type") in ("error", "response.failed", "response.error") or _error_in(said):
+        return True
+    response, message, choices = said.get("response"), said.get("message"), said.get("choices")
+    if isinstance(message, dict) and message.get("error"):
+        return True
+    if isinstance(response, dict) and response.get("status") == "failed":
+        return True
+    return isinstance(choices, list) and any(
+        isinstance(c, dict) and c.get("finish_reason") == "error" for c in choices
+    )
+
+
+def _screened(fmt: Format, event: bytes) -> bytes | None:
+    """What to pass on of an event: all of it, a part, nothing, or None for a provider's error.
+
+    What is not recognised is left out. A comment that is more than plain words is emptied, as
+    its text could name an account.
+    """
+    kept: list[bytes] = []
+    names: list[bytes] = []
+    fields = strange = 0
+    for line in event.splitlines(keepends=True):
+        text = line.rstrip(b"\r\n")
+        if text.startswith(b":"):
+            if not _PLAIN_COMMENT.fullmatch(text):
+                line = b":" + line[len(text) :]
+        elif text.startswith(b"data:"):
+            fields += 1
+        elif text.startswith(b"event:"):
+            fields += 1
+            names.append(text[6:].removeprefix(b" "))
+        elif text and not _SSE_NUMBER.fullmatch(text):
+            if not _SSE_FIELD.fullmatch(text):
+                strange += 1
+            continue  # A field that SSE clients ignore.
+        kept.append(line)
+    name = names[-1] if names else None
+    data = data_of(event)
+    said: object = None
+    if data is not None and data != b"[DONE]":
+        try:
+            said = json.loads(data)
+        except (ValueError, RecursionError):
+            return None
+    if _error_shaped(name, said) or (strange and not fields):  # the latter: no stream at all
+        return None
+    if data is None:
+        known = not names
+    elif data == b"[DONE]":
+        known = name is None
+    else:
+        known = len(names) <= 1 and fmt.is_event(name, said)
+    return b"".join(kept) if known else b""
+
+
+def _kind(event: bytes) -> str:
+    """The type of a left out event for the log, only when it looks like nothing but a type."""
+    try:
+        kind = json.loads(data_of(event) or b"")["type"]
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return "no type"
+    plain = isinstance(kind, str) and _PLAIN_KIND.fullmatch(kind)
+    return str(kind) if plain else "an odd type"
+
+
+def _in_its_place(call: Call, event: bytes) -> bytes:
+    """Our own error event, for one that reports an error or is no stream."""
+    data = data_of(event)
+    found: object = None
+    if data is not None:
+        with suppress(ValueError, RecursionError):
+            found = json.loads(data)
+    said = _error_in(found) or found or event.decode(errors="replace")
+    ours = _reported(said, call.plan)
     return call.fmt.error_event(ours.code, ours.message)
 
 
@@ -530,9 +604,11 @@ class Calls:
             except ApiError:
                 await self._release(call, "PROVIDER_REFUSED")
                 raise
-            except DB_ERRORS as error:  # Refused, so nothing is owed: free the hold.
+            except ANY_DB_ERRORS as error:  # Refused, so nothing is owed: free the hold.
                 await self._release(call, "PROVIDER_REFUSED")
-                raise ledger_down() from error
+                if isinstance(error, DB_ERRORS):
+                    raise ledger_down() from error
+                raise
             if backup is not None:
                 return await self._whole(backup)
             await self._release(call, "NO_PRIVATE_HOST" if exc.privacy else "PROVIDER_REFUSED")
@@ -549,12 +625,10 @@ class Calls:
             await self._note_id(call, getattr(exc, "generation_id", None))
             await self._finish(call, outcome, "unknown", "PROVIDER_FAILED", None)
             raise ApiError(502, "PROVIDER_FAILED", _FAILED, billed="maybe") from exc
-        if outcome.failed or not outcome.finished:
+        reply = json.loads(content)
+        if outcome.failed or not outcome.finished or not call.fmt.is_reply(reply):
             await self._finish(call, outcome, "unknown", "PROVIDER_FAILED", None)
-            said = _error_in(json.loads(content))
-            if said is not None:
-                raise _reported(said, call.plan)
-            raise ApiError(502, "PROVIDER_FAILED", _FAILED, billed="maybe")
+            raise _reported(_error_in(reply) or reply, call.plan)
         await self._finish(call, outcome, "succeeded", None, content)
         await self._succeed(call, outcome)
         after = None
@@ -608,7 +682,7 @@ class Calls:
                 self._mark_attempted(call.plan)
                 try:
                     moved = await self._fail_over_connection(call)
-                except (ApiError, *DB_ERRORS):
+                except (ApiError, *ANY_DB_ERRORS):
                     moved = None
                 if moved is not None:
                     return await self._open_stream(moved, gone)
@@ -631,9 +705,11 @@ class Calls:
             except ApiError:
                 await self._release(call, "PROVIDER_REFUSED")
                 raise
-            except DB_ERRORS as error:
+            except ANY_DB_ERRORS as error:
                 await self._release(call, "PROVIDER_REFUSED")
-                raise ledger_down() from error
+                if isinstance(error, DB_ERRORS):
+                    raise ledger_down() from error
+                raise
             if backup is not None:
                 return await self._open_stream(backup, gone)
             await self._release(call, "NO_PRIVATE_HOST" if exc.privacy else "PROVIDER_REFUSED")
@@ -695,17 +771,35 @@ class Calls:
         self, call: Call, upstream: Upstream, outcome: Outcome, kept: bytearray, send: Send
     ) -> None:
         splitter = Splitter()
+        told = False  # whether the caller has had our error event, after which nothing follows
+        left_out = False
+
+        async def pass_on(event: bytes) -> None:
+            if event:
+                if call.keep_reply:
+                    kept.extend(event)
+                await send({"type": "http.response.body", "body": event, "more_body": True})
 
         async def relay(event: bytes) -> None:
+            nonlocal told, left_out
+            out = b"" if told else _screened(call.fmt, event)
+            if out is None:
+                told, out = True, _in_its_place(call, event)
+            elif not out and not told and not left_out:
+                left_out = True
+                log.warning("left out an event from %s: %s", _logged(call.plan), _kind(event))
             data = data_of(event)
             if data is not None:
-                call.fmt.read_event(data, outcome)
+                try:
+                    call.fmt.read_event(data, outcome)
+                except (ValueError, ArithmeticError, RecursionError):
+                    await pass_on(out)
+                    raise
                 if call.sample is not None:
                     call.sample.event(data)
-                event = _without_their_error(call, event, data)
-            if call.keep_reply:
-                kept.extend(event)
-            await send({"type": "http.response.body", "body": event, "more_body": True})
+                if outcome.failed and not told:  # failed by the format's own reading
+                    told, out = True, _in_its_place(call, event)
+            await pass_on(out)
 
         try:
             async with asyncio.timeout(self._timeout):
@@ -726,7 +820,7 @@ class Calls:
             log.warning("stream ended early: %s", type(exc).__name__)
         except OSError:
             return  # the caller's connection broke while writing
-        if not outcome.finished and not outcome.failed:
+        if not told and (outcome.failed or not outcome.finished):
             # The provider vanished: say so, rather than let a cut answer look complete.
             event = call.fmt.error_event("PROVIDER_FAILED", _FAILED)
             with suppress(OSError):
@@ -823,7 +917,7 @@ class Calls:
                 continue  # A cheaper one may still fit.
             except (Suspended, KeyRevoked, TooManyRunning, LookupError):
                 return None
-            except DB_ERRORS:
+            except ANY_DB_ERRORS:
                 # It may have been saved all the same, and will not be sent.
                 if plan.connection_memory is None:
                     await book(partial(self._ledger.undo, fresh, plan.session))
@@ -927,7 +1021,7 @@ class Calls:
                 continue
             except (Suspended, KeyRevoked, TooManyRunning, LookupError):
                 return None
-            except DB_ERRORS:
+            except ANY_DB_ERRORS:
                 if new_plan.connection_memory is None:
                     await book(partial(self._ledger.undo, fresh, new_plan.session))
                 else:

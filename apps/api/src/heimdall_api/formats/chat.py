@@ -32,6 +32,17 @@ from .base import (
 )
 
 
+def _normal(said: Json) -> bool:
+    """No error beside the answer or inside a choice."""
+    choices = said.get("choices")
+    if said.get("error") is not None or not (choices is None or isinstance(choices, list)):
+        return False
+    return all(
+        isinstance(c, dict) and c.get("error") is None and c.get("finish_reason") != "error"
+        for c in choices or ()
+    )
+
+
 class Chat(Format):
     name = "chat"
     path = "/chat/completions"
@@ -175,6 +186,15 @@ class Chat(Format):
             "choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": "error"}],
         }
         return b"data: " + dump(body) + b"\n\n"
+
+    def is_reply(self, said: Any) -> bool:
+        return isinstance(said, dict) and bool(said.get("choices")) and _normal(said)
+
+    def is_event(self, name: bytes | None, said: Any) -> bool:
+        if name not in (None, b"message") or not isinstance(said, dict):
+            return False
+        chunk = isinstance(said.get("choices"), list) or isinstance(said.get("usage"), dict)
+        return chunk and _normal(said)
 
     def read_event(self, data: bytes, outcome: Outcome) -> None:
         if data == b"[DONE]":

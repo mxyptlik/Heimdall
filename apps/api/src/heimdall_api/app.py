@@ -28,7 +28,7 @@ from .catalog import SCORECARD, read_cards
 from .config import ConfigError, Settings, load_settings
 from .connection_service import ConnectionService
 from .connections import ConnectionStore
-from .db import DB_ERRORS, NOT_AN_OUTAGE, busy_reply
+from .db import ANY_DB_ERRORS, DB_ERRORS, NOT_AN_OUTAGE, busy_reply
 from .discovery import Discovered
 from .errors import ApiError, invalid
 from .formats import FORMATS, Format
@@ -465,7 +465,7 @@ def create_app(settings: Settings) -> FastAPI:
                     async with asyncio.timeout(READY_S):
                         await app.state.ledger.pool.fetchval("SELECT 1")
                     checked = (clock(), True)
-                except (*DB_ERRORS, TimeoutError):
+                except (*ANY_DB_ERRORS, TimeoutError):
                     checked = (clock(), False)
         status = "ok" if checked[1] else "unavailable"
         return JSONResponse({"status": status}, status_code=200 if checked[1] else 503)

@@ -363,6 +363,16 @@ class Format:
         """Note what one event, or a whole reply, says about cost and completion."""
         raise NotImplementedError
 
+    # What may be passed on to the caller. Whatever these do not recognise is taken to be a
+    # provider's error, which may name an account.
+    def is_reply(self, said: Any) -> bool:
+        """Whether a whole reply is a normal one, with no error in it."""
+        raise NotImplementedError
+
+    def is_event(self, name: bytes | None, said: Any) -> bool:
+        """Whether one event's data, under this event name, is part of a normal stream."""
+        raise NotImplementedError
+
     def read_event(self, data: bytes, outcome: Outcome) -> None:
         self.read(json.loads(data, parse_float=Decimal), outcome)
 

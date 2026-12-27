@@ -31,7 +31,7 @@ from .connection_service import (
 from .connection_service import (
     named_connection as parse_named_connection,
 )
-from .db import DB_ERRORS
+from .db import ANY_DB_ERRORS
 from .errors import ApiError, invalid
 from .formats import Format, Json
 from .gates import customer_refuses
@@ -506,7 +506,7 @@ class Answers:
                         attribution=plan.attribution,
                         memory=memory,
                     )
-                except DB_ERRORS:
+                except ANY_DB_ERRORS:
                     # It may have been saved all the same, and nothing will be sent for it.
                     if memory is not None and plan.connection_id is not None:
                         memory.attempted.discard(plan.connection_id)

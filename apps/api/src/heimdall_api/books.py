@@ -10,7 +10,7 @@ import httpx
 from .access import Access, suspended, unauthenticated
 from .adapters import LOOKUP_PROVIDERS, Adapter
 from .connection_service import ConnectionService
-from .db import DB_ERRORS, busy_reply
+from .db import ANY_DB_ERRORS, DB_ERRORS, busy_reply
 from .errors import ApiError
 from .leaving import erase_deleted
 from .ledger import (
@@ -118,7 +118,7 @@ async def _try(action: Callable[[], Awaitable[None]], delays: Iterable[float]) -
         try:
             await action()
             return True
-        except DB_ERRORS as exc:
+        except ANY_DB_ERRORS as exc:
             log.warning("ledger write failed: %s", type(exc).__name__)
     log.error("outcome not recorded; the full hold stays counted against the cap")
     return False

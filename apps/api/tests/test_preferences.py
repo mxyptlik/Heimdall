@@ -13,8 +13,8 @@ from fastapi.responses import JSONResponse
 
 from heimdall_api import db
 from heimdall_api.access import Access, Key, Limits, Person, digest
-from heimdall_api.books import DB_ERRORS
 from heimdall_api.connection_policy import ConnectionTarget
+from heimdall_api.db import DB_ERRORS
 from heimdall_api.errors import ApiError
 from heimdall_api.gates import Rules
 from heimdall_api.people import Wishes

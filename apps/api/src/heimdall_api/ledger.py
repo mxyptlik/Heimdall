@@ -14,7 +14,7 @@ from typing import Any, Literal
 
 import asyncpg
 
-from .db import BATCH, DB_ERRORS, Database
+from .db import ANY_DB_ERRORS, BATCH, Database
 
 RESPONSE_TTL_HOURS = 24
 
@@ -2100,7 +2100,7 @@ class Ledger:
                         ending = Ending("unknown", "ABANDONED")
                         await self._end(conn, attempt["request_id"], ending)
                         swept += 1
-        except DB_ERRORS as exc:
+        except ANY_DB_ERRORS as exc:
             failed = exc
         try:
             await self._pool.batched(
@@ -2108,7 +2108,7 @@ class Ledger:
                 "core.requests x WHERE x.response IS NOT NULL AND x.response_expires_at <= now() "
                 "LIMIT $1 FOR UPDATE SKIP LOCKED))"
             )
-        except DB_ERRORS as exc:
+        except ANY_DB_ERRORS as exc:
             failed = failed or exc
         try:
             await self._pool.batched(
@@ -2116,7 +2116,7 @@ class Ledger:
                 "x WHERE x.used_at < now() - interval '30 days' AND x.written_by_request IS NULL "
                 "LIMIT $1 FOR UPDATE SKIP LOCKED))"
             )
-        except DB_ERRORS as exc:
+        except ANY_DB_ERRORS as exc:
             failed = failed or exc
         try:
             await self._pool.batched(
@@ -2124,7 +2124,7 @@ class Ledger:
                 "core.session_connections x WHERE x.updated_at < now() - interval '30 days' AND "
                 "x.written_by_request IS NULL LIMIT $1 FOR UPDATE SKIP LOCKED))"
             )
-        except DB_ERRORS as exc:
+        except ANY_DB_ERRORS as exc:
             failed = failed or exc
         try:
             await self._pool.batched(
@@ -2134,7 +2134,7 @@ class Ledger:
                 "WHERE r.id = x.written_by_request AND r.state = 'running') LIMIT $1 FOR UPDATE "
                 "SKIP LOCKED))"
             )
-        except DB_ERRORS as exc:
+        except ANY_DB_ERRORS as exc:
             failed = failed or exc
         try:
             await self._pool.batched(
@@ -2146,7 +2146,7 @@ class Ledger:
                 "core.requests r WHERE r.id = x.written_by_request AND r.state = 'running') LIMIT "
                 "$1 FOR UPDATE SKIP LOCKED))"
             )
-        except DB_ERRORS as exc:
+        except ANY_DB_ERRORS as exc:
             failed = failed or exc
         try:
             await self._pool.batched(
@@ -2158,7 +2158,7 @@ class Ledger:
                 "EXISTS (SELECT 1 FROM core.requests r WHERE r.id = x.written_by_request AND "
                 "r.state = 'running') LIMIT $1 FOR UPDATE SKIP LOCKED))"
             )
-        except DB_ERRORS as exc:
+        except ANY_DB_ERRORS as exc:
             failed = failed or exc
         try:
             await self._pool.batched(
@@ -2167,7 +2167,7 @@ class Ledger:
                 "EXISTS (SELECT 1 FROM core.requests r WHERE r.id = x.written_by_request AND "
                 "r.state = 'running') LIMIT $1 FOR UPDATE SKIP LOCKED))"
             )
-        except DB_ERRORS as exc:
+        except ANY_DB_ERRORS as exc:
             failed = failed or exc
         if failed is not None:
             raise failed

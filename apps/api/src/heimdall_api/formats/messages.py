@@ -39,6 +39,17 @@ class _WriteCounts:
     malformed: bool = False
 
 
+_EVENTS = (
+    "message_start",
+    "content_block_start",
+    "content_block_delta",
+    "content_block_stop",
+    "message_delta",
+    "message_stop",
+    "ping",
+)
+
+
 class Messages(Format):
     name = "messages"
     path = "/messages"
@@ -215,6 +226,19 @@ class Messages(Format):
     def error_event(self, code: str, message: str) -> bytes:
         body = self.error_body(code, message, "maybe", 502)
         return b"event: error\ndata: " + dump(body) + b"\n\n"
+
+    def is_reply(self, said: Any) -> bool:
+        return (
+            isinstance(said, dict) and said.get("type") == "message" and said.get("error") is None
+        )
+
+    def is_event(self, name: bytes | None, said: Any) -> bool:
+        if not isinstance(said, dict) or said.get("error") is not None:
+            return False
+        kind, message = said.get("type"), said.get("message")
+        if kind not in _EVENTS or name not in (None, str(kind).encode()):
+            return False
+        return not isinstance(message, dict) or message.get("error") is None
 
     def read(self, data: Any, outcome: Outcome) -> None:
         kind = data.get("type") if isinstance(data, dict) else None

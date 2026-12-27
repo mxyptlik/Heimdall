@@ -36,7 +36,8 @@ NORMAL = b': keep-alive\n\ndata: {"object":"chat.completion.chunk",  "choices":[
 
 class Reply:
     def __init__(self, content: bytes) -> None:
-        self.content, self.headers = content, {}
+        self.content = content
+        self.headers: dict[str, str] = {}
         self.is_stream_consumed = False
 
     async def aiter_raw(self) -> Any:
@@ -77,9 +78,10 @@ async def test_a_plain_reason_is_kept_for_the_callers_own_connection_only() -> N
     assert b"overloaded" not in servers
 
 
-async def test_other_chunks_pass_byte_for_byte() -> None:
+async def test_other_chunks_pass_byte_for_byte_() -> None:
     said, outcome = await pump(Chat(), NORMAL + b"data: [DONE]\n\n", None)
-    assert said == NORMAL + b"data: [DONE]\n\n" and outcome.finished
+    expected = NORMAL + b"data: [DONE]\n\n"
+    assert said == expected and outcome.finished
 
 
 @pytest.mark.parametrize("connection", [None, uuid.uuid4()])
