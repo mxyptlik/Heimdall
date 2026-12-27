@@ -104,8 +104,9 @@ async def delete_account(access: Access, pool: Database, person: Person, typed: 
 
 async def erase_deleted(pool: Database) -> None:
     """Erase deleted workspaces that no call needs any more. Costs are looked up for 24 hours."""
-    await pool.execute(
-        "DELETE FROM core.sign_ups WHERE at < now() - make_interval(days => $1)",
+    await pool.batched(
+        "DELETE FROM core.sign_ups WHERE ctid = ANY(ARRAY(SELECT ctid FROM core.sign_ups"
+        " WHERE at < now() - make_interval(days => $1) LIMIT $2))",
         SIGN_UP_AGAIN_DAYS,
     )
     ready = await pool.fetch(

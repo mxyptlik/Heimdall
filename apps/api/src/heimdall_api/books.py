@@ -185,12 +185,16 @@ async def keep_books(
 ) -> None:
     """Find abandoned calls, and replace assumed costs with real ones."""
     while True:
-        try:
+        # Each on its own: one that fails every time must not stop the ones after it.
+        async with _bookkeeping():
             await access.tidy()
+        async with _bookkeeping():
             await erase_deleted(ledger.pool)
+        async with _bookkeeping():
             swept = await ledger.sweep()
             if swept:
                 log.warning("counted %d abandoned calls as spent", swept)
+        async with _bookkeeping():
             for lookup in await ledger.due_lookups(LOOKUP_PROVIDERS):
                 await _look_up(
                     ledger,
@@ -200,11 +204,17 @@ async def keep_books(
                     client=client,
                     idle_timeout_s=idle_timeout_s,
                 )
-        except DB_ERRORS as exc:
-            log.warning("bookkeeping failed: %s", type(exc).__name__)
-        except Exception:
-            log.exception("bookkeeping failed unexpectedly")
         await asyncio.sleep(KEEP_BOOKS_SECONDS)
+
+
+@asynccontextmanager
+async def _bookkeeping() -> AsyncIterator[None]:
+    try:
+        yield
+    except DB_ERRORS as exc:
+        log.warning("bookkeeping failed: %s", type(exc).__name__)
+    except Exception:
+        log.exception("bookkeeping failed unexpectedly")
 
 
 async def keep_offers(refresher: Refresher) -> None:

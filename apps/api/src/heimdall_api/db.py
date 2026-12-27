@@ -51,6 +51,9 @@ def busy_reply(code: str = "DATABASE_UNAVAILABLE") -> ApiError:
     return ApiError(503, code, _BUSY_SAYS[code], retry_after=BUSY_RETRY_S)
 
 
+BATCH = 1000
+BATCHES = 20
+"""A clean-up changes at most this much in one pass; the next pass goes on."""
 _CONNECTION_LOST = (
     ConnectionError,
     asyncpg.PostgresConnectionError,
@@ -121,6 +124,16 @@ class Database:
 
     async def execute(self, sql: str, *args: Any) -> str:
         return str(await self._run(lambda conn: conn.execute(sql, *args)))
+
+    async def batched(self, sql: str, *args: Any) -> None:
+        """Run a clean-up in short statements, so that a large backlog still shrinks.
+
+        The last parameter of `sql` is the most rows one statement may change.
+        """
+        for _ in range(BATCHES):
+            done = await self.execute(sql, *args, BATCH)
+            if int(done.rsplit(" ", 1)[-1]) < BATCH:
+                return
 
     def terminate(self) -> None:
         self._pool.terminate()

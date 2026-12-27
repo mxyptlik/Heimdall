@@ -659,9 +659,13 @@ class Access:
             raise missing("workspace")
 
     async def tidy(self) -> None:
-        await self._pool.execute(
-            "DELETE FROM core.logins WHERE expires_at <= now()"
-            " OR used_at <= now() - make_interval(hours => $1)",
+        await self._pool.batched(
+            "DELETE FROM core.logins WHERE ctid = ANY(ARRAY(SELECT ctid FROM core.logins"
+            " WHERE expires_at <= now()"
+            " OR used_at <= now() - make_interval(hours => $1) LIMIT $2))",
             IDLE_HOURS,
         )
-        await self._pool.execute("DELETE FROM core.invitations WHERE expires_at <= now()")
+        await self._pool.batched(
+            "DELETE FROM core.invitations WHERE ctid = ANY(ARRAY("
+            "SELECT ctid FROM core.invitations WHERE expires_at <= now() LIMIT $1))"
+        )

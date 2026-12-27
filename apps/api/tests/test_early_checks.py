@@ -462,3 +462,26 @@ def test_what_counts_as_the_database_failing_is_said_once() -> None:
     assert named - _NAMES_DATABASE_ERRORS == set()
     assert replies == set()
     assert opened == {"db.py"}
+
+
+# --- Clean-ups on a timer work a batch at a time -------------------------------------------------
+
+
+def test_every_timed_clean_up_is_bounded() -> None:
+    """An unbounded change of a large backlog runs out of time and rolls back for ever."""
+    timed = {"sweep", "tidy", "erase_deleted"}
+    seen, unbounded = set(), []
+    for path in SRC.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if not isinstance(node, ast.AsyncFunctionDef) or node.name not in timed:
+                continue
+            seen.add(node.name)
+            for text in ast.walk(node):
+                if (
+                    isinstance(text, ast.Constant)
+                    and isinstance(text.value, str)
+                    and re.match(r"(DELETE FROM|UPDATE) core\.", text.value)
+                    and "LIMIT " not in text.value
+                ):
+                    unbounded.append(f"{path.name}:{node.name}: {text.value[:60]}")
+    assert seen == timed and unbounded == []

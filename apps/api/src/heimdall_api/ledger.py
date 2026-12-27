@@ -14,7 +14,7 @@ from typing import Any, Literal
 
 import asyncpg
 
-from .db import Database
+from .db import BATCH, DB_ERRORS, Database
 
 RESPONSE_TTL_HOURS = 24
 
@@ -2080,76 +2080,97 @@ class Ledger:
         await conn.execute("DELETE FROM core.tasks WHERE id = $1", task)
 
     async def sweep(self) -> int:
-        """Count calls abandoned by a crash as spent, and drop expired answers."""
-        swept = 0
-        async with self._pool.acquire(timeout=10) as conn:
-            while True:
-                async with conn.transaction():
-                    attempt = await conn.fetchrow(
-                        "SELECT * FROM core.attempts"
-                        " WHERE state = 'held' AND lease_expires_at <= now()"
-                        " ORDER BY lease_expires_at LIMIT 1 FOR UPDATE SKIP LOCKED"
-                    )
-                    if attempt is None:
-                        break
-                    await self._mark_unknown(conn, attempt)
-                    ending = Ending("unknown", "ABANDONED")
-                    await self._end(conn, attempt["request_id"], ending)
-                    swept += 1
-            await conn.execute(
-                "UPDATE core.requests SET response = NULL"
-                " WHERE response IS NOT NULL AND response_expires_at <= now()"
+        """Count calls abandoned by a crash as spent, and drop expired answers.
+
+        Each step is tried whatever happened to the others; the first failure is raised at the end.
+        """
+        swept, failed = 0, None
+        try:
+            async with self._pool.acquire(timeout=10) as conn:
+                while swept < BATCH:
+                    async with conn.transaction():
+                        attempt = await conn.fetchrow(
+                            "SELECT * FROM core.attempts"
+                            " WHERE state = 'held' AND lease_expires_at <= now()"
+                            " ORDER BY lease_expires_at LIMIT 1 FOR UPDATE SKIP LOCKED"
+                        )
+                        if attempt is None:
+                            break
+                        await self._mark_unknown(conn, attempt)
+                        ending = Ending("unknown", "ABANDONED")
+                        await self._end(conn, attempt["request_id"], ending)
+                        swept += 1
+        except DB_ERRORS as exc:
+            failed = exc
+        try:
+            await self._pool.batched(
+                "UPDATE core.requests SET response = NULL WHERE ctid = ANY(ARRAY(SELECT ctid FROM "
+                "core.requests x WHERE x.response IS NOT NULL AND x.response_expires_at <= now() "
+                "LIMIT $1 FOR UPDATE SKIP LOCKED))"
             )
-            await conn.execute(
-                "DELETE FROM core.sessions"
-                " WHERE used_at < now() - interval '30 days'"
-                " AND written_by_request IS NULL"
+        except DB_ERRORS as exc:
+            failed = failed or exc
+        try:
+            await self._pool.batched(
+                "DELETE FROM core.sessions WHERE ctid = ANY(ARRAY(SELECT ctid FROM core.sessions "
+                "x WHERE x.used_at < now() - interval '30 days' AND x.written_by_request IS NULL "
+                "LIMIT $1 FOR UPDATE SKIP LOCKED))"
             )
-            await conn.execute(
-                "DELETE FROM core.session_connections"
-                " WHERE updated_at < now() - interval '30 days'"
-                " AND written_by_request IS NULL"
+        except DB_ERRORS as exc:
+            failed = failed or exc
+        try:
+            await self._pool.batched(
+                "DELETE FROM core.session_connections WHERE ctid = ANY(ARRAY(SELECT ctid FROM "
+                "core.session_connections x WHERE x.updated_at < now() - interval '30 days' AND "
+                "x.written_by_request IS NULL LIMIT $1 FOR UPDATE SKIP LOCKED))"
             )
-            await conn.execute(
-                "DELETE FROM core.session_connections sc"
-                " WHERE sc.written_by_request IS NOT NULL"
-                " AND sc.committed_connection_id IS NULL"
-                " AND NOT EXISTS ("
-                "  SELECT 1 FROM core.requests r"
-                "  WHERE r.id = sc.written_by_request AND r.state = 'running')"
+        except DB_ERRORS as exc:
+            failed = failed or exc
+        try:
+            await self._pool.batched(
+                "DELETE FROM core.session_connections WHERE ctid = ANY(ARRAY(SELECT ctid FROM "
+                "core.session_connections x WHERE x.written_by_request IS NOT NULL AND "
+                "x.committed_connection_id IS NULL AND NOT EXISTS (SELECT 1 FROM core.requests r "
+                "WHERE r.id = x.written_by_request AND r.state = 'running') LIMIT $1 FOR UPDATE "
+                "SKIP LOCKED))"
             )
-            await conn.execute(
-                "UPDATE core.session_connections sc"
-                " SET connection_id = sc.committed_connection_id,"
-                " written_by_request = NULL, written_ticket = 0,"
-                " revision = sc.revision + 1, updated_at = now()"
-                " WHERE sc.written_by_request IS NOT NULL"
-                " AND sc.committed_connection_id IS NOT NULL"
-                " AND NOT EXISTS ("
-                "  SELECT 1 FROM core.requests r"
-                "  WHERE r.id = sc.written_by_request AND r.state = 'running')"
+        except DB_ERRORS as exc:
+            failed = failed or exc
+        try:
+            await self._pool.batched(
+                "UPDATE core.session_connections SET connection_id = committed_connection_id, "
+                "written_by_request = NULL, written_ticket = 0, revision = revision + 1, "
+                "updated_at = now() WHERE ctid = ANY(ARRAY(SELECT ctid FROM "
+                "core.session_connections x WHERE x.written_by_request IS NOT NULL AND "
+                "x.committed_connection_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "
+                "core.requests r WHERE r.id = x.written_by_request AND r.state = 'running') LIMIT "
+                "$1 FOR UPDATE SKIP LOCKED))"
             )
-            await conn.execute(
-                "UPDATE core.sessions s"
-                " SET model = s.committed_model, effort = s.committed_effort,"
-                " task = s.committed_task, task_id = s.committed_task_id,"
-                " connection_id = s.committed_connection_id,"
-                " written_by_request = NULL, written_ticket = 0,"
-                " revision = s.revision + 1"
-                " WHERE s.written_by_request IS NOT NULL"
-                " AND s.committed_model IS NOT NULL"
-                " AND NOT EXISTS ("
-                "  SELECT 1 FROM core.requests r"
-                "  WHERE r.id = s.written_by_request AND r.state = 'running')"
+        except DB_ERRORS as exc:
+            failed = failed or exc
+        try:
+            await self._pool.batched(
+                "UPDATE core.sessions SET model = committed_model, effort = committed_effort, "
+                "task = committed_task, task_id = committed_task_id, connection_id = "
+                "committed_connection_id, written_by_request = NULL, written_ticket = 0, revision "
+                "= revision + 1 WHERE ctid = ANY(ARRAY(SELECT ctid FROM core.sessions x WHERE "
+                "x.written_by_request IS NOT NULL AND x.committed_model IS NOT NULL AND NOT "
+                "EXISTS (SELECT 1 FROM core.requests r WHERE r.id = x.written_by_request AND "
+                "r.state = 'running') LIMIT $1 FOR UPDATE SKIP LOCKED))"
             )
-            await conn.execute(
-                "DELETE FROM core.sessions s"
-                " WHERE s.written_by_request IS NOT NULL"
-                " AND s.committed_model IS NULL"
-                " AND NOT EXISTS ("
-                "  SELECT 1 FROM core.requests r"
-                "  WHERE r.id = s.written_by_request AND r.state = 'running')"
+        except DB_ERRORS as exc:
+            failed = failed or exc
+        try:
+            await self._pool.batched(
+                "DELETE FROM core.sessions WHERE ctid = ANY(ARRAY(SELECT ctid FROM core.sessions "
+                "x WHERE x.written_by_request IS NOT NULL AND x.committed_model IS NULL AND NOT "
+                "EXISTS (SELECT 1 FROM core.requests r WHERE r.id = x.written_by_request AND "
+                "r.state = 'running') LIMIT $1 FOR UPDATE SKIP LOCKED))"
             )
+        except DB_ERRORS as exc:
+            failed = failed or exc
+        if failed is not None:
+            raise failed
         return swept
 
     @staticmethod
