@@ -1,11 +1,16 @@
 """Database pool and forward-only migrations, kept apart from the TypeScript tables."""
 
+import asyncio
 import hashlib
-from collections.abc import Awaitable, Callable
+from collections import Counter
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 import asyncpg
+
+from .errors import ApiError
 
 _PACKAGED = Path(__file__).parent / "migrations"
 _SOURCE = Path(__file__).parents[2] / "migrations"
@@ -17,6 +22,11 @@ _LOCK_WAIT = "10s"
 
 
 ACQUIRE_S = 5
+# Lists and totals can each run for as long as a statement may. They wait their turn here, holding
+# no connection, so that the rest of the pool stays free for model requests.
+HEAVY_AT_ONCE = 4
+HEAVY_PER_WORKSPACE = 2
+HEAVY_WAIT_S = 10
 _CONNECTION_LOST = (
     ConnectionError,
     asyncpg.PostgresConnectionError,
@@ -34,6 +44,32 @@ class Database:
 
     def __init__(self, pool: asyncpg.Pool) -> None:
         self._pool = pool
+        self._heavy = asyncio.Semaphore(HEAVY_AT_ONCE)
+        self._heavy_of: dict[str, asyncio.Semaphore] = {}
+        self._heavy_callers: Counter[str] = Counter()
+
+    @asynccontextmanager
+    async def heavy(self, workspace: str) -> AsyncIterator[None]:
+        """A turn to run a read that may be slow. Every list or total over requests needs one."""
+        own = self._heavy_of.setdefault(workspace, asyncio.Semaphore(HEAVY_PER_WORKSPACE))
+        self._heavy_callers[workspace] += 1
+        held: list[asyncio.Semaphore] = []
+        try:
+            try:
+                async with asyncio.timeout(HEAVY_WAIT_S):
+                    for turn in (own, self._heavy):
+                        await turn.acquire()
+                        held.append(turn)
+            except TimeoutError as exc:
+                message = "Reports are being worked out. Please try again in a few seconds."
+                raise ApiError(429, "REPORT_BUSY", message, retry_after=5) from exc
+            yield
+        finally:
+            for turn in held:
+                turn.release()
+            self._heavy_callers[workspace] -= 1
+            if not self._heavy_callers[workspace]:
+                del self._heavy_callers[workspace], self._heavy_of[workspace]
 
     def acquire(self, *, timeout: float = ACQUIRE_S) -> asyncpg.pool.PoolAcquireContext:
         return self._pool.acquire(timeout=timeout)

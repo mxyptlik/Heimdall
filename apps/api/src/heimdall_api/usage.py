@@ -142,7 +142,8 @@ async def read_usage(
     step = _STEPS[period][0]
     refused = _LAST_TRIED if by == "connection" else "false"
     query = _USAGE.format(part=_GROUPS[by], step=step, refused=refused)  # all fixed text
-    rows = await pool.fetch(query, workspace, READER, starts[0], key, person)
+    async with pool.heavy(workspace):
+        rows = await pool.fetch(query, workspace, READER, starts[0], key, person)
     parts = sorted(
         (r for r in rows if r["is_part"]),
         key=lambda r: (-r["cost"], -r["requests"], r["part"] is None, r["part"] or ""),

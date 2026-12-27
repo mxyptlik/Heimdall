@@ -87,7 +87,7 @@ def test_choosing_again_is_quick(catalog: Catalog) -> None:
     times = []
     for n in range(200):
         asked = asking(task="write", tools=5, input_bytes=9000 + n)
-        start = time.perf_counter()
+        start = time.thread_time()  # Processor time: a busy machine does not count.
         router.decide(asked, None, Preferences(), None, 10**12)
-        times.append(time.perf_counter() - start)
+        times.append(time.thread_time() - start)
     assert sorted(times)[100] < 0.005

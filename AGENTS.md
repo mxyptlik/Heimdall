@@ -17,3 +17,5 @@ Each part must be verified in Python on its own; TypeScript completion evidence 
 Use other companies' decision models through their APIs for now, open or closed; the user has no hardware to run one. Keep the model swappable and do not centre the design on one vendor. Build Heimdall's own predictor only once there is enough logged outcome data, so log every choice and its outcome from the start.
 
 Read `brain.md`, `docs/architecture-v2.md`, and the current review before implementing. Preserve unrelated work and keep progress/evidence records accurate.
+
+Before handing work over, follow `docs/builder-checklist.md`.

@@ -110,18 +110,19 @@ def _show(row: Any) -> dict[str, Any]:
 
 
 async def read_log(pool: Database, workspace: str, wanted: Filter) -> dict[str, Any]:
-    rows = await pool.fetch(
-        _ROWS,
-        workspace,
-        READER,
-        wanted.key,
-        wanted.state,
-        wanted.model,
-        wanted.since,
-        wanted.before,
-        wanted.limit + 1,
-        wanted.person,
-    )
+    async with pool.heavy(workspace):
+        rows = await pool.fetch(
+            _ROWS,
+            workspace,
+            READER,
+            wanted.key,
+            wanted.state,
+            wanted.model,
+            wanted.since,
+            wanted.before,
+            wanted.limit + 1,
+            wanted.person,
+        )
     shown = [_show(r) for r in rows[: wanted.limit]]
     more = len(rows) > wanted.limit
     return {
@@ -192,7 +193,8 @@ def log_routes(
         """The models in the latest requests, to choose from when filtering."""
         async with database():
             await access().workspace(me, workspace)
-            rows = await ledger().pool.fetch(_MODELS, workspace, READER)
+            async with ledger().pool.heavy(workspace):
+                rows = await ledger().pool.fetch(_MODELS, workspace, READER)
         return {"models": [r["model"] for r in rows]}
 
     @routes.get("/{request_id}")

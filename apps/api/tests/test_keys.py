@@ -607,3 +607,24 @@ async def test_another_key_cannot_take_a_replay_when_reserving(pool: db.Database
         await ledger.reserve(name, "m", 1, *rest, hold=Hold(uuid.uuid4(), uuid.uuid4(), two))
     again = await ledger.reserve(name, "m", 1, *rest, hold=Hold(uuid.uuid4(), uuid.uuid4(), one))
     assert isinstance(again, Replay) and again.response == b"private"
+
+
+async def test_a_revoked_key_gets_no_stored_answer_and_nothing_else_shows_it(
+    gateway: Gateway, upstream: Upstream, home: tuple[Browser, str]
+) -> None:
+    owner, workspace = home
+    made = await make(owner, workspace, name="one")
+    headers = {"Authorization": f"Bearer {made['key']}", "Idempotency-Key": "once"}
+    answered = await gateway.client.post("/v1/chat/completions", json=CHAT, headers=headers)
+    assert answered.status_code == 200, answered.text
+    text = answered.json()["choices"][0]["message"]["content"]
+    request = answered.headers["heimdall-request-id"]
+    log = f"/v1/workspaces/{workspace}/requests"
+    for path in (log, f"{log}/{request}", f"{log}/csv"):
+        shown = await owner.get(path)
+        assert shown.status_code == 200 and text not in shown.text, path
+    gone = await owner.delete(f"/v1/workspaces/{workspace}/keys/{made['id']}")
+    assert gone.status_code == 204, gone.text
+    again = await gateway.client.post("/v1/chat/completions", json=CHAT, headers=headers)
+    assert again.status_code == 401 and text not in again.text
+    assert len(upstream.calls) == 1

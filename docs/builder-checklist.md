@@ -1,0 +1,14 @@
+# Builder checklist
+
+Run before handing over (seconds; needs `TEST_DATABASE_URL`), from `apps/api`:
+
+    uv run --locked pytest tests/test_early_checks.py
+
+- Migrations: never rewrite, backfill, index or scan a table that already holds rows; new files must pass the check or say `-- large-table-ok: <why>`.
+- Patterns: every regular expression must stay linear on hostile text; never rescan from each start to the end.
+- Reads: every new GET route is listed in the check; a list or total over many rows takes a turn (`pool.heavy`).
+- Stored text: an answer is read back in one place, which checks the API key; test that a revoked key and another key get nothing.
+- Timing tests: measure processor time or count calls, not the clock; a clock limit must be run alone (`uv run --locked pytest <file>::<test>`, nothing else running) before it is called a failure.
+- "Can it be served": a warning or status about now counts used-up plans; a model list does not. Test both with one refused plan.
+- Limits and skips: apply blocks as well as lists, and count or explain whatever is dropped.
+- Changed an error code or message? `grep -rn` the old and new text in `apps/api/tests` and run those files.

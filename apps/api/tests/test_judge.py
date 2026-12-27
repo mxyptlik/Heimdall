@@ -198,13 +198,13 @@ _HOSTILE = (
 def test_every_pattern_is_linear(unit: str) -> None:
     text = unit * (1_000_000 // len(unit))
     for pattern in judge.PATTERNS:
-        started = time.perf_counter()
+        started = time.thread_time()  # Processor time: a busy machine does not count.
         for _ in pattern.finditer(text):
             pass
-        assert time.perf_counter() - started < 1, pattern.pattern
-    started = time.perf_counter()
+        assert time.thread_time() - started < 1, pattern.pattern
+    started = time.thread_time()
     judge.cleaned(text)
-    assert time.perf_counter() - started < 3
+    assert time.thread_time() - started < 3
 
 
 def test_settings_are_off_unless_everything_is_given() -> None:
@@ -634,6 +634,7 @@ async def test_an_excluded_host_gets_nothing(pool: db.Database, policy: Connecti
     b = await bench(pool)
     await b.judged(policy=policy)
     assert b.fake.seen == []
+    assert await b.skips() == {"excluded_host": 1}
 
 
 async def test_policy_saved_after_the_request_counts(pool: db.Database) -> None:
