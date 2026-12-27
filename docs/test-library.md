@@ -214,11 +214,12 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-017 Claude Code, Codex and OpenCode as agents
 
-- Status: [ ]
-- Mode: stand-in
-- Setup: Agents set up as in the API README.
-- Steps: Let each change a file, run a check and finish.
-- Expected: Each completes; every call in the log under its key.
+- Status: [ ] reply-only run with a fake model on 2026-12-27 (`system-tests/a/clients.py`); not a pass
+- Mode: live (real model)
+- Setup: Agents set up as in the API README, each confined to a throwaway folder.
+- Steps: Each does one small task through Heimdall with a real model answering: read a file, change it, run its test.
+- Expected: Each completes; every call in the log under its key; the receipts name the provider that answered.
+- Script: `system-tests/a/clients_real.py`, unfinished and never run.
 
 ### TL-018 Health check
 
