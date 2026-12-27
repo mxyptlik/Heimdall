@@ -146,7 +146,7 @@ async def connections(t):
     async with _web.tab(t, found.owner) as tab:
         await tab.go(f"{found.path}/connections")
         await tab.see("No connections yet")
-        providers = ["openai", "anthropic", "google", "openrouter", "vercel",
+        providers = ["openai", "anthropic", "google-ai-studio", "openrouter", "vercel",
                      "opencode_go", "opencode_zen"]  # fmt: skip
         for number, provider in enumerate(providers):
             await tab.button("Connect an account")
@@ -201,7 +201,7 @@ async def people(t):
         assert await tab.page.get_by_role("button", name="Invite someone").count() == 0
         await tab.button("Leave")
         await tab.button("Leave", tab.dialog())
-        await tab.see("Your workspaces")
+        await tab.page.get_by_role("heading", name="Your workspaces").wait_for()
 
 
 run(suite)
