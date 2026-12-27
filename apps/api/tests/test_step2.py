@@ -435,7 +435,7 @@ async def test_extras_that_could_cost_more_than_the_hold_are_refused(
     assert (await gateway.usage())["spent"] == ZERO
 
 
-async def test_the_caller_sees_why_the_provider_rejected_it(
+async def test_a_rejection_of_the_servers_own_key_shows_no_provider_text(
     start: Start, upstream: Upstream
 ) -> None:
     upstream.status, upstream.raw = 400, b'{"error": {"code": 400, "message": "bad tool schema"}}'
@@ -443,5 +443,5 @@ async def test_the_caller_sees_why_the_provider_rejected_it(
     path, body = ask("messages")
     reply = await gateway.client.post(path, json=body)
     assert (reply.status_code, reply.json()["type"]) == (400, "error")
-    assert "bad tool schema" in reply.json()["error"]["message"]
+    assert reply.json()["error"]["message"] == "The provider rejected this."
     assert (await gateway.usage())["spent"] == ZERO

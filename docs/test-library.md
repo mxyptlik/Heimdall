@@ -30,6 +30,7 @@ Add a row for every live case run, including failed calls that were charged.
 | 2026-12-27 | TL-079 | Google | gemini-2.5-flash-lite | $0.00 | $0.00 |
 | 2026-12-27 | TL-081 | Google | model list and gemini-2.5-flash-lite, made-up key | $0.00 | $0.00 |
 | 2026-12-27 | TL-082 | OpenCode Go | usage only | $0.00 | $0.00 |
+| 2026-12-27 | TL-079 (on 8b76681) | Google | google/gemini-3.1-flash-lite | $0.0000105 (calculated) | $0.0000105 |
 
 ### Live run 2026-12-27 (plan `live-test-plan.md`, server code 482b9c1)
 
@@ -706,6 +707,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 - Setup: Real Google connection, cap $0.10, cheapest model.
 - Steps: One short streamed call, once. Other shapes and tool calls are covered by stand-in cases.
 - Expected: 200; receipt cost, source `calculated`, matches Google's token counts and price.
+- Reported by the manager: live call on 8b76681, google/gemini-3.1-flash-lite through Heimdall, PASS, cost 0.0000105 calculated. Left unticked: streaming and the token-count match were not reported.
 
 ### TL-080 Live: Google model list
 
@@ -2238,7 +2240,7 @@ As of 2026-12-27: stand-ins on server code 888d3ab, and the live run above on 48
 | TL-074 | partly scripted | set and unset passed alone (failed once inside the full file: timing of the restarted server); a cross-host redirect is not scripted | script not written |
 | TL-076 | partly scripted | stand-in part passed; live call refused by OpenRouter (402, payment) | provider credit |
 | TL-077 | partly scripted | stand-in part passed; live Vercel call refused (403, account needs a payment method) | account setup |
-| TL-079 | failing | live call failed: Google answered 404 for a listed model | product check |
+| TL-079 | partly scripted | live call passed on 8b76681 (google/gemini-3.1-flash-lite, cost calculated); not confirmed here that it was streamed and matched Google's token counts | confirm those two |
 | TL-081 | partly scripted | list read refused and zero cost passed; the error to the caller does not name the bad key | product fix or decision |
 | TL-082 | partly scripted | usage windows passed; no call, weekly plan window used up | plan reset |
 | TL-083 | not run | planned model has no Zen offer; substitute qwen3.8-omni-flash refused with 402, cost 0 | provider credit |

@@ -12,4 +12,4 @@ Run before handing over (seconds; needs `TEST_DATABASE_URL`), from `apps/api`:
 - "Can it be served": a warning or status about now counts used-up plans; a model list does not. Test both with one refused plan.
 - Limits and skips: apply blocks as well as lists, and count or explain whatever is dropped.
 - Changed an error code or message? `grep -rn` the old and new text in `apps/api/tests` and run those files.
-- A provider's words reach a caller or a log only through `refusal.said_by`; never quote `exc.reason` or `exc.body`.
+- A provider's words reach a caller or a log only through `refusal.said_by`, which drops the whole reason at any doubt; add a case there, never a redaction pattern, and never quote them for the server's own key.

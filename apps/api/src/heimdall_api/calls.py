@@ -61,7 +61,7 @@ from .provider import (
     Upstream,
     read_all,
 )
-from .refusal import message_in, said_by
+from .refusal import MOST_BODY, message_in, said_by
 from .signs import CUT_OFF, EMPTY
 from .sse import EventTooLarge, Splitter, data_of
 
@@ -248,6 +248,12 @@ def _refused(exc: ProviderRefused, plan: Plan) -> ApiError:
             " it may still list it. It is not offered on that connection for"
             f" {MODEL_RETRY_S // 3600} hours."
         )
+    elif exc.status == 402 or (exc.status == 403 and _wants_money(exc)):
+        message = (
+            f"{name} did not accept the request: the account wants a payment method or more credit."
+        )
+    elif exc.status in (400, 413) and _TOO_LONG.search(exc.reason or ""):
+        message = "The request is too long for this model."
     elif _key_refused(exc):
         message = (
             "The provider refused this server's key. Ask whoever runs the server."
@@ -274,9 +280,16 @@ def _key_refused(exc: ProviderRefused) -> bool:
     return exc.status == 400 and said.lower().startswith(_BAD_KEY)
 
 
+_MONEY = re.compile(r"payment method|credit card|insufficient|balance|billing|credits?\b", re.I)
+
+
+def _wants_money(exc: ProviderRefused) -> bool:
+    return _MONEY.search(message_in(exc.body) or exc.reason or "") is not None
+
+
 def _quoted(exc: ProviderRefused, plan: Plan) -> str:
-    """The provider's reason for the caller. The server's own account is not theirs to read."""
-    if plan.connection_id is None and exc.status in (401, 402, 403):
+    """The provider's reason for the caller. Nothing about the server's own account is."""
+    if plan.connection_id is None:
         return ""
     said = said_by(exc, plan)
     return "" if said is None else f" The provider said: {said}"
@@ -301,7 +314,8 @@ def _model_refused(plan: Plan, exc: ProviderRefused) -> bool:
     """Whether the workspace's connection refused only this model, not its key or account."""
     if plan.connection_id is None or exc.privacy:
         return False
-    return model_unavailable(exc.status, _sent_model(plan.payload), exc.body, exc.reason)
+    body = exc.body if exc.body and len(exc.body) <= MOST_BODY else None
+    return model_unavailable(exc.status, _sent_model(plan.payload), body, exc.reason)
 
 
 def _logged(plan: Plan) -> str:

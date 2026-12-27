@@ -1,8 +1,9 @@
 """A provider's refusal reaches the caller and the log with its reason, and nothing private."""
 
 import json
-import logging
+import time
 import uuid
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -10,7 +11,7 @@ import pytest
 from heimdall_api.calls import Plan, _refused
 from heimdall_api.errors import ApiError
 from heimdall_api.provider import ProviderRefused
-from heimdall_api.refusal import MOST_REASON, said_by
+from heimdall_api.refusal import said_by
 
 from .test_connection_serving import (
     MODEL,
@@ -41,42 +42,109 @@ def said(message: str, status: int = 403, **fields: Any) -> ProviderRefused:
     return ProviderRefused(status, body=body)
 
 
+def heard(message: str, payload: object = None, key: str = "") -> str | None:
+    body = json.dumps({"error": {"message": message}}).encode()
+    sent = SimpleNamespace(
+        payload=json.dumps(payload or {"model": "maker/m-1"}).encode(),
+        route=SimpleNamespace(api_key=key),
+    )
+    return said_by(ProviderRefused(400, body=body), sent)
+
+
+def chat(text: str, **more: object) -> dict[str, object]:
+    return {"model": "m-1", "messages": [{"role": "user", "content": text}], **more}
+
+
 @pytest.mark.parametrize(
-    "private",
+    "message",
     [
-        "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai&modal=add-credit-card",
-        "vercel.com/acme-team/settings/billing",
-        "www.example.com/account",
-        "owner.name@example.co.uk",
-        "sk-proj-AbCd1234efgh",
-        "sk-ab***********wxyz",
-        "AIzaSyD4example0123456789abcdefg",
-        "org-9fKq2LmN7pQr",
-        "team_8HsJ2kLm9",
-        "123e4567-e89b-12d3-a456-426614174000",
-        "438092114455",
+        "Add a card at https://vercel.com/d?to=%2F%5Bteam%5D first",
+        "see vercel.com/acme/settings",
+        "see mycompany-prod.openai.azure.com for tenant contoso",
+        "Project my-acme-prod-417 has been suspended",
+        "project_number:12345678",
+        "account id 4821-9930-1177",
+        "account 438092114455",
+        "key sk%2Dproj%2DAbC123dEf456%2DgHi789jKl012 bad",
+        "key c2stcHJvai1B/YkMxMjNk+RWY0NTZn/SGk3ODlq+S2wwMTI= bad",
+        "key sk-ab***********wxyz",
+        "mail john.doe%40acme.com",
+        "mail john.doe (at) acme.com",
+        "consumer 'api_key:AIzaSyA-1234'",
+        "token eyJhbGciOiJI.eyJzdWIiOiIx.SflKxwRJSMeK",
+        "secret abcdefgh-ijklmnop-qrstuvwx",
+        "org-abcdefghij team_abcdefgh",
+        "id 123e4567-e89b-12d3-a456-426614174000",
         "Zx81kQpL0aVb37NmTr55",
+        "too long " * 100,
     ],
 )
-def test_private_parts_are_removed(private: str) -> None:
-    error = _refused(said(f"Add a payment method at {private} first."), plan())
-    assert private not in error.message
-    assert "payment method" in error.message and "first" in error.message
+def test_anything_like_an_identifier_drops_the_whole_reason(message: str) -> None:
+    assert heard(message) is None
 
 
-def test_model_names_survive() -> None:
-    message = "claude-3-5-sonnet-20241022 and maker/m-1 and gemini-2.5-flash-lite need a plan"
-    assert message in (said_by(said(message), plan()) or "")
+LONG = "Patient Jane Roe has HIV and lives at Elm Road\nDiagnosis confirmed yesterday"
+SECRET = "the secret merger with Initech closes friday"
 
 
-def test_the_prompt_is_never_echoed() -> None:
-    for message in (f"Bad input: {PROMPT}", "Invalid value: 'Alpha and Omega'"):
-        found = said_by(said(message, 400), plan()) or ""
-        assert "Alpha" not in found and "merger" not in found
+@pytest.mark.parametrize(
+    "message, payload",
+    [
+        ("Rejected input: my pin is 4931 ok", chat("my pin is 4931")),
+        ("Bad value 731", chat("room 731")),
+        ("Bad: " + " ".join(LONG.split()), chat(LONG.replace(" ", "\n"))),
+        ("Bad: Zo\\u00eb M\\u00fcller n\\u00e9e", chat("Zoë\nMüller\nnée")),
+        (f"invalid: {SECRET}", {"contents": [{"parts": [{"text": SECRET}]}]}),
+        (f"invalid: {SECRET.upper()}", chat("x", response_format={"description": SECRET})),
+        ("Rejected: hunter2", chat("hunter2")),
+        (f"Bad input: {PROMPT}", chat(PROMPT)),
+    ],
+)
+def test_the_request_is_never_echoed(message: str, payload: object) -> None:
+    assert heard(message, payload) is None
 
 
-def test_the_reason_is_bounded() -> None:
-    assert len(said_by(said("too long " * 5000), plan()) or "") <= MOST_REASON + 1
+def test_part_of_the_key_drops_the_reason() -> None:
+    assert heard("bad key abcdefghij", key="abcdefghijklmnop") is None
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "The key was revoked.",
+        "API key not valid. Please pass a valid API key.",
+        "This model models/m-1 is no longer available to new users.",
+        "Insufficient balance for this request.",
+    ],
+)
+def test_plain_reasons_are_repeated(message: str) -> None:
+    assert heard(message, chat("Say hello")) == message
+
+
+def test_it_is_cheap_on_large_and_hostile_text() -> None:
+    huge = chat("a" * 20_000_000)
+    body = b'{"error":{"message":"x"},"p":[' + b"{}," * 3_000_000 + b"1]}"
+    sent = SimpleNamespace(payload=json.dumps(huge).encode(), route=None)
+    near = chat(("a" * 23 + "b ") * 10_000)
+    started = time.process_time()
+    for message in ("a." * 1000, "abcdefgh " * 60, "'aaaa" * 100):
+        said_by(said(message), sent)
+        heard(message, near)
+    said_by(ProviderRefused(400, body=body), sent)
+    assert time.process_time() - started < 1.0
+
+
+@pytest.mark.parametrize("status", [400, 401, 402, 403, 404, 429, 503])
+def test_no_provider_text_reaches_a_caller_of_the_servers_own_key(status: int) -> None:
+    error = _refused(said("Limit reached, used most", status), plan(None))
+    assert "Limit reached" not in error.message and "provider said" not in error.message
+
+
+@pytest.mark.parametrize("status", [402, 403])
+def test_payment_needed_reads_well_without_the_link(status: int) -> None:
+    exc = said("Add a payment method at https://vercel.com/acme/billing", status)
+    error = _refused(exc, plan())
+    assert "payment method or more credit" in error.message and "acme" not in error.message
 
 
 @pytest.mark.parametrize("provider", ["google-ai-studio", "openai", "anthropic", "openrouter"])
@@ -94,8 +162,6 @@ async def test_googles_bad_key_is_named() -> None:
 
 async def test_a_listed_but_refused_model_is_explained() -> None:
     exc = await refusal("google-ai-studio", 404, GOOGLE)
-    error = _refused(exc, plan("google-ai-studio", "google/gemini-2.5-flash"))
-    # the plan's payload names another model, so send the one Google refused
     sent = Plan(
         "google/gemini-2.5-flash",
         None,
@@ -115,17 +181,6 @@ async def test_a_listed_but_refused_model_is_explained() -> None:
 def test_money_and_passing_trouble_are_not_a_missing_model(status: int) -> None:
     exc = said("Model m-1 is not available", status, code="model_not_found")
     assert "not available to the key" not in _refused(exc, plan()).message
-
-
-def test_the_servers_own_account_is_not_described_to_callers() -> None:
-    error = _refused(said("Your balance is 0.13 USD", 402), plan(None))
-    assert "balance" not in error.message
-
-
-def test_a_key_is_removed_from_the_log(caplog: pytest.LogCaptureFixture) -> None:
-    with caplog.at_level(logging.WARNING):
-        found = said_by(said("key sk-live-0123456789abcdef refused"), plan())
-    assert found and "0123456789abcdef" not in found
 
 
 class RefusedList:

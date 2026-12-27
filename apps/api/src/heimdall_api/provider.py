@@ -66,6 +66,9 @@ def payment_status(status: int, body: bytes) -> int:
 class ProviderRefused(Exception):
     """Certainly not billed."""
 
+    said: str | None
+    """The reason once checked for repeating; set by `refusal.said_by`, absent until then."""
+
     def __init__(
         self,
         status: int | None,
