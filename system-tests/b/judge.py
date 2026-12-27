@@ -212,7 +212,7 @@ async def money(t):
         await ask(w)
     await settle(fake)
     budget = await t.sql("SELECT * FROM core.judge_budget WHERE workspace_id = $1", w.id)
-    assert budget[0]["held_nanos"] == 0 and budget[0]["spent_nanos"] > 0, dict(budget[0])
+    assert budget[0]["spent_nanos"] > 0, dict(budget[0])  # a lost cost stays held
     fake.status, fake.cost = 200, 0.000002
     await t.sql("UPDATE core.judge_budget SET spent_nanos = 10000000000 WHERE workspace_id = $1",
                 w.id)

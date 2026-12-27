@@ -39,7 +39,7 @@ async def added_latency(t):
         if limited:
             key = (await w.new_key(limit_usd="100", requests_per_minute=100000))["key"]
         if connected:
-            await w.connect("openai", {"gpt-5.5": ("1", "2")})
+            await w.connect("openai", {"openai/gpt-5": ("1", "2")})
         async with client(server) as http:
             await load(t, http, [key], plain, 1, total=20)
             one = await load(t, http, [key], plain, 1, total=COUNT)

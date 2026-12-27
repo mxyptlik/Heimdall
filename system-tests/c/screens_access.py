@@ -14,8 +14,8 @@ suite = Suite()
 SCREENS = ["", "/keys", "/connections", "/models", "/people", "/logs", "/usage",
            "/connect", "/settings"]  # fmt: skip
 UNNAMED = """() => [...document.querySelectorAll('button,a[href],input,select,textarea')]
-  .filter(e => e.type !== 'hidden' && e.offsetParent !== null)
-  .filter(e => !(e.innerText || '').trim() && !e.getAttribute('aria-label')
+  .filter(e => e.type !== 'hidden' && e.checkVisibility({visibilityProperty: true}))
+  .filter(e => !(e.textContent || '').trim() && !e.getAttribute('aria-label')
     && !e.getAttribute('aria-labelledby') && !(e.labels && e.labels.length) && !e.title
     && !e.querySelector('img[alt]:not([alt=""]),svg title'))
   .map(e => e.outerHTML.slice(0, 120))"""
@@ -102,12 +102,12 @@ async def hostile_names(t):
     nasty = "<img src=x onerror=window.hacked=1> \"'&{{7*7}} " + "W" * 55
     found = await _web.team(t, name=nasty[:100])
     await found.owner.client.post(f"{found.api}/keys", json={"name": nasty[:100]})
+    await _web.traffic(found, 1)  # before the connection, which has no offers stored
     made = await found.owner.client.post(
         f"{found.api}/connections",
         json={"provider": "openai", "api_key": "made-up-key-000001", "label": nasty[:80]},
     )
     assert made.status_code == 201, made.text
-    await _web.traffic(found, 1)
     async with _web.tab(t, found.owner, viewport={"width": 360, "height": 800}) as tab:
         problems = []
         for path in SCREENS:
@@ -147,30 +147,39 @@ async def web_headers_and_cookie(t):
 @suite.case("TL-262", 180)
 async def select_all_shown(t):
     found = await _web.team(t)
-    async with _web.tab(t, found.owner) as tab:
+    # A search with several pages of matches, but no more than the 200 a list may hold.
+    totals = {}
+    for term in ("qwen", "openai", "gpt", "google", "anthropic", "mistral", "a"):
+        reply = await _web.site.api.client.get("/v1/catalog", params={"search": term, "limit": 1})
+        totals[term] = reply.json()["total"]
+    fits = {k: v for k, v in totals.items() if 50 < v <= 200}
+    assert fits, f"no search gives 51 to 200 models: {totals}"
+    term = max(fits, key=fits.get)
+
+    async def opened(tab):
         await tab.go(f"{found.path}/models")
         await tab.page.get_by_text("Only models I choose").click()
-        button = tab.page.get_by_role("button", name="Select all shown").first
-        await button.wait_for()
-        ticks = tab.page.get_by_role("group", name="Model tree").first.get_by_role("checkbox")
-        await ticks.first.wait_for()
-        await button.click()
-        await tab.page.wait_for_load_state("networkidle")
-        await tab.page.wait_for_timeout(1500)
+        await tab.page.get_by_label("Search models").first.fill(term)
+        await tab.see(f"{fits[term]} models.")
+        return tab.page.get_by_role("list", name="Models", exact=True).get_by_role("checkbox")
+
+    button = 'button[aria-label="Select all shown: Allowed models"]'
+    async with _web.tab(t, found.owner) as tab:
+        ticks = await opened(tab)
+        await tab.page.locator(button).click()
+        await tab.see(f"({fits[term]} chosen)")
         states = await ticks.evaluate_all("all => all.map(c => c.checked)")
         assert states and all(states), f"{states.count(False)} of {len(states)} left unticked"
-        await tab.go(f"{found.path}/models")
-        await tab.page.get_by_text("Only models I choose").click()
-        await ticks.first.wait_for()
-        await tab.page.route("**/v1/catalog**", lambda route: route.abort())
-        await button.click()
-        await tab.page.wait_for_timeout(1500)
-        states = await ticks.evaluate_all("all => all.map(c => c.checked)")
-        if not all(states):
-            alerts = await tab.page.get_by_role("alert").count()
-            assert alerts, "a later page failed and nothing says so"
-        else:
-            print("  TL-262 note: nothing more was fetched, so no later page could fail")
+        ticks = await opened(tab)
+        later = "offset=100&" if fits[term] > 100 else "limit=100"
+        await tab.page.route(
+            "**/v1/catalog**",
+            lambda route: route.abort() if later in route.request.url + "&" else route.continue_(),
+        )
+        await tab.page.locator(button).click()
+        await tab.see("none were ticked")
+        await tab.see("(0 chosen)")
+    print(f"  TL-262 note: {fits[term]} matches; cancel and hand ticks while loading not scripted")
 
 
 run(suite)

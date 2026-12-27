@@ -12,7 +12,7 @@ from decimal import Decimal
 import asyncpg
 
 from _common import (
-    API, GPT, PRICES, Suite, expect, fresh_database, old_code, rows, run,
+    API, GPT, PRICES, Suite, expect, fresh_database, old_code, rows, run, wait,
 )
 
 suite = Suite()
@@ -111,7 +111,17 @@ async def old_delete(t):
         old = await t.start(PYTHONPATH=old_code(t), **env)
         owner = await t.sign_in(old, email)
         expect(await owner.post(f"/v1/workspaces/{w.id}/delete", json={"typed": "Acme"}), 204)
-        assert not await rows(url, "SELECT 1 FROM core.judgements WHERE workspace_id = $1", w.id)
+        # Rows are erased 5 minutes after deletion, by the loop a server runs from its start.
+        await rows(url, "UPDATE core.workspaces SET deleted_at = now() - interval '10 minutes'"
+                   " WHERE id = $1", w.id)
+        await old.stop(15)
+        await t.start(PYTHONPATH=old_code(t), **env)
+
+        async def erased():
+            return not await rows(url, "SELECT 1 FROM core.judgements WHERE workspace_id = $1",
+                                  w.id)
+
+        await wait(erased, 30, "judge rows erased")
 
 
 @suite.case("TL-245", 90)
@@ -129,16 +139,20 @@ async def sticky_across(t):
             t.database_url = previous
         head = {"Heimdall-Session": "mixed"}
 
+        history = []  # later turns carry history: only an ongoing conversation is sticky
+
         async def turn(server, **more):
             w.server = server
-            reply = expect(await w.chat(GPT, headers=head | more), 200)
+            said = {"messages": history + [{"role": "user", "content": "go on"}]}
+            reply = expect(await w.chat(GPT, headers=head | more, **said), 200)
+            history.extend([said["messages"][-1], {"role": "assistant", "content": "hello"}])
             return (await w.receipt(reply))["attempts"][-1]
 
         await turn(new, **{"Heimdall-Connection": a["id"]})
         moved = await turn(old, **{"Heimdall-Connection": b["id"]})
         then = await turn(new)
         key = "connection_id" if "connection_id" in moved else "connection"
-        assert then[key] == moved[key], (moved, then)
+        assert then[key] == moved[key], {"moved": moved["connection"], "then": then["connection"]}
 
 
 suite.skip("TL-246", "needs a plan provider's usage stand-in; covered by apps/api tests")
@@ -164,7 +178,7 @@ async def busy_ledger(t):
                 await conn.execute("LOCK TABLE core.workspaces, core.requests, core.attempts"
                                    " IN ROW EXCLUSIVE MODE")
                 said = await t.refuses_to_start(**env)
-            assert "Traceback" in said or "lock" in said.lower(), said[-400:]
+            assert "stayed busy" in said or "lock" in said.lower(), said[-400:]
             assert not await conn.fetchval(
                 "SELECT 1 FROM core.migrations WHERE name LIKE '0033%'")
         finally:
