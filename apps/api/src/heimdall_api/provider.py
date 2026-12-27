@@ -205,7 +205,7 @@ class OpenRouter:
             return Upstream(reply, generation)
         reply_headers = dict(reply.headers)
         try:
-            content = await read_all(reply) if status in {*_EXPLAINED, 404, 502} else b""
+            content = await read_all(reply) if status in {*REFUSED, 502} else b""
         except ProviderUncertain:
             content = b""
         finally:
@@ -218,11 +218,13 @@ class OpenRouter:
                     404,
                     privacy=bool(_PRIVACY.search(reason or "")),
                     headers=reply_headers,
+                    body=content or None,
                 )
             raise ProviderRefused(
                 status,
                 reason if status in _EXPLAINED else None,
                 headers=reply_headers,
+                body=content or None,
             )
         raise ProviderUncertain(generation)
 

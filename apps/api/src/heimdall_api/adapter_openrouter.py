@@ -19,7 +19,7 @@ REFUSED = {400, 401, 402, 403, 404, 413, 422, 429, 503}
 # The caller can act on these, so they see the provider's own explanation.
 _EXPLAINED = {400, 413, 422}
 # Bodies read for explanations and for limit metadata such as metadata.resets_at.
-_READ = {*_EXPLAINED, 402, 403, 404, 429, 502}
+_READ = {*_EXPLAINED, 401, 402, 403, 404, 429, 502}
 # How OpenRouter says that no host of a model fits the privacy rule.
 _PRIVACY = re.compile(r"\bdata policy\b", re.IGNORECASE)
 _GENERATION = re.compile(r"gen-[0-9A-Za-z-]{1,120}")

@@ -162,7 +162,7 @@ async def test_refused_statuses_are_certain_and_bodies_are_cleaned_up(status: in
     assert refused.status == status
     assert refused.privacy is False
     assert refused.reason == ("no" if status in {400, 413, 422} else None)
-    assert reply_body.was_read is (status in {400, 402, 403, 404, 413, 422, 429})
+    assert reply_body.was_read is (status in {400, 401, 402, 403, 404, 413, 422, 429})
     assert reply_body.was_closed is True
 
 

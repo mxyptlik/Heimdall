@@ -362,3 +362,12 @@ async def test_later_migrations_leave_the_rows_of_an_old_database_alone() -> Non
             assert [tuple(r) for r in await pool.fetch(_WRITTEN)] == before
         finally:
             await pool.close()
+
+
+# --- A provider's words are quoted in one place, which removes what is private -------------------
+
+
+def test_only_the_refusal_module_quotes_a_provider() -> None:
+    quoting = re.compile(r"\{(?:exc|refused)\.(?:reason|body)\b")
+    found = [path.name for path in SRC.rglob("*.py") if quoting.search(path.read_text())]
+    assert found == []

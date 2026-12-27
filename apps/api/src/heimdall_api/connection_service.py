@@ -836,7 +836,8 @@ class ConnectionService:
                 raise _unusable_offers(model, problems)
             shown = problems if named_connection is not None else ()
             notes = tuple(note for note in (off, gone) if note is not None)
-            raise _no_connection(model, diagnosis, (*notes, *shown))
+            bad = await self._bad_keys(workspace, diagnosis, named_connection, now)
+            raise _no_connection(model, diagnosis, (*notes, *shown), bad)
         chosen = diagnosis.choice
         chosen_facts = replace(facts, output_tokens=effective_output_tokens(facts, chosen.offer))
         route = await self._route(workspace, chosen)
@@ -875,6 +876,29 @@ class ConnectionService:
             card=card,
             own=any(found["model_id"] == model for found in view.cards),
             named=named,
+        )
+
+    async def _bad_keys(
+        self,
+        workspace: str,
+        diagnosis: ChoiceDiagnosis,
+        named: uuid.UUID | None,
+        now: datetime,
+    ) -> tuple[str, ...]:
+        """Which connections have no offer because the provider refused their key."""
+        lacking = [
+            entry
+            for entry in diagnosis.excluded
+            if entry.reason == "no_offer" and named in (None, entry.connection_id)
+        ]
+        if self._lists is None or not lacking:
+            return ()
+        states = await self._lists.states(workspace, now)
+        return tuple(
+            f"{BY_ID[entry.provider_id].name} refused the key of this connection when its models"
+            " were listed. Check the key, or remove the connection and add it again."
+            for entry in lacking
+            if states.get(entry.connection_id, {}).get("error") == "key_refused"
         )
 
     async def off_loop[T](self, work: Callable[..., T], *args: Any, **kwargs: Any) -> T:
@@ -1447,8 +1471,9 @@ def _no_connection(
     model: str,
     diagnosis: ChoiceDiagnosis,
     problems: Sequence[str] = (),
+    first: Sequence[str] = (),
 ) -> ApiError:
-    explanation = diagnosis.explain()
+    explanation = " ".join((*first, diagnosis.explain()))
     if problems:
         explanation = f"{explanation} Unusable offers: {'; '.join(problems)}."
     if len(explanation) > MOST_EXPLANATION:

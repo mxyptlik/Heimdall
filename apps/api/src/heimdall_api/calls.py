@@ -30,7 +30,8 @@ from .adapters import Route, adapter_for
 from .books import DB_ERRORS, book
 from .bounded import decoded
 from .connection_policy import ConnectionPolicy
-from .connection_service import PROVIDER_BUSY, ConnectionService
+from .connection_service import MODEL_RETRY_S, PROVIDER_BUSY, ConnectionService
+from .connections import BY_ID
 from .costs import cost_of
 from .errors import ApiError
 from .formats import Format, Outcome
@@ -60,6 +61,7 @@ from .provider import (
     Upstream,
     read_all,
 )
+from .refusal import message_in, said_by
 from .signs import CUT_OFF, EMPTY
 from .sse import EventTooLarge, Splitter, data_of
 
@@ -230,17 +232,60 @@ def _refused(exc: ProviderRefused, plan: Plan) -> ApiError:
         return ApiError(
             429,
             "PROVIDER_BUSY",
-            "The provider is busy. Try again shortly.",
+            "The provider is busy. Try again shortly." + _quoted(exc, plan),
             retry_after=retry_after_s(exc),
         )
-    if exc.reason:
-        return ApiError(400, "PROVIDER_REJECTED", f"The provider rejected this: {exc.reason}")
-    return ApiError(
-        502,
-        "PROVIDER_REFUSED",
-        "The provider did not accept the request.",
-        retry_after=retry_after_s(exc),
+    status, code, message = (
+        (400, "PROVIDER_REJECTED", "The provider rejected this.")
+        if exc.reason
+        else (502, "PROVIDER_REFUSED", "The provider did not accept the request.")
     )
+    known = BY_ID.get(plan.connection_provider or "")
+    name = "The provider" if known is None else known.name
+    if _model_refused(plan, exc):
+        message = (
+            f"{name} says {plan.model} is not available to the key of this connection, although"
+            " it may still list it. It is not offered on that connection for"
+            f" {MODEL_RETRY_S // 3600} hours."
+        )
+    elif _key_refused(exc):
+        message = (
+            "The provider refused this server's key. Ask whoever runs the server."
+            if plan.connection_id is None
+            else f"{name} refused the key of this connection. Check the key, or remove the"
+            " connection and add it again."
+        )
+    return ApiError(
+        status,
+        code,
+        message + _quoted(exc, plan),
+        retry_after=None if exc.reason else retry_after_s(exc),
+    )
+
+
+# What Google says, with a 400, to a key that is not one.
+_BAD_KEY = "api key not valid"
+
+
+def _key_refused(exc: ProviderRefused) -> bool:
+    if exc.status == 401:
+        return True
+    said = exc.reason or message_in(exc.body) or ""
+    return exc.status == 400 and said.lower().startswith(_BAD_KEY)
+
+
+def _quoted(exc: ProviderRefused, plan: Plan) -> str:
+    """The provider's reason for the caller. The server's own account is not theirs to read."""
+    if plan.connection_id is None and exc.status in (401, 402, 403):
+        return ""
+    said = said_by(exc, plan)
+    return "" if said is None else f" The provider said: {said}"
+
+
+def _logged_why(exc: ProviderRefused, plan: Plan) -> str:
+    """Why, for a log line. A workspace's own model may be named in the reason."""
+    said = None if getattr(plan.serving, "own", False) else said_by(exc, plan)
+    return _why(exc) if said is None else f"{_why(exc)}: {said}"
 
 
 def _sent_model(payload: bytes) -> str | None:
@@ -443,7 +488,7 @@ class Calls:
                 raise
             if backup is not None:
                 return await self._whole(backup)
-            log.warning("%s refused a call: %s", _logged(call.plan), _why(exc))
+            log.warning("%s refused a call: %s", _logged(call.plan), _logged_why(exc, call.plan))
             await self._release(call, "NO_PRIVATE_HOST" if exc.privacy else "PROVIDER_REFUSED")
             raise _refused(exc, call.plan) from exc
         except (
@@ -539,7 +584,7 @@ class Calls:
                 raise
             if backup is not None:
                 return await self._open_stream(backup, gone)
-            log.warning("%s refused a call: %s", _logged(call.plan), _why(exc))
+            log.warning("%s refused a call: %s", _logged(call.plan), _logged_why(exc, call.plan))
             await self._release(call, "NO_PRIVATE_HOST" if exc.privacy else "PROVIDER_REFUSED")
             raise _refused(exc, call.plan) from exc
         except ProviderUncertain as exc:
@@ -740,7 +785,11 @@ class Calls:
                         )
                     )
                 return None
-            log.warning("%s unavailable (%s); using backup", _logged(call.plan), _why(exc))
+            log.warning(
+                "%s unavailable (%s); using backup",
+                _logged(call.plan),
+                _logged_why(exc, call.plan),
+            )
             return replace(call, hold=fresh, plan=plan, backups=call.backups[tried:])
         return None
 

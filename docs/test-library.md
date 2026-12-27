@@ -52,7 +52,7 @@ Total cost $0.000000; nothing held. No key value and no prompt in the server log
 | 11 | TL-081 | Google | gemini-2.5-flash-lite, made-up key | partial: refused inside Heimdall, zero cost, key not logged; the error says no offer through Google and does not name the bad key | $0 |
 | 12 | TL-082 | OpenCode Go | deepseek/deepseek-v4.1-flash | not run: weekly plan window used up until 2026-12-28 00:00 UTC; refused inside Heimdall; try-now not pressed | $0 |
 | 13 | TL-082 | OpenCode Go | usage | pass: three windows, each with percent and reset | $0 |
-| 14 | TL-083 | OpenCode Zen | openai/gpt-5-nano | not run: no offer of this model through Zen (refused inside Heimdall); the substitute call was blocked by the test runner's permission check | $0 |
+| 14 | TL-083 | OpenCode Zen | openai/gpt-5-nano | not run: no offer of this model through Zen (refused inside Heimdall); the substitute call was blocked by the test runner's permission check. Later substitute through Zen, qwen3.8-omni-flash: refused with 402 | $0 |
 
 Seen on the way, not fixed:
 
@@ -1337,7 +1337,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-157 Container image build and smoke
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 482b9c1. Reported by the manager, not checked here: all GitHub jobs green on 482b9c1 in draft PR 11, including container tests and both image builds.
 - Mode: CI
 - Setup: `api.yml` run.
 - Steps: Trigger the workflow; read the `image` job.
@@ -1345,7 +1345,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 
 ### TL-158 Container tests and coding checks
 
-- Status: [ ]
+- Status: [x] 2026-12-27, 482b9c1. Reported by the manager, not checked here: all GitHub jobs green on 482b9c1 in draft PR 11, including container tests and both image builds.
 - Mode: CI
 - Setup: `api.yml` run.
 - Steps: Trigger the workflow; read the `api` job.
@@ -2241,7 +2241,7 @@ As of 2026-12-27: stand-ins on server code 888d3ab, and the live run above on 48
 | TL-079 | failing | live call failed: Google answered 404 for a listed model | product check |
 | TL-081 | partly scripted | list read refused and zero cost passed; the error to the caller does not name the bad key | product fix or decision |
 | TL-082 | partly scripted | usage windows passed; no call, weekly plan window used up | plan reset |
-| TL-083 | not run | not run: planned model has no Zen offer; substitute not run | live call |
+| TL-083 | not run | planned model has no Zen offer; substitute qwen3.8-omni-flash refused with 402, cost 0 | provider credit |
 | TL-091 | not run | finish and cancel free the slot; a crashed server's slot is not scripted | script not written |
 | TL-092 | not run | whole hold counted; the later correction by lookup is not scripted | script not written |
 | TL-093 | not run | plain tokens exact; cache tokens and the long-prompt threshold not scripted | script not written |
@@ -2258,8 +2258,6 @@ As of 2026-12-27: stand-ins on server code 888d3ab, and the live run above on 48
 | TL-140 | partly scripted | leaving before anything is sent needs a hook inside the server | server hook |
 | TL-145 | partly scripted | refused model and plan limit across restart: see connection cases | script not written |
 | TL-151 | not run | needs a database on a small volume of its own | tool (own disk volume) |
-| TL-157 | not run | CI: needs the api.yml run (no Docker here) | CI |
-| TL-158 | not run | CI: needs the api.yml run (no Docker here) | CI |
 | TL-159 | not run | CI: needs Docker and a workflow step that is missing | CI |
 | TL-162 | partly scripted | stuck, repeating, bad_call, complaint signs: scripted in apps/api tests | script not written |
 | TL-173 | failing | took 4 to 5 s against a 2 s limit while a suite was running; needs a quiet machine | quiet machine |
