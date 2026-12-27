@@ -723,7 +723,9 @@ def test_openrouter_reads_per_token_dollars_time_and_long_prompt_overrides() -> 
     reading = openrouter.read_models(OPENROUTER, READ_AT)
     assert len(reading.offers) == 6
     assert reading.skipped == ()
-    assert all(offer.not_understood == () for offer in reading.offers)
+    # The auto router's price is -1, "varies": kept as not understood, so never free.
+    odd = {offer.id: offer.not_understood for offer in reading.offers if offer.not_understood}
+    assert odd == {"openrouter/auto": ("pricing.completion", "pricing.prompt")}
 
     haiku = by_id(reading, "anthropic/claude-haiku-5.5")
     assert haiku.maker == "anthropic"

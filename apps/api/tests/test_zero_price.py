@@ -35,9 +35,7 @@ NO_CREDIT = {"data": {"total_credits": 0, "total_usage": 0}}
 OWES = {"data": {"total_credits": 0, "total_usage": 0.5}}
 
 
-async def out_of_credit(
-    world: Client, offers: list[Offer], credits: dict[str, object] = NO_CREDIT
-) -> None:
+async def out_of_credit(world: Client, offers: list[Offer], credits: object = NO_CREDIT) -> None:
     made = await world.connect("openrouter", KEYS["openrouter"], offers=offers)
     await world.app.state.plan_usage.record(
         parse_openrouter_credits(
@@ -79,9 +77,7 @@ async def test_a_refused_free_call_says_nothing_about_the_balance(
         assert stored is not None and stored["source"] == "openrouter-credits", dict(stored or {})
 
 
-async def test_a_negative_balance_stops_free_offers_too(
-    database_url: str, tmp_path: Path
-) -> None:
+async def test_a_negative_balance_stops_free_offers_too(database_url: str, tmp_path: Path) -> None:
     async with running_app(database_url, tmp_path, pool_file=False, catalog=two_models()) as world:
         offered = [offer("openrouter", model=X, maker="anthropic", usd_in="0", usd_out="0")]
         await out_of_credit(world, offered, OWES)
