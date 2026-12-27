@@ -1,0 +1,369 @@
+"""Money, caps and limits: TL-084 to TL-101."""
+
+import asyncio
+import sys
+from decimal import Decimal
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from lib.harness import CHAT, OPERATOR_KEY, PATHS, Skip, Suite, run
+
+suite = Suite()
+OP = {"Authorization": f"Bearer {OPERATOR_KEY}"}
+GPT = "openai/gpt-5"
+COST = "0.000100000"
+
+
+def code(reply):
+    return reply.status_code, reply.json()["error"].get("code")
+
+
+def ok(reply):
+    assert reply.status_code == 200, reply.text
+    return reply
+
+
+async def table(t, cap="1", env=None, **limits):
+    await t.clear_model_lists()
+    server = await t.start(pool_file=True, **(env or {}))
+    return await t.workspace(server, cap=cap, **limits)
+
+
+async def held_by_one(t, w):
+    """How much one CHAT call holds: watched while the stand-in is slow."""
+    t.standin.delay = 1
+    running = asyncio.create_task(w.post(PATHS["chat"], CHAT))
+    for _ in range(50):
+        await asyncio.sleep(0.05)
+        held = Decimal((await w.usage())["held"])
+        if held:
+            break
+    ok(await running)
+    t.standin.delay = 0
+    assert held > 0, "nothing was held"
+    return held
+
+
+async def set_cap(w, cap):
+    made = await w.server.client.patch(f"/v1/operator/workspaces/{w.id}", json={"cap_usd": cap}, headers=OP)
+    assert made.status_code == 204, made.text
+
+
+@suite.case("TL-084")
+async def hold(t):
+    w = await table(t)
+    held = await held_by_one(t, w)
+    after = await w.settled()
+    assert after["spent"] == COST and held > Decimal(COST), (held, after)
+
+
+@suite.case("TL-085")
+async def cap(t):
+    w = await table(t, cap="0.000001")
+    reply = await w.post(PATHS["chat"], CHAT)
+    assert code(reply) == (402, "BUDGET_EXCEEDED"), reply.text
+    assert t.standin.calls == [] and (await w.usage())["spent"] == "0.000000000"
+
+
+@suite.case("TL-086")
+async def busy(t):
+    w = await t.workspace()
+    saved = await w.routing(models=[GPT, "openai/gpt-5-mini"])
+    assert saved.status_code == 200, saved.text
+    head = {"Heimdall-Session": "busy", "Heimdall-Task": "change-codebase"}
+    asked = [{"role": "user", "content": "read the file"}]
+    first = ok(await w.post(PATHS["chat"], {"model": "auto", "messages": asked}, headers=head))
+    spent = Decimal((await w.settled())["spent"])
+    t.standin.delay = 3
+    running = asyncio.create_task(w.chat(GPT, max_tokens=8000))
+    for _ in range(40):
+        await asyncio.sleep(0.05)
+        held = Decimal((await w.usage())["held"])
+        if held:
+            break
+    assert held, "nothing was held"
+    await set_cap(w, f"{spent + held + Decimal('0.000001'):.9f}")
+    call = {"id": "c1", "type": "function", "function": {"name": "f", "arguments": "{}"}}
+    asked += [{"role": "assistant", "content": None, "tool_calls": [call]},
+              {"role": "tool", "tool_call_id": "c1", "content": "text"}]  # fmt: skip
+    second = await w.post(PATHS["chat"], {"model": "auto", "max_tokens": 100, "messages": asked},
+                          headers=head)  # fmt: skip
+    assert code(second) == (429, "BUDGET_BUSY"), (first.headers["heimdall-model"], second.text)
+    ok(await running)
+
+
+async def race(t, w, key, expected, rounds, reset):
+    """Two calls at the same instant with room for one, again and again."""
+    bad = []
+    for number in range(rounds):
+        await reset()
+        t.standin.delay = 0.1
+        pair = await asyncio.gather(*(w.post(PATHS["chat"], CHAT, key=key) for _ in range(2)))
+        got = sorted((r.status_code, "" if r.status_code == 200 else r.json()["error"]["code"]) for r in pair)
+        if not (got[0][0] == 200 and got[1] in expected):
+            bad.append((number, got))
+        await w.settled()
+    assert not bad, f"{len(bad)} of {rounds} rounds wrong, first {bad[:2]}"
+
+
+@suite.case("TL-087", seconds=90)
+async def cap_race(t):
+    w = await table(t, env={"HEIMDALL_WORKERS": "2"})
+    held = await held_by_one(t, w)
+
+    async def reset():
+        await t.sql("UPDATE core.workspaces SET spent_nanos = 0 WHERE id = $1", w.id)
+
+    await reset()
+    await set_cap(w, f"{held * Decimal('1.5'):.9f}")
+    await race(t, w, None, [(402, "BUDGET_EXCEEDED"), (429, "BUDGET_BUSY")], 50, reset)
+
+
+@suite.case("TL-088", seconds=90)
+async def key_race(t):
+    w = await table(t, env={"HEIMDALL_WORKERS": "2"})
+    held = await held_by_one(t, w)
+    limit = f"{held * Decimal('1.5'):.9f}"
+    made: list[str] = []
+
+    async def reset():
+        made[:] = [(await w.new_key(limit_usd=limit))["key"]]
+
+    bad = []
+    for number in range(50):  # a fresh key each round, so its limit has room for one
+        await reset()
+        t.standin.delay = 0.1
+        pair = await asyncio.gather(*(w.post(PATHS["chat"], CHAT, key=made[0]) for _ in range(2)))
+        got = sorted((r.status_code, "" if r.status_code == 200 else r.json()["error"]["code"]) for r in pair)
+        if got != [(200, ""), (402, "KEY_LIMIT_EXCEEDED")]:
+            bad.append((number, got))
+        await w.settled()
+    assert not bad, f"{len(bad)} of 50 rounds wrong, first {bad[:2]}"
+
+
+@suite.case("TL-089")
+async def periods(t):
+    w = await table(t)
+    held = await held_by_one(t, w)
+    for period, back in ((None, "40 days"), ("day", "2 days"), ("week", "8 days"), ("month", "40 days")):
+        key = await w.new_key(limit_usd=f"{held + Decimal('0.00001'):.9f}", limit_period=period)
+        ok(await w.post(PATHS["chat"], CHAT, key=key["key"]))
+        await w.settled()
+        full = await w.post(PATHS["chat"], CHAT, key=key["key"])
+        assert code(full) == (402, "KEY_LIMIT_EXCEEDED"), f"{period}: {full.text}"
+        columns = await t.sql(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = 'core'"
+            " AND table_name = 'api_keys' AND data_type LIKE '%timestamp%'"
+            " AND column_name ~ 'period|since|start'")
+        if not columns:
+            raise Skip("limits fill; moving the clock is not possible from outside")
+        for (name,) in columns:
+            await t.sql(f"UPDATE core.api_keys SET {name} = {name} - interval '{back}' WHERE id::text = $1",
+                        key["id"])
+        again = await w.post(PATHS["chat"], CHAT, key=key["key"])
+        assert again.status_code == (402 if period is None else 200), f"{period}: {again.text}"
+
+
+@suite.case("TL-090", seconds=90)
+async def per_minute(t):
+    w = await table(t, requests_per_minute=5)
+    other = await t.workspace(w.server)
+    by_key = (await other.new_key(requests_per_minute=5))["key"]
+    server_wide = await table(t, env={"HEIMDALL_REQUESTS_PER_MINUTE": "5"})
+    cases = (("workspace", w, None), ("key", other, by_key), ("server", server_wide, None))
+    for name, who, key in cases:
+        replies = await asyncio.gather(*(who.post(PATHS["chat"], CHAT, key=key) for _ in range(10)))
+        codes = sorted(r.status_code for r in replies)
+        assert codes == [200] * 5 + [429] * 5, f"{name}: {codes}"
+        refused = next(r for r in replies if r.status_code == 429)
+        assert code(refused)[1] == "TOO_MANY_REQUESTS" and refused.headers.get("retry-after"), name
+    await asyncio.sleep(61)
+    ok(await w.post(PATHS["chat"], CHAT))
+
+
+@suite.case("TL-091")
+async def at_once(t):
+    w = await table(t, concurrent_requests=2)
+    t.standin.delay = 1.5
+    replies = await asyncio.gather(*(w.post(PATHS["chat"], CHAT) for _ in range(3)))
+    assert sorted(r.status_code for r in replies) == [200, 200, 429], [r.text[:80] for r in replies]
+    refused = next(r for r in replies if r.status_code == 429)
+    assert code(refused)[1] == "TOO_MANY_RUNNING" and refused.headers.get("retry-after")
+    t.standin.delay = 5
+    left = [asyncio.create_task(w.post(PATHS["chat"], CHAT)) for _ in range(2)]
+    await asyncio.sleep(0.8)
+    for each in left:
+        each.cancel()
+    # A call that is not streamed runs to its end for the bill, and holds its slot until then.
+    await asyncio.sleep(6)
+    t.standin.delay = 0
+    ok(await w.post(PATHS["chat"], CHAT))
+    raise Skip("finish and cancel free the slot; a crashed server's slot is not scripted")
+
+
+@suite.case("TL-092")
+async def unknown_cost(t):
+    w = await table(t)
+    held = await held_by_one(t, w)
+    await t.sql("UPDATE core.workspaces SET spent_nanos = 0 WHERE id = $1", w.id)
+    # No cost and no token counts: nothing to work the cost out from.
+    silent = {k: v for k, v in t.standin.usual("/chat/completions", {}).items() if k != "usage"}
+    t.standin.reply = lambda r: (200, silent, {}) if r["method"] == "POST" else None
+    ok(await w.post(PATHS["chat"], CHAT))
+    assert Decimal((await w.settled())["spent"]) == held
+    raise Skip("whole hold counted; the later correction by lookup is not scripted")
+
+
+@suite.case("TL-093")
+async def calculated(t):
+    w = await t.workspace()
+    await w.connect("anthropic", {"anthropic/claude-sonnet-5": ("3", "15")})
+    reply = ok(await w.chat("anthropic/claude-sonnet-5", fmt="messages"))
+    attempt = (await w.receipt(reply))["attempts"][-1]
+    assert attempt["cost_source"] == "calculated", attempt
+    assert Decimal(attempt["cost"]) == Decimal("0.000072"), attempt
+    raise Skip("plain tokens exact; cache tokens and the long-prompt threshold not scripted")
+
+
+@suite.case("TL-094")
+async def over_hold(t):
+    w = await table(t)
+    t.standin.cost = "0.5"
+    reply = ok(await w.post(PATHS["chat"], CHAT))
+    assert (await w.settled())["spent"] == "0.500000000"
+    assert (await w.receipt(reply))["cost"] == "0.500000000"
+    logs = w.server.logs()
+    assert "hold" in logs.lower() or "over" in logs.lower(), "nothing logged"
+
+
+async def own(t, spend, plan="openai"):
+    """A catalog server with own-key spending on or off, and one own connection."""
+    env = {"HEIMDALL_OWN_KEY_SPEND": spend} if spend else {}
+    w = await t.workspace(await t.start(**env))
+    await w.connect(plan, {GPT: ("1", "2")})
+    return w
+
+
+async def own_limit(w, amount):
+    return await w.owner.put(w.url("/own-key-limit"), json={"limit_usd": amount})
+
+
+@suite.case("TL-095")
+async def own_off(t):
+    w = await own(t, "")
+    ok(await w.chat(GPT))
+    after = await w.settled()
+    assert Decimal(after["spent"]) > 0 and "own_key" not in after, after
+
+
+@suite.case("TL-096")
+async def own_on(t):
+    w = await own(t, "on")
+    assert (await own_limit(w, "1")).status_code == 204
+    ok(await w.chat(GPT))
+    after = await w.settled()
+    assert after["spent"] == "0.000000000" and Decimal(after["own_key"]["spent"]) > 0, after
+    assert (await own_limit(w, "0")).status_code == 204
+    full = await w.chat(GPT)
+    assert full.status_code == 402, full.text
+    assert (await own_limit(w, "1")).status_code == 204
+    key = (await w.new_key(limit_usd="0"))["key"]
+    assert code(await w.chat(GPT, key=key)) == (402, "KEY_LIMIT_EXCEEDED")
+    raise Skip("own limit and key limit passed; after a plan switch and as backup not scripted")
+
+
+@suite.case("TL-097")
+async def own_plan(t):
+    w = await own(t, "on", plan="opencode-go")
+    await set_cap(w, "0")
+    assert (await own_limit(w, "0")).status_code == 204
+    ok(await w.chat(GPT))
+    after = await w.settled()
+    assert after["spent"] == "0.000000000", after
+    raise Skip("plan served with no money left; covered/balance billing sources not scripted")
+
+
+@suite.case("TL-098")
+async def plan_stopped(t):
+    w = await own(t, "on", plan="opencode-go")
+    ok(await w.chat(GPT))
+    for change, status in (({"paused": True}, 403), ({"paused": False}, 200)):
+        await w.owner.patch(w.url(f"/keys/{w.key_id}"), json=change)
+        assert (await w.chat(GPT)).status_code == status, change
+    slow = await w.new_key(requests_per_minute=1)
+    ok(await w.chat(GPT, key=slow["key"]))
+    assert (await w.chat(GPT, key=slow["key"])).status_code == 429
+    path = f"/v1/operator/workspaces/{w.id}"
+    await w.server.client.patch(path, json={"status": "suspended"}, headers=OP)
+    assert code(await w.chat(GPT)) == (403, "WORKSPACE_SUSPENDED")
+    await w.server.client.patch(path, json={"status": "active"}, headers=OP)
+    assert (await w.owner.delete(w.url(f"/keys/{w.key_id}"))).status_code == 204
+    assert (await w.chat(GPT)).status_code == 401
+    old = await w.new_key()
+    ok(await w.chat(GPT, key=old["key"]))
+    await t.sql("UPDATE core.api_keys SET expires_at = now() - interval '1 minute' WHERE id = $1::uuid",
+                old["id"])
+    assert (await w.chat(GPT, key=old["key"])).status_code == 401, "expired key served"
+    await w.server.client.patch(path, json={"concurrent_requests": 1}, headers=OP)
+    spare = (await w.new_key())["key"]  # the first key is revoked by now
+    before, t.standin.delay = len(t.standin.calls), 2
+    running = asyncio.create_task(w.chat(GPT, key=spare))
+    while len(t.standin.calls) == before:
+        await asyncio.sleep(0.05)
+    assert (await w.chat(GPT, key=spare)).status_code == 429, "running limit not applied"
+    ok(await running)
+
+
+@suite.case("TL-099")
+async def switched_off(t):
+    w = await own(t, "on")
+    ok(await w.chat(GPT))
+    apart = (await w.settled())["own_key"]["spent"]
+    await w.server.stop()
+    w.server = await t.start()
+    ok(await w.chat(GPT))
+    after = await w.settled()
+    assert Decimal(after["spent"]) > 0, after
+    rows = await t.sql("SELECT * FROM core.workspaces WHERE id = $1", w.id)
+    kept = [v for k, v in dict(rows[0]).items() if "own" in k and "spent" in k]
+    assert kept and Decimal(kept[0]) / 10**9 == Decimal(apart), (kept, apart)
+
+
+@suite.case("TL-100")
+async def limit_page(t):
+    w = await own(t, "on")
+    for amount in ("1", "2", None):
+        assert (await own_limit(w, amount)).status_code == 204, amount
+    email = f"dev-{w.id[-8:]}@gmail.com"
+    await w.owner.post(w.url("/invitations"), json={"email": email, "role": "developer"})
+    member = await t.sign_in(w.server, email)
+    refused = await member.put(w.url("/own-key-limit"), json={"limit_usd": "1"})
+    assert refused.status_code == 403, refused.status_code
+    off = await own(t, "")
+    assert (await own_limit(off, "1")).status_code == 404
+    raise Skip("API behaviour passed; what the page shows needs a browser")
+
+
+@suite.case("TL-101")
+async def operator(t):
+    server = await t.start(pool_file=True)
+    w = await t.workspace(server)
+    path = f"/v1/operator/workspaces/{w.id}"
+    wrong = {"Authorization": "Bearer not-the-operator-key-000000000"}
+    for headers in (wrong, {"Authorization": f"Bearer {w.key}"}):
+        refused = await server.client.patch(path, json={"cap_usd": "9"}, headers=headers)
+        assert refused.status_code in (401, 403), refused.status_code
+    await set_cap(w, "2")
+    assert (await w.usage())["cap"] == "2.000000000"
+    for change in ({"cap_usd": "5"}, {"requests_per_minute": 5}, {"concurrent_requests": 5}):
+        env = await server.client.patch("/v1/operator/workspaces/env", json=change, headers=OP)
+        assert code(env) == (409, "SET_BY_ENVIRONMENT"), env.text
+    for status in ("suspended", "active"):
+        env = await server.client.patch("/v1/operator/workspaces/env", json={"status": status}, headers=OP)
+        assert env.status_code == 204, env.text
+    bare = await t.start(pool_file=True, HEIMDALL_OPERATOR_KEY="")
+    gone = await bare.client.get("/v1/operator/workspaces", headers=OP)
+    assert gone.status_code == 404, gone.status_code
+
+
+run(suite)
