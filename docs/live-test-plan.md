@@ -4,6 +4,18 @@
 
 Written 2026-12-27 against `888d3ab` and the cases in `test-library.md` (branch `task/bugfix-1`). **Nothing here has been run.** No live call is made until the owner has read this plan, `bugfix-1` is merged and the codespace has been restarted.
 
+## Budget from 2026-12-27: USD 0 (replaces the money limits below)
+
+The owner has no money for provider credit. No call that can be charged, and no request for credit.
+After bugfix round 2 is merged, free calls only, through Heimdall, one try each:
+
+- OpenRouter: a model whose listed price is 0, short reply, once streamed and once not.
+- OpenCode Go: after its reset at 00:00 UTC on 2026-12-28, inside the existing plan, pay-as-you-go switch-over off.
+- Google: free tier, one call at most.
+
+If a free model is refused, record the reason and stop. Vercel AI Gateway, OpenCode Zen and the real judge
+are **tested with stand-ins only, not verified live**.
+
 ## Limits
 
 - At most $5 in all. **Stop at $4.50** (all live runs added up). This plan's worst case is **$0.014**.

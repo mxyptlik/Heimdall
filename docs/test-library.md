@@ -12,6 +12,10 @@ Numbered cases for the whole system. Tick the box when a case passes; write the 
 
 ## Live testing budget
 
+**From 2026-12-27 the live budget is USD 0** (owner): no chargeable call. Free calls only, one try each (see
+`live-test-plan.md`). Vercel AI Gateway, OpenCode Zen and the real judge (TL-077 Vercel part, TL-083, TL-185):
+**tested with stand-ins only, not verified live**. The amounts below are the earlier limits, kept as history.
+
 - At most $5 in total across all providers. Stop at $4.50.
 - Always through Heimdall, made-up text only, cheapest models, short replies, a small workspace cap.
 - Google AI Studio: as few calls as possible, only what proves the connection works. No load tests, no repeats.
