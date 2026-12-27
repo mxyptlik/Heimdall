@@ -299,7 +299,19 @@ async def plan_stopped(t):
     await w.server.client.patch(path, json={"status": "active"}, headers=OP)
     assert (await w.owner.delete(w.url(f"/keys/{w.key_id}"))).status_code == 204
     assert (await w.chat(GPT)).status_code == 401
-    raise Skip("paused, per-minute, suspended, revoked refused; expiry and running limit not scripted")
+    old = await w.new_key()
+    ok(await w.chat(GPT, key=old["key"]))
+    await t.sql("UPDATE core.api_keys SET expires_at = now() - interval '1 minute' WHERE id = $1::uuid",
+                old["id"])
+    assert (await w.chat(GPT, key=old["key"])).status_code == 401, "expired key served"
+    await w.server.client.patch(path, json={"concurrent_requests": 1}, headers=OP)
+    spare = (await w.new_key())["key"]  # the first key is revoked by now
+    before, t.standin.delay = len(t.standin.calls), 2
+    running = asyncio.create_task(w.chat(GPT, key=spare))
+    while len(t.standin.calls) == before:
+        await asyncio.sleep(0.05)
+    assert (await w.chat(GPT, key=spare)).status_code == 429, "running limit not applied"
+    ok(await running)
 
 
 @suite.case("TL-099")

@@ -295,7 +295,18 @@ async def policy(t):
     cleared = await w.routing(connection_mode="any", connection_targets=[])
     assert cleared.status_code == 200, cleared.text
     assert await served_by(w) == go["id"]
-    raise Skip("`only` and `any` passed; `prefer` and the `opencode` group not scripted")
+    other, first, second = await two(t)
+    wanted = [{"kind": "provider", "id": "openrouter"}]
+    preferred = await other.routing(connection_mode="prefer", connection_targets=wanted)
+    assert preferred.status_code == 200, preferred.text
+    assert await served_by(other) == second["id"], "`prefer` did not go first"
+    t.standin.refuse = refusing(second, 503)
+    assert await served_by(other) == first["id"], "`prefer` gave no other"
+    t.standin.refuse = None
+    group = [{"kind": "provider_group", "id": "opencode"}]
+    saved = await w.routing(connection_mode="only", connection_targets=group)
+    assert saved.status_code == 200, saved.text
+    assert await served_by(w) == go["id"]
 
 
 @suite.case("TL-063")
