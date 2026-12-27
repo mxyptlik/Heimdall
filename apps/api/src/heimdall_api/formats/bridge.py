@@ -77,6 +77,15 @@ def to_chat(source: str, body: Json, provider: str | None) -> tuple[Json, Bridge
     return make(body, provider)
 
 
+def _function(tool: Json, parameters: Any) -> Json:
+    made = {"name": tool.get("name"), "parameters": parameters or {}}
+    if tool.get("description"):
+        made["description"] = tool["description"]
+    if tool.get("strict"):
+        made["strict"] = True
+    return {"type": "function", "function": made}
+
+
 def _from_messages(body: Json, provider: str | None) -> tuple[Json, Bridge, str | None]:
     left: set[str] = set()
     messages: list[Json] = []
@@ -106,12 +115,7 @@ def _from_messages(body: Json, provider: str | None) -> tuple[Json, Bridge, str 
         _hints(tool, left)
         if tool.get("eager_input_streaming") is not None:
             left.add("tools.eager_input_streaming")
-        made = {"name": tool.get("name"), "parameters": tool.get("input_schema") or {}}
-        if tool.get("description"):
-            made["description"] = tool["description"]
-        if tool.get("strict"):
-            made["strict"] = True
-        tools.append({"type": "function", "function": made})
+        tools.append(_function(tool, tool.get("input_schema")))
     if tools:
         chat["tools"] = tools
         choice = body.get("tool_choice") or {}
@@ -355,7 +359,7 @@ def _plain_text_tool(tool: Json, left: set[str]) -> Json:
         "required": ["input"],
     }
     text = "\n".join(filter(None, about))
-    return {"name": tool.get("name"), "description": text, "parameters": parameters}
+    return _function({"name": tool.get("name"), "description": text}, parameters)
 
 
 def _from_responses(body: Json, provider: str | None) -> tuple[Json, Bridge, str | None]:
@@ -374,14 +378,9 @@ def _from_responses(body: Json, provider: str | None) -> tuple[Json, Bridge, str
     for tool in body.get("tools") or []:
         if tool.get("type") == "custom":
             custom.add(str(tool.get("name")))
-            made = _plain_text_tool(tool, left)
+            tools.append(_plain_text_tool(tool, left))
         else:
-            made = {"name": tool.get("name"), "parameters": tool.get("parameters") or {}}
-            if tool.get("description"):
-                made["description"] = tool["description"]
-            if tool.get("strict"):
-                made["strict"] = True
-        tools.append({"type": "function", "function": made})
+            tools.append(_function(tool, tool.get("parameters")))
     if tools:
         choice = body.get("tool_choice")
         if isinstance(choice, dict) and choice.get("type") == "allowed_tools":
@@ -456,6 +455,11 @@ def _arguments(text: str) -> Json:
     return found if isinstance(found, dict) else {"_unreadable_arguments": text}
 
 
+def _tool_use(reply: Json, n: int, call_id: Any, name: Any, given: Json) -> Json:
+    call_id = call_id or f"call_{reply.get('id')}_{n}"
+    return {"type": "tool_use", "id": call_id, "name": name, "input": given}
+
+
 def _message(reply: Json, content: list[Json], stop: str | None) -> Json:
     return {
         "id": f"msg_{reply.get('id')}",
@@ -483,14 +487,8 @@ def whole(bridge: Bridge, content: bytes) -> bytes:
         blocks.append({"type": "text", "text": text})
     for n, call in enumerate(made):
         asked = call.get("function") or {}
-        blocks.append(
-            {
-                "type": "tool_use",
-                "id": call.get("id") or f"call_{reply.get('id')}_{n}",
-                "name": asked.get("name"),
-                "input": _arguments(asked.get("arguments") or ""),
-            }
-        )
+        given = _arguments(asked.get("arguments") or "")
+        blocks.append(_tool_use(reply, n, call.get("id"), asked.get("name"), given))
     stop = _stop(choice.get("finish_reason"), bool(made), bool(said.get("refusal")))
     return json.dumps(_message(reply, blocks, stop)).encode()
 
@@ -669,12 +667,7 @@ class _MessageEvents(Events):
             self._blocks += 1
         for n, call in enumerate(self._calls):
             at = self._blocks + n
-            block = {
-                "type": "tool_use",
-                "id": call["id"] or f"call_{self._reply.get('id')}_{n}",
-                "name": call["name"],
-                "input": {},
-            }
+            block = _tool_use(self._reply, n, call["id"], call["name"], {})
             delta = {"type": "input_json_delta", "partial_json": call["arguments"] or "{}"}
             out += [
                 _event("content_block_start", index=at, content_block=block),
