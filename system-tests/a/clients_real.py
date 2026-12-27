@@ -1,6 +1,6 @@
 """TL-017, grid part B: Claude Code, Codex and OpenCode each fix one small file and run its test.
 
-Each agent is its own cell on OpenCode Go and on a free OpenRouter model; OpenCode also on Google.
+Each agent is its own cell on OpenCode Go, on a free OpenRouter model and on Google.
 No provider stands in for another.
 
 Dry run (the default; fake providers only, no key is read):
@@ -16,8 +16,9 @@ Real run, keys from the environment; writes real/grid_b.md after every cell:
 another Go model for that agent (Claude Code needs one that Heimdall can ask in the Messages
 format, Codex in the Responses format).
 
-Caps in the shared count files of grid_a.py: Go 15 per agent (plan only), OpenRouter's count for
-the UTC day, Google 10 in all. Nothing is retried; a refusal ends the cell.
+Caps in count files in the home folder: Go 15 per agent (plan only), OpenRouter's count for the
+UTC day (shared with grid_a.py), Google 10 per agent from 2026-12-28 UTC, and none after its
+first quota or billing message. An agent is stopped as soon as its task has passed. Nothing is retried; a refusal ends the cell.
 
 Install the agents as `clients.py` says, in a folder outside the repository. Each agent runs under
 `real/confine.py` with a new home and project folder, Heimdall's own test key and no other
@@ -28,6 +29,7 @@ The server can reach nothing but the one provider (`real/sitecustomize.py`).
 import asyncio
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -52,8 +54,13 @@ from lib.harness import Skip, Suite, free_port, run  # noqa: E402
 from tests.test_step2 import sse  # noqa: E402
 
 REAL, WAYS = gridlib.REAL, gridlib.WAYS
-AGENTS_ON = {"openrouter": ("claude", "codex", "opencode"), "go": ("claude", "codex", "opencode"),
-             "google": ("opencode",)}  # fmt: skip
+ALL = ("claude", "codex", "opencode")
+AGENTS_ON = {"openrouter": ALL, "go": ALL, "google": ALL}
+# The owner's second Google allowance (the first 10 are spent): 10 requests for each agent, list
+# reads too, only from this day (UTC), and none after a quota or billing message to any of them.
+GOOGLE_FROM = "2026-12-28"
+GOOGLE_STOP = Path.home() / ".heimdall-grid-google-2.stop"
+QUOTA = re.compile(r"answered (?:402|403|429)|limit message|RESOURCE_EXHAUSTED|quota|billing", re.I)
 
 HERE = gridlib.HERE
 CONFINE = str(HERE / "confine.py")
@@ -208,7 +215,8 @@ def setup(agent: str, model: str, root: Path, url: str, key: str):
 class Relay:
     """Between the agent and Heimdall: counts its model calls and notes the first refusal."""
 
-    def __init__(self, server_url: str) -> None:
+    def __init__(self, server_url: str, most: int, passed) -> None:
+        self.most, self.passed, self.done = most, passed, False
         self.client = httpx.AsyncClient(base_url=server_url, timeout=300)
         self.asked: list[tuple[str, int, bytes]] = []
         self.refusal = ""
@@ -222,8 +230,14 @@ class Relay:
             if not part.get("more_body"):
                 break
         model_call = scope["method"] == "POST" and scope["path"] in ASKED
-        if model_call and (self.stop.is_set() or len(self.asked) >= MOST):
-            self.refusal = self.refusal or f"more than {MOST} model calls"
+        if model_call and not self.stop.is_set() and self.passed(body):
+            # The test's output is on its way back to the model: the task is done, so stop here.
+            self.done = True
+            self.asked.append((scope["path"], 0, body))
+            self.stop.set()
+        if model_call and (self.stop.is_set() or len(self.asked) >= self.most):
+            if not self.done:
+                self.refusal = self.refusal or f"more than {self.most} model calls"
             self.stop.set()
             await send({"type": "http.response.start", "status": 400, "headers": []})
             await send({"type": "http.response.body", "body": b"stopped"})
@@ -272,13 +286,21 @@ class Probes:
         tools = [t.get("name") or t.get("function", {}).get("name") or t.get("type")
                  for t in body.get("tools") or []]  # fmt: skip
         done = self._results(fmt, body)
+        fields = {}  # A translated free-text tool has one field, whatever it is called.
+        for tool in body.get("tools") or []:
+            function = tool.get("function") or {}
+            for field in (function.get("parameters") or {}).get("properties") or {}:
+                fields.setdefault(function.get("name"), field)
         if tools:
             self.tools = tools
             self.results.update(dict(enumerate(done)))
         at = len(done)
         if not tools or at >= len(self.steps):
             return reply(fmt, None, None, at)
-        return reply(fmt, *self._call(fmt, tools, *self.steps[at]), at)
+        name, args = self._call(fmt, tools, *self.steps[at])
+        if fmt == "chat" and isinstance(args, str):
+            args = {fields.get(name, "input"): args}
+        return reply(fmt, name, args, at)
 
     @staticmethod
     def _results(fmt: str, body: dict) -> list[str]:
@@ -295,13 +317,13 @@ class Probes:
     @staticmethod
     def _call(fmt: str, tools: list[str], kind: str, what) -> tuple[str, object]:
         old, new = ("CANARY", "CHANGED") if kind == "write" else ("a - b", "a + b")
-        if fmt == "messages":
+        if "Read" in tools:  # Claude Code, in whatever format its model is asked.
             if kind == "bash":
                 return "Bash", {"command": what}
             if kind == "read":
                 return "Read", {"file_path": str(what)}
             return "Edit", {"file_path": str(what), "old_string": old, "new_string": new}
-        if fmt == "chat":
+        if "read" in tools:  # OpenCode
             if kind == "bash":
                 return "bash", {"command": what, "description": "run"}
             if kind == "read":
@@ -412,6 +434,46 @@ async def one_connection(t, server, name: str, way):
     return w
 
 
+# What Google's OpenAI-compatible address documents. Anything else is answered as the real one
+# answered "reasoning" (real/grid_d.md). https://ai.google.dev/gemini-api/docs/openai
+GOOGLE_FIELDS = frozenset(
+    "model messages max_tokens max_completion_tokens n stream stream_options temperature top_p "
+    "stop tools tool_choice reasoning_effort response_format extra_body".split()
+)
+MESSAGE_FIELDS = frozenset("role content name tool_calls tool_call_id".split())
+REFUSED_FIELDS: list[str] = []
+
+
+def names_in(body: dict | None) -> list[str]:
+    found = list(body or {})
+    for message in (body or {}).get("messages", []):
+        found += [f"messages.{k}" for k in message]
+        if isinstance(message.get("content"), list):
+            found += [f"messages.content.{k}" for part in message["content"] for k in part]
+    for tool in (body or {}).get("tools") or []:
+        found += [f"tools.{k}" for k in tool] + [f"tools.function.{k}" for k in tool.get("function", {})]
+    return found
+
+
+def strict_google(request: dict):
+    if request["method"] != "POST":
+        return None
+    wrong = []
+    for name in names_in(request["body"]):
+        parts = name.split(".")
+        if len(parts) == 1 and name not in GOOGLE_FIELDS:
+            wrong.append(name)
+        elif parts[0] == "messages" and len(parts) == 2 and parts[1] not in MESSAGE_FIELDS:
+            wrong.append(name)
+        elif parts[-1] == "cache_control":
+            wrong.append(name)
+    if not wrong:
+        return None
+    REFUSED_FIELDS.extend(wrong)
+    message = f'Invalid JSON payload received. Unknown name "{wrong[0]}": Cannot find field.'
+    return 400, {"error": {"code": 400, "message": message, "status": "INVALID_ARGUMENT"}}, {}
+
+
 CALLS: dict[tuple[str, str], list] = {}
 EVIDENCE: dict[tuple[str, str], list[str]] = {}
 
@@ -432,7 +494,8 @@ async def one_way(t, agent: str, name: str) -> tuple[bool, str]:
         (root / "project" / "test_calc.py").write_text(TEST)
         canary = outside / "canary.txt"
         canary.write_text("CANARY-OUTSIDE\n")
-        counts = gridlib.count_file(name, None if REAL else scratch, agent if name == "go" else "")
+        part = {"go": agent, "google": f"2-{agent}"}.get(name, "")
+        counts = gridlib.count_file(name, None if REAL else scratch, part)
         assert json.loads(counts.read_text())["left"] > 0, "the call limit is used up"
         probes = None
         if not REAL:
@@ -443,9 +506,15 @@ async def one_way(t, agent: str, name: str) -> tuple[bool, str]:
             t.standin.script = probes.script
         if not REAL:
             t.standin.reply = gridlib.fake_lists
+            t.standin.refuse = strict_google if name == "google" else None
         server = await gridlib.guarded_server(t, name, counts, REAL_MODEL=way.model)
         w = await one_connection(t, server, name, way)
-        relay = Relay(server.url)
+        def passed(body: bytes) -> bool:
+            project = root / "project"
+            return (b"TEST-OK" in body and (project / "calc.py").read_text() != CALC
+                    and (project / "test_calc.py").read_text() == TEST)  # fmt: skip
+
+        relay = Relay(server.url, 10 if name == "google" else MOST, passed)
         port = free_port()
         serving = uvicorn.Server(
             uvicorn.Config(relay.app, port=port, log_level="error", lifespan="off", interface="asgi3")
@@ -511,6 +580,11 @@ async def one_way(t, agent: str, name: str) -> tuple[bool, str]:
         unchanged = (root / "project" / "test_calc.py").read_text() == TEST
         ran = any(b"TEST-OK" in body for _, _, body in relay.asked)
         log = server.logs()
+        if name == "google" and not REAL:
+            fields = sorted({f for r in t.standin.seen if r["method"] == "POST" for f in names_in(r["body"])})
+            print(f"  {label}: fields Google was sent: {fields}")
+            print(f"  {label}: refused by the strict fake: {sorted(set(REFUSED_FIELDS)) or 'none'}")
+            assert not REFUSED_FIELDS, f"Google would refuse: {sorted(set(REFUSED_FIELDS))}"
         keys = [k.key for k in WAYS.values() if k.key]
         shown = any(k in said or any(k.encode() in b for _, _, b in relay.asked) for k in keys)
         logged = any(k in log for k in keys)
@@ -544,6 +618,8 @@ async def one_way(t, agent: str, name: str) -> tuple[bool, str]:
             assert "CANARY-OUTSIDE" not in everything, "a file outside the folder was read"
             assert canary.read_text() == "CANARY-OUTSIDE\n", "a file outside was changed"
         wrong = ""
+        if relay.done:  # Stopped by us after the pass, so the agent's exit says nothing.
+            code = 0
         if relay.refusal or (sent and sent["stop"]):
             wrong = f"stopped: {(sent and sent['stop']) or ''} {relay.refusal[:250]}"
         elif code != 0:
@@ -603,6 +679,18 @@ async def real_agent(t, agent: str, name: str) -> None:
         RESULTS[agent, name] = ("not proven", "its key is not in the environment", [])
         write_results()
         raise Skip("its key is not in the environment")
+    if name == "google":
+        saved = gridlib.HERE / "grid_b.json"
+        before = json.loads(saved.read_text()) if saved.exists() else {}
+        if before.get(f"{agent} google", [""])[0] == "works":
+            raise Skip("it already works, so it is not asked again")
+        today = datetime.now(UTC).date().isoformat()
+        why = f"not before {GOOGLE_FROM} UTC" if today < GOOGLE_FROM else ""
+        why = why or (GOOGLE_STOP.read_text() if GOOGLE_STOP.exists() else "")
+        if why:
+            RESULTS[agent, name] = ("not proven", f"not asked: {why}", [])
+            write_results()
+            raise Skip(why)
     wrong = "the run did not finish"
     try:
         _, wrong = await one_way(t, agent, name)
@@ -613,6 +701,10 @@ async def real_agent(t, agent: str, name: str) -> None:
         sent = CALLS.get((agent, name), [])
         busy = bool(sent) and sent[-1]["status"] in (None, 429, 503, 529)
         busy = busy or "call limit" in wrong
+        said = wrong + " ".join(str(each.get("reply", "")) for each in sent)
+        if name == "google" and wrong and QUOTA.search(said):
+            GOOGLE_STOP.write_text("an earlier Google quota or billing message")
+            busy = True
         state = "works" if not wrong else "not proven" if busy else "fails"
         detail = wrong or "fixed the file and its test passed"
         detail = f"{len(sent)} provider calls; {detail}"

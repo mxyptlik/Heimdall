@@ -31,6 +31,7 @@ import os
 import re
 import socket
 import time
+import zlib
 from pathlib import Path
 
 import httpx
@@ -114,8 +115,18 @@ def _stop(p: _Provider, why: str) -> None:
     _change(p, stop=json.loads(p.file.read_text())["stop"] or why)
 
 
+def _plain(raw: bytes) -> bytes:
+    """A gzipped reply unpacked, as far as it goes."""
+    if raw[:2] != b"\x1f\x8b":
+        return raw
+    try:
+        return zlib.decompressobj(31).decompress(raw)
+    except zlib.error:
+        return raw
+
+
 def _clean(raw: bytes, most: int = 3000) -> str:
-    text = raw.decode("utf-8", "replace")
+    text = _plain(raw).decode("utf-8", "replace")
     return _IDS.sub("[id]", _ID_FIELDS.sub(r'\1"[id]"', text))[:most]
 
 
@@ -136,6 +147,7 @@ def _note(p: _Provider, request: httpx.Request, status: int | None, reply: bytes
 
 
 def _refused(p: _Provider, request: httpx.Request, why: str, status: int | None, seen: bytes):
+    seen = _plain(seen)
     whole = status in (401, 402, 403) or b"per-day" in seen or b"per day" in seen
     if not _PER_MODEL or whole:
         _stop(p, why)
