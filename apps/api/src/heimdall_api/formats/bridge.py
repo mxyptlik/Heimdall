@@ -1,4 +1,4 @@
-"""Serving a Messages request with a model that only speaks Chat.
+"""Serving a Messages or Responses request with a model that only speaks Chat.
 
 Chat is the only bridge: a request is turned into Chat just before it is sent, and the Chat
 reply is turned back. Money, limits and screening keep reading the Chat reply. A model that
@@ -9,6 +9,7 @@ model unable to serve the request: see `blocker`.
 """
 
 import json
+import time
 from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
@@ -35,6 +36,8 @@ class Bridge:
 
 def blocker(source: str, body: Json) -> str | None:
     """Why a Chat model cannot serve this checked request, or None if it can."""
+    if source == "responses":
+        return _responses_blocker(body)
     for block in _every_block(body):
         kind = block.get("type")
         if kind == "search_result":
@@ -70,7 +73,8 @@ def fit_effort(wanted: str, known: Collection[str]) -> str | None:
 
 def to_chat(source: str, body: Json, provider: str | None) -> tuple[Json, Bridge, str | None]:
     """The Chat request, what was changed, and the effort the caller asked for."""
-    return _from_messages(body, provider)
+    make = _from_messages if source == "messages" else _from_responses
+    return make(body, provider)
 
 
 def _from_messages(body: Json, provider: str | None) -> tuple[Json, Bridge, str | None]:
@@ -235,6 +239,186 @@ def _turn(text: str, made: list[Json], provider: str | None, left: set[str]) -> 
     return turn
 
 
+# --- Responses ---------------------------------------------------------------------------
+
+_CALLS = ("function_call", "custom_tool_call")
+_RESULTS = ("function_call_output", "custom_tool_call_output")
+
+
+def _items(body: Json) -> list[Json]:
+    given = body.get("input")
+    return [{"role": "user", "content": given}] if isinstance(given, str) else given or []
+
+
+def _responses_blocker(body: Json) -> str | None:
+    if body.get("top_logprobs"):
+        return "it cannot return token probabilities"
+    called: set[Any] = set()
+    for item in _items(body):
+        kind = item.get("type", "message")
+        if kind in _CALLS:
+            called.add(item.get("call_id"))
+        elif kind in _RESULTS and item.get("call_id") not in called:
+            return "a tool result came without its call: send the whole conversation"
+        for content in (item.get("content"), item.get("output")):
+            for block in content if isinstance(content, list) else []:
+                if block.get("type") == "input_file" and block.get("file_url"):
+                    return "it cannot open a file from a web address"
+    return None
+
+
+def _shown(block: Json) -> Json:
+    kind = block.get("type")
+    if kind == "input_image":
+        image = {"url": block.get("image_url")}
+        if block.get("detail"):
+            image["detail"] = block["detail"]
+        return {"type": "image_url", "image_url": image}
+    if kind == "input_file":
+        name = block.get("filename") or "document.pdf"
+        return {"type": "file", "file": {"filename": name, "file_data": block.get("file_data")}}
+    return {"type": "text", "text": block.get("text") or block.get("refusal") or ""}
+
+
+def _history(items: list[Json], provider: str | None, left: set[str]) -> list[Json]:
+    messages: list[Json] = []
+    made: list[Json] = []
+    said = ""
+    shown: list[Json] = []
+
+    def flush() -> None:
+        nonlocal said
+        if said or made:
+            messages.append(_turn(said, list(made), provider, left))
+            made.clear()
+            said = ""
+
+    def show() -> None:
+        if shown:
+            messages.append({"role": "user", "content": list(shown)})
+            shown.clear()
+
+    for item in items:
+        kind = item.get("type", "message")
+        if kind in _CALLS:
+            show()
+            arguments = item.get("arguments") or "{}"
+            if kind == "custom_tool_call":
+                arguments = json.dumps({"input": item.get("input") or ""}, ensure_ascii=False)
+            made.append(_call(item["call_id"], item.get("name"), arguments))
+        elif kind in _RESULTS:
+            flush()
+            given = item.get("output")
+            texts = [given] if isinstance(given, str) else []
+            for block in given if isinstance(given, list) else []:
+                part = _shown(block)
+                if part["type"] == "text":
+                    texts.append(part["text"])
+                else:
+                    label = f"Returned by tool call {item['call_id']}:"
+                    shown.extend([{"type": "text", "text": label}, part])
+            joined = "\n".join(texts)
+            messages.append({"role": "tool", "tool_call_id": item["call_id"], "content": joined})
+        elif kind == "message":
+            flush()
+            show()
+            role = item.get("role")
+            content = item.get("content")
+            parts = [_shown(b) for b in content] if isinstance(content, list) else []
+            text: str | None = content if isinstance(content, str) else None
+            if role == "assistant":
+                said = text if text is not None else "".join(p.get("text", "") for p in parts)
+            elif role in ("system", "developer"):
+                if text is None:
+                    text = "\n\n".join(p.get("text", "") for p in parts)
+                messages.append({"role": "system", "content": text})
+            else:
+                messages.append(
+                    {"role": "user", "content": text if text is not None else _content(parts)}
+                )
+        else:  # Another model's private reasoning.
+            left.add(f"input.{kind}")
+    flush()
+    show()
+    return messages
+
+
+def _plain_text_tool(tool: Json, left: set[str]) -> Json:
+    about = [str(tool.get("description") or ""), "Put the whole text in `input`."]
+    shape = tool.get("format") or {}
+    if shape.get("definition"):
+        left.add("tools.format is described, not enforced")
+        about.append(f"It must follow this {shape.get('syntax')} grammar:\n{shape['definition']}")
+    parameters = {
+        "type": "object",
+        "properties": {"input": {"type": "string"}},
+        "required": ["input"],
+    }
+    text = "\n".join(filter(None, about))
+    return {"name": tool.get("name"), "description": text, "parameters": parameters}
+
+
+def _from_responses(body: Json, provider: str | None) -> tuple[Json, Bridge, str | None]:
+    left: set[str] = set()
+    messages: list[Json] = []
+    if body.get("instructions"):
+        messages.append({"role": "system", "content": body["instructions"]})
+    messages += _history(_items(body), provider, left)
+    chat: Json = {"model": body["model"], "messages": messages}
+    same = ("temperature", "top_p", "top_k", "frequency_penalty", "presence_penalty", "stream")
+    for name in same:
+        if body.get(name) is not None:
+            chat[name] = body[name]
+    tools: list[Json] = []
+    custom: set[str] = set()
+    for tool in body.get("tools") or []:
+        if tool.get("type") == "custom":
+            custom.add(str(tool.get("name")))
+            made = _plain_text_tool(tool, left)
+        else:
+            made = {"name": tool.get("name"), "parameters": tool.get("parameters") or {}}
+            if tool.get("description"):
+                made["description"] = tool["description"]
+            if tool.get("strict"):
+                made["strict"] = True
+        tools.append({"type": "function", "function": made})
+    if tools:
+        choice = body.get("tool_choice")
+        if isinstance(choice, dict) and choice.get("type") == "allowed_tools":
+            names = {t.get("name") for t in choice.get("tools") or []}
+            tools = [t for t in tools if t["function"]["name"] in names]
+            choice = choice.get("mode")
+        if isinstance(choice, dict):
+            choice = {"type": "function", "function": {"name": choice.get("name")}}
+        chat["tools"] = tools
+        if choice is not None:
+            chat["tool_choice"] = choice
+        if body.get("parallel_tool_calls") is False:
+            chat["parallel_tool_calls"] = False
+    text = body.get("text") or {}
+    shape = text.get("format") or {}
+    if shape.get("type") == "json_schema":
+        made = {k: shape[k] for k in ("name", "schema", "strict", "description") if k in shape}
+        chat["response_format"] = {"type": "json_schema", "json_schema": made}
+    elif shape.get("type") == "json_object":
+        chat["response_format"] = {"type": "json_object"}
+    if text.get("verbosity") is not None:
+        left.add("text.verbosity")
+    asked = body.get("reasoning") or {}
+    effort = "none" if asked.get("enabled") is False else asked.get("effort")
+    for name in ("summary", "max_tokens"):
+        if asked.get(name) is not None:
+            left.add(f"reasoning.{name}")
+    if body.get("truncation") == "auto":
+        left.add("truncation")
+    hints = "include metadata prompt_cache_key safety_identifier user session_id cache_control"
+    for name in (*hints.split(), "service_tier"):
+        if body.get(name):
+            left.add(name)
+    effort = effort if isinstance(effort, str) else None
+    return chat, Bridge("responses", tuple(sorted(left)), frozenset(custom)), effort
+
+
 # --- Replies -----------------------------------------------------------------------------
 
 
@@ -288,6 +472,8 @@ def _message(reply: Json, content: list[Json], stop: str | None) -> Json:
 def whole(bridge: Bridge, content: bytes) -> bytes:
     """The caller's format of a Chat reply that has been found to be a normal one."""
     reply = json.loads(content)
+    if bridge.source == "responses":
+        return _whole_response(bridge, reply)
     choice = reply["choices"][0]
     said = choice.get("message") or {}
     made = said.get("tool_calls") or []
@@ -309,9 +495,86 @@ def whole(bridge: Bridge, content: bytes) -> bytes:
     return json.dumps(_message(reply, blocks, stop)).encode()
 
 
+def _response_usage(usage: Any) -> Json:
+    usage = usage if isinstance(usage, dict) else {}
+    cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
+    thought = (usage.get("completion_tokens_details") or {}).get("reasoning_tokens")
+    given, made = _count(usage.get("prompt_tokens")), _count(usage.get("completion_tokens"))
+    return {
+        "input_tokens": given,
+        "input_tokens_details": {"cached_tokens": _count(cached)},
+        "output_tokens": made,
+        "output_tokens_details": {"reasoning_tokens": _count(thought)},
+        "total_tokens": given + made,
+    }
+
+
+def _response(reply: Json, output: list[Json], finish: Any, usage: Any, status: str = "") -> Json:
+    why = {"length": "max_output_tokens", "content_filter": "content_filter"}.get(finish)
+    return {
+        "id": f"resp_{reply.get('id')}",
+        "object": "response",
+        "created_at": reply.get("created") or int(time.time()),
+        "status": status or ("incomplete" if why else "completed"),
+        "model": reply.get("model"),
+        "output": output,
+        "error": None,
+        "incomplete_details": {"reason": why} if why else None,
+        "parallel_tool_calls": True,
+        "tool_choice": "auto",
+        "tools": [],
+        "usage": None if status else _response_usage(usage),
+    }
+
+
+def _text_part(text: str, refused: bool) -> Json:
+    if refused:
+        return {"type": "refusal", "refusal": text}
+    return {"type": "output_text", "text": text, "annotations": []}
+
+
+def _said_item(reply: Json, content: list[Json], status: str = "completed") -> Json:
+    name = f"msg_{reply.get('id')}"
+    return {
+        "type": "message",
+        "id": name,
+        "role": "assistant",
+        "status": status,
+        "content": content,
+    }
+
+
+def _call_item(bridge: Bridge, reply: Json, n: int, call_id: Any, name: Any, text: str) -> Json:
+    call_id = call_id or f"call_{reply.get('id')}_{n}"
+    item = {"call_id": call_id, "name": name, "status": "completed"}
+    if name in bridge.custom:
+        given = _arguments(text)
+        plain = given.get("input", given.get("_unreadable_arguments", text))
+        return {"type": "custom_tool_call", "id": f"ctc_{call_id}", **item, "input": str(plain)}
+    return {"type": "function_call", "id": f"fc_{call_id}", **item, "arguments": text or "{}"}
+
+
+def _whole_response(bridge: Bridge, reply: Json) -> bytes:
+    choice = reply["choices"][0]
+    said = choice.get("message") or {}
+    output: list[Json] = []
+    if text := said.get("content") or said.get("refusal"):
+        output.append(_said_item(reply, [_text_part(text, not said.get("content"))]))
+    for n, call in enumerate(said.get("tool_calls") or []):
+        asked = call.get("function") or {}
+        arguments = asked.get("arguments") or ""
+        output.append(_call_item(bridge, reply, n, call.get("id"), asked.get("name"), arguments))
+    finish = choice.get("finish_reason")
+    return json.dumps(_response(reply, output, finish, reply.get("usage"))).encode()
+
+
 def _event(kind: str, **fields: Any) -> bytes:
     body = json.dumps({"type": kind, **fields}, separators=(",", ":"))
     return f"event: {kind}\ndata: {body}\n\n".encode()
+
+
+def events(bridge: Bridge) -> "Events":
+    return _MessageEvents(bridge) if bridge.source == "messages" else _ResponseEvents(bridge)
 
 
 class Events:
@@ -321,7 +584,10 @@ class Events:
     once the answer has ended.
     """
 
+    _ping: bytes
+
     def __init__(self, bridge: Bridge) -> None:
+        self._bridge = bridge
         self._started = False
         self._text_open = False
         self._blocks = 0
@@ -350,7 +616,7 @@ class Events:
                 out += self._text(text)
             for part in delta.get("tool_calls") or []:
                 self._gather(part)
-                out.append(_event("ping"))
+                out.append(self._ping)
         return out
 
     def _gather(self, part: Json) -> None:
@@ -367,6 +633,19 @@ class Events:
         call["id"] = call["id"] or call_id
         call["name"] = call["name"] or asked.get("name") or ""
         call["arguments"] += asked.get("arguments") or ""
+
+    def _begin(self) -> list[bytes]:
+        raise NotImplementedError
+
+    def _text(self, text: str) -> list[bytes]:
+        raise NotImplementedError
+
+    def _end(self) -> list[bytes]:
+        raise NotImplementedError
+
+
+class _MessageEvents(Events):
+    _ping = _event("ping")
 
     def _begin(self) -> list[bytes]:
         if self._started:
@@ -406,4 +685,93 @@ class Events:
         ended = {"stop_reason": stop, "stop_sequence": None}
         out.append(_event("message_delta", delta=ended, usage=_messages_usage(self._usage)))
         out.append(_event("message_stop"))
+        return out
+
+
+class _ResponseEvents(Events):
+    _ping = b": keep-alive\n\n"
+
+    def __init__(self, bridge: Bridge) -> None:
+        super().__init__(bridge)
+        self._sent = 0
+        self._said: list[str] = []
+
+    def _send(self, kind: str, **fields: Any) -> bytes:
+        self._sent += 1
+        return _event(kind, sequence_number=self._sent - 1, **fields)
+
+    def _begin(self) -> list[bytes]:
+        if self._started:
+            return []
+        self._started = True
+        reply = _response(self._reply, [], None, None, "in_progress")
+        return [
+            self._send("response.created", response=reply),
+            self._send("response.in_progress", response=reply),
+        ]
+
+    def _at(self) -> Json:
+        return {"item_id": f"msg_{self._reply.get('id')}", "output_index": 0, "content_index": 0}
+
+    def _text(self, text: str) -> list[bytes]:
+        out = []
+        if not self._text_open:
+            self._text_open = True
+            item = _said_item(self._reply, [], "in_progress")
+            out = [
+                self._send("response.output_item.added", output_index=0, item=item),
+                self._send(
+                    "response.content_part.added",
+                    **self._at(),
+                    part=_text_part("", self._refused),
+                ),
+            ]
+        self._said.append(text)
+        kind = "response.refusal.delta" if self._refused else "response.output_text.delta"
+        extra: Json = {} if self._refused else {"logprobs": []}
+        return [*out, self._send(kind, **self._at(), delta=text, **extra)]
+
+    def _end(self) -> list[bytes]:
+        out = self._begin()
+        output: list[Json] = []
+        if self._text_open:
+            text = "".join(self._said)
+            part = _text_part(text, self._refused)
+            item = _said_item(self._reply, [part])
+            if self._refused:
+                done = self._send("response.refusal.done", **self._at(), refusal=text)
+            else:
+                done = self._send("response.output_text.done", **self._at(), text=text, logprobs=[])
+            out += [
+                done,
+                self._send("response.content_part.done", **self._at(), part=part),
+                self._send("response.output_item.done", output_index=0, item=item),
+            ]
+            output.append(item)
+        for n, call in enumerate(self._calls):
+            item = _call_item(
+                self._bridge,
+                self._reply,
+                n,
+                call["id"],
+                call["name"],
+                call["arguments"],
+            )
+            custom = item["type"] == "custom_tool_call"
+            field = "input" if custom else "arguments"
+            kind = (
+                "response.custom_tool_call_input" if custom else "response.function_call_arguments"
+            )
+            at = {"item_id": item["id"], "output_index": len(output)}
+            empty = {**item, field: "", "status": "in_progress"}
+            out.append(
+                self._send("response.output_item.added", output_index=len(output), item=empty)
+            )
+            out.append(self._send(f"{kind}.delta", **at, delta=item[field]))
+            extra = {} if custom else {"name": item["name"]}
+            out.append(self._send(f"{kind}.done", **at, **{field: item[field]}, **extra))
+            out.append(self._send("response.output_item.done", output_index=len(output), item=item))
+            output.append(item)
+        reply = _response(self._reply, output, self._finish, self._usage)
+        out.append(self._send(f"response.{reply['status']}", response=reply))
         return out

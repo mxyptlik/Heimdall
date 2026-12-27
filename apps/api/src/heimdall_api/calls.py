@@ -820,7 +820,7 @@ class Calls:
         left_out = False
         first = True
         bridge = call.plan.bridge
-        turned = None if bridge is None else bridged.Events(bridge)
+        turned = None if bridge is None else bridged.events(bridge)
 
         async def pass_on(event: bytes) -> None:
             if event:

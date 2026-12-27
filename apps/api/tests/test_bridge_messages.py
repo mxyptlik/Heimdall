@@ -8,6 +8,7 @@ import anthropic
 import httpx
 
 from heimdall_api.connections import BY_ID
+from heimdall_api.formats.bridge import to_chat
 from heimdall_api.offer import Door, Limits, Offer
 
 from .test_integration_e2e import (
@@ -205,3 +206,14 @@ async def test_what_claude_code_really_sends_is_translated(
         assert sent["messages"][-1]["role"] == "user"  # the picture a tool returned
         assert sent["messages"][-1]["content"][-1]["type"] == "image_url"
         assert "cache_control" not in json.dumps(sent) and "thinking" not in sent
+
+
+def test_google_gets_the_signature_it_documents_for_history_from_elsewhere() -> None:
+    used = [{"type": "tool_use", "id": f"t{n}", "name": "Read", "input": {}} for n in (1, 2)]
+    body = {"model": "m", "messages": [{"role": "assistant", "content": used}]}
+    chat, bridge, _ = to_chat("messages", body, "google-ai-studio")
+    first, second = chat["messages"][0]["tool_calls"]
+    assert first["extra_content"]["google"]["thought_signature"]
+    assert "extra_content" not in second and "thought_signature" in bridge.left_out
+    other, _, _ = to_chat("messages", body, "openrouter")
+    assert "extra_content" not in json.dumps(other)

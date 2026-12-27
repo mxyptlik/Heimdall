@@ -6,6 +6,7 @@ from .. import signs
 from ..errors import invalid
 from ..ledger import Usage
 from ..signs import Step
+from . import bridge
 from .base import (
     MOST_MESSAGES,
     Format,
@@ -141,6 +142,7 @@ class Responses(Format):
             needs=frozenset(media.needs),
             images=media.images,
             media_bytes=media.sent_bytes,
+            untranslatable=bridge.blocker("responses", body),
         )
 
     @staticmethod
