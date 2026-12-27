@@ -4,6 +4,7 @@ Done means:
 - An offer whose every price is zero is used through a pay-as-you-go connection that is out of
   money, and is not warned about as unreachable.
 - A priced offer is never used through it, also after the free call succeeds or is refused.
+- A negative balance stops free offers too: the provider refuses them with 402.
 - A rate limit and a used-up plan stop free offers too.
 """
 
@@ -31,11 +32,16 @@ CHAT = {"model": MODEL, "max_tokens": 10, "messages": [{"role": "user", "content
 NO_CREDIT = {"data": {"total_credits": 0, "total_usage": 0}}
 
 
-async def out_of_credit(world: Client, offers: list[Offer]) -> None:
+OWES = {"data": {"total_credits": 0, "total_usage": 0.5}}
+
+
+async def out_of_credit(
+    world: Client, offers: list[Offer], credits: dict[str, object] = NO_CREDIT
+) -> None:
     made = await world.connect("openrouter", KEYS["openrouter"], offers=offers)
     await world.app.state.plan_usage.record(
         parse_openrouter_credits(
-            NO_CREDIT, connection_id=made.id, observed_at=world.app.state.plan_usage._now()
+            credits, connection_id=made.id, observed_at=world.app.state.plan_usage._now()
         )
     )
 
@@ -71,6 +77,20 @@ async def test_a_refused_free_call_says_nothing_about_the_balance(
             "SELECT state, source, windows::text AS windows FROM core.plan_usage"
         )
         assert stored is not None and stored["source"] == "openrouter-credits", dict(stored or {})
+
+
+async def test_a_negative_balance_stops_free_offers_too(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path, pool_file=False, catalog=two_models()) as world:
+        offered = [offer("openrouter", model=X, maker="anthropic", usd_in="0", usd_out="0")]
+        await out_of_credit(world, offered, OWES)
+        reply = await world.client.post("/v1/chat/completions", json=CHAT | {"model": X})
+        assert reply.status_code != 200, reply.text
+        assert world.upstream.requests == []
+        service = world.app.state.connection_service
+        found = await servable(service, world.workspace, Rules(), ConnectionPolicy(), at_once=True)
+        assert found is None or X not in found
 
 
 async def test_a_rate_limit_stops_free_offers_too(database_url: str, tmp_path: Path) -> None:

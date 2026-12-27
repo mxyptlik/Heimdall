@@ -64,6 +64,7 @@ from .plan_usage import (
     PlanUsageStore,
     availability_at,
     effective_at,
+    owes_money,
     proves_used_up,
 )
 from .plan_usage import PlanState as UsagePlanState
@@ -223,7 +224,9 @@ def plan_states(
         effective = effective_at(snapshot, now, backoff=backoff)
         found[connection_id] = ChoosingPlanState(
             used_up=not availability.available,
-            no_money=not availability.available and proves_used_up(effective),
+            no_money=not availability.available
+            and proves_used_up(effective)
+            and not owes_money(effective),
             remaining=(effective.remaining if availability.state is UsagePlanState.OK else None),
             renews_at=availability.renews_at,
         )
