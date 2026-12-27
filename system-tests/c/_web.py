@@ -93,7 +93,8 @@ async def start_api(t, **env: str):
 
 
 def start_web(**env: str) -> subprocess.Popen:
-    if not (APP / BUILD / "BUILD_ID").exists():
+    dev = os.environ.get("SCREENS_DEV") == "1"  # `next dev`, for writing cases without a build
+    if not dev and not (APP / BUILD / "BUILD_ID").exists():
         raise Skip(f"no website build in apps/web/{BUILD}; see system-tests/c/RUN.md")
     clean = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "TMPDIR") if k in os.environ}
     settings = {
@@ -105,7 +106,7 @@ def start_web(**env: str) -> subprocess.Popen:
         **env,
     }
     return subprocess.Popen(
-        ["node_modules/.bin/next", "start", "-p", str(WEB_PORT)],
+        ["node_modules/.bin/next", "dev" if dev else "start", "-p", str(WEB_PORT)],
         cwd=APP,
         env=settings,
         stdout=subprocess.DEVNULL,
@@ -183,12 +184,13 @@ class Team:
 
 async def team(t, roles=("owner",), name: str = "Made-up team", cap: str = "5") -> Team:
     await up(t)
-    owner = await person(t)
-    body = {"name": name, "owner_email": owner.email, "cap_usd": cap,
+    email = f"owner-{uuid.uuid4().hex[:8]}@gmail.com"  # invited by making the workspace
+    body = {"name": name, "owner_email": email, "cap_usd": cap,
             "requests_per_minute": 100000, "concurrent_requests": 1000}  # fmt: skip
     headers = {"Authorization": f"Bearer {OPERATOR_KEY}"}
     made = await site.api.client.post("/v1/operator/workspaces", json=body, headers=headers)
     assert made.status_code == 201, made.text
+    owner = await person(t, email)
     found = Team(made.json()["id"], name, {"owner": owner})
     for role in roles:
         if role == "owner":
@@ -260,7 +262,7 @@ async def tab(t, who: Person | None = None, **options):
     """A fresh browser profile; signed in through the real button if `who` is given."""
     await up(t)
     context = await site.browser.new_context(base_url=WEB, **options)
-    context.set_default_timeout(10_000)
+    context.set_default_timeout(90_000 if os.environ.get("SCREENS_DEV") == "1" else 10_000)
     found = Tab(await context.new_page())
     try:
         if who:
