@@ -4,13 +4,26 @@ Found on a real run: Google answered 400 "Unknown name \"reasoning\"" to the eff
 """
 
 import json
+from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
+from heimdall_api.adapters import ADAPTER_FACTORIES, route_for
+from heimdall_api.formats.base import Format
+from heimdall_api.formats.bridge import to_chat
 from heimdall_api.formats.chat import Chat
+from heimdall_api.formats.messages import Messages
 from heimdall_api.formats.responses import Responses
-from heimdall_api.provider_fields import OPENROUTER_ONLY, fit_provider
+from heimdall_api.offer import Abilities, Effort
+from heimdall_api.provider_fields import ACCEPTS, OPENROUTER_ONLY, fit_provider
+
+from .test_bridge_messages import CLIENTS, MODEL, chat_only, claude, whole
+from .test_integration_e2e import database_url, running_app  # noqa: F401 - pytest fixture
+
+__all__ = ["database_url"]
+FORMATS: dict[str, Format] = {"chat": Chat(), "responses": Responses(), "messages": Messages()}
 
 HINT = {"type": "ephemeral"}
 
@@ -82,3 +95,76 @@ def test_responses_keeps_its_own_reasoning(provider: str) -> None:
     sent: dict[str, Any] = {"reasoning": {"effort": "low", "summary": "auto"}}
     assert fit_provider(provider, Responses(), sent) == ([], True)
     assert sent == {"reasoning": {"effort": "low", "summary": "auto"}}
+
+
+def test_every_provider_connection_declares_what_it_accepts() -> None:
+    assert {provider for provider, _ in ACCEPTS if provider} == set(ADAPTER_FACTORIES)
+
+
+async def on_the_wire(provider: str, fmt: Format, sent: dict[str, Any]) -> set[str]:
+    """The top-level fields the provider's own adapter really puts in the request."""
+    seen: list[bytes] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request.content)
+        return httpx.Response(200, json={})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+        route = route_for(provider, "key")
+        adapter = ADAPTER_FACTORIES[provider](client, route, 5)
+        await adapter.open(fmt, json.dumps(sent).encode(), stream=False)
+    return set(json.loads(seen[0]))
+
+
+def every_field(fmt: Format) -> dict[str, Any]:
+    """Each field a caller may send, and each one Heimdall adds."""
+    names = fmt.fields | OPENROUTER_ONLY | {"model", "stream", fmt.limit_field, "provider"}
+    body: dict[str, Any] = dict.fromkeys(sorted(names | {"plugins"}), 1)
+    body.update(reasoning={"effort": "low"}, messages=[], tools=[])
+    return body
+
+
+CONNECTIONS = sorted((provider, name) for provider, name in ACCEPTS if provider)
+
+
+@pytest.mark.parametrize("provider, name", CONNECTIONS)
+async def test_nothing_undeclared_is_sent(provider: str, name: str) -> None:
+    sent = every_field(FORMATS[name])
+    fit_provider(provider, FORMATS[name], sent)
+    assert await on_the_wire(provider, FORMATS[name], sent) <= ACCEPTS[provider, name]
+
+
+@pytest.mark.parametrize("provider", sorted({p for p, name in CONNECTIONS if name == "chat"}))
+@pytest.mark.parametrize(
+    "source, sample", [("messages", "claude-code-2.1.358"), ("responses", "codex-0.180.0-auto")]
+)
+async def test_nothing_undeclared_is_sent_translated(
+    provider: str, source: str, sample: str
+) -> None:
+    body = json.loads((CLIENTS / f"{sample}.json").read_text())[-1]["body"]
+    FORMATS[source].check(body)
+    sent, _, _ = to_chat(source, body, provider)
+    sent["reasoning"] = {"effort": "high"}  # what Heimdall adds when it chooses the effort
+    fit_provider(provider, Chat(), sent)
+    assert await on_the_wire(provider, Chat(), sent) <= ACCEPTS[provider, "chat"]
+
+
+async def test_a_google_model_gets_no_field_google_refuses(
+    database_url: str,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    """The real 400, from end to end: the effort Heimdall chose went out as 'reasoning'."""
+    async with running_app(database_url, tmp_path) as world:
+        can = Abilities(tools=True, effort=Effort(levels=("low", "high")))
+        offers = [chat_only("google-ai-studio").model_copy(update={"can": can})]
+        await world.connect("google-ai-studio", "google-e2e-key-0001", offers=offers)
+        world.upstream.respond = lambda _: whole({"content": "hello"}, "stop")
+        await claude(world).messages.create(
+            model=MODEL,
+            max_tokens=50,
+            output_config={"effort": "low"},
+            messages=[{"role": "user", "content": "hi"}],
+        )
+        (sent,) = world.upstream.bodies
+        assert set(sent) <= ACCEPTS["google-ai-studio", "chat"]
+        assert sent["reasoning_effort"] == "low"

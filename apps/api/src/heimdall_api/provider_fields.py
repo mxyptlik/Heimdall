@@ -3,6 +3,14 @@
 Requests are written the way OpenRouter reads them. Whatever a provider would not accept is left
 out here and named, so that the receipt says so.
 
+`ACCEPTS` is every top-level field a provider may be sent, per format. Nothing else leaves: a new
+field has to be added here, for each provider that takes it, or it is dropped and named.
+OpenRouter and Vercel are gateways and take everything Heimdall sends. No provider publishes the
+whole list for its Chat-compatible address, so for those the standard OpenAI fields that were
+already passed on are kept, and only what the provider or its format is known not to have is left
+out. https://platform.openai.com/docs/api-reference
+https://platform.claude.com/docs/en/api/messages
+
 - Google takes `reasoning_effort`; other levels than these are refused by some of its models.
   https://ai.google.dev/gemini-api/docs/openai
 - OpenAI takes `reasoning_effort` in Chat, and its own `reasoning` in Responses.
@@ -16,8 +24,50 @@ from .formats.base import Format, Json
 OPENROUTER_ONLY = frozenset(
     {"reasoning", "top_k", "min_p", "repetition_penalty", "session_id", "cache_control"}
 )
-"""Besides `provider` and `plugins`, which every other adapter already takes out."""
-_TAKES_ALL = frozenset({None, "openrouter", "vercel"})
+ADAPTER_REMOVES = frozenset({"provider", "plugins"})
+"""Every adapter but OpenRouter's takes these out as it sends."""
+
+_CHAT = frozenset(
+    "model messages max_tokens max_completion_tokens stream stream_options temperature top_p stop"
+    " seed frequency_penalty presence_penalty logit_bias logprobs top_logprobs response_format"
+    " tools tool_choice parallel_tool_calls reasoning_effort service_tier user metadata"
+    " prompt_cache_key verbosity".split()
+)
+_RESPONSES = frozenset(
+    "model input instructions max_output_tokens stream temperature top_p top_logprobs tools"
+    " tool_choice parallel_tool_calls reasoning text include truncation metadata prompt_cache_key"
+    " safety_identifier service_tier user".split()
+)
+_MESSAGES = frozenset(
+    "model messages system max_tokens stream temperature top_p top_k stop_sequences tools"
+    " tool_choice thinking output_config context_management metadata cache_control"
+    " service_tier".split()
+)
+_GATEWAY = (
+    _CHAT
+    | _RESPONSES
+    | _MESSAGES
+    | OPENROUTER_ONLY
+    | ADAPTER_REMOVES
+    | {"frequency_penalty", "presence_penalty"}
+)
+_OPENCODE = {
+    "chat": _CHAT,
+    # Passed on to OpenCode until now, and it documents neither way.
+    "responses": _RESPONSES | {"frequency_penalty", "presence_penalty"},
+    "messages": _MESSAGES | {"session_id"},
+}
+ACCEPTS: dict[tuple[str | None, str], frozenset[str]] = {
+    **{(p, f): _GATEWAY for p in (None, "openrouter") for f in ("chat", "responses", "messages")},
+    **{("vercel", f): _GATEWAY for f in ("chat", "responses")},
+    ("google-ai-studio", "chat"): _CHAT,
+    ("openai", "chat"): _CHAT,
+    ("openai", "responses"): _RESPONSES,
+    ("anthropic", "messages"): _MESSAGES,
+    **{(p, f): v for p in ("opencode-go", "opencode-zen") for f, v in _OPENCODE.items()},
+}
+
+_TAKES_REASONING = frozenset({None, "openrouter", "vercel"})
 _CHAT_EFFORTS = {
     "google-ai-studio": frozenset({"low", "medium", "high"}),
     "openai": frozenset({"none", "minimal", "low", "medium", "high", "xhigh", "max"}),
@@ -29,12 +79,9 @@ def fit_provider(provider: str | None, fmt: Format, sent: Json) -> tuple[list[st
 
     Returns the names of what was left out, and False if the effort was among it.
     """
-    # Messages is Anthropic's own shape, which its adapters pass on as it is.
-    if provider in _TAKES_ALL or fmt.name == "messages":
-        return [], True
     left: list[str] = []
     kept_effort = True
-    if fmt.name == "chat":
+    if fmt.name == "chat" and provider not in _TAKES_REASONING:
         asked = sent.pop("reasoning", None)
         if asked is not None:
             effort = asked.get("effort")
@@ -46,9 +93,11 @@ def fit_provider(provider: str | None, fmt: Format, sent: Json) -> tuple[list[st
                 kept_effort = False
         if _drop_cache_hints(sent):
             left.append("cache_control")
-    for name in sorted(OPENROUTER_ONLY - {"reasoning"}):
-        if sent.pop(name, None) is not None and name not in left:
-            left.append(name)
+    accepted = ACCEPTS.get((provider, fmt.name))
+    if accepted is not None:
+        for name in sorted(sent.keys() - accepted - ADAPTER_REMOVES):
+            if sent.pop(name) is not None and name not in left:
+                left.append(name)
     return left, kept_effort
 
 
