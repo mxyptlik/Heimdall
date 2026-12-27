@@ -4,7 +4,7 @@ Written 2026-12-27 against `888d3ab` and the cases in `test-library.md` (branch 
 
 ## Limits
 
-- At most $5 in all. **Stop at $4.50** (all live runs added up). This plan's worst case is **$0.012**.
+- At most $5 in all. **Stop at $4.50** (all live runs added up). This plan's worst case is **$0.014**.
 - Stop this run at $0.10: that is the workspace cap, and a safety net only.
 - Every call goes through a local Heimdall. Never call a provider directly (no curl, no SDK at a provider address).
 - Made-up text only, short replies, no load or concurrency, no loops.
@@ -25,13 +25,15 @@ Token figures are limits for the request we send (input / output). Worst cases a
 | 5 | TL-046, TL-185 | Request A itself is served with `auto` | P, `auto` | OpenRouter, `mistralai/mistral-nemo` or `openai/gpt-oss-20b` | 300 / 256 | $0.001 | $0.005 |
 | 6 | TL-185 | Real judge; pinned host honoured; data collection deny; cost matches usage | R (judge, after request A) | OpenRouter, `perplexity/pplx-decider-v1.2`, host `perplexity` | 8,000 / 0 | $0.001 | $0.006 |
 | 7 | TL-077 | Vercel serves; receipt cost recorded | P | Vercel AI Gateway, `openai/gpt-oss-20b` | 300 / 256 | $0.001 | $0.007 |
-| 8 | TL-080 | The account's models appear | L (happens when the connection is added) | Google AI Studio, model list | none | $0 | $0.007 |
-| 9 | TL-079 | One streamed call; cost `calculated` from Google's token counts | P | Google AI Studio, `gemini-2.5-flash-lite` (`google/gemini-2.5-flash-lite` in Heimdall) | 200 / 32 | $0.001 | $0.008 |
-| 10 | TL-081 | Bad key: list read refused (made-up key) | L | Google AI Studio, model list | none | $0 | $0.008 |
-| 11 | TL-081 | Bad key: clear error, zero cost, key not logged | P (may be refused inside Heimdall with no call) | Google AI Studio, `gemini-2.5-flash-lite` | 200 / 32 | $0.001 | $0.009 |
-| 12 | TL-082 | OpenCode Go serves; `billing_source` handled (**last block**) | P | OpenCode Go, `deepseek/deepseek-v4.1-flash` | 300 / 256 | $0.002 (plan allowance) | $0.011 |
-| 13 | TL-082 | Plan usage: three windows with percent and reset | L | OpenCode Go, usage | none | $0 | $0.011 |
-| 14 | TL-083 | OpenCode Zen serves; one `x-opencode-session` | P | OpenCode Zen, `openai/gpt-5-nano` | 300 / 256 | $0.001 | $0.012 |
+| 7a | TL-077 | Connected at OpenRouter and Vercel, no connection named: record which one Heimdall picks and why (receipt) | P | `openai/gpt-oss-20b` (OpenRouter or Vercel, Heimdall picks) | 300 / 256 | $0.001 | $0.008 |
+| 7b | TL-077 | The picked connection paused, same request: the other one serves it; unpause afterwards | P | `openai/gpt-oss-20b` (the other of the two) | 300 / 256 | $0.001 | $0.009 |
+| 8 | TL-080 | The account's models appear | L (happens when the connection is added) | Google AI Studio, model list | none | $0 | $0.009 |
+| 9 | TL-079 | One streamed call; cost `calculated` from Google's token counts | P | Google AI Studio, `gemini-2.5-flash-lite` (`google/gemini-2.5-flash-lite` in Heimdall) | 200 / 32 | $0.001 | $0.010 |
+| 10 | TL-081 | Bad key: list read refused (made-up key) | L | Google AI Studio, model list | none | $0 | $0.010 |
+| 11 | TL-081 | Bad key: clear error, zero cost, key not logged | P (may be refused inside Heimdall with no call) | Google AI Studio, `gemini-2.5-flash-lite` | 200 / 32 | $0.001 | $0.011 |
+| 12 | TL-082 | OpenCode Go serves; `billing_source` handled (**last block**) | P | OpenCode Go, `deepseek/deepseek-v4.1-flash` | 300 / 256 | $0.002 (plan allowance) | $0.013 |
+| 13 | TL-082 | Plan usage: three windows with percent and reset | L | OpenCode Go, usage | none | $0 | $0.013 |
+| 14 | TL-083 | OpenCode Zen serves; one `x-opencode-session` | P | OpenCode Zen, `openai/gpt-5-nano` | 300 / 256 | $0.001 | $0.014 |
 
 Model calls: OpenRouter 6, Vercel 1, Google 2 at most (one is the refused bad key), OpenCode 2. Google also gets two list reads (8 and 10). OpenRouter, Vercel and OpenCode connections get one free list read each when added, and again hourly, so stop the server within the hour.
 
