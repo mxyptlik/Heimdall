@@ -2,7 +2,9 @@
 
 Scripts for the cases in `docs/test-library.md`. They start the real API server against a
 throwaway database, with stand-ins for every provider, the decision model, Google sign-in and
-mail. Calls to any other host are redirected to the stand-in or blocked. No real keys are read.
+mail. Calls to any other host are redirected to the stand-in or blocked. The harness removes every key,
+token, mail and server setting from its own environment before it starts anything. No real keys are read.
+`a/smoke.py` checks the harness itself.
 
 ## Run one group
 

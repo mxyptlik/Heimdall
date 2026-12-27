@@ -16,7 +16,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lib.harness import (  # noqa: E402,F401
-    API, API_KEY, CHAT, MODEL, OPERATOR_KEY, PATHS, ROOT, Skip, Suite, Workspace,
+    API, API_KEY, CATALOG_MODEL, CHAT, MODEL, OPERATOR_KEY, PATHS, ROOT, Skip, Suite, Workspace,
     body_for, run, text_stream,
 )
 

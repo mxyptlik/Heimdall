@@ -4,7 +4,7 @@ import asyncio
 import uuid
 
 from _common import (
-    Suite, expect, paused_stream, person, pooled, pw, run, stream,
+    CATALOG_MODEL, MODEL, Suite, expect, paused_stream, person, pooled, pw, run, stream,
 )
 
 suite = Suite()
@@ -19,7 +19,8 @@ async def attempt(t, server, email):
     visitor = t.browser(server)
     begun = await visitor.get("/auth/sign-in", params={"return_to": "/"})
     state, code_ = t.standin.google.approve(begun.headers["location"], email)
-    done_ = await visitor.get("/auth/callback", params={"state": state, "code": code_})
+    done_ = await visitor.get("/auth/callback", params={"state": state, "code": code_},
+                              headers={"Accept": "text/html"})  # a browser
     return visitor, done_
 
 
@@ -46,7 +47,7 @@ async def invited(t):
     found = expect(await who.get(w.url("")), 200).json()
     assert found.get("role") == "viewer", found
     _, reply = await attempt(t, w.server, address())
-    assert "NOT_INVITED" in reply.headers.get("location", reply.text), reply.headers
+    assert "NOT_INVITED" in reply.headers.get("location", ""), reply.headers
     visitor = t.browser(w.server)
     begun = await visitor.get("/auth/sign-in", params={"return_to": "/"})
     email = address()
@@ -68,6 +69,10 @@ async def sign_up(t):
     assert len(own) == 1, own
     _, reply = await attempt(t, server, f"x-{uuid.uuid4().hex[:6]}@not-google.example")
     assert "problem" in reply.headers["location"], reply.headers
+    # A sole owner deletes their workspace before their account.
+    mine = f"/v1/workspaces/{own[0]['id']}"
+    named = (await who.get(mine)).json()["name"]
+    expect(await who.post(mine + "/delete", json={"typed": named}), 204)
     expect(await who.post("/auth/delete-account", json={"typed": email}), 204)
     who, reply = await attempt(t, server, email)
     if "problem" not in reply.headers["location"]:
@@ -103,11 +108,11 @@ async def cross_site(t):
 
 @suite.case("TL-118", 60)
 async def matrix(t):
-    w = await pw(t)
+    w = await t.workspace()  # /routing needs the built-in catalog
     who = {"owner": w.owner}
     for role in ("admin", "developer", "viewer"):
         who[role] = (await person(t, w, role))[0]
-    outsider = (await pw(t)).owner
+    outsider = (await t.workspace()).owner
     manage, keys = {"owner", "admin"}, {"owner", "admin", "developer"}
     checks = [
         ("GET", "", None, set(who), 200),
@@ -177,8 +182,9 @@ async def invitations(t):
     w = await pw(t)
     sent = len(t.post.sent)
     email = address()
-    assert expect(await invite(w, email), 201).json()["emailed"] is False or (
-        len(t.post.sent) == sent), "mail went out unencrypted"
+    # The stand-in mail server is on 127.0.0.1, where mail may go without TLS.
+    assert expect(await invite(w, email), 201).json()["emailed"] is True
+    assert len(t.post.sent) == sent + 1, t.post.sent[sent:]
     expect(await w.owner.delete(w.url(f"/invitations/{email}")), 204)
     replies = [await invite(w, address()) for _ in range(51)]
     assert replies[-1].status_code == 429, replies[-1].text
@@ -191,8 +197,8 @@ async def invitations(t):
 suite.skip("TL-121b", "mail over TLS on 587 and 465: the stand-in mail server has no TLS")
 
 
-async def stream_of(w, key, gate):
-    async with stream(w, key=key) as reply:
+async def stream_of(w, key, gate, model=MODEL):
+    async with stream(w, key=key, model=model) as reply:
         assert reply.status_code == 200
         return (await reply.aread()).decode()
 
@@ -259,13 +265,13 @@ async def delete_account(t):
 @suite.case("TL-126")
 async def delete_workspace(t):
     w = await pw(t)
-    await w.connect("openai")
     expect(await w.chat(), 200)
     gate = asyncio.Event()
     t.standin.script = paused_stream(gate)
     running = asyncio.create_task(stream_of(w, w.key, gate))
     while len(t.standin.calls) < 2:
         await asyncio.sleep(0.05)
+    await w.connect("openai")  # after the calls: a stored connection has no test/model
     expect(await w.owner.post(w.url("/delete"), json={"typed": "wrong"}), 400)
     expect(await w.owner.post(w.url("/delete"), json={"typed": "Acme"}), 204)
     expect(await w.chat(), 401)
@@ -279,11 +285,11 @@ suite.skip("TL-126b", "rows erased after 5 minutes: longer than a case may run")
 
 @suite.case("TL-127")
 async def suspended(t):
-    w = await pw(t)
+    w = await t.workspace()  # /routing needs the built-in catalog
     dev, _, _ = await person(t, w, "developer")
     gate = asyncio.Event()
     t.standin.script = paused_stream(gate)
-    running = asyncio.create_task(stream_of(w, w.key, gate))
+    running = asyncio.create_task(stream_of(w, w.key, gate, CATALOG_MODEL))
     while not t.standin.calls:
         await asyncio.sleep(0.05)
     op = {"Authorization": "Bearer system-test-operator-key-00000001"}

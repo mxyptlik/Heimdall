@@ -4,26 +4,41 @@ import asyncio
 from decimal import Decimal
 
 from _common import (
-    GPT, PRICES, Suite, code, expect, person, pw, run, wait,
+    CATALOG_MODEL, GPT, PRICES, Suite, code, expect, person, pw, run, wait,
 )
 
 suite = Suite()
 SAME = {"Heimdall-Session": "same-name"}
+CHEAP, PLAIN, STRONG = "openai/gpt-5-nano", "openai/gpt-5.1", "openai/gpt-5"
+
+
+def clears_lists(case):
+    """Later pool-file servers will not start while any workspace has a model list."""
+
+    async def run_case(t):
+        try:
+            await case(t)
+        finally:
+            await t.sql("UPDATE core.preferences SET models = '{}', blocked = '{}',"
+                        " pinned_model = NULL")
+
+    return run_case
 
 
 @suite.case("TL-131")
+@clears_lists
 async def settings_race(t):
-    w = await pw(t)
-    expect(await w.routing(setting="balanced", models=["test/model", "test/cheap"]), 200)
+    w = await t.workspace()
+    expect(await w.routing(setting="balanced", models=[CATALOG_MODEL, CHEAP]), 200)
     admin = (await person(t, w, "admin"))[0]
     version = (await w.owner.get(w.url("/routing"))).json()["version"]
     replies = await asyncio.gather(
         w.owner.put(w.url("/routing"), json={"setting": "best", "version": version}),
-        admin.put(w.url("/routing"), json={"setting": "cheapest", "version": version}))
+        admin.put(w.url("/routing"), json={"setting": "save", "version": version}))
     assert sorted(r.status_code for r in replies) == [200, 409], [r.text for r in replies]
     assert "CHANGED_MEANWHILE" in "".join(r.text for r in replies)
     saved = (await w.owner.get(w.url("/routing"))).json()
-    assert set(saved["models"]) == {"test/model", "test/cheap"}, saved
+    assert set(saved["models"]) == {CATALOG_MODEL, CHEAP}, saved
 
 
 @suite.case("TL-132", 90)
@@ -65,17 +80,18 @@ async def several_people(t):
 
 
 @suite.case("TL-134")
+@clears_lists
 async def side_by_side(t):
-    one, two = await pw(t), await pw(t)
-    expect(await one.routing(models=["test/model", "test/cheap"], setting="best"), 200)
-    expect(await two.routing(models=["test/cheap", "test/plain"], setting="cheapest"), 200)
+    one, two = await t.workspace(), await t.workspace()
+    expect(await one.routing(models=[CATALOG_MODEL, CHEAP], setting="best"), 200)
+    expect(await two.routing(models=[CHEAP, PLAIN], setting="save"), 200)
     a = [one.chat("auto", headers=SAME) for _ in range(30)]
     b = [two.chat("auto", headers=SAME) for _ in range(30)]
     replies = await asyncio.gather(*a, *b)
     for r in replies:
         expect(r, 200)
-    assert {r.headers["heimdall-model"] for r in replies[:30]} <= {"test/model", "test/cheap"}
-    assert {r.headers["heimdall-model"] for r in replies[30:]} <= {"test/cheap", "test/plain"}
+    assert {r.headers["heimdall-model"] for r in replies[:30]} <= {CATALOG_MODEL, CHEAP}
+    assert {r.headers["heimdall-model"] for r in replies[30:]} <= {CHEAP, PLAIN}
     for w in (one, two):
         usage = await w.settled()
         assert Decimal(usage["spent"]) == Decimal("0.003"), usage
@@ -83,8 +99,8 @@ async def side_by_side(t):
 
 @suite.case("TL-135")
 async def foreign_ids(t):
-    one, two = await pw(t), await pw(t)
-    connection = await one.connect("openai")
+    one, two = await t.workspace(), await t.workspace()
+    connection = await one.connect("openai", {CATALOG_MODEL: ("1", "2")})
     request = expect(await one.chat(), 200).headers["heimdall-request-id"]
     member = (await one.owner.get("/auth/me")).json()["id"]
     expect(await two.get(f"/v1/requests/{request}"), 404)
@@ -142,20 +158,23 @@ async def connections_change(t):
 
 
 @suite.case("TL-138")
+@clears_lists
 async def rules_change(t):
-    w = await pw(t)
+    w = await t.workspace()
     stop, out = asyncio.Event(), []
     workers = [asyncio.create_task(load(w, stop, out, model="auto", headers=SAME))]
-    await wait(lambda: len(out) > 3)
-    used = out[-1].headers["heimdall-model"]
-    expect(await w.routing(blocked=[used]), 200)
-    after = await w.chat("auto", headers=SAME)
-    assert after.headers["heimdall-model"] != used, used
-    pin = "test/strong" if used != "test/strong" else "test/model"
-    expect(await w.routing(blocked=[], pinned_model=pin), 200)
-    assert (await w.chat("auto", headers=SAME)).headers["heimdall-model"] == pin
-    stop.set()
-    await asyncio.gather(*workers)
+    try:
+        await wait(lambda: len(out) > 3)
+        used = out[-1].headers["heimdall-model"]
+        expect(await w.routing(blocked=[used]), 200)
+        after = await w.chat("auto", headers=SAME)
+        assert after.headers["heimdall-model"] != used, used
+        pin = STRONG if used != STRONG else CATALOG_MODEL
+        expect(await w.routing(blocked=[], pinned_model=pin), 200)
+        assert (await w.chat("auto", headers=SAME)).headers["heimdall-model"] == pin
+    finally:
+        stop.set()
+        await asyncio.gather(*workers)
     assert not [r.text for r in out if r.status_code >= 500]
 
 
@@ -249,41 +268,48 @@ async def refusals_stay_own(t):
 
 
 @suite.case("TL-230")
+@clears_lists
 async def restricted_key(t):
-    w = await pw(t)
-    expect(await w.routing(models=["test/model", "test/strong", "test/cheap"], setting="best"), 200)
-    narrow = (await w.new_key(models=["test/cheap"]))["key"]
+    w = await t.workspace()
+    expect(await w.routing(models=[CATALOG_MODEL, STRONG, CHEAP], setting="best"), 200)
+    narrow = (await w.new_key(models=[CHEAP]))["key"]
     first = expect(await w.chat("auto", headers=SAME), 200)
     second = expect(await w.chat("auto", key=narrow, headers=SAME), 200)
-    assert second.headers["heimdall-model"] == "test/cheap", (first.headers, second.headers)
+    assert second.headers["heimdall-model"] == CHEAP, (first.headers, second.headers)
+
+
+HISTORY = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"},
+           {"role": "user", "content": "and again"}]  # an ongoing conversation is sticky
 
 
 async def turn(w):
-    return await w.chat("auto", headers=SAME)
+    return await w.chat("auto", headers=SAME, messages=HISTORY)
 
 
 @suite.case("TL-231")
+@clears_lists
 async def older_finishes_last(t):
-    w = await pw(t)
-    expect(await w.routing(setting="cheapest"), 200)
+    w = await t.workspace()
+    expect(await w.routing(setting="save"), 200)
     t.standin.delay = 1.5
     older = asyncio.create_task(turn(w))
     await wait(lambda: len(t.standin.calls) == 1)
     t.standin.delay = 0
-    expect(await w.routing(pinned_model="test/strong"), 200)
+    expect(await w.routing(pinned_model=STRONG), 200)
     expect(await turn(w), 200)
     expect(await older, 200)
     expect(await w.routing(pinned_model=None), 200)
     found = expect(await turn(w), 200).headers["heimdall-model"]
-    assert found == "test/strong", f"the older turn overwrote the newer state: {found}"
+    assert found == STRONG, f"the older turn overwrote the newer state: {found}"
 
 
 @suite.case("TL-232")
+@clears_lists
 async def failed_newer_not_sticky(t):
-    w = await pw(t)
-    expect(await w.routing(setting="cheapest"), 200)
+    w = await t.workspace()
+    expect(await w.routing(setting="save"), 200)
     first = expect(await turn(w), 200).headers["heimdall-model"]
-    expect(await w.routing(pinned_model="test/strong"), 200)
+    expect(await w.routing(pinned_model=STRONG), 200)
     t.standin.refuse = lambda r: (500, {"error": {}}, {})
     assert (await turn(w)).status_code >= 500
     t.standin.refuse = None

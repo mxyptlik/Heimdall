@@ -4,7 +4,7 @@ import asyncio
 import uuid
 
 from _common import (
-    API_KEY, MODEL, Suite, code, expect, paused_stream, person, pooled, pw, run, stream, wait,
+    CATALOG_MODEL, MODEL, Suite, code, expect, paused_stream, person, pooled, pw, run, stream, wait,
 )
 
 suite = Suite()
@@ -73,14 +73,18 @@ async def pause(t):
 
 @suite.case("TL-106")
 async def model_list(t):
-    w = await pw(t)
-    expect(await w.routing(models=["test/model", "test/cheap"]), 200)
-    key = await w.new_key(models=["test/model", "test/cheap"])
-    expect(await w.chat(key=key["key"]), 200)
-    expect(await w.chat("test/strong", key=key["key"]), 403, "MODEL_NOT_ALLOWED")
-    expect(await w.routing(models=["test/model", "test/cheap", "test/strong"],
-                           blocked=["test/model", "test/cheap"]), 200)
-    expect(await w.chat("auto", key=key["key"]), 403, "KEY_HAS_NO_MODEL")
+    w = await t.workspace()  # routing choices need the built-in catalog
+    one, two, outside = CATALOG_MODEL, "openai/gpt-5", "openai/gpt-5-nano"
+    expect(await w.routing(models=[one, two]), 200)
+    key = await w.new_key(models=[one, two])
+    expect(await w.chat(one, key=key["key"]), 200)
+    expect(await w.chat(outside, key=key["key"]), 403, "MODEL_NOT_ALLOWED")
+    four = [one, two, outside, "openai/gpt-5.1"]  # two must stay usable
+    expect(await w.routing(models=four, blocked=[one, two]), 200)
+    try:
+        expect(await w.chat("auto", key=key["key"]), 403, "KEY_HAS_NO_MODEL")
+    finally:  # later pool-file servers will not start while any workspace has a list
+        expect(await w.routing(models=[], blocked=[]), 200)
 
 
 @suite.case("TL-107")
@@ -114,7 +118,7 @@ async def replace(t):
         new = expect(await w.owner.post(
             w.url(f"/keys/{key['id']}/replace"), json={"grace_hours": grace}), 200).json()
         assert new["id"] == key["id"] and new["key"] != key["key"], new
-        assert new["limit_usd"] == key["limit_usd"], new
+        assert new["limit"] is not None and new["limit"] == key["limit"], new
         expect(await w.chat(key=key["key"]), old_status)
         expect(await w.chat(key=new["key"]), 200)
         seen = (await w.get("/v1/requests", key=new["key"])).json()["requests"]
@@ -158,12 +162,14 @@ async def change_while_running(t):
 
 @suite.case("TL-111", 90)
 async def environment_key(t):
-    first = await t.start(pool_file=True, HEIMDALL_WORKSPACE_ID="env111")
+    # One key per workspace in the file's database: not the shared server's key.
+    old_key = "system-test-server-key-tl111-000001"
+    first = await t.start(pool_file=True, HEIMDALL_WORKSPACE_ID="env111", HEIMDALL_API_KEY=old_key)
     expect(await first.client.get("/v1/usage"), 200)
     await first.stop()
     new = "system-test-server-key-rotated-000002"
     second = await t.start(pool_file=True, HEIMDALL_WORKSPACE_ID="env111", HEIMDALL_API_KEY=new)
-    expect(await second.client.get("/v1/usage", headers=auth(API_KEY)), 401)
+    expect(await second.client.get("/v1/usage", headers=auth(old_key)), 401)
     expect(await second.client.get("/v1/usage"), 200)
     op = auth("system-test-operator-key-00000001")
     expect(await second.client.patch(
@@ -223,28 +229,30 @@ async def old_and_new_secret(t):
 
 @suite.case("TL-248", 90)
 async def old_setting_restart(t):
-    env = {"HEIMDALL_WORKSPACE_ID": "env248"}
+    old_key = "system-test-server-key-tl248-000001"
+    env = {"HEIMDALL_WORKSPACE_ID": "env248", "HEIMDALL_API_KEY": old_key}
     new = "system-test-server-key-rotated-000003"
     old = await t.start(pool_file=True, **env)
-    fresh = await t.start(pool_file=True, HEIMDALL_API_KEY=new, HEIMDALL_CAP_USD="0.5", **env)
+    fresh = await t.start(pool_file=True, HEIMDALL_CAP_USD="0.5",
+                          **{**env, "HEIMDALL_API_KEY": new})
     await old.stop()
-    again = await t.start(pool_file=True, **env)
-    for server in (fresh, again):
-        expect(await server.client.get("/v1/usage", headers=auth(API_KEY)), 401)
-        found = expect(await server.client.get("/v1/usage", headers=auth(new)), 200).json()
-        assert float(found["cap"]) == 0.5, f"old limits came back: {found}"
+    said = await t.refuses_to_start(pool_file=True, **env)
+    assert "was replaced and stays revoked" in said, said[-600:]
+    expect(await fresh.client.get("/v1/usage", headers=auth(old_key)), 401)
+    found = expect(await fresh.client.get("/v1/usage", headers=auth(new)), 200).json()
+    assert float(found["cap"]) == 0.5, f"old limits came back: {found}"
 
 
 @suite.case("TL-253")
 async def headers(t):
     w = await pw(t)
-    other = await w.new_key()
+    other = await w.new_key(limit_usd="0.25")  # only this key has a limit to show
     server = await pooled(t)
     for h in ({"x-api-key": w.key}, {"Authorization": f"bEaReR {w.key}"}):
         expect(await server.client.get("/v1/usage", headers={"Authorization": "", **h}), 200)
     both = await server.client.get(
         "/v1/usage", headers={"x-api-key": other["key"], **auth(w.key)})
-    assert expect(both, 200).json()["key"]["id"] == other["id"], both.text
+    assert (expect(both, 200).json()["key"] or {}).get("limit") == other["limit"], both.text
     bad = await server.client.get("/v1/usage", headers={"x-api-key": "hdk_bad", **auth(w.key)})
     expect(bad, 401)
 

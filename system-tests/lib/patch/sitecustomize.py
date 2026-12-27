@@ -5,16 +5,14 @@ Every outgoing HTTP call to another computer goes to the stand-in instead, with 
 """
 
 import os
-import socket
 
 import httpx
+from guard import block_other_hosts
 
 _PORT = int(os.environ["STANDIN_PORT"])
 _LOCAL = {"127.0.0.1", "localhost", "::1", "0.0.0.0", "::", ""}
-_ALLOWED = _LOCAL | {os.environ.get("STANDIN_DB_HOST", "")}
 
 _send = httpx.AsyncHTTPTransport.handle_async_request
-_lookup = socket.getaddrinfo
 
 
 async def _redirected(self, request):
@@ -26,12 +24,5 @@ async def _redirected(self, request):
     return await _send(self, request)
 
 
-def _guarded(host, *args, **kwargs):
-    name = host.decode() if isinstance(host, bytes) else host
-    if name is not None and name not in _ALLOWED:
-        raise socket.gaierror(f"blocked by the test harness: {name}")
-    return _lookup(host, *args, **kwargs)
-
-
 httpx.AsyncHTTPTransport.handle_async_request = _redirected
-socket.getaddrinfo = _guarded
+block_other_hosts(os.environ.get("STANDIN_DB_HOST", ""))

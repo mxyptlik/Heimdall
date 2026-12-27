@@ -27,7 +27,9 @@ async def filters(t):
     assert [r["request_id"] for r in reply.json()["requests"]] == [b, a]
 
     async def ids(**params):
-        found = expect(await w.get("/v1/requests", **params), 200).json()
+        reply = await w.server.client.get(  # `key` here is a filter, not the caller
+            "/v1/requests", params=params, headers={"Authorization": f"Bearer {w.key}"})
+        found = expect(reply, 200).json()
         return [r["request_id"] for r in found["requests"]]
 
     assert await ids(model="test/cheap") == [b]
@@ -57,10 +59,10 @@ async def signs(t):
         "id": "g", "model": "test/model", "object": "chat.completion",
         "choices": [{"index": 0, "finish_reason": "length",
                      "message": {"role": "assistant", "content": ""}}],
-        "usage": {"prompt_tokens": 9, "completion_tokens": 3, "cost": 0.0001}}, {})
+        "usage": {"prompt_tokens": 9, "completion_tokens": 0, "cost": 0.0001}}, {})
     reply = expect(await w.chat("auto", headers=head), 200)
     found = (await w.receipt(reply))["signs"] or []
-    assert "cut_off" in found or "empty" in found, found
+    assert "empty" in found, found
     assert "no_trouble_seen" not in found
 
 
@@ -121,10 +123,10 @@ async def export(t):
 
 @suite.case("TL-167", 60)
 async def no_text(t):
-    server = await t.start(pool_file=True)
+    server = await t.start()  # catalog, so the stored connection serves the calls
     w = await t.workspace(server)
     secret = "sk-made-up-SECRET167MARK"
-    await w.connect("openai", secret=secret)
+    await w.connect("openai", {"openai/gpt-5-mini": ("1", "2")}, secret=secret)
     events = text_stream("chat")
     t.standin.script = lambda *_: [e.replace(b"hello", b"ANSWER167") for e in events]
     expect(await w.chat(text="PROMPT167", stream=True), 200)
@@ -162,17 +164,17 @@ async def usage(t):
 
 @suite.case("TL-251")
 async def operator(t):
-    w, other = await pw(t), await pw(t)
-    client = (await pooled(t)).client
+    w, other = await t.workspace(), await t.workspace()  # routing needs the catalog
+    client = w.server.client
     base = f"/v1/operator/workspaces/{w.id}"
     for headers in (None, {"Authorization": f"Bearer {w.key}"}):
         assert (await client.get("/v1/operator/workspaces", headers=headers)).status_code == 401
     listed = expect(await client.get("/v1/operator/workspaces", headers=OP), 200).text
     assert w.id in listed and other.id in listed
-    expect(await client.put(base + "/routing", json={"setting": "cheapest"}, headers=OP), 200)
+    expect(await client.put(base + "/routing", json={"setting": "save"}, headers=OP), 200)
     expect(await client.put(base + "/routing/reader", json={"choice": "off"}, headers=OP), 200)
-    assert (await other.owner.get(other.url("/routing"))).json()["setting"] != "cheapest"
-    assert (await w.owner.get(w.url("/routing"))).json()["setting"] == "cheapest"
+    assert (await other.owner.get(other.url("/routing"))).json()["setting"] != "save"
+    assert (await w.owner.get(w.url("/routing"))).json()["setting"] == "save"
 
 
 @suite.case("TL-252")

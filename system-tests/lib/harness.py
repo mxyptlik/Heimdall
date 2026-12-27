@@ -39,7 +39,14 @@ from urllib.parse import urlsplit, urlunsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 API = ROOT / "apps" / "api"
-sys.path[:0] = [str(API), str(API / "src")]
+PATCH = Path(__file__).resolve().parent / "patch"
+sys.path[:0] = [str(API), str(API / "src"), str(PATCH)]
+
+from guard import block_other_hosts, scrub_environment  # noqa: E402
+
+# Before anything else is imported or started: children inherit this environment.
+scrub_environment()
+block_other_hosts(urlsplit(os.environ.get("TEST_DATABASE_URL", "")).hostname or "")
 
 import asyncpg  # noqa: E402
 import httpx  # noqa: E402
@@ -57,6 +64,8 @@ __all__ = ["CHAT", "MODEL", "POOL", "Skip", "Suite", "Test", "Workspace", "run",
 API_KEY = "system-test-server-key-000000000001"
 OPERATOR_KEY = "system-test-operator-key-00000001"
 CONNECTION_SECRET = "system-test-connection-secret-0000000001"
+# The model `chat()` names when the server routes from its built-in catalog, not the test table.
+CATALOG_MODEL = "openai/gpt-5-mini"
 PATHS = {"chat": "/v1/chat/completions", "messages": "/v1/messages", "responses": "/v1/responses"}
 
 
@@ -98,6 +107,7 @@ class StandIn:
         self.script: Callable | None = None
         self.decide: Callable | None = None
         self.delay = 0.0
+        self.decider_host = "stand-in-host"  # the host a decision reply says answered
         self.cost: str | None = "0.0001"
         self.lists: dict[str, Any] = {}
         self.lookups: dict[str, Any] = {}
@@ -189,6 +199,7 @@ class StandIn:
                 await self._send(send, 500, {"error": {"message": "no decision model"}})
                 return
             said = {"model": body.get("model", "maker/decider-1")}
+            said["provider"] = self.decider_host
             said["answers"] = self.decide(body["state"])
             said["usage"] = {"cost": 0.000001, "input_tokens": 9}
             await self._send(send, 200, said)
@@ -279,9 +290,12 @@ class Workspace:
         return await self.server.client.post(path, content=content, headers=sent | (headers or {}))
 
     async def chat(
-        self, model: str = MODEL, text: str = "hi", fmt: str = "chat", **kwargs: Any
+        self, model: str = "", text: str = "hi", fmt: str = "chat", **kwargs: Any
     ) -> httpx.Response:
-        """`headers`, `key` go to `post`; everything else into the request body."""
+        """`headers`, `key` go to `post`; everything else into the request body.
+
+        With no model: test/model on a `pool_file=True` server, else CATALOG_MODEL."""
+        model = model or (MODEL if "HEIMDALL_POOL_FILE" in self.server.env else CATALOG_MODEL)
         how = {k: kwargs.pop(k) for k in ("headers", "key") if k in kwargs}
         return await self.post(PATHS[fmt], body_for(fmt, model, text, **kwargs), **how)
 
@@ -350,7 +364,7 @@ class Test:
         clean = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "TMPDIR") if k in os.environ}
         settings = {
             **clean,
-            "PYTHONPATH": os.pathsep.join([str(Path(__file__).parent / "patch"), str(API / "src")]),
+            "PYTHONPATH": os.pathsep.join([str(PATCH), str(API / "src")]),
             "STANDIN_PORT": str(urlsplit(self.standin.url).port),
             "STANDIN_DB_HOST": urlsplit(self.database_url).hostname or "",
             "HEIMDALL_DATABASE_URL": self.database_url,
@@ -490,6 +504,11 @@ class Test:
         finally:
             await conn.close()
 
+    async def clear_model_lists(self) -> None:
+        """A `pool_file` server will not start while any workspace has a saved model list."""
+        if (await self.sql("SELECT to_regclass('core.preferences')"))[0][0]:
+            await self.sql("DELETE FROM core.preferences")
+
     async def _tidy(self) -> None:
         for client in self._open:
             await client.aclose()
@@ -540,7 +559,13 @@ async def _run(suite: Suite, only: set[str]) -> int:
         test.standin.url = f"http://127.0.0.1:{port}"
         test.standin.google.url = f"{test.standin.url}/google"
         web = uvicorn.Server(
-            uvicorn.Config(test.standin.app, port=port, log_level="critical", lifespan="off")
+            uvicorn.Config(
+                test.standin.app,
+                port=port,
+                log_level="critical",
+                lifespan="off",
+                interface="asgi3",
+            )
         )
         serving = asyncio.create_task(web.serve())
         while not web.started:

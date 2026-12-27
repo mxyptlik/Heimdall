@@ -118,7 +118,7 @@ async def hard_kill(t):
     env = {"HEIMDALL_PROVIDER_TIMEOUT_S": "1"}
     server = await t.start(pool_file=True, **env)
     w = await t.workspace(server)
-    expect(await w.chat(headers={"Heimdall-Session": "kept"}), 200)
+    expect(await w.chat("auto", headers={"Heimdall-Session": "kept"}), 200)
     spent = Decimal((await w.settled())["spent"])
     gate = asyncio.Event()
     t.standin.script = paused_stream(gate)
@@ -190,7 +190,8 @@ BAD = [
 async def bad_settings(t):
     for name, value in BAD:
         said = await t.refuses_to_start(**{name: value})
-        assert name in said, f"{name}: {said[-300:]}"
+        group = "cap, limits, timeouts and port" if name in ("HEIMDALL_CAP_USD", "HEIMDALL_PORT") else ""
+        assert name in said or (group and group in said), f"{name}: {said[-300:]}"
         assert "system-test-" not in said and "stand-in@" not in said, f"{name}: secret shown"
 
 

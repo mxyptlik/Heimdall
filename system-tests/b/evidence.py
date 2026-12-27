@@ -31,6 +31,7 @@ async def contents(t):
     w, seed = await seeded(t)
     await seed.reported(40, 30, model="test/a")
     await seed.request(reports={"judge": "success"}, signs=["stuck"], model="test/a")
+    await seed.request(model="test/a")  # no report and no trouble: unknown
     await seed.conn.close()
     for period in ("week", "month", "quarter"):
         a = models(await report(w, period=period))["test/a"]
