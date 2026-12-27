@@ -24,3 +24,4 @@ Run before handing over (seconds; needs `TEST_DATABASE_URL`), from `apps/api`:
 - A model a list offers must not be left unusable without anyone knowing; `tests/test_hidden_offers.py` reports those two cards answer to (refresh `tests/recorded/offer_names.json`).
 - A refusal rests the smallest thing it is about (one model, not its connection) and only a limit on the account is recorded against the account.
 - A setting with several spellings (effort: `reasoning`, `reasoning_effort`, `output_config`) is filtered in every one, for every provider and format, in one table (`tests/test_provider_fields.py`).
+- A provider rule taken from docs is checked against a real reply before we enforce it (docs said a negative OpenRouter balance refuses free models; it "may").

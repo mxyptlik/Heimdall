@@ -30,6 +30,7 @@ from starlette.types import Receive, Scope, Send
 from .adapters import Route, adapter_for
 from .books import book, ledger_down
 from .bounded import decoded
+from .choosing import costs_nothing
 from .connection_policy import ConnectionPolicy
 from .connection_service import MODEL_RETRY_S, PROVIDER_BUSY, ConnectionService
 from .connections import BY_ID
@@ -602,6 +603,10 @@ class Calls:
                     self._connections.rest_model(
                         plan.connection_id, plan.model, for_s=retry_after_s(exc)
                     )
+            return
+        if exc.status == 402 and isinstance(plan.pricing, Offer) and costs_nothing(plan.pricing):
+            if self._connections is not None and plan.connection_id is not None:
+                self._connections.rest_free(plan.connection_id)
             return
         if exc.status not in _UNAVAILABLE:
             return

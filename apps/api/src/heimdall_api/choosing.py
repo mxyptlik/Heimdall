@@ -601,7 +601,9 @@ def _candidate_for(
 
     plan = plans.get(connection.id, PlanState())
     matching = [offer for offer in offers if offer.connection == connection.provider]
-    if plan.exhausted and plan.no_money and provider.paid_by == "use":
+    # Money ran out: an empty balance, or a refusal that proved it. It stops only what costs.
+    no_money = plan.no_money or not plan.used_up
+    if plan.exhausted and no_money and provider.paid_by == "use":
         free = [offer for offer in matching if costs_nothing(offer)]
         matching, plan = (free, PlanState()) if free else (matching, plan)
     if plan.exhausted:
