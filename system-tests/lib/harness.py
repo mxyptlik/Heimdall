@@ -38,7 +38,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-ROOT = Path(__file__).resolve().parents[2]
+# A script may name another checkout whose server is to be tested.
+ROOT = Path(os.environ.get("SYSTEM_TEST_SERVER_ROOT") or Path(__file__).resolve().parents[2])
 API = ROOT / "apps" / "api"
 PATCH = Path(__file__).resolve().parent / "patch"
 sys.path[:0] = [str(API), str(API / "src"), str(PATCH)]

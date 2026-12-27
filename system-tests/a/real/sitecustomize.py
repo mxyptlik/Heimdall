@@ -1,14 +1,16 @@
 """Loaded by the server `clients_real.py` starts: the only way out is the one provider named.
 
-UNFINISHED: never run.
-
-REAL_PROVIDER is "go", "openrouter" or "google". Every outgoing HTTP call is refused unless it
+REAL_PROVIDER is "go", "openrouter" or "google". For "openrouter", REAL_MODEL may list several
+":free" models with commas, and REAL_READER names one ":free" decision model, whose calls share
+the same count. No more than REAL_PER_WINDOW calls go out in REAL_WINDOW_S seconds; one more is
+refused, not delayed. Every outgoing HTTP call is refused unless it
 is to this computer, a list read of that provider (no model runs), one of the two public price
 lists, or a chat call of the one model REAL_MODEL while the allowance in REAL_CALLS_FILE lasts.
 That file outlives the server and the script, so neither a retry nor another run can pass it.
 
 - go: a refused or failed call, or a reply billed to the balance, stops all further ones.
-- openrouter: only a model whose name ends ":free"; calls REAL_SPACING_S apart.
+- openrouter: only a model whose name ends ":free"; answer calls REAL_SPACING_S apart. Decision
+  calls are not delayed, since the server gives them under 3 s in all.
 - google: every request to Google counts, list reads too; REAL_SPACING_S apart.
 
 With REAL_STANDIN_PORT set (the dry run) every allowed call goes to the stand-in instead.
@@ -29,6 +31,11 @@ _FILE = Path(os.environ["REAL_CALLS_FILE"])
 _MODEL = os.environ["REAL_MODEL"]
 _SPACING = float(os.environ.get("REAL_SPACING_S", "0"))
 _STANDIN = os.environ.get("REAL_STANDIN_PORT")
+_READER = os.environ.get("REAL_READER", "")
+_MODELS = set(_MODEL.split(","))
+_WINDOW = float(os.environ.get("REAL_WINDOW_S", "60"))
+_PER_WINDOW = int(os.environ.get("REAL_PER_WINDOW", "19"))
+_DECISIONS = "/api/v1/decisions"
 _LOCAL = {"127.0.0.1", "localhost", "::1", "0.0.0.0", "::", ""}
 _PRICE_LISTS = {"models.dev", "raw.githubusercontent.com"}
 # host, chat paths, the start of every path that may be read
@@ -45,7 +52,9 @@ _HOST, _CHATS, _READS = {
         "/v1beta/models",
     ),
 }[_WHO]
-if _WHO == "openrouter" and not _MODEL.endswith(":free"):
+if _WHO == "openrouter" and not all(
+    m.endswith(":free") for m in _MODELS | ({_READER} if _READER else set())
+):
     raise SystemExit("only a :free model may be asked for")
 _OUTSIDE = {_HOST, *_PRICE_LISTS}
 _NAMES = _LOCAL | {os.environ.get("REAL_DB_HOST", "")} | (set() if _STANDIN else _OUTSIDE)
@@ -75,15 +84,27 @@ def _stop(why: str) -> None:
     _change(stop=json.loads(_FILE.read_text())["stop"] or why)
 
 
+def _wrong(request: httpx.Request) -> str | None:
+    body = json.loads(request.content)
+    asked = str(body.get("model", ""))
+    if _WHO != "openrouter":  # Go and Google are asked for the name without the maker.
+        right = asked in (_MODEL, _MODEL.split("/")[-1])
+    elif request.url.path == _DECISIONS:
+        right = bool(_READER) and asked == _READER
+    else:  # A list of fallback models or a paid extra could cost money.
+        right = asked in _MODELS and not ({"models", "plugins"} & set(body))
+    return None if right else "another model was asked for"
+
+
 def _take(request: httpx.Request, chat: bool) -> None:
     """Count one request, or refuse it."""
     state = json.loads(_FILE.read_text())
     why = state["stop"] or (None if state["left"] > 0 else "call limit reached")
+    if why is None and _WHO == "openrouter":
+        if sum(time.time() - at < _WINDOW for at in state["times"]) >= _PER_WINDOW:
+            why = "too many calls in a minute"
     if chat and why is None:
-        asked = str(json.loads(request.content).get("model", ""))
-        # Go and Google are asked for the name without the maker.
-        right = asked == _MODEL or (_WHO != "openrouter" and asked == _MODEL.split("/")[-1])
-        why = None if right else "another model was asked for"
+        why = _wrong(request)
     if why:
         _change(refused_here=why)
         raise httpx.ConnectError(f"blocked: {why}", request=request)
@@ -128,7 +149,8 @@ async def _guarded(self, request):
     host, path, method = request.url.host, request.url.path, request.method
     if host in _LOCAL:
         return await _send(self, request)
-    chat = host == _HOST and method == "POST" and path in _CHATS
+    decision = bool(_READER) and path == _DECISIONS
+    chat = host == _HOST and method == "POST" and (path in _CHATS or decision)
     read = host == _HOST and method == "GET" and path.startswith(_READS)
     listed = host in _PRICE_LISTS and method == "GET"
     if not (chat or read or listed):
@@ -137,7 +159,8 @@ async def _guarded(self, request):
     if counted:
         async with _turn:
             last = json.loads(_FILE.read_text()).get("last", 0)
-            await asyncio.sleep(max(0.0, last + _SPACING - time.time()))
+            if not decision:
+                await asyncio.sleep(max(0.0, last + _SPACING - time.time()))
             _take(request, chat)
     if _STANDIN:
         request.headers["x-standin-host"] = host

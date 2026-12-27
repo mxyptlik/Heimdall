@@ -480,7 +480,7 @@ async def guarded_server(t, name: str, counts: Path):
         "HEIMDALL_PROVIDER_URL": "",
         "HEIMDALL_PROVIDER_TIMEOUT_S": "300",
         "HEIMDALL_OFFER_INTERVAL_S": "3600",
-        "HEIMDALL_OWN_KEY_SPEND": "1",
+        "HEIMDALL_OWN_KEY_SPEND": "on",
     }
     if not REAL:
         env["REAL_STANDIN_PORT"] = t.standin.url.rsplit(":", 1)[1]
