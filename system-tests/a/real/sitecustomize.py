@@ -13,6 +13,9 @@ That file outlives the server and the script, so neither a retry nor another run
   calls are not delayed, since the server gives them under 3 s in all.
 - google: every request to Google counts, list reads too; REAL_SPACING_S apart.
 
+REAL_PROVIDER may name several, with commas. REAL_MODEL, REAL_CALLS_FILE and REAL_SPACING_S are
+then given for each as NAME_<PROVIDER>, so each has its own count and its own stop.
+
 With REAL_STANDIN_PORT set (the dry run) every allowed call goes to the stand-in instead.
 """
 
@@ -26,20 +29,15 @@ from pathlib import Path
 
 import httpx
 
-_WHO = os.environ["REAL_PROVIDER"]
-_FILE = Path(os.environ["REAL_CALLS_FILE"])
-_MODEL = os.environ["REAL_MODEL"]
-_SPACING = float(os.environ.get("REAL_SPACING_S", "0"))
 _STANDIN = os.environ.get("REAL_STANDIN_PORT")
 _READER = os.environ.get("REAL_READER", "")
-_MODELS = set(_MODEL.split(","))
 _WINDOW = float(os.environ.get("REAL_WINDOW_S", "60"))
 _PER_WINDOW = int(os.environ.get("REAL_PER_WINDOW", "19"))
 _DECISIONS = "/api/v1/decisions"
 _LOCAL = {"127.0.0.1", "localhost", "::1", "0.0.0.0", "::", ""}
 _PRICE_LISTS = {"models.dev", "raw.githubusercontent.com"}
 # host, chat paths, the start of every path that may be read
-_HOST, _CHATS, _READS = {
+_KNOWN = {
     "go": ("opencode.ai", {"/inference/go/openai/v1/chat/completions"}, "/inference/go/"),
     "openrouter": (
         "openrouter.ai",
@@ -51,12 +49,31 @@ _HOST, _CHATS, _READS = {
         {"/v1beta/openai/chat/completions"},
         "/v1beta/models",
     ),
-}[_WHO]
-if _WHO == "openrouter" and not all(
-    m.endswith(":free") for m in _MODELS | ({_READER} if _READER else set())
-):
-    raise SystemExit("only a :free model may be asked for")
-_OUTSIDE = {_HOST, *_PRICE_LISTS}
+}
+
+
+class _Provider:
+    def __init__(self, who: str) -> None:
+        def given(name: str, default: str | None = None) -> str:
+            found = os.environ.get(f"{name}_{who.upper()}", os.environ.get(name, default))
+            if found is None:
+                raise SystemExit(f"{name} is not set for {who}")
+            return found
+
+        self.who = who
+        self.host, self.chats, self.reads = _KNOWN[who]
+        self.models = set(given("REAL_MODEL").split(","))
+        self.file = Path(given("REAL_CALLS_FILE"))
+        self.spacing = float(given("REAL_SPACING_S", "0"))
+        self.turn = asyncio.Lock()
+        free = self.models | ({_READER} if _READER else set())
+        if who == "openrouter" and not all(m.endswith(":free") for m in free):
+            raise SystemExit("only a :free model may be asked for")
+
+
+_PROVIDERS = [_Provider(who) for who in os.environ["REAL_PROVIDER"].split(",")]
+_BY_HOST = {p.host: p for p in _PROVIDERS}
+_OUTSIDE = {*_BY_HOST, *_PRICE_LISTS}
 _NAMES = _LOCAL | {os.environ.get("REAL_DB_HOST", "")} | (set() if _STANDIN else _OUTSIDE)
 _LIMITED = re.compile(rb"RESOURCE_EXHAUSTED|rate.?limit|quota|billing|credits|\"code\": ?4", re.I)
 
@@ -73,42 +90,43 @@ def _guarded_lookup(host, *args, **kwargs):
 socket.getaddrinfo = _guarded_lookup
 
 
-def _change(**found) -> None:
+def _change(p: _Provider, **found) -> None:
     """Read, change and write the count. No await inside, so one server cannot race."""
-    state = json.loads(_FILE.read_text())
+    state = json.loads(p.file.read_text())
     state.update(found)
-    _FILE.write_text(json.dumps(state))
+    p.file.write_text(json.dumps(state))
 
 
-def _stop(why: str) -> None:
-    _change(stop=json.loads(_FILE.read_text())["stop"] or why)
+def _stop(p: _Provider, why: str) -> None:
+    _change(p, stop=json.loads(p.file.read_text())["stop"] or why)
 
 
-def _wrong(request: httpx.Request) -> str | None:
+def _wrong(p: _Provider, request: httpx.Request) -> str | None:
     body = json.loads(request.content)
     asked = str(body.get("model", ""))
-    if _WHO != "openrouter":  # Go and Google are asked for the name without the maker.
-        right = asked in (_MODEL, _MODEL.split("/")[-1])
+    if p.who != "openrouter":  # Go and Google are asked for the name without the maker.
+        right = asked in p.models | {m.split("/")[-1] for m in p.models}
     elif request.url.path == _DECISIONS:
         right = bool(_READER) and asked == _READER
     else:  # A list of fallback models or a paid extra could cost money.
-        right = asked in _MODELS and not ({"models", "plugins"} & set(body))
+        right = asked in p.models and not ({"models", "plugins"} & set(body))
     return None if right else "another model was asked for"
 
 
-def _take(request: httpx.Request, chat: bool) -> None:
+def _take(p: _Provider, request: httpx.Request, chat: bool) -> None:
     """Count one request, or refuse it."""
-    state = json.loads(_FILE.read_text())
+    state = json.loads(p.file.read_text())
     why = state["stop"] or (None if state["left"] > 0 else "call limit reached")
-    if why is None and _WHO == "openrouter":
+    if why is None and p.who == "openrouter":
         if sum(time.time() - at < _WINDOW for at in state["times"]) >= _PER_WINDOW:
             why = "too many calls in a minute"
     if chat and why is None:
-        why = _wrong(request)
+        why = _wrong(p, request)
     if why:
-        _change(refused_here=why)
+        _change(p, refused_here=why)
         raise httpx.ConnectError(f"blocked: {why}", request=request)
     _change(
+        p,
         left=state["left"] - 1,
         made=state["made"] + 1,
         last=time.time(),
@@ -116,9 +134,9 @@ def _take(request: httpx.Request, chat: bool) -> None:
     )
 
 
-def _bad(seen: bytes) -> str | None:
+def _bad(p: _Provider, seen: bytes) -> str | None:
     """What in a 200 reply must stop further calls."""
-    if _WHO == "go":
+    if p.who == "go":
         paid = b'"billing_source":"balance"' in seen.replace(b" ", b"")
         return "a reply was billed to the paid balance" if paid else None
     # An error object inside a stream; a model may well write the word "quota" in its answer.
@@ -126,15 +144,15 @@ def _bad(seen: bytes) -> str | None:
 
 
 class _Watched(httpx.AsyncByteStream):
-    def __init__(self, inner: httpx.AsyncByteStream) -> None:
-        self.inner = inner
+    def __init__(self, p: _Provider, inner: httpx.AsyncByteStream) -> None:
+        self.p, self.inner = p, inner
 
     async def __aiter__(self):
         tail = b""
         async for part in self.inner:
             tail = (tail + part)[-20000:]
-            if why := _bad(tail):
-                _stop(why)
+            if why := _bad(self.p, tail):
+                _stop(self.p, why)
             yield part
 
     async def aclose(self) -> None:
@@ -142,26 +160,26 @@ class _Watched(httpx.AsyncByteStream):
 
 
 _send = httpx.AsyncHTTPTransport.handle_async_request
-_turn = asyncio.Lock()
 
 
 async def _guarded(self, request):
     host, path, method = request.url.host, request.url.path, request.method
     if host in _LOCAL:
         return await _send(self, request)
-    decision = bool(_READER) and path == _DECISIONS
-    chat = host == _HOST and method == "POST" and (path in _CHATS or decision)
-    read = host == _HOST and method == "GET" and path.startswith(_READS)
+    p = _BY_HOST.get(host)
+    decision = p is not None and p.who == "openrouter" and bool(_READER) and path == _DECISIONS
+    chat = p is not None and method == "POST" and (path in p.chats or decision)
+    read = p is not None and method == "GET" and path.startswith(p.reads)
     listed = host in _PRICE_LISTS and method == "GET"
     if not (chat or read or listed):
         raise httpx.ConnectError("blocked: not an allowed call", request=request)
-    counted = chat or (read and _WHO == "google")
+    counted = chat or (read and p.who == "google")
     if counted:
-        async with _turn:
-            last = json.loads(_FILE.read_text()).get("last", 0)
+        async with p.turn:
+            last = json.loads(p.file.read_text()).get("last", 0)
             if not decision:
-                await asyncio.sleep(max(0.0, last + _SPACING - time.time()))
-            _take(request, chat)
+                await asyncio.sleep(max(0.0, last + p.spacing - time.time()))
+            _take(p, request, chat)
     if _STANDIN:
         request.headers["x-standin-host"] = host
         request.headers["host"] = f"127.0.0.1:{_STANDIN}"
@@ -170,12 +188,12 @@ async def _guarded(self, request):
         reply = await _send(self, request)
     except Exception:
         if counted:
-            _stop("the call failed")
+            _stop(p, "the call failed")
         raise
     if counted:
         if reply.status_code != 200:
-            _stop(f"the provider answered {reply.status_code}")
-        reply.stream = _Watched(reply.stream)
+            _stop(p, f"the provider answered {reply.status_code}")
+        reply.stream = _Watched(p, reply.stream)
     return reply
 
 

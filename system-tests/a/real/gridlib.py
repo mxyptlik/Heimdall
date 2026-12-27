@@ -63,6 +63,7 @@ if not REAL:
         name: way._replace(key=f"dry-run-made-up-key-{name}", spacing=min(way.spacing, 0.2))
         for name, way in WAYS.items()
     }
+OPENROUTER_MODELS = [args.openrouter_model]  # A script may add more ":free" ones.
 REFUSED_CELLS = (("Vercel", "refused: no card"), ("OpenCode Zen", "refused: no credit"))
 
 
@@ -123,6 +124,26 @@ async def guarded_server(t, name: str, counts: Path, **extra: str):
     return await t.start(**(env | extra))
 
 
+async def guarded_many(t, ways: dict[str, tuple[list[str], Path]], **extra: str):
+    """A server whose only ways out are these providers: {name: (models, count file)}."""
+    env = {
+        "PYTHONPATH": os.pathsep.join([str(HERE), str(PATCH), str(API / "src")]),
+        "REAL_PROVIDER": ",".join(ways),
+        "REAL_DB_HOST": httpx.URL(t.database_url).host,
+        "HEIMDALL_PROVIDER_URL": "",
+        "HEIMDALL_PROVIDER_TIMEOUT_S": "180",
+        "HEIMDALL_OFFER_INTERVAL_S": "3600",
+        "HEIMDALL_OWN_KEY_SPEND": "on",
+    }
+    for name, (models, counts) in ways.items():
+        env[f"REAL_MODEL_{name.upper()}"] = ",".join(models)
+        env[f"REAL_CALLS_FILE_{name.upper()}"] = str(counts)
+        env[f"REAL_SPACING_S_{name.upper()}"] = str(WAYS[name].spacing)
+    if not REAL:
+        env["REAL_STANDIN_PORT"] = t.standin.url.rsplit(":", 1)[1]
+    return await t.start(**(env | extra))
+
+
 async def listed(w) -> list[str]:
     return [m["id"] for m in (await w.get("/v1/models")).json().get("data", [])]
 
@@ -177,8 +198,7 @@ def fake_lists(request: dict):
     if host == "openrouter.ai" and path == "/api/v1/credits":
         return 200, {"data": {"total_credits": 0, "total_usage": 0}}, {}
     if host == "openrouter.ai" and path.startswith("/api/v1/models"):
-        name = WAYS["openrouter"].model
-        model = {
+        models = [{
             "id": name, "canonical_slug": name.removesuffix(":free"), "name": "A free model",
             "created": 1780551208, "context_length": 1000000,
             "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
@@ -186,8 +206,8 @@ def fake_lists(request: dict):
             "top_provider": {"context_length": 1000000, "max_completion_tokens": 65536},
             "supported_parameters": ["max_tokens", "tool_choice", "tools", "reasoning"],
             "endpoints": ["/api/v1/chat/completions", "/api/v1/messages", "/api/v1/responses"],
-        }  # fmt: skip
-        return 200, {"data": [model]}, {}
+        } for name in OPENROUTER_MODELS]  # fmt: skip
+        return 200, {"data": models}, {}
     if host == "generativelanguage.googleapis.com":
         model = {"name": f"models/{google_name}", "version": "3.1", "displayName": google_name,
                  "inputTokenLimit": 1_000_000, "outputTokenLimit": 65_536,

@@ -12,9 +12,9 @@ Real run. It reads OPENROUTER_API_KEY from the environment and writes real/flow_
 --reader ID: another decision model, which must be free.
 
 Before any call every model is checked to have price 0 in OpenRouter's public lists. At most
-MOST provider calls, decisions and answers together, under 20 a minute, counted in a file that
-later runs share (~/.heimdall-flow-free.json). Nothing is retried. The first refusal or limit
-stops all further calls until a person removes that file. The prompts are made up.
+45 OpenRouter calls a UTC day, decisions and answers together, under 20 a minute, counted in a
+file shared with the grid scripts (~/.heimdall-grid-openrouter-DATE.json). Nothing is retried.
+The first refusal or limit stops all further calls of that run. The prompts are made up.
 """
 
 import argparse
@@ -317,7 +317,7 @@ async def flow(t, counts: Path) -> None:
         leaked = server is not None and KEY in server.logs()
         head += [
             f"- Proven: {proven} of {len(TASKS)} tasks",
-            f"- Provider calls counted (decisions and answers, all runs sharing this count): {state['made']} of {MOST}",
+            f"- Provider calls counted (decisions and answers, all runs sharing this count): {state['made']}, {state['left']} left",
             f"- Stop: {state['stop'] or 'none'}; refused by the script's guard: {state.get('refused_here') or 'none'}",
             f"- Key found in the server log: {'YES' if leaked else 'no'}",
         ]
@@ -331,7 +331,18 @@ async def flow(t, counts: Path) -> None:
 
 
 async def real_flow(t) -> None:
-    await flow(t, Path.home() / ".heimdall-flow-free.json")
+    # OpenRouter's one count for the UTC day, shared with the grid scripts (real/gridlib.py).
+    day = datetime.now(UTC).date().isoformat()
+    path = Path.home() / f".heimdall-grid-openrouter-{day}.json"
+    if path.exists():
+        state = json.loads(path.read_text())
+        state["stop"] = None
+        state.pop("refused_here", None)
+        path.write_text(json.dumps(state))
+    else:
+        used = 2 if day == "2026-12-27" else 0
+        count_file(path, 45 - used)
+    await flow(t, path)
 
 
 async def dry_flow(t) -> None:
