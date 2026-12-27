@@ -32,8 +32,8 @@ A missing renewal time is ``None`` ("unknown"), never a made-up date.
 
 from __future__ import annotations
 
-import hashlib
 import contextlib
+import hashlib
 import json
 import re
 import uuid

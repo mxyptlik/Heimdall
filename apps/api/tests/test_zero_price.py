@@ -19,7 +19,7 @@ from heimdall_api.model_listing import servable
 from heimdall_api.offer import Offer
 from heimdall_api.plan_usage import PlanState, parse_openrouter_credits
 
-from .test_integration_e2e import KEYS, MODEL, Client, offer, reply_for, running_app
+from .test_integration_e2e import KEYS, MODEL, Client, offer, running_app
 from .test_policy_serving import X, database_url, two_models
 
 __all__ = ["database_url"]
