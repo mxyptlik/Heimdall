@@ -28,3 +28,26 @@ Tests named below are in `apps/api/tests` and were not rerun here.
 | TL-259 | passed: `b/rest_settings.py` |
 | TL-260 | passed: `b/rest_settings.py`. The kept file is loaded just after start-up, not before the first request |
 | TL-261 | passed: `b/extra.py` (host and port), `c/screens_gaps.py` (site address, API address, build folder) |
+
+## Left-over cases
+
+Run on 2026-12-27, same code (335b8d5), stand-ins only. Cases that neither group a nor group b above had.
+
+| Case | Result |
+|---|---|
+| TL-028 | proven by `test_live.py::test_a_model_too_weak_for_the_new_task_is_left` and `::test_a_task_seen_twice_moves_to_a_much_cheaper_model` (router level, not through the server) |
+| TL-072 | proven by `test_workspace_lists.py::test_a_short_list_is_believed_the_third_time` (empty and short), `::test_schedule_backoff_leases_and_seven_days`, `::test_a_failed_reading_keeps_the_last_good_list` |
+| TL-100 | partly: hidden when off (`c/screens_gaps.py`), changed on the page (`c/screens_data.py`), developer 403 passed earlier. Clearing the limit on the page not checked |
+| TL-106 | passed now: `b/keys.py` (the earlier failure is fixed) |
+| TL-111 | passed: `b/leftover.py` (owner of the server's own workspace added in the database) |
+| TL-121 | passed: `b/leftover.py` (mail stand-in on 127.0.0.2 with a made-up certificate, ports 465 and 587; nothing is sent without encryption) |
+| TL-127 | passed: `b/leftover.py` |
+| TL-140 | partly: leaving after the call is sent passed (`b/leftover.py`). Leaving before needs a hook inside the server |
+| TL-175 | passed: `b/leftover.py`; screen wording by `apps/web/test/judge-form.test.tsx` |
+| TL-177 | passed now: `b/judge.py` (the earlier failure is fixed) |
+| TL-215 | failed: `b/leftover.py`, see FINDINGS.md. Everything else in the case passed |
+| TL-223 | proven by `test_keys.py::test_a_limit_starts_again_each_period_and_late_bills_stay_in_theirs` and `test_one_trip.py::test_a_period_rolling_over_between_hold_and_settle_counts_as_before` (the period is moved in the database) |
+| TL-017, TL-186 | not run: real agents would have to be set up; the public pages' claims need reading by hand |
+
+`test_workspace_lists.py`, `test_live.py`, `test_keys.py` and `test_one_trip.py` were rerun: 100 passed.
+`judge-form.test.tsx`: 4 passed.

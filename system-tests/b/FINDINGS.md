@@ -35,3 +35,10 @@ expects the skip to be counted.
   was running and passed on a later run. Worth timing on an idle computer.
 - TL-147: a bad `HEIMDALL_CAP_USD` or `HEIMDALL_PORT` names the group of settings, not the one
   setting. The test library allows that.
+
+## TL-215: a streamed reply is `Cache-Control: no-cache`, not `no-store` (`leftover.py`)
+
+The case expects `no-store` on every reply except `/v1/catalog`. A streamed chat reply sends
+`no-cache` (set in `calls.py`), which allows a copy to be stored if it is checked before reuse.
+Small: it is the answer to a POST with a key, which shared caches do not normally keep. Either send
+`no-store` there or change the case's wording.
