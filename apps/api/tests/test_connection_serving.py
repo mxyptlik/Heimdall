@@ -1151,6 +1151,49 @@ async def test_calls_classify_refusal_statuses_for_connection_cooldown(
     assert bool(router.rested) is rests
 
 
+@pytest.mark.parametrize(
+    "status, metadata, whole",
+    [
+        (429, {"provider_name": "Decart", "limit_source": "upstream_provider_shared_pool"}, False),
+        (502, {"provider_name": "ScaleDown"}, False),
+        (429, {"limit_source": "openrouter_free_models_per_day"}, True),
+        (429, {"provider_name": "Decart"}, True),  # Whose limit it is was not said.
+        (429, {}, True),
+        (502, {}, True),
+    ],
+)
+async def test_one_hosts_refusal_on_openrouter_rests_that_model_alone(
+    status: int, metadata: dict[str, str], whole: bool
+) -> None:
+    service = make_service(FakeConnectionStore([], {}), FakeOfferStore({}), FakePlanStore())
+    seen: list[object] = []
+
+    async def observe(plan: Plan, exc: ProviderRefused) -> bool:
+        seen.append(exc)
+        return False
+
+    calls = Calls(
+        cast(Ledger, None),
+        cast(OpenRouter, None),
+        NoRest(),
+        5.0,
+        spawn,
+        observe,
+        connections=service,
+    )
+    plan = Plan(
+        MODEL, None, b"{}", 1, {}, None, connection_id=cid(1), connection_provider="openrouter"
+    )
+    body = {"error": {"code": status, "message": "Provider returned error", "metadata": metadata}}
+    refused = ProviderRefused(status, body=json.dumps(body).encode())
+    call = Call(Chat(), Hold(uuid.uuid4(), uuid.uuid4()), plan, (), True)
+    await calls._observe(call, refused)
+    calls._rest_connection(plan, refused)
+    assert (cid(1) in service.resting_connections()) is whole
+    assert ((cid(1), MODEL) in service._model_resting) is not whole
+    assert bool(seen) is whole  # One host's limit is not recorded as the account's.
+
+
 # --- Plan safety ------------------------------------------------------------------------------
 
 

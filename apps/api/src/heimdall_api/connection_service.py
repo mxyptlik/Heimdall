@@ -456,9 +456,12 @@ class ConnectionService:
         except Exception as error:
             log.warning("saving a model refusal failed: %s", type(error).__name__)
 
-    def rest_model(self, connection_id: uuid.UUID, model: str) -> None:
-        """Keep one model off one connection for the short cooldown; its others go on."""
-        until = self._now() + timedelta(seconds=self._cooldown_s)
+    def rest_model(self, connection_id: uuid.UUID, model: str, *, for_s: int | None = None) -> None:
+        """Keep one model off one connection; its others go on.
+
+        For the short cooldown, or longer if the provider asked for a longer wait.
+        """
+        until = self._now() + timedelta(seconds=max(self._cooldown_s, for_s or 0))
         self._model_resting[(connection_id, model)] = until
 
     def not_offered(

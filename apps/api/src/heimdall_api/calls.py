@@ -329,8 +329,28 @@ def _logged(plan: Plan) -> str:
     return "a workspace's own model" if getattr(plan.serving, "own", False) else plan.model
 
 
+def _one_host_refused(plan: Plan, exc: ProviderRefused) -> bool:
+    """Whether OpenRouter passed on the refusal of the host of this one model.
+
+    It names the host in `provider_name`. A 429 is the account's own limit unless it also says
+    the shared pool of that host was full.
+    """
+    if plan.connection_provider != "openrouter" or exc.status not in _FROM_HOST:
+        return False
+    if not exc.body or len(exc.body) > MOST_BODY:
+        return False
+    try:
+        metadata = json.loads(exc.body)["error"]["metadata"]
+        host, source = metadata.get("provider_name"), metadata.get("limit_source")
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return False
+    return bool(host) and (exc.status != 429 or source == "upstream_provider_shared_pool")
+
+
 def _only_this_model(plan: Plan, exc: ProviderRefused) -> bool:
     """Whether a refusal on a connection says nothing about its other models."""
+    if _one_host_refused(plan, exc):
+        return True
     return _model_refused(plan, exc) or (
         plan.connection_id is not None and exc.status in _ABOUT_ONE
     )
@@ -352,6 +372,7 @@ _SECONDS = re.compile(r"[0-9]{1,20}(\.[0-9]{1,9})?")
 _UNAVAILABLE = frozenset({None, 401, 403, 404, 408, 425, 429, 500, 502, 503, 504, 529})
 # What one request can bring about: the model or what was asked, not the key or the provider.
 _ABOUT_ONE = frozenset({403, 404})
+_FROM_HOST = frozenset({429, 502, 503})
 # Only the model knows how many tokens a text has, so a guess can turn out too low.
 _TOO_LONG = re.compile(
     r"context[ _](length|window)|prompt is too long|too many (input )?tokens", re.IGNORECASE
@@ -528,7 +549,8 @@ class Calls:
 
     async def _observe(self, call: Call, exc: ProviderRefused) -> None:
         """Tell the plan usage recorder about a refusal, without ever failing the call."""
-        if self._observe_refusal is None:
+        # A host's limit on one model says nothing about the account's allowance.
+        if self._observe_refusal is None or _one_host_refused(call.plan, exc):
             return
         try:
             ran_out = await self._observe_refusal(call.plan, exc)
@@ -577,7 +599,9 @@ class Calls:
                     self._connections.withdraw_model(plan.connection_id, plan.model)
                     self._spawn(self._connections.keep_withdrawn(plan.connection_id, plan.model))
                 else:
-                    self._connections.rest_model(plan.connection_id, plan.model)
+                    self._connections.rest_model(
+                        plan.connection_id, plan.model, for_s=retry_after_s(exc)
+                    )
             return
         if exc.status not in _UNAVAILABLE:
             return
