@@ -419,12 +419,14 @@ class Judge:
         fmt: str,
     ) -> Sample | None:
         """Before the reply: hold the request's text if this one is to be judged."""
-        if not self.agreed(chosen) or not self._host_allowed(policy):
+        if not self.agreed(chosen):
             return None
         if self._wrong_host or self._clock() < self._resume_at:
             return None
         if self._draw() >= self.settings.sample:
             return None
+        if not self._host_allowed(policy):
+            return Sample(self, workspace, "excluded_host", fmt)  # Holds no text.
         if self._held.total() >= MOST_HELD or self._held[workspace] >= MOST_HELD_EACH:
             return Sample(self, workspace, "memory_full", fmt)  # Holds no text.
         if turns.needs:

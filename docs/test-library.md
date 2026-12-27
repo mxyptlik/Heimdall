@@ -899,7 +899,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 - Mode: stand-in
 - Setup: Two providers.
 - Steps: Narrow the key to one; send `connection_mode: prefer`.
-- Expected: Only that one; none left 403 `KEY_HAS_NO_CONNECTION`; `prefer` 400.
+- Expected: Only that one; 403 `KEY_HAS_NO_CONNECTION` when the workspace policy leaves none of the key's targets (a deleted connection is 503 `NO_SUITABLE_CONNECTION`); `prefer` 400.
 
 ### TL-108 Replace with grace 0 and 24 h
 
@@ -1921,7 +1921,7 @@ Cases marked (queued) need work not yet in the main line: the evidence report, l
 - Mode: stand-in
 - Setup: As above.
 - Steps: Fail or cancel the newer pending turn; repeat with a crash.
-- Expected: The last committed state stays; the failed choice never becomes sticky; no pending writer remains.
+- Expected: The last committed state stays; after a refusal (nothing billed) the failed choice never becomes sticky; after an uncertain failure that may have been billed, such as a 500, it is kept (connection-routing.md, 1c); no pending writer remains.
 
 ### TL-233 Old and new secret at once
 
@@ -2187,3 +2187,5 @@ Quick command: see [builder-checklist.md](builder-checklist.md). The full cases 
 | Text kept or sent after a key was revoked; one key replaying another's answer | Stored answers looked up without the key | One place reads a stored answer; a revoked key gets 401 and the log, receipt and CSV never show the text (`test_keys.py`) |
 | Timing tests failed only on a busy machine | Wall-clock limits | Pattern, lineup and selection limits count processor time. `test_reader.py` and `test_red_team.py` still use the clock: run them alone before calling a failure real |
 | No `NO_BACKUP_NOW` when the pinned model's only plan was used up (TL-069) | The warning reused the model list, which ignores what passes by itself | `test_backup_warning.py` refuses one plan and reads the warning and the list |
+| Blocking all of a key's models answered 400 as if the request were at fault (TL-106) | The key's list was narrowed by the workspace's list but not its blocks | `test_policy_serving.py` blocks them and expects 403 `KEY_HAS_NO_MODEL` |
+| A judge sample dropped for an excluded host was not counted (TL-177) | The policy check returned before anything was recorded | `test_judge.py` checks the skip count for each excluding policy |

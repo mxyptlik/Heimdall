@@ -634,6 +634,7 @@ async def test_an_excluded_host_gets_nothing(pool: db.Database, policy: Connecti
     b = await bench(pool)
     await b.judged(policy=policy)
     assert b.fake.seen == []
+    assert await b.skips() == {"excluded_host": 1}
 
 
 async def test_policy_saved_after_the_request_counts(pool: db.Database) -> None:

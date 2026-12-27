@@ -162,8 +162,10 @@ def narrowed(chosen: Preferences, key: Key) -> Preferences:
             raise ApiError(403, "KEY_HAS_NO_MODEL", message)
         return chosen
     both = allowed_by_key & chosen.models if chosen.models else allowed_by_key
-    if not both:  # An empty list would mean any model.
-        message = "This key's models are not on the workspace's list, so it can use none."
+    blocked = Rules(blocked=chosen.blocked)
+    # An empty list would mean any model.
+    if all(customer_refuses(model, blocked) is not None for model in both):
+        message = "This key's models are not on the workspace's list or are blocked there."
         raise ApiError(403, "KEY_HAS_NO_MODEL", message)
     return replace(chosen, models=both)
 

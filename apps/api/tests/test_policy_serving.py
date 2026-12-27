@@ -410,6 +410,15 @@ async def test_key_connection_and_model_narrowing_at_runtime(
             "KEY_HAS_NO_MODEL",
         )
 
+        # All of the key's models blocked leaves it none, the same as none on the list.
+        for listed in (frozenset({X, Y}), frozenset()):
+            await save_prefs(world, models=listed, blocked=frozenset({Y}))
+            blocked = await ask(world)
+            assert (blocked.status_code, blocked.json()["error"]["code"]) == (
+                403,
+                "KEY_HAS_NO_MODEL",
+            )
+
 
 # --- Failover and receipts ------------------------------------------------------------------
 
