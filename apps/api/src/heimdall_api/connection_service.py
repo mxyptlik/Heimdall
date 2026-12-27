@@ -194,6 +194,7 @@ def facts_for_request(
         resting=resting,
         output_default=ask.output_limit is None,
         connection_policy=connection_policy or ConnectionPolicy(),
+        untranslatable=ask.turns.untranslatable,
     )
 
 

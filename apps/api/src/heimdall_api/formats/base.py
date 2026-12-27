@@ -56,6 +56,8 @@ class Turns:
     """A hash of the first answer to that message, for the same purpose."""
     steps: tuple[Step, ...] = ()
     """The latest calls, results and messages as hashes, for seeing trouble."""
+    untranslatable: str | None = None
+    """Why a model that only speaks Chat cannot serve this, if one of another format could."""
 
 
 @dataclass

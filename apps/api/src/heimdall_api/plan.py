@@ -13,6 +13,8 @@ from .catalog import Unusable
 from .effort import that_fits
 from .errors import ApiError, invalid
 from .formats import Format, Json, Media
+from .formats import bridge as bridge_of
+from .formats.chat import Chat
 from .guard import refuse_too_many_parts
 from .ledger import ConnectionMemory, Session, Work
 from .live import DEFAULT_OUTPUT_TOKENS
@@ -76,6 +78,7 @@ def serving_fields(serving: Any | None) -> dict[str, Any]:
             "offer_card": None,
             "serving": None,
             "today": None,
+            "translate": False,
         }
     choice = serving.choice
     return {
@@ -90,6 +93,7 @@ def serving_fields(serving: Any | None) -> dict[str, Any]:
         "offer_card": serving.card,
         "serving": serving,
         "today": _serving_day(serving),
+        "translate": choice.translated,
     }
 
 
@@ -153,6 +157,8 @@ class PlanRules:
     """The conversation's sticky connection memory for this request, if any."""
     today: date | None = None
     """The effective request date for offer retirement and dated facts."""
+    translate: bool = False
+    """Whether to send this as Chat, because the model does not speak the caller's format."""
 
 
 def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules: PlanRules) -> Plan:
@@ -167,22 +173,35 @@ def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules:
     # The prompt and the answer share one window. The size is a guess, so never squeeze to nothing.
     room = model.context_tokens - int(rules.input_tokens * 1.1)
     limit = max(min(limit, room), min(limit, EXPECTED_OUTPUT_TOKENS))
+    wire, bridge, wanted = fmt, None, None
+    if rules.translate:
+        wire = Chat()
+        body, bridge, wanted = bridge_of.to_chat(fmt.name, body, rules.connection_provider)
+    left = [] if bridge is None else list(bridge.left_out)
+    if wanted is not None:
+        fitted = bridge_of.fit_effort(wanted, model.efforts)
+        if fitted != wanted:
+            left.append("effort")
+        if fitted is not None:
+            body["reasoning_effort"] = fitted
     sent = {
         **body,
-        fmt.limit_field: limit,
+        wire.limit_field: limit,
         "model": rules.sent_model or model.id,
         "provider": host_rules(model, no_training=rules.no_training),
     }
-    callers_effort = fmt.has_effort(body)
-    effort = fmt.effort(body) if callers_effort else choice.effort
+    if bridge is not None and sent.get("stream"):
+        sent["stream_options"] = {"include_usage": True}
+    callers_effort = wire.has_effort(body)
+    effort = wire.effort(body) if callers_effort else choice.effort
     if not callers_effort:
         if rules.quick_answers:
             effort = that_fits(effort, limit, model.efforts)
         if effort is not None:
-            fmt.set_effort(sent, effort)
-    fmt.fit_thinking(sent, limit)
+            wire.set_effort(sent, effort)
+    wire.fit_thinking(sent, limit)
     media = rules.media
-    fmt.prepare(sent, media)
+    wire.prepare(sent, media)
     payload = serialise(sent)
     most = model.most_tokens(
         len(payload) - media.sent_bytes + OVERHEAD_TOKENS,
@@ -198,6 +217,11 @@ def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules:
         "data_collection": data_rule(rules.no_training),
         "held": nanos_to_usd(held),
     }
+    if bridge is not None:
+        bridge = replace(bridge, left_out=tuple(sorted(left)))
+        decision["translated"] = {"from": fmt.name, "to": "chat"}
+        said = decision.get("ignored_fields") or []
+        decision["ignored_fields"] = [*said, *(n for n in bridge.left_out if n not in said)]
     if rules.offer is not None:
         evidence = {
             "id": rules.offer.id,
@@ -244,6 +268,7 @@ def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules:
         serving=rules.serving,
         replan=replan,
         connection_memory=rules.connection_memory,
+        bridge=bridge,
     )
 
 

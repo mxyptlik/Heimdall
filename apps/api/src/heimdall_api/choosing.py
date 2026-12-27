@@ -116,6 +116,8 @@ class RequestFacts:
     output_default: bool = False
     """Whether ``output_tokens`` is Heimdall's default limit rather than the caller's own."""
     connection_policy: ConnectionPolicy = field(default_factory=ConnectionPolicy)
+    untranslatable: str | None = None
+    """Why a model that only speaks Chat cannot serve this request."""
 
     def __post_init__(self) -> None:
         if self.format not in _FORMATS:
@@ -182,6 +184,8 @@ class ConnectionChoice:
     policy_effect: str | None = None
     policy_rank: int | None = None
     policy_target: dict[str, str] | None = None
+    translated: bool = False
+    """Whether the request is sent as Chat because the model does not speak its format."""
 
 
 @dataclass(frozen=True)
@@ -236,6 +240,7 @@ class _Candidate:
     paid_by: PaidBy
     price: TokenPrice | None
     plan: PlanState
+    translated: bool = False
 
 
 def _utc(when: datetime) -> datetime:
@@ -447,6 +452,20 @@ def _check_offer(
     *,
     named: bool,
 ) -> tuple[Door, TokenPrice | None] | _Blocked:
+    wanted = request.format
+    native = wanted in provider.formats and any(door.format == wanted for door in offer.doors)
+    if (
+        not native
+        and wanted != "chat_completions"
+        and "chat_completions" in provider.formats
+        and any(door.format == "chat_completions" for door in offer.doors)
+    ):
+        if request.untranslatable is not None:
+            return _Blocked(
+                "cannot_translate",
+                f"{provider.name} takes this model only as chat, and {request.untranslatable}.",
+            )
+        request = replace(request, format="chat_completions")
     if request.format not in provider.formats:
         return _Blocked(
             "format_not_supported",
@@ -633,7 +652,7 @@ def _candidate_for(
 
     named = request.named_connection == connection.id
     first_block: _Blocked | None = None
-    for offer in matching:
+    for offer in sorted(matching, key=lambda o: all(d.format != request.format for d in o.doors)):
         checked = _check_offer(request, connection, provider, offer, named=named)
         if isinstance(checked, _Blocked):
             if first_block is None:
@@ -641,6 +660,7 @@ def _candidate_for(
             continue
         door, price = checked
         return _Candidate(
+            translated=door.format != request.format,
             connection=connection,
             provider=provider,
             offer=offer,
@@ -661,22 +681,24 @@ def _connection_key(candidate: _Candidate) -> tuple[int, str, str]:
     )
 
 
-def _plan_key(candidate: _Candidate) -> tuple[int, datetime, int, str, str]:
+def _plan_key(candidate: _Candidate) -> tuple[int, datetime, bool, int, str, str]:
     when = candidate.plan.renews_at
     return (
         0 if when is not None else 1,
         _utc(when) if when is not None else _EPOCH,
+        candidate.translated,
         candidate.connection.position,
         str(candidate.connection.id),
         candidate.offer.id,
     )
 
 
-def _paid_key(candidate: _Candidate) -> tuple[int, Decimal, int, str, str]:
+def _paid_key(candidate: _Candidate) -> tuple[int, Decimal, bool, int, str, str]:
     cost = None if candidate.price is None else candidate.price.cost_usd
     return (
         0 if cost is not None else 1,
         cost if cost is not None else Decimal(0),
+        candidate.translated,
         candidate.connection.position,
         str(candidate.connection.id),
         candidate.offer.id,
@@ -746,6 +768,7 @@ def _choice(
             found = PolicyMatch("named", found.rank, found.target)
         effect, rank, target = found.effect, found.rank, found.target
     return ConnectionChoice(
+        translated=candidate.translated,
         connection_id=candidate.connection.id,
         provider_id=candidate.provider.id,
         offer=candidate.offer,

@@ -37,6 +37,9 @@ from .costs import cost_of
 from .db import ANY_DB_ERRORS, DB_ERRORS
 from .errors import ApiError
 from .formats import Format, Outcome
+from .formats import bridge as bridged
+from .formats.bridge import Bridge
+from .formats.chat import Chat
 from .judge import Sample
 from .ledger import (
     PAID_WAIT_S,
@@ -119,6 +122,8 @@ class Plan:
     """Rebuilds this plan for another connection, when one is chosen."""
     connection_memory: ConnectionMemory | None = field(default=None, repr=False, compare=False)
     """The conversation's sticky connection memory for this request, if any."""
+    bridge: Bridge | None = None
+    """Set when the request is sent as Chat and the reply turned back."""
 
     @property
     def no_training(self) -> bool:
@@ -158,9 +163,15 @@ class Call:
     request: Request | None = field(default=None, repr=False, compare=False)
 
     @property
+    def wire(self) -> Format:
+        """The format of what the provider is sent and answers in."""
+        return self.fmt if self.plan.bridge is None else Chat()
+
+    @property
     def headers(self) -> dict[str, str]:
         # The full list is on the receipt. A header has to stay short.
-        left_out = {"Heimdall-Ignored": ", ".join(self.ignored[:10])} if self.ignored else {}
+        ignored = self.ignored + (() if self.plan.bridge is None else self.plan.bridge.left_out)
+        left_out = {"Heimdall-Ignored": ", ".join(ignored[:10])} if ignored else {}
         return {
             **left_out,
             "Heimdall-Request-Id": str(self.hold.request_id),
@@ -621,13 +632,13 @@ class Calls:
                     await self._release(call, exc.code)
                     raise
                 self._mark_attempted(call.plan)
-                upstream = await sender.open(call.fmt, call.plan.payload, stream=False)
+                upstream = await sender.open(call.wire, call.plan.payload, stream=False)
                 try:
                     self._note(call, upstream)
                     content = await read_all(upstream.reply)
                 finally:
                     await upstream.reply.aclose()
-            call.fmt.read(json.loads(content, parse_float=Decimal), outcome)
+            call.wire.read(json.loads(content, parse_float=Decimal), outcome)
         except ProviderRefused as exc:
             await self._observe(call, exc)
             try:
@@ -657,9 +668,11 @@ class Calls:
             await self._finish(call, outcome, "unknown", "PROVIDER_FAILED", None)
             raise ApiError(502, "PROVIDER_FAILED", _FAILED, billed="maybe") from exc
         reply = json.loads(content)
-        if outcome.failed or not outcome.finished or not call.fmt.is_reply(reply):
+        if outcome.failed or not outcome.finished or not call.wire.is_reply(reply):
             await self._finish(call, outcome, "unknown", "PROVIDER_FAILED", None)
             raise _reported(_error_in(reply) or reply, call.plan)
+        if call.plan.bridge is not None:
+            content = bridged.whole(call.plan.bridge, content)
         await self._finish(call, outcome, "succeeded", None, content)
         await self._succeed(call, outcome)
         after = None
@@ -693,7 +706,7 @@ class Calls:
             await self._release(call, exc.code)
             raise
         opening = asyncio.create_task(
-            sender.open(call.fmt, call.plan.payload, stream=True, sent=sent)
+            sender.open(call.wire, call.plan.payload, stream=True, sent=sent)
         )
         await asyncio.wait(
             {opening, gone}, timeout=self._timeout, return_when=asyncio.FIRST_COMPLETED
@@ -806,6 +819,8 @@ class Calls:
         told = False  # whether the caller has had our error event, after which nothing follows
         left_out = False
         first = True
+        bridge = call.plan.bridge
+        turned = None if bridge is None else bridged.Events(bridge)
 
         async def pass_on(event: bytes) -> None:
             if event:
@@ -817,7 +832,7 @@ class Calls:
             nonlocal told, left_out, first
             if first:
                 first, event = False, event.removeprefix(codecs.BOM_UTF8)
-            out = b"" if told else _screened(call.fmt, event)
+            out = b"" if told else _screened(call.wire, event)
             unknown = out == b"" and not told
             if out is None:
                 told, out = True, _in_its_place(call, event)
@@ -826,17 +841,23 @@ class Calls:
                 log.warning("left out an event from %s: %s", _logged(call.plan), _kind(event))
             data = data_of(event)
             if data is not None and unknown:
-                _read_left_out(call.fmt, data, outcome)
+                _read_left_out(call.wire, data, outcome)
             elif data is not None:
                 try:
-                    call.fmt.read_event(data, outcome)
+                    call.wire.read_event(data, outcome)
                 except (ValueError, ArithmeticError, RecursionError):
-                    await pass_on(out)
+                    await pass_on(out if turned is None else b"")
                     raise
-                if call.sample is not None:
+                if call.sample is not None and turned is None:
                     call.sample.event(data)
                 if outcome.failed and not told:  # failed by the format's own reading
                     told, out = True, _in_its_place(call, event)
+            if turned is not None and out and not told:
+                made = turned.feed(out)
+                if call.sample is not None:
+                    for part in filter(None, map(data_of, made)):
+                        call.sample.event(part)
+                out = b"".join(made)
             await pass_on(out)
 
         try:
@@ -1103,10 +1124,10 @@ class Calls:
         error_code: str | None,
         reply: bytes | None,
     ) -> None:
-        usage = call.fmt.usage(outcome)
+        usage = call.wire.usage(outcome)
         source: CostSource = "response"
         if usage is None and outcome.finished:
-            usage = cost_of(call.fmt, outcome, call.plan.pricing)
+            usage = cost_of(call.wire, outcome, call.plan.pricing)
             if usage is not None:
                 source = "calculated"
         written = None if usage is None else usage.output_tokens
