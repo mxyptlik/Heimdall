@@ -22,7 +22,6 @@ the receipt shows).
 
 import asyncio
 import json
-import os
 import sys
 import tempfile
 from datetime import UTC, datetime
@@ -155,8 +154,12 @@ async def setup(t, folder: Path | None, rows: list, head: list):
         head.append("- Decision model: none")
     if not gridlib.REAL:
         t.standin.reply = fake
-    if "google" in ways and os.environ.get("TRY_SRV"):
+    if "google" in ways:
+        # Without this "auto" never chooses a model offered only by the workspace's own Google
+        # list (seen in the dry run): Google's offers must be read with a server key.
         extra["GOOGLE_API_KEY"] = gridlib.WAYS["google"].key
+        head.append('- The server also has the Google key (GOOGLE_API_KEY): without it "auto" '
+                    "does not use a Google connection at all")  # fmt: skip
     server = await gridlib.guarded_many(t, ways, **extra)
     w = await t.workspace(server, cap="0")
     limit = await w.owner.put(w.url("/own-key-limit"), json={"limit_usd": "0.25"})
@@ -252,10 +255,6 @@ async def grid(t, folder: Path | None) -> None:
         lines += [""] + [f"| {who} | {why} |" for who, why in gridlib.REFUSED_CELLS]
         text = "\n".join(lines) + "\n"
         log = server.logs() if server else ""
-        if os.environ.get("TRY_SRV"):
-            print("\n".join(l[:300] for l in log.splitlines() if "WARN" in l or "ERROR" in l))
-            print(await t.sql("select connection,id,offer->'prices' from core.offers where connection like 'google%' or id like '%gemini%'"))
-            print([(r["host"], r["path"]) for r in t.standin.seen if "google" in r["host"]])
         if any(way.key and (way.key in text or way.key in log) for way in gridlib.WAYS.values()):
             raise SystemExit("a key appears in the result or the server log; nothing saved")
         print(text)
