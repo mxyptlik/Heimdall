@@ -229,7 +229,13 @@ class Tab:
     def __init__(self, page) -> None:
         self.page = page
         self.errors: list[str] = []
-        page.on("console", lambda m: self.errors.append(m.text) if m.type == "error" else None)
+        page.on(
+            "console",
+            lambda m: self.errors.append(m.text)
+            # The header's signed-out probe answers 401 by design.
+            if m.type == "error" and not m.location.get("url", "").endswith("/auth/me")
+            else None,
+        )
         page.on("pageerror", lambda e: self.errors.append(str(e)))
         page.on(
             "response",
@@ -263,6 +269,12 @@ async def tab(t, who: Person | None = None, **options):
     await up(t)
     context = await site.browser.new_context(base_url=WEB, **options)
     context.set_default_timeout(90_000 if os.environ.get("SCREENS_DEV") == "1" else 10_000)
+    # The header asks /auth/me and never reads the body, so Chromium keeps the request open
+    # and "networkidle" never comes. Read it here; nothing a visitor sees changes.
+    await context.add_init_script(
+        "const real = window.fetch; window.fetch = async (...a) => { const r = await real(...a);"
+        " if (a[0] === '/auth/me') r.clone().arrayBuffer().catch(() => {}); return r; };"
+    )
     found = Tab(await context.new_page())
     try:
         if who:
