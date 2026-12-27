@@ -73,10 +73,11 @@ async def first_byte(t):
             began = time.perf_counter()
             async with http.stream("POST", url, json={**CHAT, "stream": True}, **kwargs) as reply:
                 assert reply.status_code == 200, await reply.aread()
-                async for _part in reply.aiter_bytes():
-                    took.append(time.perf_counter() - began)
-                    break
-                await reply.aread()
+                first = True
+                async for _part in reply.aiter_bytes():  # Read to the end, once.
+                    if first:
+                        took.append(time.perf_counter() - began)
+                        first = False
         return sorted(took)
 
     async with client(server) as http:
