@@ -59,6 +59,7 @@ jobs:
       - run: uv run --locked ruff check .
       - run: uv run --locked ruff format --check .
       - run: uv run --locked mypy
+      - run: uv run --locked pytest tests/test_early_checks.py # Known mistakes, first.
       - run: uv build --wheel
       - run: uv run --locked python ../../scripts/check-api-wheel.py dist/*.whl
       # All tests in one job, so a new test file cannot be left out.

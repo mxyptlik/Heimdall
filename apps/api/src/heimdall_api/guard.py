@@ -27,7 +27,9 @@ IDLE_S = 30
 TOTAL_S = 600
 MOST_PARTS = 300_000
 """Lists, objects and commas outside text. Long agent conversations have some tens of thousands."""
-_STRING = re.compile(rb'"[^"\\]*(?:\\.[^"\\]*)*"', re.DOTALL)
+# The closing quote may be missing: a text that never ends is then passed over once, not searched
+# again from every quote inside it.
+_STRING = re.compile(rb'"[^"\\]*(?:\\.[^"\\]*)*"?', re.DOTALL)
 
 
 async def read_body(request: Request, most: int = MAX_BODY_BYTES) -> bytes:

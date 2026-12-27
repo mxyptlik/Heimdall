@@ -282,9 +282,9 @@ def test_expand_selection_builds_indexes_once_dedupes_and_bounds_work(
         return original(cards)
 
     monkeypatch.setattr(model_tree, "_indexes", counted)
-    started = time.perf_counter()
+    started = time.thread_time()  # Processor time: a busy machine does not count.
     expansion = expand_selection(CARDS, families=["claude"] * 15_000)
-    elapsed = time.perf_counter() - started
+    elapsed = time.thread_time() - started
     assert calls == 1
     assert expansion.leaves == frozenset({OPUS, OPUS_FREE, SONNET})
     assert expansion.warnings == ()
