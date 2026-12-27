@@ -44,6 +44,8 @@ suite = Suite()
 if PART == "c":
     gridlib.OPENROUTER_MODELS += ["nvidia/nemotron-3.5-super-vl:free", "z-ai/glm-5.3:free",
                                   "google/gemma-4-31b-it:free"]  # fmt: skip
+if PART == "d":  # Models that answered in grid A, not the one broken upstream.
+    gridlib.OPENROUTER_MODELS[:] = ["nvidia/nemotron-3.5-lightning:free", "liquid/lfm-3-1.7b:free"]
 MODELS = {name: [gridlib.WAYS[name].model] for name in NAMES}
 if "openrouter" in MODELS:
     MODELS["openrouter"] = list(gridlib.OPENROUTER_MODELS)
