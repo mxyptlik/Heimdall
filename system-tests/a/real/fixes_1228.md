@@ -4,6 +4,10 @@ The first gate at `11d7972` passed. The API suite ran in 654.02 seconds with 3,4
 
 At 85acba4 the repeat gate had 3,484 API passes, 26 deselected, the same Starlette warning and one failure. test_a_keys_own_limit_of_ten_lets_exactly_ten_of_40_in admitted 20 instead of 10. It passed in isolation in 0.88 seconds. Pytest exited 1. All other checks exited zero, including 329 web tests. The worktree was clean.
 
+A controlled split across two database minutes reproduced 20 admissions, 10 in each window. The failed suite lacked timestamps to confirm that cause. At `8cf2804` the test setup waits if fewer than three seconds remain before the minute changes. The same probe then admitted 10 and refused the other 30. All 24 key tests passed. Only test setup and the checklist changed.
+
+**Final suite at `8cf2804`** passed 3,485 API tests in 646.90 seconds, with 26 container tests deselected and the same Starlette warning. All 329 web tests passed in 35 files. Every gate exited zero and the worktree was clean.
+
 After restart the saved counters matched the handover. Google had used 16 of 30 including list reads, OpenRouter 15 of 45 for the UTC day, and Go 3, 3 and 4 of 15 for Claude Code, Codex and OpenCode respectively, plus a separate earlier switch call. The following counts are additional calls. Dry runs use local stand-ins. The before traces are in [the independent review](review_1228.md).
 
 | Finding | Before | After | Real or stand-in | Evidence | Calls used |
