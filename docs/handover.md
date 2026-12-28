@@ -18,6 +18,8 @@ Order 3, 4, 5, 6, 7, 2, 8, 9, 10, 1. Targeted checks use mock providers. Pre-fol
 
 The test-only follow-up 8cf2804 starts the admission burst clear of a database minute boundary. The same boundary probe admitted 10 + 10 before and 10 + 0 after. All 24 key tests passed. Final suite passed at 8cf2804 with 3485 API passes, 26 deselected, the same Starlette warning, 329 web passes and all exit codes zero. Server code is unchanged from 85acba4.
 
+At 8cf2804 Google reached 30 of 30. Do not call Google again. The local-only 901-second cooldown passed on 85acba4. Final verification is in progress.
+
 At 85acba4 the manual native Go recheck passed after the dry run. The prior 400 stop was cleared only for this corrected build and the counts were preserved. Google is now 27 of 30, OpenRouter 15 of 45, Go 5, 3 and 4 of 15 before agent reruns.
 
 Live verification at 11d7972 added 7 Google requests (23 of 30 used), including two list reads. OpenRouter remains at 15 of 45. The Go native check counted against Claude Code, now 4 of 15. The other Go counters are unchanged. Keep the counters under /tmp/heim1228, including .heimdall-grid-google-fixes.json. The native 400 stopped that run. Only recheck it after the new gate.
