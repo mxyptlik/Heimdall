@@ -332,3 +332,4 @@ async def test_native_messages_null_output_config(database_url: str, tmp_path: P
         assert reply.status_code == 200
         assert [request.url.path for request in world.upstream.requests] == ["/anthropic/messages"]
         assert world.upstream.bodies[0]["thinking"] == {"type": "disabled"}
+        assert "output_config" not in world.upstream.bodies[0]

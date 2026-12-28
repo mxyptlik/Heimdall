@@ -83,7 +83,9 @@ class Messages(Format):
                     if not isinstance(block.get("tool_use_id"), str):
                         raise invalid("messages: a tool result needs its tool_use_id")
                     blocks(block.get("content"), media, "messages.tool_result")
-        if body.get("output_config") is not None:
+        if body.get("output_config") is None:
+            body.pop("output_config", None)
+        else:
             keep(body["output_config"], ("effort", "format"), "output_config", ignored)
         if body.get("context_management") is not None:
             edits = keep(body["context_management"], ("edits",), "context_management", ignored)
