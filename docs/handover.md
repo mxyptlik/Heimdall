@@ -1,3 +1,9 @@
+# 2026-12-28 UTC, codex/results and codex/real-tests only
+
+Server ef603ca plus synthetic test data. Use HOME=/tmp/heim1228 for shared counters. Run individual cases with bash /tmp/heim1228/run TL-017-AGENT-PROVIDER, then add --real. The wrapper places scratch folders under /tmp. Never reset counts.
+
+Go plan passed for Claude Code, Codex and OpenCode (3, 3, 4 calls). OpenCode had an extra in-flight call at shutdown. See system-tests/a/real/agents_go_1228.md. Continue OpenRouter then Google, switch-over, auto, combined gates. Earlier branch instructions below are superseded.
+
 # Handover, 2026-12-27 about 17:00 UTC (codespace shut down on purpose)
 
 ## Branches
