@@ -14,3 +14,10 @@ Each agent ran in a disposable home after a dry run. A pass requires a changed c
 - HTTP 200
 - HTTP 200 tool_calls calc.py exec_command
 - HTTP 200 tool_calls calc.py return a + b python3 test_calc.py exec_command
+
+## opencode — fails
+
+- HTTP 200
+- HTTP 200 calc.py
+- HTTP 200 tool_calls calc.py read
+- HTTP 400

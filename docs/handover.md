@@ -2,6 +2,8 @@
 
 Server ef603ca plus synthetic test data. Use HOME=/tmp/heim1228 for shared counters. Run individual cases with bash /tmp/heim1228/run TL-017-AGENT-PROVIDER, then add --real. The wrapper places scratch folders under /tmp. Never reset counts.
 
+OpenCode Google first run stopped after 4 calls with HTTP 400 missing thought_signature on read. Google total 11. No quota or billing message. Fix native Chat then dry run again before using the remaining 6.
+
 Codex passed Google in 3 calls including the list. Google total 7. Next OpenCode.
 
 Google gemini-3.1-flash-lite passed Claude Code in 4 calls including the list. All Google dry runs passed. Next Codex then OpenCode. See agents_google_1228.md.
