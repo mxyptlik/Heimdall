@@ -1,21 +1,20 @@
-# 2026-12-28 UTC, codex/results and codex/real-tests only
+# Handover, 2026-12-28 UTC
 
-Server ef603ca plus synthetic test data. Use HOME=/tmp/heim1228 for shared counters. Run individual cases with bash /tmp/heim1228/run TL-017-AGENT-PROVIDER, then add --real. The wrapper places scratch folders under /tmp. Never reset counts.
+Only codex/real-tests (codex-code, 938bd7a) and codex/results (codex-results) are authorized. No merge. The earlier instructions below are historical.
 
-Old/new 16/16 and web 329/329 passed. See gates_1228.md. API suite running.
-Auto passed on one real translation. See auto_1228.md. OpenRouter 15/45. Combined gates underway.
-Switch-over passed. Go paused, OpenRouter answered, no further call to Go. See switch_1228.md. OpenRouter 13/45. Next auto.
-OpenCode passed Google after c4cfee9 and a second dry run. 5 more calls, 9 total for OpenCode, 16 total for Google. All nine cells passed. Continue switch-over then auto then gates.
+All nine real coding tasks passed after dry runs. Each agent fixed calc.py and ran the unchanged test. See system-tests/a/real/agents_{go,openrouter,google}_1228.md for selected reply words in order of first appearance.
 
-OpenCode Google first run stopped after 4 calls with HTTP 400 missing thought_signature on read. Google total 11. No quota or billing message. Fix native Chat then dry run again before using the remaining 6.
+| Agent | Go plan | OpenRouter free | Google |
+| --- | --- | --- | --- |
+| Claude Code | 3 | 3 | 4 |
+| Codex | 3 | 5 | 3 |
+| OpenCode | 4 | 4 | 9 |
 
-Codex passed Google in 3 calls including the list. Google total 7. Next OpenCode.
+OpenCode had one additional in-flight request at shutdown on Go and OpenRouter, included above. Google counts include list reads. OpenCode returned unsigned Chat tool history and Google refused it on call 4. A regression test failed before c4cfee9. After that fix, 288 targeted tests passed and a fresh dry run preceded the successful five-call rerun. The other eight real cells ran before this fix.
 
-Google gemini-3.1-flash-lite passed Claude Code in 4 calls including the list. All Google dry runs passed. Next Codex then OpenCode. See agents_google_1228.md.
+Switch-over and auto passed. See switch_1228.md and auto_1228.md. The decision model classified the translation and Heimdall selected the answering model. No further calls needed. Counters under /tmp/heim1228 include 11 Go calls (10 agent and one switch), 15 OpenRouter calls (12 agent, one switch and two auto) and 16 Google requests. Preserve these counts if temporary files disappear.
 
-OpenRouter nvidia/nemotron-3.5-super-vl:free passed all three (3, 5, 4 including one interrupted OpenCode request). 12/45 used. See agents_openrouter_1228.md. Google dry runs pending.
-
-Go plan passed for Claude Code, Codex and OpenCode (3, 3, 4 calls). OpenCode had an extra in-flight call at shutdown. See system-tests/a/real/agents_go_1228.md. Continue OpenRouter then Google, switch-over, auto, combined gates. Earlier branch instructions below are superseded.
+See gates_1228.md for the combined run and test-only fixes. Ready for owner review. No second suite or repeat of successful provider cells.
 
 # Handover, 2026-12-27 about 17:00 UTC (codespace shut down on purpose)
 
