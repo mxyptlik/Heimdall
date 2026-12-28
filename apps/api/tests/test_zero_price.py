@@ -4,7 +4,7 @@ Done means:
 - An offer whose every price is zero is used through a pay-as-you-go connection that is out of
   money, and is not warned about as unreachable.
 - A priced offer is never used through it, also after the free call succeeds or is refused.
-- A negative balance does not: the real provider answered free calls at -0.21 (2026-12-27).
+- A negative balance still allows free calls. The figures below are synthetic.
 - Once it does answer 402 to a free call, free offers rest for a while, then are tried again.
 - A rate limit and a used-up plan stop free offers too.
 """
@@ -34,8 +34,7 @@ CHAT = {"model": MODEL, "max_tokens": 10, "messages": [{"role": "user", "content
 NO_CREDIT = {"data": {"total_credits": 0, "total_usage": 0}}
 
 
-# Read from OpenRouter on 2026-12-27, when free chat calls and the free decision model answered 200.
-OWES = {"data": {"total_credits": 25, "total_usage": 25.206345808}}
+OWES = {"data": {"total_credits": 10, "total_usage": 20}}
 
 
 async def out_of_credit(world: Client, offers: list[Offer], credits: object = NO_CREDIT) -> None:
