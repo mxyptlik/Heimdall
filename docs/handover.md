@@ -4,6 +4,8 @@ Only codex/real-tests (codex-code) and codex/results (codex-results) are authori
 
 ## Integration fixes verified at 8cf2804
 
+Auto complete. See system-tests/a/real/choice_1228.md. OpenRouter 21 of 45, Google 30 of 30, Go 12, 8 and 8 of 15 plus 6 of 15 on the switch counter. No further model calls. The Lisbon tool reply was empty.
+
 All ten running-server checks passed. The three Go agent reruns passed with 3, 3 and 4 new calls. Before auto selection, Go counts are 9, 8 and 8, plus one switch call. OpenRouter 15 of 45. Google exhausted at 30 of 30. See system-tests/a/real/fixes_1228.md.
 
 Order 3, 4, 5, 6, 7, 2, 8, 9, 10, 1. Targeted checks use mock providers. Pre-follow-up suite passed at 11d7972. API 3485 passed, 26 container cases deselected, one Starlette httpx deprecation warning. Web 329 passed in 35 files. All gates exited zero and the gate worktree was clean. See system-tests/a/real/fixes_1228.md for running-server checks.
