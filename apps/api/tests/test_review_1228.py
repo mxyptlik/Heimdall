@@ -1,0 +1,47 @@
+"""Local regressions from the integration review. All upstream traffic uses MockTransport."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from . import test_integration_e2e as fixture
+from .test_bridge_messages import MODEL, chat_only
+from .test_integration_e2e import KEYS, database_url, running_app
+
+__all__ = ["database_url"]
+
+
+@pytest.mark.parametrize("limit", ["workspace", "key"])
+async def test_translated_hold_covers_the_actual_text(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: str
+) -> None:
+    name = "google/gemini-3-test"
+    monkeypatch.setattr(fixture, "POOL", json.loads(json.dumps(fixture.POOL).replace(MODEL, name)))
+    async with running_app(database_url, tmp_path) as world:
+        offer = chat_only().model_copy(update={"id": name, "maker": "google"})
+        await world.connect("openrouter", KEYS["openrouter"], offers=[offer])
+        if limit == "key":
+            await world.pool.execute(
+                "UPDATE core.api_keys SET limit_nanos=500000 WHERE workspace_id=$1", world.workspace
+            )
+        else:
+            await world.pool.execute(
+                "UPDATE core.workspaces SET cap_nanos=500000 WHERE id=$1", world.workspace
+            )
+        for image in (False, True):
+            parts = [{"type": "output_text", "text": "ok"}]
+            if image:
+                parts.append(
+                    {"type": "input_image", "image_url": "data:image/png;base64," + "A" * 10160}
+                )
+            items = [
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": parts},
+                {"role": "user", "content": " hello" * 1000},
+            ]
+            reply = await world.client.post(
+                "/v1/responses", json={"model": name, "input": items, "max_output_tokens": 20}
+            )
+            assert reply.status_code == 402
+            assert not world.upstream.requests

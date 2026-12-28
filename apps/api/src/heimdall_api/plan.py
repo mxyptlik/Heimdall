@@ -201,11 +201,17 @@ def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules:
         if effort is not None:
             wire.set_effort(sent, effort)
     wire.fit_thinking(sent, limit)
-    media = rules.media
-    wire.prepare(sent, media)
+    wire.prepare(sent, rules.media if bridge is None else wire.media(sent))
     left_out, effort_sent = fit_provider(rules.connection_provider, wire, sent)
     if not effort_sent:
         effort = None
+    # Finalize the same fields the adapter accepts before measuring the body.
+    if rules.connection_provider not in (None, "openrouter"):
+        sent.pop("provider", None)
+        sent.pop("plugins", None)
+        if rules.connection_provider == "openai" and wire.name == "chat":
+            Chat.for_openai(sent)
+    media = wire.media(sent)
     payload = serialise(sent)
     most = model.most_tokens(
         len(payload) - media.sent_bytes + OVERHEAD_TOKENS,

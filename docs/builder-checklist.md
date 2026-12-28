@@ -26,3 +26,4 @@ Run before handing over (seconds; needs `TEST_DATABASE_URL`), from `apps/api`:
 - A setting with several spellings (effort: `reasoning`, `reasoning_effort`, `output_config`) is filtered in every one, for every provider and format, in one table (`tests/test_provider_fields.py`).
 - A provider rule taken from docs is checked against a real reply before we enforce it (docs said a negative OpenRouter balance refuses free models; it "may").
 - A new provider or format is not done until one real call has passed; until then it is marked not proven.
+- Compute holds from the final provider body. Count media bytes only where they are still present, including on retries.
