@@ -34,6 +34,9 @@ class Bridge:
     left_out: tuple[str, ...]
     custom: frozenset[str] = frozenset()
     """Tools that take plain text, carried as functions with one text field."""
+    tools: tuple[Json, ...] = ()
+    tool_choice: str | Json = "auto"
+    parallel_tool_calls: bool = True
 
 
 def blocker(source: str, body: Json) -> str | None:
@@ -430,7 +433,15 @@ def _from_responses(body: Json, provider: str | None) -> tuple[Json, Bridge, str
         if body.get(name):
             left.add(name)
     effort = effort if isinstance(effort, str) else None
-    return chat, Bridge("responses", tuple(sorted(left)), frozenset(custom)), effort
+    bridge = Bridge(
+        "responses",
+        tuple(sorted(left)),
+        frozenset(custom),
+        tools=tuple(body.get("tools") or ()),
+        tool_choice=body.get("tool_choice") or "auto",
+        parallel_tool_calls=body.get("parallel_tool_calls") is not False,
+    )
+    return chat, bridge, effort
 
 
 # --- Replies -----------------------------------------------------------------------------
@@ -534,7 +545,9 @@ def _response_usage(reply: Json, usage: Any) -> Json:
     }
 
 
-def _response(reply: Json, output: list[Json], finish: Any, usage: Any, status: str = "") -> Json:
+def _response(
+    bridge: Bridge, reply: Json, output: list[Json], finish: Any, usage: Any, status: str = ""
+) -> Json:
     why = {"length": "max_output_tokens", "content_filter": "content_filter"}.get(finish)
     return {
         "id": f"resp_{reply.get('id')}",
@@ -545,9 +558,9 @@ def _response(reply: Json, output: list[Json], finish: Any, usage: Any, status: 
         "output": output,
         "error": None,
         "incomplete_details": {"reason": why} if why else None,
-        "parallel_tool_calls": True,
-        "tool_choice": "auto",
-        "tools": [],
+        "parallel_tool_calls": bridge.parallel_tool_calls,
+        "tool_choice": bridge.tool_choice,
+        "tools": list(bridge.tools),
         "usage": None if status else _response_usage(reply, usage),
     }
 
@@ -592,7 +605,7 @@ def _whole_response(bridge: Bridge, reply: Json) -> bytes:
         arguments = asked.get("arguments", "")
         output.append(_call_item(bridge, reply, n, call.get("id"), asked.get("name"), arguments))
     finish = choice.get("finish_reason")
-    return json.dumps(_response(reply, output, finish, reply.get("usage"))).encode()
+    return json.dumps(_response(bridge, reply, output, finish, reply.get("usage"))).encode()
 
 
 def _event(kind: str, **fields: Any) -> bytes:
@@ -743,7 +756,7 @@ class _ResponseEvents(Events):
         if self._started:
             return []
         self._started = True
-        reply = _response(self._reply, [], None, None, "in_progress")
+        reply = _response(self._bridge, self._reply, [], None, None, "in_progress")
         return [
             self._send("response.created", response=reply),
             self._send("response.in_progress", response=reply),
@@ -811,6 +824,6 @@ class _ResponseEvents(Events):
             out.append(self._send(f"{kind}.done", **at, **{field: item[field]}, **extra))
             out.append(self._send("response.output_item.done", output_index=len(output), item=item))
             output.append(item)
-        reply = _response(self._reply, output, self._finish, self._usage)
+        reply = _response(self._bridge, self._reply, output, self._finish, self._usage)
         out.append(self._send(f"response.{reply['status']}", response=reply))
         return out

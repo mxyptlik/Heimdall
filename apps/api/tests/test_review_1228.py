@@ -290,3 +290,29 @@ def test_document_keeps_title_and_context(tool: bool, pdf: bool) -> None:
     sent = json.dumps(chat["messages"])
     assert "length" in sent and "units are cm" in sent
     assert source["data"] in sent
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_response_reports_requested_tool_settings(stream: bool) -> None:
+    settings = {
+        "tools": [{"type": "function", "name": "f", "parameters": {"type": "object"}}],
+        "tool_choice": "required",
+        "parallel_tool_calls": False,
+    }
+    _, translation, _ = bridge.to_chat(
+        "responses", {"model": MODEL, "input": "hi", **settings}, None
+    )
+    if stream:
+        events = bridge.events(translation)
+        start = events.feed(b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n')
+        end = events.feed(b"data: [DONE]\n\n")
+        replies = [
+            json.loads(data_of(event) or b"{}")["response"]
+            for event in (start[0], start[1], end[-1])
+        ]
+    else:
+        replies = [
+            json.loads(bridge.whole(translation, b'{"choices":[{"message":{"content":"ok"}}]}'))
+        ]
+    for reply in replies:
+        assert {k: reply[k] for k in settings} == settings
