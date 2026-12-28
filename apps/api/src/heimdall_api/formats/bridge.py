@@ -16,6 +16,8 @@ from typing import Any
 
 from ..errors import invalid
 from ..sse import data_of
+from .base import Outcome, clean_text, count
+from .chat import Chat
 
 Json = dict[str, Any]
 # Google refuses its own tool calls sent back without the signature it made them with. A caller
@@ -421,18 +423,20 @@ def _from_responses(body: Json, provider: str | None) -> tuple[Json, Bridge, str
 # --- Replies -----------------------------------------------------------------------------
 
 
-def _count(value: Any) -> int:
-    return value if type(value) is int and value > 0 else 0
+def _tokens(reply: Json, usage: Any) -> tuple[int, int, int, int]:
+    """Use the receipt's token accounting, including thinking billed only in the total."""
+    outcome = Outcome(
+        served_model=clean_text(reply.get("model")), usage=usage if isinstance(usage, dict) else {}
+    )
+    given, made, read, written = Chat().token_usage(outcome) or (0, 0, 0, 0)
+    return given or 0, made or 0, read or 0, written or 0
 
 
-def _messages_usage(usage: Any) -> Json:
-    usage = usage if isinstance(usage, dict) else {}
-    details = usage.get("prompt_tokens_details") or {}
-    read = _count(details.get("cached_tokens"))
-    written = _count(details.get("cache_write_tokens"))
+def _messages_usage(reply: Json, usage: Any) -> Json:
+    given, made, read, written = _tokens(reply, usage)
     return {
-        "input_tokens": max(_count(usage.get("prompt_tokens")) - read - written, 0),
-        "output_tokens": _count(usage.get("completion_tokens")),
+        "input_tokens": max(given - read - written, 0),
+        "output_tokens": made,
         "cache_read_input_tokens": read,
         "cache_creation_input_tokens": written,
     }
@@ -469,7 +473,7 @@ def _message(reply: Json, content: list[Json], stop: str | None) -> Json:
         "content": content,
         "stop_reason": stop,
         "stop_sequence": None,
-        "usage": _messages_usage(reply.get("usage")),
+        "usage": _messages_usage(reply, reply.get("usage")),
     }
 
 
@@ -504,16 +508,15 @@ def _whole(bridge: Bridge, reply: Json) -> bytes:
     return json.dumps(_message(reply, blocks, stop)).encode()
 
 
-def _response_usage(usage: Any) -> Json:
-    usage = usage if isinstance(usage, dict) else {}
-    cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
-    thought = (usage.get("completion_tokens_details") or {}).get("reasoning_tokens")
-    given, made = _count(usage.get("prompt_tokens")), _count(usage.get("completion_tokens"))
+def _response_usage(reply: Json, usage: Any) -> Json:
+    given, made, cached, _ = _tokens(reply, usage)
+    details = usage.get("completion_tokens_details") if isinstance(usage, dict) else None
+    thought = count(details.get("reasoning_tokens")) if isinstance(details, dict) else None
     return {
         "input_tokens": given,
-        "input_tokens_details": {"cached_tokens": _count(cached)},
+        "input_tokens_details": {"cached_tokens": cached},
         "output_tokens": made,
-        "output_tokens_details": {"reasoning_tokens": _count(thought)},
+        "output_tokens_details": {"reasoning_tokens": thought or 0},
         "total_tokens": given + made,
     }
 
@@ -532,7 +535,7 @@ def _response(reply: Json, output: list[Json], finish: Any, usage: Any, status: 
         "parallel_tool_calls": True,
         "tool_choice": "auto",
         "tools": [],
-        "usage": None if status else _response_usage(usage),
+        "usage": None if status else _response_usage(reply, usage),
     }
 
 
@@ -623,7 +626,8 @@ class Events:
                 raise ValueError("empty Chat stream")
             return self._end()
         chunk = json.loads(data)
-        self._reply = {"id": chunk.get("id"), "model": chunk.get("model"), **self._reply}
+        self._reply.setdefault("id", chunk.get("id"))
+        self._reply["model"] = clean_text(chunk.get("model")) or self._reply.get("model")
         self._usage = chunk.get("usage") or self._usage
         out = self._begin()
         for choice in chunk.get("choices") or []:
@@ -703,7 +707,9 @@ class _MessageEvents(Events):
             ]
         stop = _stop(self._finish, bool(self._calls), self._refused)
         ended = {"stop_reason": stop, "stop_sequence": None}
-        out.append(_event("message_delta", delta=ended, usage=_messages_usage(self._usage)))
+        out.append(
+            _event("message_delta", delta=ended, usage=_messages_usage(self._reply, self._usage))
+        )
         out.append(_event("message_stop"))
         return out
 

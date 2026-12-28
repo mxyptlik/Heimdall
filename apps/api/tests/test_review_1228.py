@@ -219,3 +219,57 @@ async def test_stream_header_disconnect_settles(
             "SELECT EXISTS(SELECT FROM core.attempts WHERE workspace_id=$1 AND state='held')",
             world.workspace,
         )
+
+
+@pytest.mark.parametrize("source", ["messages", "responses"])
+@pytest.mark.parametrize("stream", [True, False])
+async def test_google_output_matches_receipt(
+    database_url: str, tmp_path: Path, source: str, stream: bool
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        await world.connect(
+            "google-ai-studio", KEYS["openrouter"], offers=[chat_only("google-ai-studio")]
+        )
+        usage = {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 20}
+        reply = {
+            "id": "x",
+            "model": "gemini-test",
+            "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+            "usage": usage,
+        }
+        if stream:
+            first = {
+                "id": "x",
+                "model": "gemini-test",
+                "object": "chat.completion.chunk",
+                "choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}],
+            }
+            chunks = [first, {"choices": [], "usage": usage}]
+            raw = "".join("data: " + json.dumps(c) + "\n\n" for c in chunks) + "data: [DONE]\n\n"
+            world.upstream.respond = lambda _: httpx.Response(
+                200, content=raw.encode(), headers={"content-type": "text/event-stream"}
+            )
+        else:
+            world.upstream.respond = lambda _: httpx.Response(200, json=reply)
+        body = (
+            {"input": "hi"}
+            if source == "responses"
+            else {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 20}
+        )
+        res = await world.client.post(
+            "/v1/" + source, json={"model": MODEL, **body, "stream": stream}
+        )
+        receipt, _ = await fixture.receipt_for(world, res)
+        if stream:
+            final = next(
+                json.loads(line[6:])
+                for line in res.text.splitlines()
+                if line.startswith("data: ")
+                and ("response.completed" in line or "message_delta" in line)
+            )
+            shown = final.get("response", final)["usage"]
+        else:
+            shown = res.json()["usage"]
+        assert shown["output_tokens"] == receipt["attempts"][0]["output_tokens"] == 10
+        if source == "responses":
+            assert shown["total_tokens"] == 20
