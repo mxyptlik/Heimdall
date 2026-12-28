@@ -30,3 +30,4 @@ Run before handing over (seconds; needs `TEST_DATABASE_URL`), from `apps/api`:
 - Rebuild every retry from the original request. Compare the prompt and tools across connections, including two translated attempts.
 - Interleave two streaming tool calls in tests, both with indices and with IDs alone. Check each completed argument string.
 - Validate translated replies before recording success. A malformed paid reply must settle with available usage or an unknown cost and leave no running hold.
+- A provider finish marker alone cannot prove delivery. Test EOF, explicit errors followed by done, and disconnection before headers, including hold and receipt state.

@@ -615,6 +615,12 @@ class Events:
         if data is None:
             return [event]  # A comment that keeps the connection alive.
         if data == b"[DONE]":
+            if (
+                not self._text_open
+                and not self._calls
+                and self._finish not in ("length", "content_filter")
+            ):
+                raise ValueError("empty Chat stream")
             return self._end()
         chunk = json.loads(data)
         self._reply = {"id": chunk.get("id"), "model": chunk.get("model"), **self._reply}
@@ -625,6 +631,8 @@ class Events:
             self._finish = choice.get("finish_reason") or self._finish
             self._refused |= bool(delta.get("refusal"))
             if text := delta.get("content") or delta.get("refusal"):
+                if not isinstance(text, str):
+                    raise ValueError("invalid text delta")
                 out += self._text(text)
             for part in delta.get("tool_calls") or []:
                 self._gather(part)
@@ -684,6 +692,7 @@ class _MessageEvents(Events):
             out.append(_event("content_block_stop", index=self._blocks))
             self._blocks += 1
         for n, call in enumerate(self._calls):
+            _arguments(call["name"], call["arguments"])
             at = self._blocks + n
             block = _tool_use(self._reply, n, call["id"], call["name"], {})
             delta = {"type": "input_json_delta", "partial_json": call["arguments"] or "{}"}

@@ -10,7 +10,8 @@ from heimdall_api.formats import bridge
 from heimdall_api.sse import data_of
 
 from . import test_integration_e2e as fixture
-from .test_bridge_messages import MODEL, chat_only
+from .conftest import POOL
+from .test_bridge_messages import MODEL, chat_only, streamed
 from .test_integration_e2e import KEYS, database_url, running_app
 
 __all__ = ["database_url"]
@@ -21,7 +22,7 @@ async def test_translated_hold_covers_the_actual_text(
     database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: str
 ) -> None:
     name = "google/gemini-3-test"
-    monkeypatch.setattr(fixture, "POOL", json.loads(json.dumps(fixture.POOL).replace(MODEL, name)))
+    monkeypatch.setattr(fixture, "POOL", json.loads(json.dumps(POOL).replace(MODEL, name)))
     async with running_app(database_url, tmp_path) as world:
         offer = chat_only().model_copy(update={"id": name, "maker": "google"})
         await world.connect("openrouter", KEYS["openrouter"], offers=[offer])
@@ -90,7 +91,7 @@ def test_interleaved_calls_match_their_ids(source: str) -> None:
     events = bridge.events(bridge.Bridge(source, ()))
     for call_id, fragment in (("a", '{"x":'), ("b", '{"y":'), ("a", "1}"), ("b", "2}")):
         part = {"id": call_id, "function": {"name": call_id, "arguments": fragment}}
-        chunk = {"choices": [{"delta": {"tool_calls": [part]}}]}
+        chunk: dict[str, object] = {"choices": [{"delta": {"tool_calls": [part]}}]}
         events.feed(b"data: " + json.dumps(chunk).encode() + b"\n\n")
     data = [json.loads(data_of(event) or b"{}") for event in events.feed(b"data: [DONE]\n\n")]
     if source == "messages":
@@ -142,5 +143,79 @@ async def test_unusable_reply_closes_hold(
         assert res.json()["error"]["code"] == "PROVIDER_FAILED"
         assert not await world.pool.fetchval(
             "SELECT EXISTS(SELECT FROM core.requests WHERE workspace_id=$1 AND state='succeeded')",
+            world.workspace,
+        )
+
+
+@pytest.mark.parametrize("source", ["messages", "responses"])
+@pytest.mark.parametrize("case", ["cut", "error", "malformed", "empty", "invalid_json"])
+async def test_stream_needs_a_delivered_answer(
+    database_url: str, tmp_path: Path, source: str, case: str
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        await world.connect("openrouter", KEYS["openrouter"], offers=[chat_only()])
+        arguments: object = (
+            {"x": 1} if case == "malformed" else '{"x":' if case == "invalid_json" else "{}"
+        )
+        tool = {"index": 0, "id": "a", "function": {"name": "go", "arguments": arguments}}
+        chunk: dict[str, object] = {
+            "id": "x",
+            "model": MODEL,
+            "choices": [
+                {"index": 0, "delta": {"tool_calls": [tool]}, "finish_reason": "tool_calls"}
+            ],
+        }
+        events: list[dict[str, object]] = [] if case == "empty" else [chunk]
+        if case == "error":
+            events.append({"type": "error", "message": "busy"})
+        events.append({"choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 2}})
+        stream = "".join("data: " + json.dumps(event) + "\n\n" for event in events)
+        if case != "cut":
+            stream += "data: [DONE]\n\n"
+        world.upstream.respond = lambda _: httpx.Response(
+            200, content=stream.encode(), headers={"content-type": "text/event-stream"}
+        )
+        body = (
+            {"input": "hi"}
+            if source == "responses"
+            else {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 20}
+        )
+        res = await world.client.post(
+            "/v1/" + source, json={"model": MODEL, **body, "stream": True}
+        )
+        receipt, _ = await fixture.receipt_for(world, res)
+        assert receipt["state"] == "unknown"
+        assert receipt["attempts"][0]["state"] != "held"
+        error = "event: response.failed" if source == "responses" else "event: error"
+        assert res.text.count(error) == 1
+        assert "response.completed" not in res.text and "message_stop" not in res.text
+
+
+async def test_stream_header_disconnect_settles(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from starlette.types import Message, Receive, Scope, Send
+
+    from heimdall_api.calls import _Relay
+
+    original = _Relay.__call__
+
+    async def disconnected(self: _Relay, scope: Scope, receive: Receive, send: Send) -> None:
+        async def broken(message: Message) -> None:
+            raise RuntimeError
+
+        await original(self, scope, receive, broken)
+
+    monkeypatch.setattr(_Relay, "__call__", disconnected)
+    async with running_app(database_url, tmp_path) as world:
+        await world.connect("openrouter", KEYS["openrouter"], offers=[chat_only()])
+        world.upstream.respond = lambda _: streamed({"content": "hello"})
+        with pytest.raises(RuntimeError):
+            await world.client.post(
+                "/v1/responses", json={"model": MODEL, "input": "hi", "stream": True}
+            )
+        assert len(world.upstream.requests) == 1
+        assert not await world.pool.fetchval(
+            "SELECT EXISTS(SELECT FROM core.attempts WHERE workspace_id=$1 AND state='held')",
             world.workspace,
         )

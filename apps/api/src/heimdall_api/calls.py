@@ -499,6 +499,14 @@ def _read_left_out(fmt: Format, data: bytes, outcome: Outcome) -> None:
     outcome.finished, outcome.failed = state
 
 
+async def _close_reply(upstream: Upstream) -> None:
+    # A transport cleanup error must never skip settlement or expose the response.
+    try:
+        await upstream.reply.aclose()
+    except Exception as exc:
+        log.warning("closing provider stream failed: %s", type(exc).__name__)
+
+
 async def _caller_gone(request: Request) -> None:
     while (await request.receive())["type"] != "http.disconnect":
         pass
@@ -666,7 +674,7 @@ class Calls:
                     self._note(call, upstream)
                     content = await read_all(upstream.reply)
                 finally:
-                    await upstream.reply.aclose()
+                    await _close_reply(upstream)
             call.wire.read(json.loads(content, parse_float=Decimal), outcome)
             reply = json.loads(content)
             if outcome.failed or not outcome.finished or not call.wire.is_reply(reply):
@@ -721,10 +729,26 @@ class Calls:
         opening = self._spawn(self._open_stream(call, gone))
         try:
             call, upstream = await asyncio.shield(opening)
+        except asyncio.CancelledError:
+            # The shielded opener may still return an accepted, billable stream.
+            gone.cancel()
+            self._spawn(self._abandon_opening(opening))
+            raise
         except BaseException:
             gone.cancel()
             raise
         return _Relay(self, call, upstream, gone)
+
+    async def _abandon_opening(self, opening: asyncio.Task[tuple[Call, Upstream]]) -> None:
+        try:
+            call, upstream = await opening
+        except ApiError:
+            return  # The opener already settled or released it.
+        await self._abandon(call, upstream)
+
+    async def _abandon(self, call: Call, upstream: Upstream) -> None:
+        await _close_reply(upstream)
+        await self._finish(call, Outcome(), "cancelled", "CANCELLED", None)
 
     async def _open_stream(self, call: Call, gone: asyncio.Task[None]) -> tuple[Call, Upstream]:
         sent = asyncio.Event()
@@ -745,7 +769,7 @@ class Calls:
             opening.cancel()
             with suppress(asyncio.CancelledError, ProviderRefused, ProviderUncertain):
                 late = await opening
-                await late.reply.aclose()
+                await _close_reply(late)
             if not left:
                 self._rest_transient_connection(call.plan)
             if not sent.is_set():
@@ -822,12 +846,13 @@ class Calls:
                 pump.cancel()
             with suppress(asyncio.CancelledError):
                 await pump
-        except Exception:
-            log.exception("stream failed unexpectedly")
+        except Exception as exc:
+            outcome.failed = True
+            log.warning("stream failed unexpectedly: %s", type(exc).__name__)
         finally:
             # Closing the connection is what tells the provider to stop.
-            await upstream.reply.aclose()
-        if outcome.finished and not outcome.failed:
+            await _close_reply(upstream)
+        if outcome.finished and not outcome.failed and not left:
             reply = bytes(kept) if call.keep_reply else None
             await self._finish(call, outcome, "succeeded", None, reply)
             await self._succeed(call, outcome)
@@ -850,6 +875,7 @@ class Calls:
         first = True
         bridge = call.plan.bridge
         turned = None if bridge is None else bridged.events(bridge)
+        delivered = False
 
         async def pass_on(event: bytes) -> None:
             if event:
@@ -858,12 +884,15 @@ class Calls:
                 await send({"type": "http.response.body", "body": event, "more_body": True})
 
         async def relay(event: bytes) -> None:
-            nonlocal told, left_out, first
+            nonlocal told, left_out, first, delivered
+            if delivered:
+                return
             if first:
                 first, event = False, event.removeprefix(codecs.BOM_UTF8)
             out = b"" if told else _screened(call.wire, event)
             unknown = out == b"" and not told
             if out is None:
+                outcome.failed = True
                 told, out = True, _in_its_place(call, event)
             elif not out and not told and not left_out:
                 left_out = True
@@ -888,26 +917,38 @@ class Calls:
                         call.sample.event(part)
                 out = b"".join(made)
             await pass_on(out)
+            # Chat may report usage or finish before buffered tool calls reach the caller.
+            if turned is not None and not told and out and data == b"[DONE]":
+                delivered = True
 
         try:
             async with asyncio.timeout(self._timeout):
                 async for chunk in decoded(upstream.reply, None, compressed_max=MAX_REPLY_BYTES):
                     for event in splitter.feed(chunk):
                         await relay(event)
+                        if delivered:
+                            return
                 for event in splitter.rest():
                     await relay(event)
         except (
             httpx.HTTPError,
             TimeoutError,
             EventTooLarge,
+            AttributeError,
+            TypeError,
+            LookupError,
             ValueError,
             ArithmeticError,
             RecursionError,
         ) as exc:
+            outcome.failed = True
             self._rest_transient_connection(call.plan)
             log.warning("stream ended early: %s", type(exc).__name__)
         except OSError:
+            outcome.failed = True
             return  # the caller's connection broke while writing
+        if turned is not None and not delivered:
+            outcome.failed = True
         if not told and (outcome.failed or not outcome.finished):
             # The provider vanished: say so, rather than let a cut answer look complete.
             event = call.fmt.error_event("PROVIDER_FAILED", _FAILED)
@@ -1208,7 +1249,14 @@ class _Relay(Response):
         self._gone = gone
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        await send({"type": "http.response.start", "status": 200, "headers": self.raw_headers})
+        try:
+            await send({"type": "http.response.start", "status": 200, "headers": self.raw_headers})
+        except BaseException:
+            self._gone.cancel()
+            await asyncio.shield(
+                self._calls._spawn(self._calls._abandon(self._call, self._upstream))
+            )
+            raise
         work = self._calls._spawn(self._calls.relay(self._call, self._upstream, self._gone, send))
         try:
             await asyncio.shield(work)
