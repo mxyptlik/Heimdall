@@ -11,6 +11,7 @@ Order 3, 4, 5, 6, 7, 2, 8, 9, 10, 1. Targeted checks use mock providers. One fin
 - 6 done at b23e405. Settle malformed and unusable translated replies as failures. Targeted checks passed.
 - 7 done at be041e8. Require delivery of translated streams and settle interrupted calls. Targeted checks passed.
 - 2 done at 5ef541e. Keep temporary free refusals out of listings and expire availability snapshots. Targeted checks passed.
+- 8 done at b6e1745. Read translated usage with the same token accounting as receipts. Targeted checks passed.
 
 ## Earlier verification at 938bd7a
 
