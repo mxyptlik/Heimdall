@@ -16,6 +16,8 @@ Order 3, 4, 5, 6, 7, 2, 8, 9, 10, 1. Targeted checks use mock providers. Pre-fol
 - 10 done at 6de4988. Report the checked tool settings throughout Responses replies. Targeted checks passed.
 - 1 regression at 11d7972. Real Go rejected null output_config with HTTP 400. A stronger outbound assertion failed before 85acba4, which omits null on native Messages. All 65 targeted checks passed. At 85acba4 the repeat gate had 3,484 API passes, 26 deselected, the same Starlette warning and one failure. test_a_keys_own_limit_of_ten_lets_exactly_ten_of_40_in admitted 20 instead of 10. It passed in isolation in 0.88 seconds. Pytest exited 1. All other checks exited zero, including 329 web tests. The worktree was clean.
 
+The test-only follow-up 8cf2804 starts the admission burst clear of a database minute boundary. The same boundary probe admitted 10 + 10 before and 10 + 0 after. All 24 key tests passed. Suite running at 8cf2804. Server code is unchanged from 85acba4.
+
 At 85acba4 the manual native Go recheck passed after the dry run. The prior 400 stop was cleared only for this corrected build and the counts were preserved. Google is now 27 of 30, OpenRouter 15 of 45, Go 5, 3 and 4 of 15 before agent reruns.
 
 Live verification at 11d7972 added 7 Google requests (23 of 30 used), including two list reads. OpenRouter remains at 15 of 45. The Go native check counted against Claude Code, now 4 of 15. The other Go counters are unchanged. Keep the counters under /tmp/heim1228, including .heimdall-grid-google-fixes.json. The native 400 stopped that run. Only recheck it after the new gate.
