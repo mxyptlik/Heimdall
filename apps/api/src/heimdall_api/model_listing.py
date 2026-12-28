@@ -126,6 +126,8 @@ async def servable(
         frozen = copy.copy(service)
         frozen._withdrawn = dict(service._withdrawn)
         frozen._model_resting = dict(service._model_resting)
+        # Temporary refusals affect availability now, never the durable model list.
+        frozen._free_resting = dict(service._free_resting) if at_once else {}
         # What is left to spend changes no name, and would change with every paid request.
         rules = replace(rules, left_to_spend_usd=None)
         return await asyncio.get_running_loop().run_in_executor(
@@ -166,6 +168,7 @@ def _listed(
         sorted((c.id, model) for c in stored for model, until in c.withdrawn if until > now),
         sorted(k for k, until in frozen._withdrawn.items() if until > now and k[0] in mine),
         sorted(k for k, until in frozen._model_resting.items() if until > now and k[0] in mine),
+        sorted(k for k, until in frozen._free_resting.items() if until > now and k in mine),
     )
     kept_lists = _KEPT.setdefault(service, {})
     kept = kept_lists.pop(key, None)

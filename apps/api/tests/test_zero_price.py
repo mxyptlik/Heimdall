@@ -176,3 +176,43 @@ def test_a_vercel_price_that_is_not_understood_is_never_free(unknown: dict[str, 
     entry = {"id": "a/b", "name": "b", "type": "language", "pricing": pricing}
     (read,) = vercel.read_models({"data": [entry]}, datetime.now(UTC)).offers
     assert not costs_nothing(read), read.not_understood
+
+
+async def test_free_cooldown_does_not_poison_model_listing(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with running_app(database_url, tmp_path, pool_file=False, catalog=two_models()) as world:
+        await out_of_credit(
+            world, [offer("openrouter", model=X, maker="anthropic", usd_in="0", usd_out="0")]
+        )
+        service = world.app.state.connection_service
+        world.upstream.respond = lambda _: httpx.Response(
+            402, json={"error": {"code": 402, "message": "Insufficient credits"}}
+        )
+
+        async def ask() -> int:
+            return (
+                await world.client.post("/v1/chat/completions", json=CHAT | {"model": X})
+            ).status_code
+
+        async def listed() -> bool:
+            return X in {m["id"] for m in (await world.client.get("/v1/models")).json()["data"]}
+
+        assert await ask() >= 400
+        during = await listed()
+        assert X not in (
+            await servable(service, world.workspace, Rules(), ConnectionPolicy(), at_once=True)
+            or set()
+        )
+        world.upstream.respond = None
+        assert await ask() >= 400
+        assert len(world.upstream.requests) == 1
+        now = service._now
+        service._now = lambda: now() + timedelta(seconds=FREE_RETRY_S + 1)
+        assert await ask() == 200
+        assert await listed()
+        assert during
+        assert X in (
+            await servable(service, world.workspace, Rules(), ConnectionPolicy(), at_once=True)
+            or set()
+        )
