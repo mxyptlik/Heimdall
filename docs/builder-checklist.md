@@ -27,3 +27,4 @@ Run before handing over (seconds; needs `TEST_DATABASE_URL`), from `apps/api`:
 - A provider rule taken from docs is checked against a real reply before we enforce it (docs said a negative OpenRouter balance refuses free models; it "may").
 - A new provider or format is not done until one real call has passed; until then it is marked not proven.
 - Compute holds from the final provider body. Count media bytes only where they are still present, including on retries.
+- Rebuild every retry from the original request. Compare the prompt and tools across connections, including two translated attempts.

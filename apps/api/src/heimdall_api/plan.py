@@ -174,6 +174,7 @@ def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules:
     # The prompt and the answer share one window. The size is a guess, so never squeeze to nothing.
     room = model.context_tokens - int(rules.input_tokens * 1.1)
     limit = max(min(limit, room), min(limit, EXPECTED_OUTPUT_TOKENS))
+    original = body  # Every failover starts in the caller’s format.
     wire, bridge, wanted = fmt, None, None
     if rules.translate:
         wire = Chat()
@@ -261,7 +262,7 @@ def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules:
     pricing: Model | Offer = model if rules.offer is None else rules.offer
 
     def replan(target: Any) -> Plan:
-        return make_plan(fmt, body, choice, asked, replace(rules, **serving_fields(target)))
+        return make_plan(fmt, original, choice, asked, replace(rules, **serving_fields(target)))
 
     return Plan(
         model.id,

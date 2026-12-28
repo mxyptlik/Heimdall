@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+import httpx
 import pytest
 
 from . import test_integration_e2e as fixture
@@ -45,3 +46,37 @@ async def test_translated_hold_covers_the_actual_text(
             )
             assert reply.status_code == 402
             assert not world.upstream.requests
+
+
+async def test_failover_retranslates_original_input(database_url: str, tmp_path: Path) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        for provider, price in [("openrouter", "1"), ("google-ai-studio", "2")]:
+            await world.connect(
+                provider, KEYS["openrouter"], offers=[chat_only(provider, usd_in=price)]
+            )
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            if len(world.upstream.requests) == 1:
+                return httpx.Response(503, json={"error": {"message": "busy"}})
+            return httpx.Response(200, json=fixture.reply_for(request.url.path))
+
+        world.upstream.respond = respond
+        body = {
+            "model": MODEL,
+            "input": "important",
+            "instructions": "keep",
+            "tools": [{"type": "function", "name": "f", "parameters": {"type": "object"}}],
+        }
+        reply = await world.client.post("/v1/responses", json=body)
+        assert reply.status_code == 200
+        first, second = world.upstream.bodies
+        assert (
+            second["messages"]
+            == first["messages"]
+            == [{"role": "system", "content": "keep"}, {"role": "user", "content": "important"}]
+        )
+        assert (
+            second["tools"]
+            == first["tools"]
+            == [{"type": "function", "function": {"name": "f", "parameters": {"type": "object"}}}]
+        )
