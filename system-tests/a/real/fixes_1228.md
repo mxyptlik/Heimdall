@@ -6,3 +6,4 @@ After restart the saved counters matched the handover. Google had used 16 of 30 
 
 | Finding | Before | After | Real or stand-in | Evidence | Calls used |
 | --- | --- | --- | --- | --- | --- |
+| 6 | Object-valued tool arguments raised TypeError and left a hold open. | Pass | Stand-in | The running server rejected the malformed Chat response through both Messages and Responses with HTTP 502 and PROVIDER_FAILED. Public usage showed no outstanding hold after each request. | 2 local, 0 real |
