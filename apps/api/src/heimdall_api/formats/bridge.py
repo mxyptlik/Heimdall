@@ -20,7 +20,7 @@ from ..sse import data_of
 Json = dict[str, Any]
 # Google refuses its own tool calls sent back without the signature it made them with. A caller
 # in another format cannot keep it, and this is the value Google documents for that case.
-_NO_SIGNATURE = {"google": {"thought_signature": "skip_thought_signature_validator"}}
+MISSING_SIGNATURE = "skip_thought_signature_validator"
 _EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 
 
@@ -237,7 +237,7 @@ def _turn(text: str, made: list[Json], provider: str | None, left: set[str]) -> 
     turn: Json = {"role": "assistant", "content": text or None}
     if made:
         if provider == "google-ai-studio":
-            made[0]["extra_content"] = _NO_SIGNATURE
+            made[0]["extra_content"] = {"google": {"thought_signature": MISSING_SIGNATURE}}
             left.add("thought_signature")
         turn["tool_calls"] = made
     return turn

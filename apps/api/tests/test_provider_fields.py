@@ -242,3 +242,26 @@ async def test_a_google_model_gets_no_field_google_refuses(
         (sent,) = world.upstream.bodies
         assert set(sent) <= ACCEPTS["google-ai-studio", "chat"]
         assert sent["reasoning_effort"] == "low"
+
+
+def test_google_chat_restores_only_missing_first_tool_signatures() -> None:
+    # OpenCode returned a read call without Google's signature, causing HTTP 400.
+    call = {"id": "a", "function": {"name": "read"}, "extra_content": {"other": True}}
+    signed = {**call, "extra_content": {"google": {"thought_signature": "original"}}}
+    turns = [
+        {"role": "assistant", "tool_calls": [call, {"id": "b", "function": {"name": "edit"}}]},
+        {"role": "assistant", "tool_calls": [signed]},
+    ]
+    sent: dict[str, Any] = {"messages": turns}
+    assert fit_provider("google-ai-studio", Chat(), sent) == (["thought_signature"], True)
+    first, second = sent["messages"][0]["tool_calls"]
+    assert first["extra_content"] == {
+        "other": True,
+        "google": {"thought_signature": "skip_thought_signature_validator"},
+    }
+    assert "extra_content" not in second
+    assert sent["messages"][1] == turns[1]
+    assert call["extra_content"] == {"other": True}
+    other: dict[str, Any] = {"messages": turns}
+    assert fit_provider("openai", Chat(), other) == ([], True)
+    assert other["messages"] == turns

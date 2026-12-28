@@ -23,6 +23,7 @@ https://platform.claude.com/docs/en/api/messages
 """
 
 from .formats.base import Format, Json
+from .formats.bridge import MISSING_SIGNATURE
 
 OPENROUTER_ONLY = frozenset(
     {"reasoning", "top_k", "min_p", "repetition_penalty", "session_id", "cache_control"}
@@ -120,6 +121,8 @@ def fit_provider(provider: str | None, fmt: Format, sent: Json) -> tuple[list[st
                 else:
                     left.append("reasoning")
                     refused = True
+            if provider == "google-ai-studio" and _restore_signatures(sent):
+                left.append("thought_signature")
             if _drop_cache_hints(sent):
                 left.append("cache_control")
         elif (asked := sent.get("reasoning")) is not None:
@@ -172,3 +175,27 @@ def _drop_cache_hints(sent: Json) -> bool:
     if sent.get("tools"):
         sent["tools"] = [without(tool) for tool in sent["tools"]]
     return found
+
+
+def _restore_signatures(sent: Json) -> bool:
+    """Chat clients can lose Google's signature too. Only the first parallel call needs it."""
+    messages = list(sent.get("messages") or [])
+    changed = False
+    for index, message in enumerate(messages):
+        calls = message.get("tool_calls")
+        if message.get("role") != "assistant" or not calls:
+            continue
+        first = calls[0]
+        extra = first.get("extra_content") or {}
+        if not isinstance(extra, dict):
+            continue
+        google = extra.get("google") or {}
+        if not isinstance(google, dict) or google.get("thought_signature"):
+            continue
+        extra = {**extra, "google": {**google, "thought_signature": MISSING_SIGNATURE}}
+        calls = [{**first, "extra_content": extra}, *calls[1:]]
+        messages[index] = {**message, "tool_calls": calls}
+        changed = True
+    if changed:
+        sent["messages"] = messages
+    return changed
