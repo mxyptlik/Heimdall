@@ -7,3 +7,4 @@ After restart the saved counters matched the handover. Google had used 16 of 30 
 | Finding | Before | After | Real or stand-in | Evidence | Calls used |
 | --- | --- | --- | --- | --- | --- |
 | 6 | Object-valued tool arguments raised TypeError and left a hold open. | Pass | Stand-in | The running server rejected the malformed Chat response through both Messages and Responses with HTTP 502 and PROVIDER_FAILED. Public usage showed no outstanding hold after each request. | 2 local, 0 real |
+| 7 | Truncated tool streams and explicit errors could be recorded as successful. | Pass | Stand-in | For each of Messages and Responses, sent EOF before DONE, an error followed by DONE, an object-valued tool delta, and an empty stream. Each returned exactly one error, no successful terminal event, an unknown receipt and no running hold. | 8 local, 0 real |
