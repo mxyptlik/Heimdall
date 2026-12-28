@@ -15,9 +15,17 @@ Each agent ran in a disposable home after a dry run. A pass requires a changed c
 - HTTP 200 tool_calls calc.py exec_command
 - HTTP 200 tool_calls calc.py return a + b python3 test_calc.py exec_command
 
-## opencode — fails
+## opencode — first run before c4cfee9
+
+- HTTP 200 model list
+- HTTP 200 calc.py
+- HTTP 200 tool_calls calc.py read
+- HTTP 400 Function call is missing a thought_signature
+
+## opencode — works
 
 - HTTP 200
 - HTTP 200 calc.py
 - HTTP 200 tool_calls calc.py read
-- HTTP 400
+- HTTP 200 tool_calls calc.py return a + b edit
+- HTTP 200 tool_calls python3 test_calc.py bash
