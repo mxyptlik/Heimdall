@@ -8,3 +8,9 @@ Each agent ran in a disposable home after a dry run. A pass requires a changed c
 - HTTP 200 tool_calls calc.py Read
 - HTTP 200 tool_calls return a + b calc.py Edit
 - HTTP 200 tool_calls python3 test_calc.py Bash
+
+## codex — works
+
+- HTTP 200
+- HTTP 200 tool_calls calc.py exec_command
+- HTTP 200 tool_calls calc.py return a + b python3 test_calc.py exec_command

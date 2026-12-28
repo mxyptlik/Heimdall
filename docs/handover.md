@@ -2,6 +2,8 @@
 
 Server ef603ca plus synthetic test data. Use HOME=/tmp/heim1228 for shared counters. Run individual cases with bash /tmp/heim1228/run TL-017-AGENT-PROVIDER, then add --real. The wrapper places scratch folders under /tmp. Never reset counts.
 
+Codex passed Google in 3 calls including the list. Google total 7. Next OpenCode.
+
 Google gemini-3.1-flash-lite passed Claude Code in 4 calls including the list. All Google dry runs passed. Next Codex then OpenCode. See agents_google_1228.md.
 
 OpenRouter nvidia/nemotron-3.5-super-vl:free passed all three (3, 5, 4 including one interrupted OpenCode request). 12/45 used. See agents_openrouter_1228.md. Google dry runs pending.
