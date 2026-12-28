@@ -6,6 +6,7 @@ Only codex/real-tests (codex-code) and codex/results (codex-results) are authori
 
 Order 3, 4, 5, 6, 7, 2, 8, 9, 10, 1. Targeted checks use mock providers. One final suite pending.
 - 3 done at a4b8241. Measure holds from the final provider payload. Targeted checks passed.
+- 4 done at aca04db. Replan from the original caller request on failover. Targeted checks passed.
 
 ## Earlier verification at 938bd7a
 
