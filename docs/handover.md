@@ -4,7 +4,7 @@ Only codex/real-tests (codex-code) and codex/results (codex-results) are authori
 
 ## Integration fixes in progress
 
-Order 3, 4, 5, 6, 7, 2, 8, 9, 10, 1. Targeted checks use mock providers. One final suite pending.
+Order 3, 4, 5, 6, 7, 2, 8, 9, 10, 1. Targeted checks use mock providers. Final suite passed at 11d7972. API 3485 passed, 26 container cases deselected, one Starlette httpx deprecation warning. Web 329 passed in 35 files. All gates exited zero and the gate worktree was clean. See system-tests/a/real/fixes_1228.md for running-server checks.
 - 3 done at a4b8241. Measure holds from the final provider payload. Targeted checks passed.
 - 4 done at aca04db. Replan from the original caller request on failover. Targeted checks passed.
 - 5 done at 59a55eb. Match interleaved tool deltas by call ID when indices are absent. Targeted checks passed.

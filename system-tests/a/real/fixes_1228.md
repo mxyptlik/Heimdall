@@ -1,0 +1,8 @@
+# Integration fixes · 28 December 2026
+
+The final gate at `11d7972` passed. The API suite ran in 654.02 seconds with 3,485 passed and 26 deselected under `not container`. The only warning came from Starlette deprecating httpx in TestClient and recommending httpx2. All 329 web tests passed in 35 files. Format, lint, mypy, installation, docs build, both type checks and both test commands exited zero. The worktree was clean.
+
+After restart the saved counters matched the handover. Google had used 16 of 30 including list reads, OpenRouter 15 of 45 for the UTC day, and Go 3, 3 and 4 of 15 for Claude Code, Codex and OpenCode respectively, plus a separate earlier switch call. The following counts are additional calls. Dry runs use local stand-ins. The before traces are in [the independent review](review_1228.md).
+
+| Finding | Before | After | Real or stand-in | Evidence | Calls used |
+| --- | --- | --- | --- | --- | --- |
