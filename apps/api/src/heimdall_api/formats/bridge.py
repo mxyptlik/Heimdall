@@ -591,6 +591,7 @@ class Events:
         self._blocks = 0
         self._calls: list[Json] = []
         self._by_index: dict[Any, Json] = {}
+        self._by_id: dict[str, Json] = {}
         self._finish: Any = None
         self._refused = False
         self._usage: Any = None
@@ -620,14 +621,18 @@ class Events:
     def _gather(self, part: Json) -> None:
         asked = part.get("function") or {}
         index, call_id = part.get("index"), part.get("id")
-        if index is None:  # Some providers send none: a new id is a new call.
-            new = call_id and call_id not in [c["id"] for c in self._calls]
-            index = len(self._calls) if new else len(self._calls) - 1
         call = self._by_index.get(index)
+        if call is None and call_id:
+            call = self._by_id.get(call_id)
+        if index is None and not call_id and self._calls:
+            call = self._calls[-1]
         if call is None:
             call = {"id": None, "name": "", "arguments": ""}
-            self._by_index[index] = call
             self._calls.append(call)
+        if index is not None:
+            self._by_index[index] = call
+        if call_id:
+            self._by_id[call_id] = call
         call["id"] = call["id"] or call_id
         call["name"] = call["name"] or asked.get("name") or ""
         call["arguments"] += asked.get("arguments") or ""

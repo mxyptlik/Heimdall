@@ -28,3 +28,4 @@ Run before handing over (seconds; needs `TEST_DATABASE_URL`), from `apps/api`:
 - A new provider or format is not done until one real call has passed; until then it is marked not proven.
 - Compute holds from the final provider body. Count media bytes only where they are still present, including on retries.
 - Rebuild every retry from the original request. Compare the prompt and tools across connections, including two translated attempts.
+- Interleave two streaming tool calls in tests, both with indices and with IDs alone. Check each completed argument string.

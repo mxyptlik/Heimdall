@@ -6,6 +6,9 @@ from pathlib import Path
 import httpx
 import pytest
 
+from heimdall_api.formats import bridge
+from heimdall_api.sse import data_of
+
 from . import test_integration_e2e as fixture
 from .test_bridge_messages import MODEL, chat_only
 from .test_integration_e2e import KEYS, database_url, running_app
@@ -80,3 +83,18 @@ async def test_failover_retranslates_original_input(database_url: str, tmp_path:
             == first["tools"]
             == [{"type": "function", "function": {"name": "f", "parameters": {"type": "object"}}}]
         )
+
+
+@pytest.mark.parametrize("source", ["messages", "responses"])
+def test_interleaved_calls_match_their_ids(source: str) -> None:
+    events = bridge.events(bridge.Bridge(source, ()))
+    for call_id, fragment in (("a", '{"x":'), ("b", '{"y":'), ("a", "1}"), ("b", "2}")):
+        part = {"id": call_id, "function": {"name": call_id, "arguments": fragment}}
+        chunk = {"choices": [{"delta": {"tool_calls": [part]}}]}
+        events.feed(b"data: " + json.dumps(chunk).encode() + b"\n\n")
+    data = [json.loads(data_of(event) or b"{}") for event in events.feed(b"data: [DONE]\n\n")]
+    if source == "messages":
+        got = [e["delta"]["partial_json"] for e in data if e["type"] == "content_block_delta"]
+    else:
+        got = [item["arguments"] for item in data[-1]["response"]["output"]]
+    assert got == ['{"x":1}', '{"y":2}']
