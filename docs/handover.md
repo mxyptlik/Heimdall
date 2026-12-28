@@ -14,6 +14,7 @@ Order 3, 4, 5, 6, 7, 2, 8, 9, 10, 1. Targeted checks use mock providers. One fin
 - 8 done at b6e1745. Read translated usage with the same token accounting as receipts. Targeted checks passed.
 - 9 done at a78d83f. Preserve document titles and context through Chat translation. Targeted checks passed.
 - 10 done at 6de4988. Report the checked tool settings throughout Responses replies. Targeted checks passed.
+- 1 done at 11d7972. Cover null output_config with disabled thinking on native Messages. Targeted checks passed.
 
 ## Earlier verification at 938bd7a
 
