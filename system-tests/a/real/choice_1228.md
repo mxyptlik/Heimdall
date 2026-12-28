@@ -35,3 +35,15 @@ One confined live run after a dry run, on the same addition bug in calc.py. The 
 Claude Code fixed the file and ran the unchanged test. Independent verification passed. Three Go requests succeeded. The relay stopped the next turn upon seeing TEST-OK, producing client exit 1.
 
 The five tasks added five OpenRouter reader calls and five Go completions on the switch counter. Claude Code added one reader call and three Go completions. Final counts were OpenRouter 21/45 today, Go 6/15 on the switch counter and 12/15, 8/15, 8/15 for Claude Code, Codex and OpenCode. No Google calls or retries in this experiment.
+
+## Lisbon investigation at 8cf2804
+
+The original empty result came through native, nonstreaming Chat. This path does not translate the reply. In `calls.py`, `_whole` reads the upstream bytes, validates the parsed response, and returns those bytes unchanged when there is no bridge. The original trace retained only the marker `tool_calls`, which can be a finish reason alone. The original raw body is unavailable.
+
+For the repeat, the synthetic user message was “What is the weather in Lisbon today? Use the get_weather tool.” The same function schema required a string city. The request used auto, 2,000 maximum tokens and no stream. Only Go was connected to isolate HY4. The direct check used the exact outbound request body captured on the routed call.
+
+- **Real routed check.** HTTP 200. Go returned one get_weather call with Lisbon. The public and upstream JSON matched after redaction. The successful receipt had one settled attempt.
+- **Local stand-in.** Setting content to null, tool_calls to an empty list and finish_reason to tool_calls produced HTTP 200 with the same empty message. The request was succeeded and the attempt settled. This reproduces the symptom without any lost translation.
+- **Assessment.** An attempt may settle usage even if there is no usable answer. That is distinct from a successful request. An empty tool completion with no text, tool, refusal or other output should not count as a successful answer. In `formats/chat.py`, `is_reply` and `_normal` accept a nonempty choices list without an error. They do not require a usable message. No evidence showed Heimdall dropping a tool call, so no code changed.
+
+The [Go upstream body](lisbon_upstream.json) and [public body](lisbon_public.json) contain the whole JSON replies, formatted with headers, identifiers and private allowance data excluded. The local harness blocked the first direct attempt before transmission. The separate direct client omitted the adapter’s client and session settings and received HTTP 400. Its status check stopped capture before saving the error body. This leaves two actual Go requests and three counter debits, including the local block. No automatic retries.
