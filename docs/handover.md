@@ -2,6 +2,7 @@
 
 Server ef603ca plus synthetic test data. Use HOME=/tmp/heim1228 for shared counters. Run individual cases with bash /tmp/heim1228/run TL-017-AGENT-PROVIDER, then add --real. The wrapper places scratch folders under /tmp. Never reset counts.
 
+Switch-over passed. Go paused, OpenRouter answered, no further call to Go. See switch_1228.md. OpenRouter 13/45. Next auto.
 OpenCode passed Google after c4cfee9 and a second dry run. 5 more calls, 9 total for OpenCode, 16 total for Google. All nine cells passed. Continue switch-over then auto then gates.
 
 OpenCode Google first run stopped after 4 calls with HTTP 400 missing thought_signature on read. Google total 11. No quota or billing message. Fix native Chat then dry run again before using the remaining 6.
