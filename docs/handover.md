@@ -2,7 +2,9 @@
 
 Only codex/real-tests (codex-code) and codex/results (codex-results) are authorized. No merge. The earlier instructions below are historical.
 
-## Integration fixes in progress
+## Integration fixes verified at 8cf2804
+
+All ten running-server checks passed. The three Go agent reruns passed with 3, 3 and 4 new calls. Before auto selection, Go counts are 9, 8 and 8, plus one switch call. OpenRouter 15 of 45. Google exhausted at 30 of 30. See system-tests/a/real/fixes_1228.md.
 
 Order 3, 4, 5, 6, 7, 2, 8, 9, 10, 1. Targeted checks use mock providers. Pre-follow-up suite passed at 11d7972. API 3485 passed, 26 container cases deselected, one Starlette httpx deprecation warning. Web 329 passed in 35 files. All gates exited zero and the gate worktree was clean. See system-tests/a/real/fixes_1228.md for running-server checks.
 - 3 done at a4b8241. Measure holds from the final provider payload. Targeted checks passed.
