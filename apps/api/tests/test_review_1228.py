@@ -316,3 +316,19 @@ def test_response_reports_requested_tool_settings(stream: bool) -> None:
         ]
     for reply in replies:
         assert {k: reply[k] for k in settings} == settings
+
+
+async def test_native_messages_null_output_config(database_url: str, tmp_path: Path) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        await world.connect("anthropic", KEYS["openrouter"], offers=[fixture.offer("anthropic")])
+        body = {
+            "model": fixture.MODEL,
+            "messages": [{"role": "user", "content": "hi"}],
+            "thinking": {"type": "disabled"},
+            "output_config": None,
+            "max_tokens": 50,
+        }
+        reply = await world.client.post("/v1/messages", json=body)
+        assert reply.status_code == 200
+        assert [request.url.path for request in world.upstream.requests] == ["/anthropic/messages"]
+        assert world.upstream.bodies[0]["thinking"] == {"type": "disabled"}
