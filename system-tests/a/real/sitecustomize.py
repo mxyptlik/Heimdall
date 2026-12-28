@@ -142,6 +142,14 @@ def _note(p: _Provider, request: httpx.Request, status: int | None, reply: bytes
              "sent": _clean(request.content, 2000)}  # fmt: skip
     if status is None or not 200 <= status < 300 or "decisions" in str(entry):  # Also what the decision model said.
         entry["reply"] = _clean(reply)
+    if status == 200 and request.method == "POST" and "reply" not in entry:
+        # Save only task phrases actually present in the reply, never the agent prompt.
+        entry["sent"] = "[omitted]"
+        raw = _plain(reply).decode("utf-8", "replace")
+        entry["reply"] = " | ".join(re.findall(
+            r"python3 test_calc\.py|return a \+ b|calc\.py|exec_command|apply_patch|Read|Edit|Bash|read|edit|bash|tool_calls|functionCall|STOP",
+            raw,
+        )[:20])
     with p.file.with_name(p.file.name + ".calls.jsonl").open("a") as out:
         out.write(json.dumps(entry) + "\n")
 
