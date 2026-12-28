@@ -110,7 +110,7 @@ async def main():
         return r
     async def person(c, email):
         v = httpx.AsyncClient(base_url=c.base_url, headers={"Origin": str(c.base_url).rstrip("/")}, timeout=30, trust_env=False)
-        b = await v.get("/auth/sign-in"); state, code = google.approve(b.headers["location"], email)
+        b = await v.get("/auth/sign-in"); state, code = google.approve(b.headers["location"], email, hd="example.com")
         r = await v.get("/auth/callback", params={"state": state, "code": code}); assert r.status_code == 303, r.text
         return v
     async def workspace(c, email, cap="5"):
