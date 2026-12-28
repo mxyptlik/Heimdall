@@ -4,7 +4,7 @@ Only codex/real-tests (codex-code) and codex/results (codex-results) are authori
 
 ## Integration fixes in progress
 
-Order 3, 4, 5, 6, 7, 2, 8, 9, 10, 1. Targeted checks use mock providers. Final suite passed at 11d7972. API 3485 passed, 26 container cases deselected, one Starlette httpx deprecation warning. Web 329 passed in 35 files. All gates exited zero and the gate worktree was clean. See system-tests/a/real/fixes_1228.md for running-server checks.
+Order 3, 4, 5, 6, 7, 2, 8, 9, 10, 1. Targeted checks use mock providers. Pre-follow-up suite passed at 11d7972. API 3485 passed, 26 container cases deselected, one Starlette httpx deprecation warning. Web 329 passed in 35 files. All gates exited zero and the gate worktree was clean. See system-tests/a/real/fixes_1228.md for running-server checks.
 - 3 done at a4b8241. Measure holds from the final provider payload. Targeted checks passed.
 - 4 done at aca04db. Replan from the original caller request on failover. Targeted checks passed.
 - 5 done at 59a55eb. Match interleaved tool deltas by call ID when indices are absent. Targeted checks passed.
@@ -14,7 +14,9 @@ Order 3, 4, 5, 6, 7, 2, 8, 9, 10, 1. Targeted checks use mock providers. Final s
 - 8 done at b6e1745. Read translated usage with the same token accounting as receipts. Targeted checks passed.
 - 9 done at a78d83f. Preserve document titles and context through Chat translation. Targeted checks passed.
 - 10 done at 6de4988. Report the checked tool settings throughout Responses replies. Targeted checks passed.
-- 1 done at 11d7972. Cover null output_config with disabled thinking on native Messages. Targeted checks passed.
+- 1 regression at 11d7972. Real Go rejected null output_config with HTTP 400. A stronger outbound assertion failed before 85acba4, which omits null on native Messages. All 65 targeted checks passed. Full gate running on the new tip.
+
+Live verification at 11d7972 added 7 Google requests (23 of 30 used), including two list reads. OpenRouter remains at 15 of 45. The Go native check counted against Claude Code, now 4 of 15. The other Go counters are unchanged. Keep the counters under /tmp/heim1228, including .heimdall-grid-google-fixes.json. The native 400 stopped that run. Only recheck it after the new gate.
 
 ## Earlier verification at 938bd7a
 
