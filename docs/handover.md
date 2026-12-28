@@ -2,6 +2,7 @@
 
 Server ef603ca plus synthetic test data. Use HOME=/tmp/heim1228 for shared counters. Run individual cases with bash /tmp/heim1228/run TL-017-AGENT-PROVIDER, then add --real. The wrapper places scratch folders under /tmp. Never reset counts.
 
+Auto passed on one real translation. See auto_1228.md. OpenRouter 15/45. Combined gates underway.
 Switch-over passed. Go paused, OpenRouter answered, no further call to Go. See switch_1228.md. OpenRouter 13/45. Next auto.
 OpenCode passed Google after c4cfee9 and a second dry run. 5 more calls, 9 total for OpenCode, 16 total for Google. All nine cells passed. Continue switch-over then auto then gates.
 
