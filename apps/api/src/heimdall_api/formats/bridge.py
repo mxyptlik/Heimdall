@@ -178,6 +178,19 @@ def _part(block: Json) -> Json:
     return {"type": "file", "file": {"filename": name, "file_data": address}}
 
 
+def _parts(block: Json) -> list[Json]:
+    part = _part(block)
+    if block.get("type") != "document":
+        return [part]
+    # Chat has no document context field. Keep it beside the document it explains.
+    lines = [f"{field}: {block[field]}" for field in ("title", "context") if block.get(field)]
+    if not lines:
+        return [part]
+    if part["type"] == "text":
+        return [{"type": "text", "text": "\n".join([*lines, part["text"]])}]
+    return [{"type": "text", "text": "\n".join(lines)}, part]
+
+
 def _content(parts: list[Json]) -> Any:
     if len(parts) == 1 and parts[0]["type"] == "text":
         return parts[0]["text"]
@@ -193,18 +206,18 @@ def _user(content: list[Json], left: set[str]) -> list[Json]:
     for block in content:
         _hints(block, left)
         if block.get("type") != "tool_result":
-            parts.append(_part(block))
+            parts.extend(_parts(block))
             continue
         given = block.get("content")
         texts = [given] if isinstance(given, str) else []
         for inner in given if isinstance(given, list) else []:
             _hints(inner, left)
-            made = _part(inner)
-            if made["type"] == "text":
-                texts.append(made["text"])
+            made = _parts(inner)
+            if made[-1]["type"] == "text":
+                texts.append(made[-1]["text"])
             else:
                 label = f"Returned by tool call {block['tool_use_id']}:"
-                shown += [{"type": "text", "text": label}, made]
+                shown += [{"type": "text", "text": label}, *made]
         text = "\n".join(texts)
         if block.get("is_error") is True:
             text = f"Error: {text}"

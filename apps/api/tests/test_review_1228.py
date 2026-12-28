@@ -273,3 +273,20 @@ async def test_google_output_matches_receipt(
         assert shown["output_tokens"] == receipt["attempts"][0]["output_tokens"] == 10
         if source == "responses":
             assert shown["total_tokens"] == 20
+
+
+@pytest.mark.parametrize("tool", [True, False])
+@pytest.mark.parametrize("pdf", [True, False])
+def test_document_keeps_title_and_context(tool: bool, pdf: bool) -> None:
+    source = (
+        {"type": "base64", "media_type": "application/pdf", "data": "YWJj"}
+        if pdf
+        else {"type": "text", "media_type": "text/plain", "data": "123"}
+    )
+    doc = {"type": "document", "source": source, "title": "length", "context": "units are cm"}
+    block = {"type": "tool_result", "tool_use_id": "a", "content": [doc]} if tool else doc
+    body = {"model": MODEL, "messages": [{"role": "user", "content": [block]}]}
+    chat, _, _ = bridge.to_chat("messages", body, None)
+    sent = json.dumps(chat["messages"])
+    assert "length" in sent and "units are cm" in sent
+    assert source["data"] in sent

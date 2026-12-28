@@ -33,3 +33,4 @@ Run before handing over (seconds; needs `TEST_DATABASE_URL`), from `apps/api`:
 - A provider finish marker alone cannot prove delivery. Test EOF, explicit errors followed by done, and disconnection before headers, including hold and receipt state.
 - Test cached model lists and current availability during a cooldown and again after expiry without touching the offer or connection.
 - Compare streamed and whole usage with the receipt. Use one token reader for totals, thinking and cache counts.
+- Check document titles and context beside the content in user messages and nested tool results, for text and file inputs.
