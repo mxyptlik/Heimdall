@@ -29,3 +29,4 @@ Run before handing over (seconds; needs `TEST_DATABASE_URL`), from `apps/api`:
 - Compute holds from the final provider body. Count media bytes only where they are still present, including on retries.
 - Rebuild every retry from the original request. Compare the prompt and tools across connections, including two translated attempts.
 - Interleave two streaming tool calls in tests, both with indices and with IDs alone. Check each completed argument string.
+- Validate translated replies before recording success. A malformed paid reply must settle with available usage or an unknown cost and leave no running hold.

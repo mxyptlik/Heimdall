@@ -98,3 +98,49 @@ def test_interleaved_calls_match_their_ids(source: str) -> None:
     else:
         got = [item["arguments"] for item in data[-1]["response"]["output"]]
     assert got == ['{"x":1}', '{"y":2}']
+
+
+@pytest.mark.parametrize("source", ["messages", "responses"])
+@pytest.mark.parametrize("bad", ["object", "empty", "invalid_json"])
+async def test_unusable_reply_closes_hold(
+    database_url: str, tmp_path: Path, source: str, bad: str
+) -> None:
+    async with running_app(database_url, tmp_path) as world:
+        await world.connect("openrouter", KEYS["openrouter"], offers=[chat_only()])
+        arguments = {"x": 1} if bad == "object" else '{"x":'
+        calls = (
+            []
+            if bad == "empty"
+            else [{"id": "a", "function": {"name": "go", "arguments": arguments}}]
+        )
+        choice = {
+            "message": {"role": "assistant", "tool_calls": calls},
+            "finish_reason": "tool_calls" if calls else "stop",
+        }
+        world.upstream.respond = lambda _: httpx.Response(
+            200,
+            json={
+                "id": "x",
+                "model": MODEL,
+                "choices": [choice],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 2},
+            },
+        )
+        body = (
+            {"input": "hi"}
+            if source == "responses"
+            else {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 20}
+        )
+        try:
+            res = await world.client.post("/v1/" + source, json={"model": MODEL, **body})
+        finally:
+            assert not await world.pool.fetchval(
+                "SELECT EXISTS(SELECT FROM core.attempts WHERE workspace_id=$1 AND state='held')",
+                world.workspace,
+            )
+        assert res.status_code == 502
+        assert res.json()["error"]["code"] == "PROVIDER_FAILED"
+        assert not await world.pool.fetchval(
+            "SELECT EXISTS(SELECT FROM core.requests WHERE workspace_id=$1 AND state='succeeded')",
+            world.workspace,
+        )

@@ -446,13 +446,13 @@ def _stop(finish: Any, called: bool, refused: bool) -> str:
     return "tool_use" if called or finish == "tool_calls" else "end_turn"
 
 
-def _arguments(text: str) -> Json:
-    try:
-        found = json.loads(text or "{}")
-    except (ValueError, RecursionError):
-        found = None
-    # Cut off or malformed: the tool will refuse this, which the model can then correct.
-    return found if isinstance(found, dict) else {"_unreadable_arguments": text}
+def _arguments(name: Any, text: Any) -> Json:
+    if not isinstance(name, str) or not name or not isinstance(text, str):
+        raise ValueError("invalid tool call")
+    found = json.loads(text or "{}")
+    if not isinstance(found, dict):
+        raise ValueError("tool arguments must be an object")
+    return found
 
 
 def _tool_use(reply: Json, n: int, call_id: Any, name: Any, given: Json) -> Json:
@@ -474,20 +474,31 @@ def _message(reply: Json, content: list[Json], stop: str | None) -> Json:
 
 
 def whole(bridge: Bridge, content: bytes) -> bytes:
+    """Malformed upstream data must reach the same settlement path as invalid JSON."""
+    try:
+        return _whole(bridge, json.loads(content))
+    except (AttributeError, TypeError, LookupError) as exc:
+        raise ValueError("invalid Chat reply") from exc
+
+
+def _whole(bridge: Bridge, reply: Json) -> bytes:
     """The caller's format of a Chat reply that has been found to be a normal one."""
-    reply = json.loads(content)
-    if bridge.source == "responses":
-        return _whole_response(bridge, reply)
     choice = reply["choices"][0]
     said = choice.get("message") or {}
     made = said.get("tool_calls") or []
     blocks: list[Json] = []
     text = said.get("content") or said.get("refusal")
+    if (text and not isinstance(text, str)) or not isinstance(made, list):
+        raise ValueError("invalid Chat message")
+    if not text and not made and choice.get("finish_reason") not in ("length", "content_filter"):
+        raise ValueError("empty Chat message")
+    if bridge.source == "responses":
+        return _whole_response(bridge, reply)
     if text:
         blocks.append({"type": "text", "text": text})
     for n, call in enumerate(made):
         asked = call.get("function") or {}
-        given = _arguments(asked.get("arguments") or "")
+        given = _arguments(asked.get("name"), asked.get("arguments", ""))
         blocks.append(_tool_use(reply, n, call.get("id"), asked.get("name"), given))
     stop = _stop(choice.get("finish_reason"), bool(made), bool(said.get("refusal")))
     return json.dumps(_message(reply, blocks, stop)).encode()
@@ -545,9 +556,11 @@ def _said_item(reply: Json, content: list[Json], status: str = "completed") -> J
 def _call_item(bridge: Bridge, reply: Json, n: int, call_id: Any, name: Any, text: str) -> Json:
     call_id = call_id or f"call_{reply.get('id')}_{n}"
     item = {"call_id": call_id, "name": name, "status": "completed"}
+    given = _arguments(name, text)
     if name in bridge.custom:
-        given = _arguments(text)
-        plain = given.get("input", given.get("_unreadable_arguments", text))
+        plain = given.get("input")
+        if not isinstance(plain, str):
+            raise ValueError("invalid custom tool input")
         return {"type": "custom_tool_call", "id": f"ctc_{call_id}", **item, "input": str(plain)}
     return {"type": "function_call", "id": f"fc_{call_id}", **item, "arguments": text or "{}"}
 
@@ -560,7 +573,7 @@ def _whole_response(bridge: Bridge, reply: Json) -> bytes:
         output.append(_said_item(reply, [_text_part(text, not said.get("content"))]))
     for n, call in enumerate(said.get("tool_calls") or []):
         asked = call.get("function") or {}
-        arguments = asked.get("arguments") or ""
+        arguments = asked.get("arguments", "")
         output.append(_call_item(bridge, reply, n, call.get("id"), asked.get("name"), arguments))
     finish = choice.get("finish_reason")
     return json.dumps(_response(reply, output, finish, reply.get("usage"))).encode()

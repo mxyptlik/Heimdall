@@ -668,6 +668,12 @@ class Calls:
                 finally:
                     await upstream.reply.aclose()
             call.wire.read(json.loads(content, parse_float=Decimal), outcome)
+            reply = json.loads(content)
+            if outcome.failed or not outcome.finished or not call.wire.is_reply(reply):
+                await self._finish(call, outcome, "unknown", "PROVIDER_FAILED", None)
+                raise _reported(_error_in(reply) or reply, call.plan)
+            if call.plan.bridge is not None:
+                content = bridged.whole(call.plan.bridge, content)
         except ProviderRefused as exc:
             await self._observe(call, exc)
             try:
@@ -696,12 +702,6 @@ class Calls:
             await self._note_id(call, getattr(exc, "generation_id", None))
             await self._finish(call, outcome, "unknown", "PROVIDER_FAILED", None)
             raise ApiError(502, "PROVIDER_FAILED", _FAILED, billed="maybe") from exc
-        reply = json.loads(content)
-        if outcome.failed or not outcome.finished or not call.wire.is_reply(reply):
-            await self._finish(call, outcome, "unknown", "PROVIDER_FAILED", None)
-            raise _reported(_error_in(reply) or reply, call.plan)
-        if call.plan.bridge is not None:
-            content = bridged.whole(call.plan.bridge, content)
         await self._finish(call, outcome, "succeeded", None, content)
         await self._succeed(call, outcome)
         after = None
