@@ -18,7 +18,7 @@ Order 3, 4, 5, 6, 7, 2, 8, 9, 10, 1. Targeted checks use mock providers. Pre-fol
 
 The test-only follow-up 8cf2804 starts the admission burst clear of a database minute boundary. The same boundary probe admitted 10 + 10 before and 10 + 0 after. All 24 key tests passed. Final suite passed at 8cf2804 with 3485 API passes, 26 deselected, the same Starlette warning, 329 web passes and all exit codes zero. Server code is unchanged from 85acba4.
 
-At 8cf2804 Google reached 30 of 30. Do not call Google again. The local-only 901-second cooldown passed on 85acba4. Final verification is in progress.
+At 8cf2804 Google reached 30 of 30. Do not call Google again. The local-only 901-second cooldown passed on 85acba4. Go now 6, 5 and 4 of 15 before agents. Native Messages passed and the document diagnostic passed at 2048 tokens after an inconclusive 250-token reply. OpenRouter remains at 15 of 45.
 
 At 85acba4 the manual native Go recheck passed after the dry run. The prior 400 stop was cleared only for this corrected build and the counts were preserved. Google is now 27 of 30, OpenRouter 15 of 45, Go 5, 3 and 4 of 15 before agent reruns.
 
