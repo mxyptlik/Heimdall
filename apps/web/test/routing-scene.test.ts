@@ -116,10 +116,10 @@ describe('WebGL routing scene (W11/W12)', () => {
     expect(boundary).toMatch(/if \(interactive\) return <RoutingScene/);
   });
 
-  it('never enters the docs, console or admin bundles', () => {
+  it('never enters the docs or workspace bundles', () => {
     // Only public marketing pages may import the scene, so a reader of the docs or
     // an operator in the console never downloads three.
-    const forbidden = ['src/app/docs', 'src/app/console', 'src/app/admin'];
+    const forbidden = ['src/app/docs', 'src/app/workspaces'];
     const importers = FILES.filter(
       (file) =>
         file.source.includes('routing-scene') &&
@@ -137,18 +137,17 @@ describe('WebGL routing scene (W11/W12)', () => {
 
   it('labels the scene as an illustrative demonstration', () => {
     const scene = read('src/components/routing-scene.tsx');
-    expect(scene).toContain('Illustrative demonstration');
-    expect(scene).toContain('no provider is called');
+    expect(scene).toContain('Illustrative.');
+    expect(scene).toContain('Nothing you do here is sent anywhere');
     // The canvas is decorative; the stage buttons carry the meaning.
     expect(scene).toContain("setAttribute('aria-hidden', 'true')");
   });
 
-  it('exposes every storyboard stage and keeps the tool branch conditional', () => {
+  it('shows every step, and the budget check only from its own step on', () => {
     const scene = read('src/components/routing-scene.tsx');
-    for (const stage of ['request', 'constraints', 'selection', 'tools', 'response']) {
+    for (const stage of ['request', 'rules', 'choice', 'budget', 'response']) {
       expect(scene, stage).toContain(`'${stage}'`);
     }
-    // The tool branch is visible only when both the flag and the stage allow it.
-    expect(scene).toMatch(/branch\.visible = showTools && progress >= 0\.75/);
+    expect(scene).toMatch(/branch\.visible = progress >= 0\.75/);
   });
 });

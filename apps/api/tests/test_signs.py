@@ -1,12 +1,16 @@
 """Trouble is seen in ordinary traffic, in every format, and good work is left alone."""
 
+import dataclasses
 import json
+import random
+import re
 import uuid
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+import heimdall_api.signs as signs_module
 from heimdall_api.formats import FORMATS, Outcome
 from heimdall_api.signs import (
     BAD_CALL,
@@ -16,6 +20,7 @@ from heimdall_api.signs import (
     OUTSIDE,
     REPEATING,
     STUCK,
+    Step,
     outcome_of,
     result,
     signs,
@@ -194,6 +199,244 @@ def test_a_report_counts_for_more_than_a_sign() -> None:
     assert said([STUCK]) == said([CUT_OFF]) == "trouble"
     assert said([STUCK, COMPLAINT]) == "redone"
     assert said([STUCK], ("judge", "failure"), ("tests", "success")) == "worked"
+
+
+ORIGINAL_FAILED = re.compile(
+    r"\bexit(?:ed)?(?: with)?(?:[ _]?(?:code|status))?\W{1,4}(?!0\b)\d+"
+    r"|^traceback \(most recent call last\)"
+    r"|^[ \t]*[1-9]\d* (?:tests? )?fail(?:ed|ing)\b"
+    r"|^=+ .*\b[1-9]\d* failed\b"
+    r"|^FAILED ",
+    re.IGNORECASE | re.MULTILINE,
+)
+"""The pattern from before the quick check, kept here to prove the check changes nothing."""
+
+
+def original_result(text: str, is_error: bool | None = None) -> Step:
+    mark = signs_module._hash(text)
+    if len(text) > 2 * signs_module.READ_CHARS:
+        text = f"{text[: signs_module.READ_CHARS]}\n{text[-signs_module.READ_CHARS :]}"
+    failed = is_error or signs_module._STARTS_BADLY.match(text) or ORIGINAL_FAILED.search(text)
+    if not failed:
+        return Step("result", mark)
+    lines = [
+        signs_module._CHANGES_EACH_TIME.sub("#", line).strip().lower() for line in text.splitlines()
+    ]
+    lines = [line for line in lines if line]
+    telling = [line for line in lines if signs_module._TELLING.search(line)] or lines
+    error = signs_module._hash("\n".join(sorted(set(telling[-5:]))))
+    outside = bool(signs_module._OUTSIDE.search("\n".join(telling[-5:])))
+    return Step("result", mark, error=error, outside=outside)
+
+
+def made_up_texts() -> list[tuple[str, bool | None]]:
+    rng = random.Random(20261224)
+    flags: tuple[bool | None, ...] = (None, False, True)
+    examples: list[str] = []
+    for _, turns, _ in CASES:
+        examples += [back for _, _, back in turns]
+    examples += [FAIL.format(1), FAIL.format(2), "a " * 2_000_000 + "\n1 failed"]
+    pieces = [
+        "exit",
+        "Exit",
+        "EXIT",
+        "exited with code 1",
+        "exit code 0",
+        "exit status 2",
+        "Traceback (most recent call last)",
+        "traceback",
+        "1 failed",
+        "2 tests failed",
+        "FAILED test_a.py::test_b",
+        "= 3 failed",
+        "passed",
+        "ok",
+        "error",
+        "Error",
+        "denied",
+        "timed out",
+        "x = 1",
+        "def f():",
+        "raise ValueError('failed')",
+        "İ",
+        "ı",
+        "K",
+        "ſ",
+        "é",
+        "?",
+        "\ud800",
+        "\udcff",
+        "\n",
+        "\t",
+        " ",
+        "  ",
+        "0",
+        "1",
+        "12",
+        "0xdeadbeef",
+        "line 10",
+        "12:34:56",
+        "2026-12-24",
+        "100ms",
+        "ECONNREFUSED",
+        "no such file",
+    ]
+    made = [(text, flags[i % len(flags)]) for i, text in enumerate(examples)]
+    while len(made) < 2200:
+        text = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 30)))
+        made.append((text, rng.choice(flags)))
+    return made
+
+
+def test_a_warm_memory_gives_the_same_answer_as_a_cold_one() -> None:
+    samples = made_up_texts()
+    assert len(samples) >= 2000
+    assert any(text == FAIL.format(1) for text, _ in samples)
+    expected = [original_result(text, is_error) for text, is_error in samples]
+    signs_module._MEMORY.clear()
+    cold = [result(text, is_error) for text, is_error in samples]
+    warm = [result(text, is_error) for text, is_error in samples]
+    assert cold == expected
+    assert warm == expected
+
+
+def test_the_memory_stays_bounded_and_forgets_the_least_recent() -> None:
+    signs_module._MEMORY.clear()
+    texts = [f"line {n}: ok" for n in range(signs_module.MEMORY_SIZE)]
+    for text in texts:
+        result(text)
+    assert len(signs_module._MEMORY) == signs_module.MEMORY_SIZE
+    first_key = (signs_module._digest(texts[0]), None)
+    second_key = (signs_module._digest(texts[1]), None)
+    assert first_key in signs_module._MEMORY
+    result(texts[0])
+    result("line new: ok")
+    assert len(signs_module._MEMORY) == signs_module.MEMORY_SIZE
+    assert first_key in signs_module._MEMORY
+    assert second_key not in signs_module._MEMORY
+    assert (signs_module._digest("line new: ok"), None) in signs_module._MEMORY
+
+
+def test_is_error_true_false_and_missing_are_told_apart() -> None:
+    signs_module._MEMORY.clear()
+    text = "ok"
+    wrong = result(text, True)
+    right = result(text, False)
+    missing = result(text)
+    assert wrong.error
+    assert right == missing
+    digest = signs_module._digest(text)
+    assert set(signs_module._MEMORY) == {
+        (digest, True),
+        (digest, False),
+        (digest, None),
+    }
+    assert result(text, True) is wrong
+    assert result(text, False) is right
+    assert result(text) is missing
+
+    failed = "1 failed"
+    assert result(failed, True) == result(failed, False) == result(failed)
+    failed_digest = signs_module._digest(failed)
+    assert (failed_digest, True) in signs_module._MEMORY
+    assert (failed_digest, False) in signs_module._MEMORY
+    assert (failed_digest, None) in signs_module._MEMORY
+
+
+def test_the_memory_keeps_no_text() -> None:
+    signs_module._MEMORY.clear()
+    token = f"customer-{uuid.uuid4()}"
+    text = f"{token} exit code 1"
+    step = result(text)
+    assert step.error
+    assert len(signs_module._MEMORY) == 1
+    key, kept = next(iter(signs_module._MEMORY.items()))
+    assert kept == step
+    assert isinstance(key[0], bytes) and len(key[0]) == 32
+    assert key[1] is None
+    assert token not in repr(key)
+    assert token not in repr(kept)
+    for field in dataclasses.fields(Step):
+        value = getattr(kept, field.name)
+        if isinstance(value, str):
+            assert token not in value
+
+
+def test_a_step_stays_immutable() -> None:
+    step = result("ok")
+    name = "mark"
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        setattr(step, name, "changed")
+
+
+def test_broken_surrogates_with_the_same_bytes_give_the_same_step() -> None:
+    pairs = [
+        ("\ud800", "?"),
+        ("exit \ud800 1", "exit ? 1"),
+        ("\ud800error\udcff\n1 failed", "?error?\n1 failed"),
+        ("ok \ud800", "ok ?"),
+    ]
+    for left, right in pairs:
+        assert left != right
+        assert left.encode("utf-8", "replace") == right.encode("utf-8", "replace")
+        assert signs_module._digest(left) == signs_module._digest(right)
+        for is_error in (None, False, True):
+            signs_module._MEMORY.clear()
+            first = result(left, is_error)
+            signs_module._MEMORY.clear()
+            second = result(right, is_error)
+            assert first == second == original_result(left, is_error)
+
+
+def test_the_quick_check_matches_the_original_pattern() -> None:
+    rng = random.Random(20261224)
+    tokens = [
+        "exit",
+        "Exit",
+        "exit with code 1",
+        "exit code 0",
+        "exit status 2",
+        "exited",
+        "Traceback (most recent call last)",
+        "traceback",
+        "failed",
+        "FAILED ",
+        "1 failed",
+        "= 2 failed",
+        "tests failed",
+        "ok",
+        "error",
+        "x = 1",
+        "0",
+        "1",
+        " ",
+        "\t",
+        "\n",
+        "=",
+        ":",
+        ".",
+        "İ",
+        "ı",
+        "K",
+        "ſ",
+        "?",
+        "\ud800",
+        "\udcff",
+    ]
+    letters = "exitfailtracebck0123456789 \n\t=:.?İıKſé\ud800"
+    hits = misses = 0
+    for _ in range(5000):
+        if rng.random() < 0.5:
+            text = "".join(rng.choice(tokens) for _ in range(rng.randint(0, 30)))
+        else:
+            text = "".join(rng.choice(letters) for _ in range(rng.randint(0, 120)))
+        expected = ORIGINAL_FAILED.search(text) is not None
+        assert signs_module._failed(text) == expected, repr(text)
+        hits += expected
+        misses += not expected
+    assert hits > 0 and misses > 0
+    assert ORIGINAL_FAILED.search("exİt code 1") is not None
+    assert signs_module._failed("exİt code 1")
 
 
 async def test_a_request_is_judged_by_the_one_after_it(

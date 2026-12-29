@@ -1,9 +1,8 @@
-# @heimdall/web — public site, docs and console (FE009 scaffold)
+# @heimdall/web: the website
 
-React + TypeScript + Next.js (App Router). This package is the browser/presentation surface. It is
-**not** a second business backend: it consumes versioned gateway APIs (`/v1`, `/console/v1`) and
-must never import gateway internals. Session-authenticated server routes, when they arrive, are
-thin presentation/session adapters only.
+The public pages, the guides, and the `/workspaces` pages where people manage keys, models and other people and see their usage. React, TypeScript and Next.js.
+
+It has no database and no rules of its own. Every page under `/workspaces` asks `apps/api`, passing on the visitor's sign-in cookie, and `apps/api` decides what is allowed. Its settings are at the end of [.env.example](../../.env.example).
 
 ## Commands
 
@@ -21,21 +20,20 @@ From the repo root, `pnpm test:web` runs all three in sequence and is part of `p
 - Only `NEXT_PUBLIC_*` variables reach the browser. Never put gateway/provider credentials,
   database URLs or session secrets behind a public prefix.
 - `test/boundaries.test.ts` fails if a server-secret name is referenced with a public prefix, or if
-  web source imports `@heimdall/gateway`, `apps/gateway` or `deepseek-harness`.
+  web source imports `apps/api` or `deepseek-harness`.
 - The app builds and runs without any provider key; live inference is a gateway concern.
 
-## Routes in this scaffold
+## Pages
 
-| Route        | State                                                                        |
-| ------------ | ---------------------------------------------------------------------------- |
-| `/`          | Landing (FE029 scaffold); evidence-qualified copy, conceptual routing figure |
-| `/docs`      | Navigation stub until FE014/FE031/FE032                                      |
-| `/models`    | Stub until FE030/FE039; no fabricated catalog                                |
-| `/self-host` | Stub until FE030/FE048; license decision pending                             |
-| `/console`   | Explicitly unavailable until FE034/FE035/FE010                               |
+| Pages                                              | What they are                                           |
+| -------------------------------------------------- | ------------------------------------------------------- |
+| `/`, `/product`, `/models`, `/setup`, `/self-host` | What Heimdall is and how to start                       |
+| `/docs`                                            | The guides, from `content/docs`                         |
+| `/trust`, `/support`, `/changelog`, `/legal/…`     | Written by hand. Keep them true when the server changes |
+| `/status`                                          | Asks the server on each visit whether it is up          |
+| `/workspaces`                                      | Keys, models, people, usage, the log and settings       |
 
-Every stub says what is unavailable rather than rendering a fake success state. Mock billing and
-demo data are never presented as live.
+Set `HEIMDALL_SITE_URL` to the website's own address when building. The site map, `robots.txt` and link previews use it. `test/links.test.ts` fails if a page links to one that does not exist or is switched off.
 
 ## Assets
 

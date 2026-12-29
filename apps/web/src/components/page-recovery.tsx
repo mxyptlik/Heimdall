@@ -12,10 +12,7 @@ export function PageRecovery({
     <main className="heimdall-shell heimdall-system-state" id="main">
       <BrandMark />
       <h1>This page couldn’t load.</h1>
-      <p>
-        Try loading it again. If you were making a model call, check your request activity before
-        submitting another invocation.
-      </p>
+      <p>Try loading it again. If it keeps happening, the Heimdall server may be down.</p>
       {error.digest ? (
         <p>
           Page reference: <code>{error.digest}</code>
@@ -25,7 +22,7 @@ export function PageRecovery({
         <button className="heimdall-button" type="button" onClick={retry}>
           Try loading again
         </button>
-        <a href="/console/requests">Check request activity</a>
+        <a href="/workspaces">Go to your workspaces</a>
         <a href="/support">Get help</a>
       </div>
     </main>

@@ -28,17 +28,7 @@
     "**/*.ts",
     "**/*.tsx",
     ".next/types/**/*.ts",
-    ".next/dev/types/**/*.ts",
-    ".next-review/types/**/*.ts",
-    ".next-review/dev/types/**/*.ts",
-    ".next-refinement/types/**/*.ts",
-    ".next-refinement/dev/types/**/*.ts",
-    ".next-refinement-fix/types/**/*.ts",
-    ".next-refinement-fix/dev/types/**/*.ts",
-    ".next-refinement-finish/types/**/*.ts",
-    ".next-refinement-finish/dev/types/**/*.ts",
-    ".next-master-completion/types/**/*.ts",
-    ".next-master-completion/dev/types/**/*.ts"
+    ".next/dev/types/**/*.ts"
   ],
   "exclude": ["node_modules"]
 }

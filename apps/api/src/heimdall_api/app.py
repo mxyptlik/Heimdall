@@ -1,15 +1,12 @@
 """HTTP surface. No call is sent until its worst-case cost is held in the ledger."""
 
 import asyncio
-import hashlib
-import json
 import logging
-import re
+import socket
 import uuid
-from collections.abc import AsyncIterator, Coroutine, Mapping, Sequence
+from collections.abc import AsyncIterator, Coroutine, Mapping
 from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass, replace
-from functools import partial
+from datetime import timedelta
 from typing import Annotated, Any, Literal
 
 import httpx
@@ -20,185 +17,83 @@ from pydantic import BaseModel, ConfigDict
 
 from . import caller, db
 from .access import Access, Key, Limits
-from .books import DB_ERRORS, book, keep_books, ledger_down, ledger_errors
-from .calls import Call, Calls, Plan
-from .config import ConfigError, Settings
-from .effort import that_fits
+from .books import (
+    keep_books,
+    keep_offers,
+    ledger_down,
+    ledger_errors,
+)
+from .calls import Calls, Plan
+from .catalog import SCORECARD, read_cards
+from .choosing import costs_nothing
+from .config import ConfigError, Settings, load_settings
+from .connection_service import ConnectionService
+from .connections import ConnectionStore
+from .db import ANY_DB_ERRORS, DB_ERRORS, NOT_AN_OUTAGE, busy_reply
+from .discovery import Discovered
 from .errors import ApiError, invalid
-from .formats import FORMATS, Format, Json, Media
-from .gates import customer_refuses
-from .guard import Guard, read_body, refuse_too_many_parts
-from .ledger import Hold, Ledger, Replay, Session, Work
-from .live import AUTO_NAMES, DEFAULT_OUTPUT_TOKENS, LiveRouter
+from .formats import FORMATS, Format
+from .generate import Answers
+from .guard import Guard
+from .judge import Judge
+from .keys import key_usage
+from .ledger import Ledger
+from .live import AUTO_NAMES, LiveRouter
+from .log_setup import configure_logging
+from .logs import key_log_route
 from .mail import Mailer
+from .model_list import model_list_route
+from .model_listing import servable
 from .money import nanos_to_usd
-from .people import Wishes, operator_routes, sign_in_routes
-from .pool import Choice, Model
-from .preferences import Preferences, PreferenceStore
-from .provider import OpenRouter, data_rule, host_rules
-from .reader import TaskReader
+from .offer import Offer
+from .offer_store import OfferStore
+from .people import Wishes, operator_routes, show_own_key, sign_in_routes
+from .plan_routes import (
+    PlanUsageRefresher,
+    keep_plan_usage,
+    record_call_refusal,
+    record_call_success,
+    record_serving_usage,
+)
+from .plan_usage import PlanUsageStore, proves_used_up, refusal_proves_used_up
+from .preferences import PreferenceStore, connection_policy_for
+from .provider import OpenRouter, ProviderRefused
+from .reader import make_readers
 from .receipts import show_receipt, show_tasks
-from .routing import AUTO, EXPECTED_OUTPUT_TOKENS, Ask, Pin, Router, session_keys
+from .rediscovery import Priced, Rediscovery
+from .refresh import DEFAULT_INTERVAL, Refresher
+from .routing import AUTO, Router
+from .score_fetch import ScoreFetch
+from .score_file import ScoreFile
 from .signin import SignIn
-from .signs import COMPLAINT, signs
+from .sources import SOURCES
+from .usage import key_usage_route
+from .workspace_lists import WorkspaceListRefresher, WorkspaceLists, keep_workspace_lists
+from .wrong_keys import WrongKeys
 
 log = logging.getLogger("heimdall")
-
-# Room for the template and tool instructions a provider wraps around the request.
-OVERHEAD_TOKENS = 2048
-_KEY = re.compile(r"[\x21-\x7e]{1,200}")
-_TASK = re.compile(r"[a-z0-9-]{1,40}")
-MOST_IGNORED = 100
-"""How many left-out fields a receipt names."""
+READY_S = 3
 
 
-def _no_constants(name: str) -> None:
-    raise ValueError(f"{name} is not valid JSON")
-
-
-def parse(raw: bytes, fmt: Format) -> tuple[Json, list[str]]:
-    """The request, and the names of any fields left out of it."""
-    refuse_too_many_parts(raw)
+def from_environment() -> FastAPI:
+    """Build a worker's app, reading the settings again from the environment."""
+    configure_logging()
     try:
-        body = json.loads(raw, parse_constant=_no_constants)
-    except (ValueError, RecursionError) as exc:
-        raise invalid("The body is not valid JSON.") from exc
-    if not isinstance(body, dict):
-        raise invalid("The body must be a JSON object.")
-    return body, fmt.check(body)
-
-
-def serialise(body: Json) -> bytes:
-    try:
-        # Numbers such as 1e999 are read as infinity, which JSON cannot hold.
-        text = json.dumps(body, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-        return text.encode()
-    except (ValueError, RecursionError) as exc:
-        raise invalid("The body has text or numbers that cannot be sent on.") from exc
-
-
-@dataclass(frozen=True)
-class PlanRules:
-    models: Mapping[str, Model]
-    no_training: bool
-    """The customer's choice about hosts that store prompts or train on them."""
-    record: dict[str, Any]
-    session_key: bytes | None
-    before: Pin | None
-    """What is saved under that key now."""
-    task: str | None
-    quick_answers: bool
-    """Whether to think less when the answer must be short."""
-    media: Media
-    input_tokens: int
-    """A rough guess."""
-    work: Work | None
-
-
-def make_plan(fmt: Format, body: Json, choice: Choice, asked: int | None, rules: PlanRules) -> Plan:
-    """The exact call to send for one choice of model, and the most it could cost."""
-    model = rules.models[choice.model]
-    limit = min(asked or DEFAULT_OUTPUT_TOKENS, model.max_output_tokens)
-    # The prompt and the answer share one window. The size is a guess, so never squeeze to nothing.
-    room = model.context_tokens - int(rules.input_tokens * 1.1)
-    limit = max(min(limit, room), min(limit, EXPECTED_OUTPUT_TOKENS))
-    sent = {
-        **body,
-        fmt.limit_field: limit,
-        "model": model.id,
-        "provider": host_rules(model, no_training=rules.no_training),
-    }
-    callers_effort = fmt.has_effort(body)
-    effort = fmt.effort(body) if callers_effort else choice.effort
-    if not callers_effort:
-        if rules.quick_answers:
-            effort = that_fits(effort, limit, model.efforts)
-        if effort is not None:
-            fmt.set_effort(sent, effort)
-    fmt.fit_thinking(sent, limit)
-    media = rules.media
-    fmt.prepare(sent, media)
-    payload = serialise(sent)
-    most = model.most_tokens(
-        len(payload) - media.sent_bytes + OVERHEAD_TOKENS,
-        media.images,
-        files=bool(media.needs - {"image"}),
-    )
-    held = model.worst_case(most, limit, hour_cache=b'"1h"' in payload)
-    decision = {
-        **rules.record,
-        "model": model.id,
-        "effort": effort,
-        "effort_set_by": "caller" if callers_effort else "heimdall" if effort else "provider",
-        "data_collection": data_rule(rules.no_training),
-        "held": nanos_to_usd(held),
-    }
-    session = None
-    if rules.session_key is not None:
-        was = rules.before
-        # The effort as chosen, so that one short answer does not lower the ones after it.
-        session = Session(
-            rules.session_key,
-            model.id,
-            choice.effort,
-            rules.task,
-            None if was is None else (was.model, was.effort, was.task),
-            rules.work,
-        )
-    return Plan(model.id, effort, payload, held, decision, session)
-
-
-def work_of(ask: Ask, pin: Pin | None, reading: Json) -> Work:
-    """What this request adds to the log of tasks."""
-    known = pin.task if pin else None
-    current = pin.task_id if pin else None
-    new = reading.get("new_task")
-    changed = known is not None and ask.task is not None and ask.task != known
-    starts = current is None or new is True or (new is None and changed)
-    started_as = None
-    if current is None:
-        started_as = "first"
-    elif starts and (uses := reading.get("uses_earlier_work")) is not None:
-        started_as = "next" if uses else "unrelated"
-    # Work goes on under its first kind. If that was not recognised, it may be later.
-    kind = ask.task if starts or known is None else None
-    by_reader = kind is not None and reading.get("task_from") == "reader"
-    return Work(
-        current=current,
-        starts=starts,
-        kind=kind,
-        started_as=started_as,
-        sure=reading["reader"]["share"] if by_reader else None,
-        said=not ask.turns.tool_result_last,
-        signs=_signs(ask, reading),
-        turns=ask.turns.assistant_turns,
-    )
-
-
-def _signs(ask: Ask, reading: Json) -> tuple[str, ...] | None:
-    """What this request shows about the answer before it."""
-    if not ask.turns.assistant_turns:
-        return None
-    # A fault reported as new work, such as "now fix the login page", is not about that answer.
-    complains = reading.get("complaint") and reading.get("new_task") is not True
-    return (*signs(ask.turns.steps), *([COMPLAINT] if complains else []))
-
-
-def replayed(earlier: Replay, stream: bool) -> Response:
-    return Response(
-        earlier.response,
-        media_type="text/event-stream" if stream else "application/json",
-        headers={
-            "Heimdall-Request-Id": str(earlier.request_id),
-            "Idempotency-Replayed": "true",
-        },
-    )
+        settings = load_settings()
+    except ConfigError as exc:
+        raise SystemExit(f"configuration error: {exc}") from exc
+    return create_app(settings)
 
 
 class OutcomeReport(BaseModel):
     model_config = ConfigDict(extra="forbid")
     source: Literal["tests", "user", "judge"]
     result: Literal["success", "failure"]
+
+
+# A plain OSError may be anything, so only its database forms are taken here; `db.connect`
+# turns the rest into ConnectionError.
+_BUSY = (ConnectionError, socket.gaierror, *(e for e in DB_ERRORS if e is not OSError))
 
 
 def create_app(settings: Settings) -> FastAPI:
@@ -209,6 +104,9 @@ def create_app(settings: Settings) -> FastAPI:
     table = None if settings.pool is None else Router(settings.pool)
     live = None if settings.catalog is None else LiveRouter(settings.catalog)
     models = settings.models
+    # For pricing a call. Found models are added and none is taken out, as a request may be midway.
+    priced = Priced(models)
+    wishes: Wishes | None = None
 
     def spawn[T](work: Coroutine[Any, Any, T]) -> asyncio.Task[T]:
         """Run work that must finish even if its request goes away."""
@@ -225,7 +123,7 @@ def create_app(settings: Settings) -> FastAPI:
         )
         try:
             await db.migrate(pool)
-            ledger = Ledger(pool, lease)
+            ledger = Ledger(pool, lease, settings.own_key_spend)
             access = Access(pool)
             limits = Limits(
                 settings.cap_nanos, settings.requests_per_minute, settings.concurrent_requests
@@ -236,35 +134,256 @@ def create_app(settings: Settings) -> FastAPI:
             )
             app.state.ledger = ledger
             app.state.access = access
-            app.state.preferences = PreferenceStore(pool)
+            app.state.preferences = PreferenceStore(pool, settings.own_key_spend)
+            app.state.connections = ConnectionStore(pool, settings.connection_secret)
+            backoff = settings.plan_backoff
+            plan_usage = PlanUsageStore(pool, backoff=backoff)
+            app.state.plan_usage = plan_usage
+            app.state.plan_backoff = backoff
+            app.state.offers = OfferStore(pool)
+            # Off with offer refresh, and then stored lists are not used either.
+            lists_on = (
+                settings.workspace_lists
+                and settings.offer_interval_s > 0
+                and app.state.connections.available
+            )
+            connection_service = ConnectionService(
+                app.state.connections,
+                app.state.offers,
+                app.state.plan_usage,
+                cards=settings.catalog.cards if settings.catalog is not None else (),
+                backoff=backoff,
+                lists=WorkspaceLists(pool) if lists_on else None,
+                base=settings.catalog,
+            )
+            app.state.connection_service = connection_service
             if live is None and await app.state.preferences.anyone_limits():
                 raise ConfigError(
                     "a workspace has its own model list, which HEIMDALL_POOL_FILE would ignore"
                 )
             if settings.sign_in is not None:
                 app.state.sign_in = SignIn(client, settings.sign_in)
-            app.state.reader = None
-            if settings.reader is not None and settings.catalog is not None:
-                app.state.reader = TaskReader(
+            reader = None
+            if settings.catalog is not None:
+                reader = make_readers(
                     client,
                     settings.provider_url,
                     settings.provider_key,
-                    settings.reader.model,
-                    settings.reader.input_usd_per_million,
+                    settings.reader,
+                    settings.reader_choices,
                     ledger,
                     settings.catalog.tasks,
                     spawn,
                 )
+            judge = None
+            if settings.judge is not None and settings.catalog is not None:
+                judge = Judge(
+                    client,
+                    settings.provider_url,
+                    settings.provider_key,
+                    settings.judge,
+                    pool,
+                    app.state.preferences,
+                    settings.catalog.tasks,
+                    spawn,
+                )
+            app.state.judge = judge
             rests = live or table
             assert rests is not None  # noqa: S101 - load_settings makes one of them
-            app.state.calls = Calls(ledger, provider, rests, settings.provider_timeout_s, spawn)
-            keeper = asyncio.create_task(keep_books(ledger, access, provider))
+
+            async def says_nothing_of_the_balance(plan: Plan) -> bool:
+                """A free call through a connection with no money left, answered or refused."""
+                return (
+                    plan.connection_paid_by == "use"
+                    and plan.connection_id is not None
+                    and isinstance(plan.pricing, Offer)
+                    and costs_nothing(plan.pricing)
+                    and proves_used_up(await plan_usage.get(plan.connection_id))
+                )
+
+            async def observe_refusal(plan: Plan, exc: ProviderRefused) -> bool:
+                if await says_nothing_of_the_balance(plan):
+                    return False
+                await record_call_refusal(
+                    plan_usage,
+                    connection_id=plan.connection_id,
+                    provider=plan.connection_provider,
+                    status=exc.status,
+                    reason=exc.reason,
+                    headers=exc.headers,
+                    body=exc.body,
+                    backoff=backoff,
+                )
+                return refusal_proves_used_up(
+                    plan.connection_provider, exc.status, exc.reason, exc.body
+                )
+
+            async def observe_success(
+                plan: Plan, usage: Mapping[str, Any], workspace: str | None
+            ) -> None:
+                if not await says_nothing_of_the_balance(plan):
+                    await record_call_success(
+                        plan_usage,
+                        connection_id=plan.connection_id,
+                        provider=plan.connection_provider,
+                    )
+                await record_serving_usage(
+                    plan_usage,
+                    connection_id=plan.connection_id,
+                    provider=plan.connection_provider,
+                    workspace=workspace,
+                    usage=usage,
+                )
+
+            calls = Calls(
+                ledger,
+                provider,
+                rests,
+                settings.provider_timeout_s,
+                spawn,
+                observe_refusal=observe_refusal,
+                observe_success=observe_success,
+                client=client,
+                idle_timeout_s=settings.provider_idle_s,
+                connections=connection_service,
+            )
+            app.state.answers = Answers(
+                ledger,
+                access,
+                app.state.preferences,
+                calls,
+                reader,
+                live,
+                table,
+                priced,
+                spawn,
+                connections=connection_service,
+                judge=judge,
+            )
+            interval_s = settings.offer_interval_s or DEFAULT_INTERVAL.total_seconds()
+            keys = {
+                name: key
+                for name, key in (
+                    ("openai", settings.openai_api_key),
+                    ("anthropic", settings.anthropic_api_key),
+                    ("google-ai-studio", settings.google_api_key),
+                )
+                if key is not None
+            }
+            sources = [
+                source for source in SOURCES if not source.needs_key or source.connection in keys
+            ]
+            refresher = Refresher(
+                pool,
+                sources,
+                client,
+                interval=timedelta(seconds=interval_s),
+                keys=keys,
+                references=lists_on,
+            )
+            app.state.refresher = refresher
+            plan_refresher = PlanUsageRefresher(
+                app.state.connections,
+                plan_usage,
+                client,
+                interval=timedelta(seconds=interval_s),
+                backoff=backoff,
+            )
+            app.state.plan_refresher = plan_refresher
+            finder = None
+            score_keeper = None
+            if live is not None and settings.catalog is not None:
+                router, choosing = live, wishes
+                assert choosing is not None  # noqa: S101 - made with the catalog
+
+                def take(found: Discovered) -> None:
+                    priced.update(found.routing.models)
+                    router.reload(found.routing)
+                    choosing.reload(found.choosable, found.routing.known, found.public)
+                    connection_service.set_cards(found.matching)
+
+                scored = settings.scores_url is not None and settings.scores_file is not None
+                rediscovery = Rediscovery(
+                    settings.catalog,
+                    app.state.offers,
+                    take,
+                    cards=read_cards(SCORECARD) if scored else (),
+                )
+
+                def take_scores(file: ScoreFile) -> None:
+                    rediscovery.set_scores(file)
+                    connection_service.set_scores(file)
+
+                if settings.scores_url is not None and settings.scores_file is not None:
+                    scores = ScoreFetch(
+                        settings.scores_url, settings.scores_file, client, take_scores
+                    )
+                await rediscovery.first_check()  # So that a restart loses no model.
+                if scored:  # It loads the kept file, without holding up the start.
+                    score_keeper = asyncio.create_task(scores.keep())
+                finder = asyncio.create_task(rediscovery.keep())
+            keeper = asyncio.create_task(
+                keep_books(
+                    ledger,
+                    access,
+                    provider,
+                    connections=connection_service,
+                    client=client,
+                    idle_timeout_s=settings.provider_idle_s,
+                )
+            )
+            offer_keeper = (
+                asyncio.create_task(keep_offers(refresher))
+                if settings.offer_interval_s > 0
+                else None
+            )
+            plan_keeper = (
+                asyncio.create_task(keep_plan_usage(plan_refresher))
+                if settings.offer_interval_s > 0
+                else None
+            )
+            list_keeper = (
+                asyncio.create_task(
+                    keep_workspace_lists(
+                        WorkspaceListRefresher(
+                            pool,
+                            app.state.connections,
+                            offers=app.state.offers,
+                            base=settings.catalog,
+                        )
+                    )
+                )
+                if lists_on
+                else None
+            )
             try:
                 yield
             finally:
                 keeper.cancel()
+                if score_keeper is not None:
+                    score_keeper.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await score_keeper
+                if list_keeper is not None:
+                    list_keeper.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await list_keeper
+                if finder is not None:
+                    finder.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await finder
+                if offer_keeper is not None:
+                    offer_keeper.cancel()
+                if plan_keeper is not None:
+                    plan_keeper.cancel()
                 with suppress(asyncio.CancelledError):
                     await keeper
+                if offer_keeper is not None:
+                    with suppress(asyncio.CancelledError):
+                        await offer_keeper
+                if plan_keeper is not None:
+                    with suppress(asyncio.CancelledError):
+                        await plan_keeper
                 if background:
                     await asyncio.wait(background, timeout=10)
         finally:
@@ -286,17 +405,38 @@ def create_app(settings: Settings) -> FastAPI:
             headers["Retry-After"] = str(exc.retry_after)
         return JSONResponse(body, status_code=exc.status, headers=headers)
 
+    wrong_keys = WrongKeys()
+
     @app.exception_handler(ApiError)
     async def on_api_error(request: Request, exc: ApiError) -> JSONResponse:
+        sent = request.headers.get("authorization") or request.headers.get("x-api-key")
+        if exc.code == "UNAUTHENTICATED" and sent:  # A wrong key, not a lapsed sign-in.
+            wait = wrong_keys.wrong(request.client.host if request.client else "")
+            if wait is not None:
+                await wrong_keys.hold_back()
+                message = "Too many wrong keys from this address. Try again later."
+                exc = ApiError(429, "TOO_MANY_WRONG_KEYS", message, retry_after=wait)
         return error(request, exc)
 
     @app.exception_handler(RequestValidationError)
     async def on_bad_input(request: Request, _: RequestValidationError) -> JSONResponse:
         return error(request, invalid("The request is not in the expected form."))
 
+    async def on_busy(request: Request, exc: Exception) -> JSONResponse:
+        """The database had no free connection, or did not answer in time. Model requests
+        handle this themselves once anything has been sent, so nothing here was billed."""
+        log.warning("database busy or unreachable: %s", type(exc).__name__)
+        return error(request, busy_reply())
+
+    for busy in _BUSY:
+        app.add_exception_handler(busy, on_busy)
+
     @app.exception_handler(Exception)
     async def on_unexpected(request: Request, _: Exception) -> JSONResponse:
         return error(request, ApiError(500, "INTERNAL", "Something went wrong.", billed="maybe"))
+
+    for bug in NOT_AN_OUTAGE:
+        app.add_exception_handler(bug, on_unexpected)
 
     async def key_used(
         authorization: Annotated[str, Header()] = "", x_api_key: Annotated[str, Header()] = ""
@@ -307,42 +447,95 @@ def create_app(settings: Settings) -> FastAPI:
 
     KeyUsed = Annotated[Key, Depends(key_used)]
 
-    async def workspace(key: KeyUsed) -> str:
-        return key.workspace
+    async def key_secret(
+        authorization: Annotated[str, Header()] = "", x_api_key: Annotated[str, Header()] = ""
+    ) -> str:
+        """The key itself, for model requests, which check and count it after the header check."""
+        return x_api_key or caller.bearer(authorization)
 
-    Workspace = Annotated[str, Depends(workspace)]
+    KeySecret = Annotated[str, Depends(key_secret)]
 
-    async def preferences(workspace_id: str) -> Preferences:
-        async with ledger_errors():
-            store: PreferenceStore = app.state.preferences
-            return await store.get(workspace_id)
+    async def calling_key(key: KeyUsed) -> Key:
+        if key.access == "read":
+            raise ApiError(403, "KEY_ONLY_READS", "This key can only read the log of requests.")
+        return key
+
+    CallingKey = Annotated[Key, Depends(calling_key)]
+
+    checked: tuple[float, bool] = (float("-inf"), False)
+    checking = asyncio.Lock()
 
     @app.get("/healthz")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
+    @app.get("/readyz")
+    async def ready() -> JSONResponse:
+        """Whether the database answers. Callers share one check a second, as anyone may ask."""
+        nonlocal checked
+        async with checking:
+            clock = asyncio.get_running_loop().time
+            if clock() - checked[0] >= 1:
+                try:
+                    async with asyncio.timeout(READY_S):
+                        await app.state.ledger.pool.fetchval("SELECT 1")
+                    checked = (clock(), True)
+                except (*ANY_DB_ERRORS, TimeoutError):
+                    checked = (clock(), False)
+        status = "ok" if checked[1] else "unavailable"
+        return JSONResponse({"status": status}, status_code=200 if checked[1] else 503)
+
     @app.get("/v1/usage")
-    async def usage(workspace_id: Workspace) -> dict[str, str]:
+    async def usage(key: KeyUsed) -> dict[str, Any]:
         try:
-            balance = await app.state.ledger.balance(workspace_id)
+            balance = await app.state.ledger.balance(key.workspace)
+            own = await key_usage(app.state.ledger.pool, key.id)
+            of_keys = (
+                await app.state.ledger.own_balance(key.workspace)
+                if settings.own_key_spend
+                else None
+            )
         except DB_ERRORS as exc:
             raise ledger_down() from exc
-        left = balance.cap_nanos - balance.held_nanos - balance.spent_nanos
         return {
             "currency": "USD",
             "cap": nanos_to_usd(balance.cap_nanos),
             "held": nanos_to_usd(balance.held_nanos),
             "spent": nanos_to_usd(balance.spent_nanos),
-            "remaining": nanos_to_usd(max(0, left)),
+            "remaining": nanos_to_usd(max(0, balance.left_nanos)),
+            "key": own,
+            **(
+                {}
+                if of_keys is None
+                else {
+                    "own_key": show_own_key(
+                        of_keys.limit_nanos, of_keys.held_nanos, of_keys.spent_nanos
+                    )
+                }
+            ),
         }
 
     @app.get("/v1/models")
-    async def list_models(workspace_id: Workspace) -> dict[str, Any]:
-        """What this workspace may ask for."""
+    async def list_models(key: KeyUsed) -> dict[str, Any]:
+        """What this key may ask for."""
         names = [AUTO, *models]
         if live is not None:
-            chosen = await preferences(workspace_id)
-            names = [*AUTO_NAMES, *live.allowed(chosen.rules)]
+            chosen = await app.state.answers.preferences(key)
+            service = app.state.connection_service
+            try:
+                policy = connection_policy_for(chosen, key)
+            except ApiError as exc:
+                if exc.code != "KEY_HAS_NO_CONNECTION":
+                    raise
+                reachable: set[str] | None = set()  # No request with this key is served.
+            else:
+                reachable = await servable(service, key.workspace, chosen.rules, policy)
+            if reachable is None:
+                names = [*AUTO_NAMES, *live.allowed(chosen.rules)]
+            else:
+                # The catalog's order, then what it does not route.
+                shared = [name for name in live.allowed(chosen.rules) if name in reachable]
+                names = [*AUTO_NAMES, *shared, *sorted(reachable - set(shared))]
         # One shape that both the OpenAI and the Anthropic clients can read.
         shown = [
             {
@@ -365,229 +558,63 @@ def create_app(settings: Settings) -> FastAPI:
         }
 
     @app.get("/v1/requests/{request_id}")
-    async def receipt(request_id: uuid.UUID, workspace_id: Workspace) -> dict[str, Any]:
+    async def receipt(request_id: uuid.UUID, key: KeyUsed) -> dict[str, Any]:
         async with ledger_errors():
-            found = await app.state.ledger.receipt(workspace_id, request_id)
+            found = await app.state.ledger.receipt(key.workspace, request_id, key.sees)
         if found is None:
             raise ApiError(404, "NOT_FOUND", "There is no such request.")
         return show_receipt(found)
 
     @app.get("/v1/requests/{request_id}/tasks")
-    async def task_log(request_id: uuid.UUID, workspace_id: Workspace) -> dict[str, Any]:
+    async def task_log(request_id: uuid.UUID, key: KeyUsed) -> dict[str, Any]:
         """Every piece of work in this request's conversation, and which models did it."""
         async with ledger_errors():
-            found = await app.state.ledger.tasks(workspace_id, request_id)
+            found = await app.state.ledger.tasks(key.workspace, request_id, key.sees)
         if found is None:
             raise ApiError(404, "NOT_FOUND", "There is no such request.")
         return show_tasks(found)
 
     @app.post("/v1/requests/{request_id}/outcome", status_code=204)
-    async def outcome(request_id: uuid.UUID, body: OutcomeReport, workspace_id: Workspace) -> None:
+    async def outcome(request_id: uuid.UUID, body: OutcomeReport, key: CallingKey) -> None:
         """Record how a request turned out, for later comparison and learning."""
         async with ledger_errors():
             known = await app.state.ledger.record_outcome(
-                workspace_id, request_id, body.source, body.result
+                key.workspace, request_id, body.source, body.result, key.sees
             )
         if not known:
             raise ApiError(404, "NOT_FOUND", "There is no such request.")
-
-    async def read_task(
-        live: LiveRouter, workspace_id: str, ask: Ask, wishes: Preferences, before: str | None
-    ) -> tuple[Ask, Json]:
-        """The task as the caller named it, or else as the reader sees it, if there is one.
-
-        `before` is the task until now. It stays unless the reader says that new work starts:
-        that is asked separately, because small follow-ups can look like another kind of work.
-        """
-        first = not ask.turns.assistant_turns
-        if ask.task is not None:
-            # Unknown when the conversation went on but its earlier work was never read.
-            new = None if before is None and not first else ask.task != before
-            return ask, {"task_from": "caller", "new_task": new, "task_before": before}
-        reader: TaskReader | None = app.state.reader
-        # A tool result continues the same work, so there is nothing new to read.
-        if reader is None or ask.model != AUTO or ask.turns.tool_result_last:
-            return ask, {}
-        live.decide(ask, None, wishes)  # Raises before the reading is paid for if nothing fits.
-        found = await reader.read(
-            workspace_id,
-            ask.turns.last_user_text,
-            ask.turns.earlier,
-            task=before,
-        )
-        if found is None:
-            return ask, {"reader": "failed"}
-        cost = None if found.cost_nanos is None else nanos_to_usd(found.cost_nanos)
-        said = {"model": found.model, "task": found.task, "share": found.share, "cost": cost}
-        new = True if first else found.new
-        shown = {
-            "reader": said,
-            "new_task": new,
-            "task_before": before,
-            "uses_earlier_work": None if first else found.uses_earlier,
-            "complaint": None if first else found.complaint,
-        }
-        task = before if before is not None and new is False else found.task
-        if task is None:
-            return ask, shown
-        return replace(ask, task=task), {**shown, "task_from": "reader"}
-
-    def shorter(names: Sequence[str]) -> list[str]:
-        more = len(names) - MOST_IGNORED
-        return [*names[:MOST_IGNORED], *([f"and {more} more"] if more > 0 else [])]
-
-    async def still_there(request: Request) -> None:
-        if await request.is_disconnected():
-            raise ApiError(499, "CANCELLED", "The caller left before anything was sent.")
-
-    async def generate(fmt: Format, request: Request, api_key: Key, key: str | None) -> Response:
-        workspace_id = api_key.workspace
-        if key is not None and not _KEY.fullmatch(key):
-            raise invalid("Idempotency-Key must be 1-200 characters.")
-        async with ledger_errors():
-            await app.state.access.admit(workspace_id)
-        task = request.headers.get("heimdall-task")
-        if task is not None and not _TASK.fullmatch(task):
-            raise invalid("Heimdall-Task must be lower-case letters, digits and hyphens.")
-        risk = request.headers.get("heimdall-risk", "normal")
-        if risk not in ("normal", "high"):
-            raise invalid("Heimdall-Risk must be 'normal' or 'high'.")
-        raw = await read_body(request)
-        body, ignored = parse(raw, fmt)
-        if fmt.name == "messages" and "anthropic-beta" in request.headers:
-            ignored = [*ignored, "anthropic-beta"]
-        about = json.dumps([fmt.name, task, risk]).encode()
-        digest = hashlib.sha256(about + b"\n" + raw).digest()
-        ledger: Ledger = app.state.ledger
-        stream = body.get("stream", False)
-        if key is not None:
-            async with ledger_errors():
-                earlier = await ledger.replay(workspace_id, key, digest)
-            if earlier is not None:
-                return replayed(earlier, stream)
-
-        asked = fmt.take_limit(body)
-        turns = fmt.turns(body)
-        wanted, setting = body["model"], None
-        if live is not None and wanted in AUTO_NAMES:
-            wanted, setting = AUTO, AUTO_NAMES[wanted]
-        # The same text can be written as is or escaped, which makes it up to six times longer.
-        size = (len(serialise(body)) if b"\\u" in raw else len(raw)) - turns.media_bytes
-        hour_cache = b'"1h"' in raw
-        ask = Ask(wanted, task, risk == "high", size, asked, turns, hour_cache, fmt.effort(body))
-        named = fmt.session_id(body) or caller.conversation(request.headers) or fmt.user_id(body)
-        own = caller.own_name(request.headers)
-        keys = session_keys(own, named, turns) if ask.model == AUTO else []
-        pin = before = None
-        # An answer before the first message is a greeting, not a conversation to go on with.
-        if turns.first_reply or (own is not None and turns.assistant_turns):
-            for place in keys:
-                async with ledger_errors():
-                    row = await ledger.session(workspace_id, place)
-                if row is not None:
-                    pin = Pin(**row)
-                    before = pin if place == keys[0] else None
-                    break
-        reading: Json = {}
-        wishes = await preferences(workspace_id)
-        if live is not None:
-            before_task = pin.task if pin else None
-            ask, reading = await read_task(live, workspace_id, ask, wishes, before_task)
-            if reading.get("reader"):  # Reading took a while, and the rules may have changed.
-                wishes = await preferences(workspace_id)
-            async with ledger_errors():
-                balance = await ledger.balance(workspace_id)
-            left = balance.cap_nanos - balance.held_nanos - balance.spent_nanos
-            chosen = live.decide(ask, pin, wishes, setting, left, balance.held_nanos)
-        else:
-            assert table is not None  # noqa: S101 - load_settings makes one of them
-            if wishes.limited:  # Saved by another server since this one started.
-                message = "This server cannot keep to this workspace's list of models."
-                raise ApiError(503, "LIST_NOT_SUPPORTED", message)
-            chosen = table.decide(ask, pin)
-        record = {
-            **chosen.record,
-            **reading,
-            "caller": caller.describe(request.headers),
-            "ignored_fields": shorter(ignored),
-        }
-        rules = PlanRules(
-            models,
-            wishes.no_training,
-            record,
-            keys[0] if keys else None,
-            before,
-            # Nothing new was said, so it is still the work it was, also under a newer key.
-            ask.task or (pin.task if pin else None),
-            live is not None,
-            fmt.media(body),
-            ask.input_tokens,
-            work_of(ask, pin, reading) if keys else None,
-        )
-        plan = make_plan(fmt, body, chosen.choice, asked, rules)
-
-        def backup(choice: Choice) -> Plan:
-            session = "switched" if chosen.session in ("stayed", "locked") else chosen.session
-            instead = {**record, "reason": "backup", "session": session}
-            if live is not None:
-                instead["expected_cost"] = live.expected_cost(choice, ask)
-            return make_plan(fmt, body, choice, asked, replace(rules, record=instead))
-
-        # Made only when needed, because each holds a full copy of the request.
-        backups = tuple(partial(backup, choice) for choice in chosen.backups)
-
-        async def allowed(model: str) -> bool:
-            """Asked again just before a backup is used: a refusal can take minutes to come."""
-            try:
-                now = await preferences(workspace_id)
-            except ApiError:
-                return False
-            if now.no_training and not wishes.no_training:
-                return False  # The backup would be sent under the old rule.
-            return customer_refuses(model, now.rules) is None
-
-        await still_there(request)
-        hold = Hold(uuid.uuid4(), uuid.uuid4(), api_key.id)
-        async with ledger_errors():
-            try:
-                claim = await ledger.reserve(
-                    workspace_id,
-                    plan.model,
-                    plan.held_nanos,
-                    digest,
-                    key,
-                    fmt.name,
-                    body["model"],
-                    plan.decision,
-                    plan.session,
-                    hold=hold,
-                )
-            except DB_ERRORS:
-                # It may have been saved all the same, and nothing will be sent for it.
-                spawn(book(lambda: ledger.undo(hold, plan.session)))
-                raise
-        if isinstance(claim, Replay):
-            return replayed(claim, stream)
-        call = Call(fmt, claim, plan, backups, key is not None, tuple(ignored), allowed)
-        calls: Calls = app.state.calls
-        return await (calls.stream(call, request) if stream else calls.whole(call))
 
     def mount(fmt: Format) -> None:
         @app.post(f"/v1{fmt.path}", name=fmt.name)
         async def endpoint(
             request: Request,
-            api_key: KeyUsed,
+            api_key: KeySecret,
             idempotency_key: Annotated[str | None, Header()] = None,
         ) -> Response:
-            return await generate(fmt, request, api_key, idempotency_key)
+            answers: Answers = app.state.answers
+            return await answers.answer(fmt, request, api_key, idempotency_key)
 
     for each in FORMATS:
         mount(each)
-    wishes = None
+    app.include_router(key_log_route(key_used, lambda: app.state.ledger))
+    app.include_router(key_usage_route(key_used, lambda: app.state.ledger))
     if settings.catalog is not None:
         known = settings.catalog.known
-        wishes = Wishes(lambda: app.state.preferences, settings.catalog.cards, known)
+        listed = Wishes(lambda: app.state.preferences, settings.catalog.cards, known)
+        wishes = listed
+        app.include_router(model_list_route(listed.shown))
     mailer = None
+    sign_up = None
+    if settings.sign_up_cap_nanos is not None:
+        sign_up = Limits(
+            settings.sign_up_cap_nanos, settings.requests_per_minute, settings.concurrent_requests
+        )
+
+    @app.get("/auth/options")
+    async def sign_in_options() -> dict[str, bool]:
+        """What the sign-in page can offer."""
+        return {"google": settings.sign_in is not None, "sign_up": sign_up is not None}
+
     if settings.sign_in is not None:
         if settings.mail is not None:
             mailer = Mailer(settings.mail, settings.sign_in.public_url)
@@ -596,8 +623,13 @@ def create_app(settings: Settings) -> FastAPI:
                 settings.sign_in,
                 lambda: app.state.access,
                 lambda: app.state.sign_in,
+                lambda: app.state.ledger,
                 mailer,
                 wishes,
+                sign_up,
+                lambda: app.state.connections,
+                lambda: app.state.plan_usage,
+                settings.own_key_spend,
             )
         )
     if settings.operator_key:

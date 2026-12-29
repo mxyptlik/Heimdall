@@ -1,7 +1,0 @@
-Browser tab: 7, Title: "Feature flags", URL: "http://127.0.0.1:3100/admin/flags".
-1 AXWebArea Feature flags, URL: 127.0.0.1:3100/admin/flags
-	2 container main
-		3 link Description: Heimdall, Value: 127.0.0.1:3100/
-		4 text Loading your page…
-
-The focused UI element is 1 AXWebArea Feature flags, URL: 127.0.0.1:3100/admin/flags

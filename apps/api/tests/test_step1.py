@@ -161,7 +161,11 @@ async def test_provider_failures(
 
 
 async def test_unknown_cost_counts_the_whole_hold(start: Start, upstream: Upstream) -> None:
-    upstream.cost = None
+    upstream.raw = (
+        b'{"id":"gen-1","object":"chat.completion","model":"test/model",'
+        b'"choices":[{"index":0,"message":{"role":"assistant","content":"hi"},'
+        b'"finish_reason":"stop"}]}'
+    )
     gateway = await start()
     assert (await gateway.chat("k")).status_code == 200
     assert (await gateway.usage())["spent"] == HOLD

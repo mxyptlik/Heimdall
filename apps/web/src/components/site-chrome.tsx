@@ -4,7 +4,7 @@ import { BrandMark } from './brand';
 import { NavigationLink } from './navigation-link';
 import { ThemeToggle } from './theme-toggle';
 import { SessionLinks } from './session-links';
-import { APP_VERSION } from '@/lib/site-links';
+import { REPO_URL } from '@/lib/site-links';
 
 interface NavItem {
   readonly href: string;
@@ -131,9 +131,8 @@ export function SiteChrome({
             </ul>
           </nav>
           <p>
-            Heimdall routes coding-agent, chat and RAG requests under your policy. Tools are
-            selected, never executed.{' '}
-            <span aria-label={`version ${APP_VERSION}`}>{APP_VERSION}</span>
+            Heimdall picks the best value model for the work, inside your rules. An early version.{' '}
+            <a href={REPO_URL}>Source code</a>
           </p>
         </div>
       </footer>

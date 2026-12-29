@@ -1,12 +1,14 @@
 # Heimdall voice and claim-evidence register
 
+> Written for the first gateway, removed on 2026-12-24. The voice still holds. The claims below do not: check them against `apps/api/README.md`.
+
 Updated 2026-09-27. This replaces the original green gateway identity after the founder approved the Precision optical bench world and centered panoramic composition. Product behavior, permissions and release decisions remain unchanged.
 
 ## Identity and promise
 
 Heimdall is a model gateway for application builders. The promise is **the right model for the work**, constrained by the caller's policy and available evidence. Show the request passing through deliberate choices, like light through an optical bench. Warm paper, orange optical mark, serif display lettering and restrained violet states belong to that idea.
 
-Primary action: **Start building** → /signup. Secondary action: **Read the docs** → /docs. Returning customers: **Open console** → /console. Explain the product before asking a visitor to understand its internal vocabulary. Console actions use verbs describing their actual effect: create an application, publish a policy, prepare a route, start a live invocation.
+Primary action: **Start building** → /docs/getting-started. Secondary action: **Explore the docs** → /docs. Returning customers: **Sign in** → /workspaces. Explain the product before asking a visitor to understand its internal vocabulary. Console actions use verbs describing their actual effect: create an application, publish a policy, prepare a route, start a live invocation.
 
 Voice: direct, precise and helpful. Describe what the user can accomplish, then explain the condition that matters. Avoid grandiose intelligence claims, jargon-heavy introductions, invented metrics, guaranteed savings or speed, developer task IDs in product copy and empty hype. Use warm, human language for recovery and empty states without joking about failures, security or costs.
 

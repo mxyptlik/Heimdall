@@ -118,9 +118,13 @@ async def place(
 
 
 async def current_task(ledger: Ledger, name: str) -> uuid.UUID:
-    spot = await ledger.session(name, SPOT)
-    assert spot is not None
-    found: uuid.UUID = spot["task_id"]
+    found = await ledger.pool.fetchval(
+        "SELECT task_id FROM core.requests"
+        " WHERE workspace_id = $1 AND task_id IS NOT NULL"
+        " ORDER BY created_at DESC, id DESC LIMIT 1",
+        name,
+    )
+    assert isinstance(found, uuid.UUID)
     return found
 
 

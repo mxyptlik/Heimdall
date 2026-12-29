@@ -1,5 +1,7 @@
 # Deployment and rollback runbook (FE060)
 
+> Written for the old TypeScript gateway, removed on 2026-12-24. The website parts still hold. For the server, see [CI and releases](../ci-cd.md) and the [API guide](../../apps/api/README.md).
+
 Status: the local build rehearsal and response-hardening checks pass. An actual
 staging deployment is **not** performed: it requires a target, domain and secret
 store, which are the FE075 input **FO-05**. This runbook is written so the

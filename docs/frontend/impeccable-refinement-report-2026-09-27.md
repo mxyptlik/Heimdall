@@ -39,6 +39,6 @@ Detailed commands, actual capture encodings/dimensions, source baseline, tests a
 
 ## Local preview
 
-[Preview](http://127.0.0.1:3100/) uses the isolated `.next-refinement-finish` production build and synthetic loopback fixture on 4181. Public pages render the real frontend; protected data are nonpersistent and writes fail 501. This preview is for design inspection. For real account/SDK/inference testing, use the [Git Bash startup guide](../local-development-git-bash.md) and [environment reference](../environment-variables.md), build against your actual gateway and keep origins/callbacks consistent. Do not treat this fixture preview as a live application run.
+[Preview](http://127.0.0.1:3100/) uses the isolated `.next-refinement-finish` production build and synthetic loopback fixture on 4181. Public pages render the real frontend; protected data are nonpersistent and writes fail 501. This preview is for design inspection. For real account/SDK/inference testing, use the [Git Bash startup guide](../history/local-development-git-bash.md) and [environment reference](../history/environment-variables.md), build against your actual gateway and keep origins/callbacks consistent. Do not treat this fixture preview as a live application run.
 
 Unrelated local work is preserved. No ignored environment file was read, credential entered, provider call made, budget increased, commit/push performed, release published or backend migration started.

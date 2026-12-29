@@ -12,13 +12,15 @@ import asyncpg
 import httpx
 import pytest
 
-from heimdall_api import db
+from heimdall_api import db, reader
 from heimdall_api.access import Access, Limits
+from heimdall_api.adapters import LOOKUP_PROVIDERS
 from heimdall_api.formats import FORMATS, Format
-from heimdall_api.ledger import Balance, Ledger
+from heimdall_api.ledger import Balance, Ending, Hold, Ledger
 from heimdall_api.ranking import load_tasks
 from heimdall_api.reader import (
     CUT_MARK,
+    LONGEST_PAUSE_S,
     MAX_CHARS,
     PAUSE_S,
     SURE_ENOUGH,
@@ -334,14 +336,30 @@ async def test_no_call_is_made_past_a_limit_and_the_reader_is_not_blamed(bench: 
     assert await bench.read() is not None
 
 
-async def test_a_single_slot_is_free_again_when_the_reading_returns(bench: Bench) -> None:
+async def test_a_single_slot_is_free_again_when_the_reading_returns(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
     await bench.limit(running=1)
+    # A long wait, so that a busy machine cannot turn a good reading into a given-up one.
+    bench.reader = bench.make(timeout_s=60)
     assert await bench.read() is not None
     assert await bench.read() is not None
     bench.maker.delay = 30
-    bench.reader = bench.make(timeout_s=1)
+    # The model is still given up on after 4 s. Everything left is for settling, so that how
+    # busy the machine is cannot decide whether `read` returns before the hold is settled.
+    monkeypatch.setattr(reader, "_ASKING_PART", 4 / 60)
+    settle = bench.ledger.settle_unknown
+
+    async def slow_settle(hold: Hold, ending: Ending) -> None:
+        await asyncio.sleep(1.5)  # `read` has to wait for this, not leave it running.
+        await settle(hold, ending)
+
+    monkeypatch.setattr(bench.ledger, "settle_unknown", slow_settle)
     assert await bench.read() is None
     assert (await bench.balance()).held_nanos == 0
+    bench.maker.delay = 0
+    monkeypatch.setattr(reader, "_ASKING_PART", 0.8)
+    assert await bench.read() is not None
 
 
 @pytest.mark.own_database
@@ -373,7 +391,17 @@ async def test_three_failures_pause_it_and_one_request_tries_again(bench: Bench)
     assert await asyncio.gather(*(bench.read() for _ in range(5))) == [None] * 5
     assert len(bench.maker.seen) == 4
 
-    bench.now += PAUSE_S
+    # Each trial that fails doubles the wait, up to a limit.
+    for wait in (2 * PAUSE_S, 4 * PAUSE_S, 8 * PAUSE_S, LONGEST_PAUSE_S, LONGEST_PAUSE_S):
+        before = len(bench.maker.seen)
+        bench.now += wait - 1
+        assert await bench.read() is None
+        assert len(bench.maker.seen) == before
+        bench.now += 1
+        assert await bench.read() is None
+        assert len(bench.maker.seen) == before + 1
+
+    bench.now += LONGEST_PAUSE_S
     bench.maker.status = 200
     assert await bench.read() is not None
     assert await bench.read() is not None
@@ -381,6 +409,19 @@ async def test_three_failures_pause_it_and_one_request_tries_again(bench: Bench)
     bench.maker.status = 429  # The count starts again from nothing.
     assert await bench.read() is None
     bench.maker.status = 200
+    assert await bench.read() is not None
+
+
+async def test_our_own_slow_database_does_not_pause_it(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def slow(*_: object, **__: object) -> None:
+        raise TimeoutError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(bench.ledger, "reserve", slow)
+        for _ in range(5):
+            assert await bench.read() is None
     assert await bench.read() is not None
 
 
@@ -441,7 +482,7 @@ async def test_receipts_and_book_keeping_cope_with_a_reading(bench: Bench) -> No
 
     # A reading whose cost is unknown has no provider id, so it is never asked about.
     await bench.pool.execute("UPDATE core.attempts SET next_lookup_at = now() - interval '1 hour'")
-    assert await bench.ledger.due_lookups() == []
+    assert await bench.ledger.due_lookups(LOOKUP_PROVIDERS) == []
 
     # One that a crash left behind is counted as spent by the sweep.
     before = (await bench.balance()).spent_nanos

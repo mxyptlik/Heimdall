@@ -21,9 +21,9 @@ function collect(dir: string, out: string[] = []): string[] {
 }
 
 describe('web boundary and route inventory (FE009)', () => {
-  it('never imports gateway internals or the upstream harness', () => {
+  it('never imports server code or the upstream harness', () => {
     const files = [...collect(join(WEB_ROOT, 'src')), join(WEB_ROOT, 'next.config.mjs')];
-    const forbidden = ['@heimdall/gateway', 'deepseek-harness', 'apps/gateway'];
+    const forbidden = ['deepseek-harness', 'apps/api'];
     for (const file of files) {
       const text = readFileSync(file, 'utf8');
       const imports = [
@@ -56,12 +56,10 @@ describe('web boundary and route inventory (FE009)', () => {
     const routes = [
       'src/app/layout.tsx',
       'src/app/page.tsx',
-      'src/app/console/page.tsx',
+      'src/app/workspaces/page.tsx',
       'src/app/docs/page.tsx',
       'src/app/models/page.tsx',
       'src/app/self-host/page.tsx',
-      'src/app/signin/page.tsx',
-      'src/app/signup/page.tsx',
       'src/app/support/page.tsx',
       'src/app/status/page.tsx',
       'src/app/changelog/page.tsx',

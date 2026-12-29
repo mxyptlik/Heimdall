@@ -6,18 +6,20 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Annotated, Any
 
-import asyncpg
 import httpx
 import pytest
 from fastapi import FastAPI, Header, Request
 from fastapi.responses import JSONResponse
 
 from heimdall_api import db
-from heimdall_api.access import Access, Limits, Person
+from heimdall_api.access import Access, Key, Limits, Person, digest
+from heimdall_api.connection_policy import ConnectionTarget
+from heimdall_api.db import DB_ERRORS
 from heimdall_api.errors import ApiError
 from heimdall_api.gates import Rules
 from heimdall_api.people import Wishes
 from heimdall_api.preferences import (
+    _WITH_BALANCE,
     Preferences,
     PreferenceStore,
     check,
@@ -162,10 +164,16 @@ async def test_the_default_is_any_model_and_balanced(world: World) -> None:
         "models_left": 5,
         "warnings": [],
         "no_longer_available": [],
+        "model_mode": "auto",
+        "pinned_model": None,
+        "connection_mode": "any",
+        "connection_targets": [],
     }
 
 
-async def test_a_put_replaces_everything(world: World) -> None:
+async def test_a_put_preserves_omitted_fields_and_replaces_given_ones(
+    world: World,
+) -> None:
     workspace = await world.workspace()
     body = {
         "setting": "save",
@@ -178,6 +186,7 @@ async def test_a_put_replaces_everything(world: World) -> None:
     assert reply.headers["cache-control"] == "no-store"
     saved = reply.json()
     assert saved["models"] == ["acme/big", "acme/small", "bolt/fast"]
+    assert saved["model_mode"] == "only"
     assert (saved["setting"], saved["models_left"], saved["warnings"]) == ("save", 3, [])
     assert (await world.get(workspace)).json() == saved
     found = await world.store.get(workspace)
@@ -191,9 +200,63 @@ async def test_a_put_replaces_everything(world: World) -> None:
     )
     assert row["updated_by"] == world.people[f"owner-{workspace}"].account_id
 
+    # A policy-only PUT keeps the setting, models, never-use list and privacy rule.
+    policy_only = await world.put(
+        workspace,
+        {
+            "connection_mode": "only",
+            "connection_targets": [{"kind": "provider", "id": "openai"}],
+        },
+    )
+    assert policy_only.status_code == 200, policy_only.text
+    kept = await world.store.get(workspace)
+    assert kept == Preferences(
+        setting="save",
+        models=frozenset({"bolt/fast", "acme/big", "acme/small"}),
+        blocked=frozenset({"cube/plain"}),
+        no_training=True,
+        connection_mode="only",
+        connection_targets=(ConnectionTarget("provider", "openai"),),
+    )
+
+    # An explicit blocked list still replaces the saved one; omitted fields stay.
     assert (await world.put(workspace, {"blocked": ["acme/big"]})).status_code == 200
-    assert await world.store.get(workspace) == chosen(blocked={"acme/big"})
+    assert await world.store.get(workspace) == Preferences(
+        setting="save",
+        models=frozenset({"bolt/fast", "acme/big", "acme/small"}),
+        blocked=frozenset({"acme/big"}),
+        no_training=True,
+        connection_mode="only",
+        connection_targets=(ConnectionTarget("provider", "openai"),),
+    )
     assert (await world.put(workspace, {})).status_code == 200
+    assert await world.store.get(workspace) == Preferences(
+        setting="save",
+        models=frozenset({"bolt/fast", "acme/big", "acme/small"}),
+        blocked=frozenset({"acme/big"}),
+        no_training=True,
+        connection_mode="only",
+        connection_targets=(ConnectionTarget("provider", "openai"),),
+    )
+    assert (await world.put(workspace, {"models": []})).status_code == 200
+    cleared = await world.store.get(workspace)
+    assert cleared.models == frozenset()
+    assert cleared.blocked == frozenset({"acme/big"})
+    assert cleared.no_training is True and cleared.setting == "save"
+
+    # Clearing every explicit restriction is possible by naming them all.
+    reset = await world.put(
+        workspace,
+        {
+            "setting": "balanced",
+            "models": [],
+            "blocked": [],
+            "no_training": False,
+            "connection_mode": "any",
+            "connection_targets": [],
+        },
+    )
+    assert reset.status_code == 200, reset.text
     assert await world.store.get(workspace) == Preferences()
 
 
@@ -294,13 +357,83 @@ async def test_an_outage_is_a_clean_503(world: World) -> None:
             await world.client.put(path, json={}, headers=OPERATOR),
         ):
             assert (reply.status_code, reply.json()["code"]) == (503, "DATABASE_UNAVAILABLE")
-        with pytest.raises((OSError, asyncpg.PostgresError, asyncpg.InterfaceError)):
+        with pytest.raises(DB_ERRORS):
             await world.store.get(workspace)
     finally:
         await world.database.restore()
 
 
 # --- Refusals and warnings -------------------------------------------------------------------
+
+
+async def test_with_balance_fetches_the_saved_conversation_too(world: World) -> None:
+    workspace = await world.workspace()
+    pool = world.access._pool
+    chosen = Preferences(setting="save", models=frozenset({"acme/big", "acme/small"}))
+    await world.store.save(workspace, chosen)
+    key_id = await pool.fetchval(
+        "INSERT INTO core.api_keys (workspace_id, name, digest, ending)"
+        " VALUES ($1, 'app', $2, 'xxxx') RETURNING id",
+        workspace,
+        digest("a-key"),
+    )
+    key = Key(key_id, workspace)
+    older, newer, task_id = b"o" * 32, b"n" * 32, uuid.uuid4()
+    await pool.execute(
+        "INSERT INTO core.tasks (id, workspace_id, conversation, number, messages)"
+        " VALUES ($1, $2, $3, 1, 0)",
+        task_id,
+        workspace,
+        uuid.uuid4(),
+    )
+    await pool.execute(
+        "INSERT INTO core.sessions"
+        " (workspace_id, key, model, effort, task, task_id, used_at)"
+        " VALUES ($1, $2, 'acme/big', 'high', 'write-code', $3, now() - interval '5 seconds')",
+        workspace,
+        older,
+        task_id,
+    )
+    await pool.execute(
+        "INSERT INTO core.sessions (workspace_id, key, model, effort, task, task_id)"
+        " VALUES ($1, $2, 'acme/small', 'low', 'chat', $3)",
+        workspace,
+        newer,
+        task_id,
+    )
+    got, balance, saved = await world.store.with_balance(key, [newer, older])
+    assert got == chosen and balance.cap_nanos == 1 and balance.left_nanos == 1
+    assert saved is not None
+    pin, under = saved
+    assert (under, pin.model, pin.effort, pin.task) == (newer, "acme/small", "low", "chat")
+    assert pin.task_id == task_id and pin.idle_seconds >= 0
+    _, _, again = await world.store.with_balance(key, [older, newer])
+    assert again is not None and (again[1], again[0].model) == (older, "acme/big")
+    _, _, none = await world.store.with_balance(key, [b"x" * 32])
+    assert none is None
+
+
+async def test_with_balance_without_a_conversation_does_not_scan_the_sessions(
+    world: World,
+) -> None:
+    workspace = await world.workspace()
+    pool = world.access._pool
+    key_id = await pool.fetchval(
+        "INSERT INTO core.api_keys (workspace_id, name, digest, ending)"
+        " VALUES ($1, 'app', $2, 'xxxx') RETURNING id",
+        workspace,
+        digest("another-key"),
+    )
+    key = Key(key_id, workspace)
+    got, balance, saved = await world.store.with_balance(key)
+    assert got == Preferences() and balance.cap_nanos == 1 and saved is None
+    _, _, empty = await world.store.with_balance(key, [])
+    assert empty is None
+    plan = await pool.fetch(
+        "EXPLAIN (ANALYZE, COSTS OFF) " + _WITH_BALANCE, workspace, key_id, [], False
+    )
+    lines = [row[0] for row in plan]
+    assert not [line for line in lines if "sessions" in line and "never executed" not in line]
 
 
 @pytest.mark.parametrize(
@@ -356,3 +489,109 @@ def test_nothing_chosen_means_nothing_to_warn_about() -> None:
 def test_free_models_count_as_the_same_price() -> None:
     free = [card("acme/a", 0), card("bolt/b", 0)]
     assert codes(check(chosen(models={"acme/a", "bolt/b"}), free)) == {"SIMILAR_PRICES"}
+
+
+# --- Saved targets that no longer exist, and versions shared with older servers ---------------
+
+GONE = {"kind": "provider", "id": "retired"}
+LOST_GROUP = {"kind": "provider_group", "id": "lost"}
+OPENAI = {"kind": "provider", "id": "openai"}
+
+
+async def with_targets(world: World, mode: str, *targets: Json) -> str:
+    """A workspace that saved targets this server no longer knows."""
+    workspace = await world.workspace()
+    saved = Preferences(connection_mode=mode, connection_targets=tuple(targets))  # type: ignore[arg-type]
+    await world.store.save(workspace, saved)
+    return workspace
+
+
+@pytest.mark.parametrize("mode", ["only", "prefer"])
+async def test_a_target_that_is_gone_does_not_stop_other_settings(world: World, mode: str) -> None:
+    workspace = await with_targets(world, mode, GONE, LOST_GROUP)
+    for path, headers in (
+        (f"/v1/workspaces/{workspace}/routing", {"who": f"owner-{workspace}"}),
+        (f"/v1/operator/workspaces/{workspace}/routing", OPERATOR),
+    ):
+        reply = await world.client.put(path, json={"setting": "save"}, headers=headers)
+        assert reply.status_code == 200, reply.text
+        assert reply.json()["connection_mode"] == mode
+        assert reply.json()["connection_targets"] == [GONE, LOST_GROUP]
+    kept = (await world.store.get(workspace)).connection_policy
+    # An "only" list whose targets are all gone allows nothing. It never becomes "any".
+    assert kept.allowed_providers == (frozenset() if mode == "only" else None)
+
+
+async def test_a_gone_target_may_stay_in_a_changed_list_or_be_removed(world: World) -> None:
+    workspace = await with_targets(world, "only", GONE)
+    for targets in ([OPENAI, GONE], [GONE, OPENAI], [OPENAI]):
+        reply = await world.put(workspace, {"connection_targets": targets})
+        assert reply.status_code == 200, reply.text
+        assert reply.json()["connection_targets"] == targets
+    # Once removed it is new again.
+    assert (await world.put(workspace, {"connection_targets": [GONE]})).status_code == 400
+
+
+@pytest.mark.parametrize(
+    "added",
+    [
+        {"kind": "provider", "id": "another"},
+        LOST_GROUP,
+        {"kind": "provider_group", "id": "retired"},
+    ],
+)
+async def test_a_new_unknown_target_is_still_refused(world: World, added: Json) -> None:
+    workspace = await with_targets(world, "only", GONE)
+    reply = await world.put(workspace, {"connection_targets": [GONE, added]})
+    assert (reply.status_code, reply.json()["code"]) == (400, "INVALID_REQUEST")
+    assert [t.as_dict() for t in (await world.store.get(workspace)).connection_targets] == [GONE]
+
+
+async def test_clearing_every_target_of_an_only_list_is_refused(world: World) -> None:
+    workspace = await with_targets(world, "only", GONE)
+    assert (await world.put(workspace, {"connection_targets": []})).status_code == 400
+    assert (await world.store.get(workspace)).connection_mode == "only"
+
+
+async def older_server_takes(world: World, workspace: str, version: str | None) -> bool:
+    """The rule of servers from d961f70: a row's version is always its `updated_at`."""
+    when = await world.access._pool.fetchval(
+        "SELECT updated_at FROM core.preferences WHERE workspace_id = $1", workspace
+    )
+    return version == (None if when is None else when.isoformat())
+
+
+async def choose_reader(world: World, workspace: str) -> None:
+    async with world.store.changing(workspace) as conn:
+        await world.store.save_reader(workspace, "off", None, conn)
+
+
+async def test_older_and_newer_servers_agree_after_a_decision_model_save(world: World) -> None:
+    workspace = await world.workspace()
+    await choose_reader(world, workspace)
+    shown = (await world.get(workspace)).json()["version"]
+    # Read here, saved there.
+    assert await older_server_takes(world, workspace, shown)
+    # Read there, saved here.
+    old = "1970-01-01T00:00:00+00:00"
+    reply = await world.put(workspace, {"setting": "save", "version": old})
+    assert reply.status_code == 200, reply.text
+    # That was a real save, so both forms from before it are now stale.
+    for stale in (shown, old, None):
+        lost = await world.put(workspace, {"setting": "best", "version": stale})
+        assert (lost.status_code, lost.json()["code"]) == (409, "CHANGED_MEANWHILE")
+
+
+async def test_a_form_from_before_the_decision_model_row_is_not_stale(world: World) -> None:
+    workspace = await world.workspace()
+    await choose_reader(world, workspace)
+    reply = await world.put(workspace, {"setting": "save", "version": None})
+    assert reply.status_code == 200, reply.text
+
+
+async def test_the_marker_version_does_not_pass_for_a_real_save(world: World) -> None:
+    workspace = await world.workspace()
+    await world.put(workspace, {"setting": "save"})
+    for stale in ("1970-01-01T00:00:00+00:00", None):
+        lost = await world.put(workspace, {"setting": "best", "version": stale})
+        assert lost.status_code == 409

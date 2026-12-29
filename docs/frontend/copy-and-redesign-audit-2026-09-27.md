@@ -2,7 +2,7 @@
 
 Date: 2026-09-27. Purpose: evidence for the founder-requested complete redesign and copy rewrite. This is a source/presentation review, not a new backend security audit or a claim that authenticated live workflows have passed.
 
-Implementation instruction: [complete redesign master prompt](../../REDESIGN_HEIMDALL_MASTER_PROMPT.md).
+Implementation instruction: [complete redesign master prompt](../history/REDESIGN_HEIMDALL_MASTER_PROMPT.md).
 
 ## Founder direction
 

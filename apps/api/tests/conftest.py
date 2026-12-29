@@ -112,6 +112,8 @@ class Upstream:
     """Given the path and request, the stream to send. An Event pauses until it is set."""
     decide: Callable[[str], dict[str, Any]] | None = None
     """The answers of a decision model, given the text it was shown."""
+    host_name: str | None = None
+    """Which host a decision model says answered, if it says."""
     lookups: dict[str, Any] = field(default_factory=dict)
     looked_up: list[str] = field(default_factory=list)
     calls: list[dict[str, Any]] = field(default_factory=list)
@@ -176,6 +178,9 @@ class Upstream:
         if self.decide is not None and "questions" in request:
             said = {"model": "maker/decider-1", "answers": self.decide(request["state"])}
             said["usage"] = {"cost": 0, "input_tokens": 9}
+            if self.host_name is not None:
+                said["provider"] = self.host_name
+                said["model"] = request["model"]  # The judge accepts no other.
             await self._reply(send, 200, json.dumps(said).encode())
             return
         if self.script is None or self.status != 200:
@@ -443,6 +448,7 @@ async def launch(
         "OPENROUTER_API_KEY": "stand-in",
         "HEIMDALL_WORKSPACE_ID": workspace,
         "HEIMDALL_CAP_USD": "1",
+        "HEIMDALL_OFFER_INTERVAL_S": "0",
         "HEIMDALL_POOL_FILE": str(pool),
         "HEIMDALL_PROVIDER_URL": upstream.url,
         "HEIMDALL_PROVIDER_TIMEOUT_S": "40",
@@ -518,8 +524,14 @@ async def start(
     if not own:
         await wipe(database)  # Tests that start their own server leave their rows behind.
 
-    async def begin(cap: str | None = None, timeout: str | None = None) -> Gateway:
-        chosen = {"HEIMDALL_CAP_USD": cap, "HEIMDALL_PROVIDER_TIMEOUT_S": timeout}
+    async def begin(
+        cap: str | None = None, timeout: str | None = None, sign_up: str | None = None
+    ) -> Gateway:
+        chosen = {
+            "HEIMDALL_CAP_USD": cap,
+            "HEIMDALL_PROVIDER_TIMEOUT_S": timeout,
+            "HEIMDALL_SIGN_UP_CAP_USD": sign_up,
+        }
         extra = {k: v for k, v in chosen.items() if v is not None}
         if own or extra:
             gateway = await launch(tmp_path, database, upstream, workspace, extra)

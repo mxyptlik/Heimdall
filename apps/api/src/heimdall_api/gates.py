@@ -11,7 +11,10 @@ from datetime import date
 from functools import cache
 from typing import Any, Literal
 
-Strength = Literal["never", "not_now", "rather_not"]
+Strength = Literal["never", "not_now", "rather_not", "note"]
+UNPROVEN = "not_yet_proven"
+"""A found model nobody has tested. It holds nothing against it, but price alone never picks it
+over a tested one."""
 MARGIN = 0.9
 """Token counts are guesses, so leave a tenth of the context window free."""
 WORST_UPTIME = 90.0
@@ -90,7 +93,14 @@ def find_replaced(cards: Iterable[Mapping[str, Any]]) -> dict[str, str]:
     """Models with a newer release of the same line that is not a preview."""
     lines: dict[str, list[tuple[str, str]]] = {}
     for card in cards:
-        if card["released"] and card["variant"] is None and not is_trial(card["model_id"]):
+        # A card made from an offer is no proof that older models are behind.
+        proven = not card.get("generated")
+        if (
+            proven
+            and card["released"]
+            and card["variant"] is None
+            and not is_trial(card["model_id"])
+        ):
             lines.setdefault(line_of(card["model_id"]), []).append(
                 (card["released"], card["model_id"])
             )
@@ -111,7 +121,8 @@ def most_it_could_cost(card: Mapping[str, Any], needs: Needs) -> float | None:
     price = card["price_usd_per_million"]
     if price["input"] is None or price["output"] is None:
         return None
-    dearest = [price, *[p for p in price["long_prompt"] if needs.input_tokens > p["above_tokens"]]]
+    # A card's above_tokens is the shortest prompt that pays the price.
+    dearest = [price, *[p for p in price["long_prompt"] if needs.input_tokens >= p["above_tokens"]]]
     read = max(max(p["input"], p.get("cache_write") or 0) for p in dearest)
     return float(
         (needs.input_tokens * read + needs.output_tokens * max(p["output"] for p in dearest)) / 1e6
@@ -160,7 +171,10 @@ def reasons(card: Mapping[str, Any], needs: Needs, rules: Rules, state: State) -
     add(model in state.resting, "failed_a_moment_ago", "not_now")
     fresh = (state.today - date.fromisoformat(card["read_on"])).days <= HEALTH_LASTS_DAYS
     add(fresh and bool(known) and max(known) < WORST_UPTIME, "unreliable_today", "not_now")
-    add(fresh and not known, "health_unknown", "rather_not")
+    # Found models never have hosts, so this would hold them back for ever.
+    generated = bool(card.get("generated"))
+    add(fresh and not known and not generated, "health_unknown", "rather_not")
+    add(generated and not card["scores"], UNPROVEN, "note")
     # Someone who lists a model by name wants that one, old or unfinished as it may be.
     chosen, newer = model in rules.models, state.replaced.get(model)
     better = newer is not None and customer_refuses(newer, rules) is None

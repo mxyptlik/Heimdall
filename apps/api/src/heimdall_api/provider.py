@@ -3,12 +3,14 @@
 import asyncio
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
 import httpx
 
+from .bounded import Unreadable, decoded, fetch
 from .formats import Format, clean_text, cost_nanos
 from .ledger import Usage
 from .money import NANOS
@@ -26,17 +28,65 @@ _GENERATION = re.compile(r"gen-[0-9A-Za-z-]{1,120}")
 MAX_REPLY_BYTES = 64 * 1024 * 1024
 
 
+# Error types and codes by which a provider says the account has no money left.
+_NO_CREDIT = frozenset(
+    {
+        "billing_error",
+        "credit_balance_exhausted",
+        "credits_exhausted",
+        "creditserror",
+        "insufficient_balance",
+        "insufficient_credits",
+        "insufficient_funds",
+        "insufficient_quota",
+        "payment_required",
+    }
+)
+
+
+def payment_status(status: int, body: bytes) -> int:
+    """402 when the error's type or code says that money ran out, else the status as sent.
+
+    Only those two fields count: a message may repeat the caller's own words.
+    """
+    if status not in (400, 401, 403):
+        return status
+    try:
+        data = json.loads(body)
+        if isinstance(data, list):  # Google's OpenAI-style address wraps it in a list.
+            data = data[0]
+        error = data["error"]
+        said = (error.get("type"), error.get("code"))
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError, RecursionError):
+        return status
+    known = any(isinstance(word, str) and word.lower() in _NO_CREDIT for word in said)
+    return 402 if known else status
+
+
 class ProviderRefused(Exception):
     """Certainly not billed."""
 
+    said: str | None
+    """The reason once checked for repeating; set by `refusal.said_by`, absent until then."""
+
     def __init__(
-        self, status: int | None, reason: str | None = None, *, privacy: bool = False
+        self,
+        status: int | None,
+        reason: str | None = None,
+        *,
+        privacy: bool = False,
+        headers: Mapping[str, str] | None = None,
+        body: bytes | None = None,
     ) -> None:
         super().__init__("provider refused the call")
         self.status = status
         self.reason = reason
         self.privacy = privacy
         """Whether the privacy rule left the model without a host."""
+        self.headers = {str(name).lower(): str(value) for name, value in (headers or {}).items()}
+        """Provider response headers, for limit-observation metadata such as Retry-After."""
+        self.body = body
+        """The provider's error body for limit classification only. Never logged or stored raw."""
 
 
 class ProviderUncertain(Exception):
@@ -94,12 +144,25 @@ def host_rules(model: Model, *, no_training: bool) -> dict[str, Any]:
 
 class OpenRouter:
     def __init__(
-        self, client: httpx.AsyncClient, base_url: str, key: str, idle_timeout_s: float
+        self,
+        client: httpx.AsyncClient,
+        base_url: str,
+        key: str,
+        idle_timeout_s: float,
+        *,
+        headers: dict[str, str] | None = None,
+        extra_headers: dict[str, str] | None = None,
+        look_up_cost: bool = True,
+        clean_body: bool = False,
     ) -> None:
         self._client = client
         self._base = base_url
-        self._headers = {"Authorization": f"Bearer {key}"}
+        self._headers = {"Authorization": f"Bearer {key}"} if headers is None else dict(headers)
+        if extra_headers:
+            self._headers.update(extra_headers)
         self._idle = idle_timeout_s
+        self._look_up_cost = look_up_cost
+        self._clean_body = clean_body
 
     async def open(
         self, fmt: Format, body: bytes, *, stream: bool, sent: asyncio.Event | None = None
@@ -114,12 +177,16 @@ class OpenRouter:
             if step.endswith("send_request_headers.started"):
                 started.set()
 
+        if self._clean_body:
+            payload = _without_openrouter_rules(body)
+        else:
+            payload = body
         # Without streaming nothing arrives until the end, so only the overall limit applies.
         timeout = httpx.Timeout(self._idle if stream else None, connect=10, pool=30)
         request = self._client.build_request(
             "POST",
             self._base + fmt.path,
-            content=body,
+            content=payload,
             headers={
                 **self._headers,
                 "Content-Type": "application/json",
@@ -139,8 +206,9 @@ class OpenRouter:
         status = reply.status_code
         if status == 200:
             return Upstream(reply, generation)
+        reply_headers = dict(reply.headers)
         try:
-            content = await read_all(reply) if status in {*_EXPLAINED, 404, 502} else b""
+            content = await read_all(reply) if status in {*REFUSED, 502} else b""
         except ProviderUncertain:
             content = b""
         finally:
@@ -149,20 +217,35 @@ class OpenRouter:
         if never_ran and (status < 500 or generation is None):
             reason = reason_given(content)
             if status == 404:
-                raise ProviderRefused(404, privacy=bool(_PRIVACY.search(reason or "")))
-            raise ProviderRefused(status, reason if status in _EXPLAINED else None)
+                raise ProviderRefused(
+                    404,
+                    privacy=bool(_PRIVACY.search(reason or "")),
+                    headers=reply_headers,
+                    body=content or None,
+                )
+            raise ProviderRefused(
+                status,
+                reason if status in _EXPLAINED else None,
+                headers=reply_headers,
+                body=content or None,
+            )
         raise ProviderUncertain(generation)
 
     async def look_up(self, generation_id: str) -> Usage | None:
         """Ask what a finished call really cost. None means not known yet."""
+        if not self._look_up_cost:
+            return None
         try:
-            reply = await self._client.get(
+            reply, content = await fetch(
+                self._client,
+                "GET",
                 f"{self._base}/generation",
+                MAX_REPLY_BYTES,
                 params={"id": generation_id},
                 headers=self._headers,
                 timeout=20,
             )
-            data = json.loads(reply.content, parse_float=Decimal)["data"]
+            data = json.loads(content or b"", parse_float=Decimal)["data"]
             cost = cost_nanos(data["total_cost"])
         except (httpx.HTTPError, ValueError, KeyError, TypeError, RecursionError):
             return None
@@ -183,13 +266,26 @@ class OpenRouter:
         )
 
 
+def _without_openrouter_rules(body: bytes) -> bytes:
+    """OpenRouter-only routing fields are not understood by other providers."""
+    try:
+        data = json.loads(body)
+    except (ValueError, TypeError, RecursionError):
+        return body
+    if not isinstance(data, dict):
+        return body
+    if "provider" in data or "plugins" in data:
+        data.pop("provider", None)
+        data.pop("plugins", None)
+        return json.dumps(data, separators=(",", ":")).encode()
+    return body
+
+
 async def read_all(reply: httpx.Response) -> bytes:
     content = bytearray()
     try:
-        async for chunk in reply.aiter_bytes():
+        async for chunk in decoded(reply, MAX_REPLY_BYTES):
             content += chunk
-            if len(content) > MAX_REPLY_BYTES:
-                raise ProviderUncertain
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, Unreadable) as exc:
         raise ProviderUncertain from exc
     return bytes(content)

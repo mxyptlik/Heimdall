@@ -5,6 +5,7 @@ description = "Heimdall gateway: routes AI requests under a hard spending cap"
 requires-python = ">=3.12"
 dependencies = [
   "asyncpg>=0.31,<0.32",
+  "cryptography>=51,<52",
   "fastapi>=0.135,<0.136",
   "httpx>=0.28,<0.29",
   "pydantic>=2.12,<3",

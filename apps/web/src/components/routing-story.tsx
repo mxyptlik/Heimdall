@@ -5,33 +5,33 @@ import { useEffect, useId, useRef, useState } from 'react';
 const stages = [
   {
     label: 'Request',
-    title: 'Describe the work.',
-    text: 'Send messages, a workload profile and your policy. Add a tool catalog only when the application needs tool selection.',
-    evidence: 'Messages + profile + policy',
+    title: 'Your agent asks as usual.',
+    text: 'It sends the same request it would send to OpenAI or Anthropic, with the model name auto.',
+    evidence: 'An ordinary request',
   },
   {
-    label: 'Constraints',
-    title: 'Keep the hard requirements.',
-    text: 'Capabilities, context capacity and policy requirements remove unsuitable candidates before ranking. A lower price cannot bypass the quality floor.',
-    evidence: 'Excluded: missing capability · insufficient evidence',
+    label: 'Rules',
+    title: 'Models that cannot do it are left out.',
+    text: 'Gone are models you do not allow, models that cannot use your tools or read your images, and models too small for the text.',
+    evidence: 'Left out: not allowed · too small · no tool support',
   },
   {
-    label: 'Selection',
-    title: 'Choose an eligible route.',
-    text: 'Among eligible candidates, rank by expected total cost using price and workload evidence. Continuing coding work retains an eligible model by default.',
-    evidence: 'Eligible candidate selected under the policy',
+    label: 'Choice',
+    title: 'The best value one is chosen.',
+    text: 'Weak models for this kind of work are dropped. Among those close to the best, Heimdall takes the cheapest. A conversation stays on its model unless there is a good reason to move.',
+    evidence: 'Good enough for the work, then cheapest',
   },
   {
-    label: 'Tools',
-    title: 'Expose only authorized tools.',
-    text: 'When requested, Heimdall narrows the caller’s authorized tool catalog. A chat or RAG request can skip this step. Your application executes tool calls.',
-    evidence: 'Optional visibility filter · no tool execution',
+    label: 'Budget',
+    title: 'The money is checked first.',
+    text: 'Heimdall sets aside the most the call could cost. If that would pass a limit, nothing is sent and nothing is spent.',
+    evidence: 'Checked against the key and the workspace',
   },
   {
     label: 'Response',
-    title: 'Return the answer and decision.',
-    text: 'Invoke the selected model and return the native decision context. Activity distinguishes the selected and actual candidate, reasons, attempts and cost certainty.',
-    evidence: 'Response + reasons + attempt context',
+    title: 'You get the answer, and the reason.',
+    text: 'The answer comes back in the format your agent expects. The log shows which model answered, why, and what it cost.',
+    evidence: 'Answer + model + reason + cost',
   },
 ] as const;
 
@@ -96,7 +96,7 @@ export function RoutingStory({
 
   const filtered = stage === null || stage >= 1;
   const selected = stage === null || stage >= 2;
-  const tools = stage === null || stage >= 3;
+  const budget = stage === null || stage >= 3;
   const response = stage === null || stage >= 4;
 
   // Disjoint variants: a base utility plus a `max-` override of a different utility
@@ -196,7 +196,7 @@ export function RoutingStory({
             strokeLinecap="round"
             pathLength="1"
           />
-          <g className={`${fade} ${dimOnly}`} data-part="tools" data-visible={tools}>
+          <g className={`${fade} ${dimOnly}`} data-part="budget" data-visible={budget}>
             <rect
               x="402"
               y="172"
@@ -225,13 +225,13 @@ export function RoutingStory({
               Request
             </text>
             <text x="96" y="142">
-              Constraints
+              Rules
             </text>
             <text x="270" y="234">
-              Eligible model
+              Best value
             </text>
             <text x="390" y="246">
-              Tools?
+              Budget
             </text>
             <text x="469" y="150">
               Response
@@ -240,12 +240,11 @@ export function RoutingStory({
         </svg>
         <p className="min-h-[3em] font-semibold">
           {stage === null
-            ? 'Request → constraints → eligible model → optional tools → response and decision'
+            ? 'Request → rules → best value model → budget → answer and reason'
             : stages[stage]?.evidence}
         </p>
         <p className="mt-5 text-[0.75rem] text-muted">
-          Illustrative sequence. Not a live route, benchmark or provider call. Tools remain in your
-          application’s execution boundary.
+          Illustrative sequence. Not a live request. Your application runs its own tools.
         </p>
       </div>
       <ol ref={listRef} className="m-0 list-none p-0">

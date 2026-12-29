@@ -12,6 +12,29 @@ from heimdall_api.sse import Splitter, data_of
 from .conftest import POOL
 
 
+def test_score_file_settings(tmp_path: Path) -> None:
+    good = {
+        "HEIMDALL_DATABASE_URL": "postgresql://localhost/x",
+        "HEIMDALL_API_KEY": "k" * 24,
+        "HEIMDALL_WORKSPACE_ID": "w",
+        "HEIMDALL_CAP_USD": "1",
+        "OPENROUTER_API_KEY": "p",
+    }
+    off = load_settings({**good, "HEIMDALL_SCORES_FILE": "relative"})
+    assert (off.scores_url, off.scores_file) == (None, None)
+    url = {**good, "HEIMDALL_SCORES_URL": "https://scores.example/s.json?token=hidden"}
+    on = load_settings(url)
+    assert on.scores_file is not None and on.scores_file.name == "scores.json"
+    assert "hidden" not in repr(on)
+    for change in (
+        {"HEIMDALL_SCORES_URL": "http://scores.example/s.json"},
+        {"HEIMDALL_SCORES_FILE": "relative"},
+        {"HEIMDALL_SCORES_FILE": str(tmp_path)},
+    ):
+        with pytest.raises(ConfigError):
+            load_settings({**url, **change})
+
+
 def test_money_is_exact_and_holds_round_up() -> None:
     assert usd_to_nanos("0.1") + usd_to_nanos("0.2") == usd_to_nanos("0.3")
     assert usd_to_nanos("0.0000000001", round_up=True) == 1
@@ -79,11 +102,11 @@ def test_settings_fail_closed(tmp_path: Path) -> None:
 
 def test_long_prompts_are_held_at_the_long_prompt_price() -> None:
     haiku = load_pool().models["anthropic/claude-haiku-5.5"]
-    short = haiku.worst_case(100_000, 1000, hour_cache=False)
-    long = haiku.worst_case(100_001, 1000, hour_cache=False)
-    assert short == 100_000 * 125 + 1000 * 500
-    assert long == 100_001 * 625 + 1000 * 2500
-    assert haiku.worst_case(100_000, 1000, hour_cache=True) == 100_000 * 200 + 1000 * 500
+    short = haiku.worst_case(99_999, 1000, hour_cache=False)
+    long = haiku.worst_case(100_000, 1000, hour_cache=False)
+    assert short == 99_999 * 125 + 1000 * 500
+    assert long == 100_000 * 625 + 1000 * 2500
+    assert haiku.worst_case(99_999, 1000, hour_cache=True) == 99_999 * 200 + 1000 * 500
 
 
 def test_events_survive_any_split() -> None:

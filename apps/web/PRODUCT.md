@@ -2,6 +2,8 @@
 
 <!-- impeccable:product-schema 1 -->
 
+> Written for the first gateway, removed on 2026-12-24. For what works today, see the root `README.md`.
+
 ## Platform
 
 web

@@ -11,6 +11,7 @@ overall strength on the model's family, then on what is usual for a model withou
 is always an answer, and `error` says how far to trust it.
 """
 
+import copy
 import json
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
@@ -169,6 +170,15 @@ class Ranker:
             areas[mark.area].append(mark.place)
         means = [sum(p) / len(p) for p in areas.values()]
         return sum(means) / len(means), len(means)
+
+    def with_family(self, extra: Mapping[str, str]) -> "Ranker":
+        """This ranking, also placing these unscored models by their family.
+
+        Nothing is fitted again, so no model's standing changes. A family already given wins.
+        """
+        other = copy.copy(self)
+        other._family = {**extra, **self._family}
+        return other
 
     def candidates(self, model: str) -> list[Candidate]:
         """The efforts it was tested at. An untested effort has nothing to tell it apart."""

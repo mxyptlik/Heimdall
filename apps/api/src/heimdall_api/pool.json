@@ -101,7 +101,7 @@
       "efforts": ["max", "xhigh", "high", "medium", "low"],
       "long_prompt_prices": [
         {
-          "above_tokens": 272000,
+          "above_tokens": 271999,
           "input_usd_per_million": "4",
           "output_usd_per_million": "15",
           "cache_read_usd_per_million": "0.2",
@@ -152,7 +152,7 @@
       "efforts": ["max", "xhigh", "high", "medium", "low", "none"],
       "long_prompt_prices": [
         {
-          "above_tokens": 100000,
+          "above_tokens": 99999,
           "input_usd_per_million": "0.5",
           "output_usd_per_million": "2.5",
           "cache_read_usd_per_million": "0.05",

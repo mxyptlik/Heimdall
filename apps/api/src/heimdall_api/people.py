@@ -3,10 +3,10 @@
 import hmac
 import re
 import uuid
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping, Sequence, Set
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, overload
 
 import asyncpg
 from fastapi import APIRouter, Cookie, Depends, Header, Request, Response
@@ -14,14 +14,26 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .access import LOGIN_HOURS, Access, Limits, Person, Role
-from .books import DB_ERRORS
 from .caller import bearer
 from .config import Settings
+from .connection_routes import connection_routes
+from .connections import ConnectionStore
+from .db import DB_ERRORS, busy_reply
 from .errors import ApiError, invalid
+from .evidence import evidence_routes
+from .judge import judge_routes
+from .keys import key_routes
+from .leaving import delete_account, delete_workspace
+from .ledger import Ledger
+from .logs import log_routes
 from .mail import Mailer
+from .model_tree import catalog_tree_route
 from .money import MAX_CAP_NANOS, nanos_to_usd, usd_to_nanos
+from .plan_usage import PlanUsageStore
 from .preferences import PreferenceStore, operator_preference_routes, preference_routes
 from .signin import SignIn, SignInSettings
+from .usage import usage_routes
+from .workspace_models import workspace_model_routes
 
 # Plain addresses only. Lists, comments, quotes and encoded words could hide further addresses.
 _EMAIL = re.compile(
@@ -34,7 +46,54 @@ PerMinute = Annotated[int, Field(ge=1, le=100_000)]
 AtOnce = Annotated[int, Field(ge=1, le=10_000)]
 
 
-@dataclass(frozen=True)
+class _CurrentCards(Sequence[Mapping[str, Any]]):
+    """The cards as they are now, for routes that keep hold of what they were given."""
+
+    def __init__(self, wishes: "Wishes") -> None:
+        self._wishes = wishes
+
+    def __len__(self) -> int:
+        return len(self._wishes.cards)
+
+    @overload
+    def __getitem__(self, index: int) -> Mapping[str, Any]: ...
+    @overload
+    def __getitem__(self, index: slice) -> Sequence[Mapping[str, Any]]: ...
+    def __getitem__(self, index: int | slice) -> Mapping[str, Any] | Sequence[Mapping[str, Any]]:
+        return self._wishes.cards[index]
+
+    def __iter__(self) -> Iterator[Mapping[str, Any]]:
+        return iter(self._wishes.cards)
+
+
+class _CurrentNames(Set[str]):
+    """The ids of the cards as they are now."""
+
+    def __init__(self, wishes: "Wishes") -> None:
+        self._wishes = wishes
+        self._cards: Sequence[Mapping[str, Any]] | None = None
+        self._found: frozenset[str] = frozenset()
+
+    def _now(self) -> frozenset[str]:
+        if (cards := self._wishes.cards) is not self._cards:
+            self._cards, self._found = cards, frozenset(str(c["model_id"]) for c in cards)
+        return self._found
+
+    @classmethod
+    def _from_iterable[T](cls, it: Iterable[T]) -> frozenset[T]:
+        return frozenset(it)
+
+    def __contains__(self, name: object) -> bool:
+        return name in self._now()
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._now())
+
+    def __len__(self) -> int:
+        return len(self._now())
+
+
+@dataclass
 class Wishes:
     """What the routes for choosing models need."""
 
@@ -42,20 +101,43 @@ class Wishes:
     cards: Sequence[Mapping[str, Any]]
     others: frozenset[str] = frozenset()
     """Further models that can be blocked."""
+    public: Sequence[Mapping[str, Any]] | None = None
+    """The public model list, when it shows fewer than `cards`."""
+
+    def reload(
+        self,
+        cards: Sequence[Mapping[str, Any]],
+        others: frozenset[str],
+        public: Sequence[Mapping[str, Any]] | None = None,
+    ) -> None:
+        """Every route made from this reads the new cards from its next request on."""
+        self.cards, self.others, self.public = cards, others, public
+
+    def shown(self) -> Sequence[Mapping[str, Any]]:
+        return self.cards if self.public is None else self.public
 
 
 class Body(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class NewKey(Body):
-    name: Name
-    expires_in_days: Annotated[int, Field(ge=1, le=365)] | None = None
-
-
 class Invitation(Body):
     email: str
     role: Role = "developer"
+
+
+class Rename(Body):
+    name: Name
+
+
+class OwnLimit(Body):
+    limit_usd: Annotated[str, Field(max_length=32)] | None
+    """What the workspace's own provider keys may cost in all. Null takes the limit away."""
+
+
+class Confirm(Body):
+    typed: Annotated[str, Field(max_length=300)]
+    """The name or address of what is deleted, so that it is not done by accident."""
 
 
 class RoleChange(Body):
@@ -95,14 +177,48 @@ def _cap(given: str) -> int:
     return nanos
 
 
-def _show(row: dict[str, Any]) -> dict[str, Any]:
+def _own_limit(given: str) -> int:
+    try:
+        nanos = usd_to_nanos(given)
+    except ValueError as exc:
+        raise invalid("limit_usd must be an amount such as '25.00'.") from exc
+    if not 0 <= nanos <= MAX_CAP_NANOS:
+        raise invalid("limit_usd must be between 0 and 1000000.")
+    return nanos
+
+
+def show_own_key(limit: int | None, held: int, counted: int) -> dict[str, str | None]:
+    """What the workspace's own provider keys have cost, apart from the operator's cap."""
+    left = None if limit is None else max(0, limit - held - counted)
     return {
+        "limit": None if limit is None else nanos_to_usd(limit),
+        "held": nanos_to_usd(held),
+        "spent": nanos_to_usd(counted),
+        "remaining": None if left is None else nanos_to_usd(left),
+    }
+
+
+def _show(row: dict[str, Any], own_key_spend: bool = False) -> dict[str, Any]:
+    own = (
+        {
+            "own_key": show_own_key(
+                row["own_cap_nanos"],
+                row["own_held_nanos"],
+                row["own_spent_nanos"] - row["own_covered_nanos"],
+            )
+        }
+        if own_key_spend
+        else {}
+    )
+    return {
+        **own,
         "id": row["id"],
         "name": row["name"],
         "status": row["status"],
         "cap": nanos_to_usd(row["cap_nanos"]),
-        "held": nanos_to_usd(row["held_nanos"]),
-        "spent": nanos_to_usd(row["spent_nanos"]),
+        # The cap's own totals: what the workspace's keys paid is not the operator's.
+        "held": nanos_to_usd(row["held_nanos"] - row["own_held_nanos"]),
+        "spent": nanos_to_usd(row["spent_nanos"] - row["own_spent_nanos"]),
         "requests_per_minute": row["requests_per_minute"],
         "concurrent_requests": row["concurrent_requests"],
         **({"role": row["role"]} if "role" in row else {}),
@@ -116,7 +232,7 @@ async def database() -> AsyncIterator[None]:
     except asyncpg.DataError as exc:
         raise invalid("The request has text that cannot be stored.") from exc
     except DB_ERRORS as exc:
-        raise ApiError(503, "DATABASE_UNAVAILABLE", "Please try again soon.") from exc
+        raise busy_reply() from exc
 
 
 def _private(response: Response) -> None:
@@ -127,9 +243,15 @@ def sign_in_routes(
     ours: SignInSettings,
     access: Callable[[], Access],
     sign_in: Callable[[], SignIn],
+    ledger: Callable[[], Ledger],
     mailer: Mailer | None,
     wishes: Wishes | None,
+    sign_up: Limits | None = None,
+    connections: Callable[[], ConnectionStore] | None = None,
+    plans: Callable[[], PlanUsageStore] | None = None,
+    own_key_spend: bool = False,
 ) -> APIRouter:
+    """`sign_up` is what the workspace of someone nobody invited may use, if they may join."""
     routes = APIRouter(dependencies=[Depends(_private)])
     secure = ours.public_url.startswith("https://")
     prefix = "__Host-" if secure else ""
@@ -176,6 +298,7 @@ def sign_in_routes(
         state: str = "",
         code: str = "",
         ticket: Annotated[str, Cookie(alias=ticket_cookie)] = "",
+        old_login: Annotated[str, Cookie(alias=login_cookie)] = "",
         accept: Annotated[str, Header()] = "",
     ) -> Response:
         try:
@@ -183,7 +306,7 @@ def sign_in_routes(
                 raise invalid("Sign-in was not completed. Start again.")
             who, return_to = await sign_in().finish(ticket, state, code)
             async with database():
-                secret = await access().sign_in(who)
+                secret = await access().sign_in(who, sign_up, old_login)
         except ApiError as exc:
             return explain(exc, accept)
         reply = RedirectResponse(return_to, 303, {"Cache-Control": "no-store"})
@@ -211,23 +334,31 @@ def sign_in_routes(
     @routes.get("/v1/workspaces/{workspace}")
     async def show(workspace: str, me: Me) -> dict[str, Any]:
         async with database():
-            return _show(await access().workspace(me, workspace))
+            return _show(await access().workspace(me, workspace), own_key_spend)
 
-    @routes.get("/v1/workspaces/{workspace}/keys")
-    async def keys(workspace: str, me: Me) -> dict[str, Any]:
+    @routes.patch("/v1/workspaces/{workspace}", status_code=204)
+    async def rename(workspace: str, body: Rename, me: Me) -> None:
         async with database():
-            return {"keys": await access().keys(me, workspace)}
+            await access().rename(me, workspace, body.name)
 
-    @routes.post("/v1/workspaces/{workspace}/keys", status_code=201)
-    async def create_key(workspace: str, body: NewKey, me: Me) -> dict[str, Any]:
-        """The only reply that ever contains the key."""
-        async with database():
-            return await access().create_key(me, workspace, body.name, body.expires_in_days)
+    if own_key_spend:
 
-    @routes.delete("/v1/workspaces/{workspace}/keys/{key}", status_code=204)
-    async def revoke_key(workspace: str, key: uuid.UUID, me: Me) -> None:
+        @routes.put("/v1/workspaces/{workspace}/own-key-limit", status_code=204)
+        async def own_key_limit(workspace: str, body: OwnLimit, me: Me) -> None:
+            limit = None if body.limit_usd is None else _own_limit(body.limit_usd)
+            async with database():
+                await access().set_own_limit(me, workspace, limit)
+
+    @routes.post("/v1/workspaces/{workspace}/delete", status_code=204)
+    async def delete(workspace: str, body: Confirm, me: Me) -> None:
         async with database():
-            await access().revoke_key(me, workspace, key)
+            await delete_workspace(access(), me, workspace, body.typed)
+
+    @routes.post("/auth/delete-account", status_code=204)
+    async def forget_me(body: Confirm, me: Me, response: Response) -> None:
+        async with database():
+            await delete_account(access(), ledger().pool, me, body.typed)
+        keep(response, login_cookie, "", 0)
 
     @routes.get("/v1/workspaces/{workspace}/members")
     async def members(workspace: str, me: Me) -> dict[str, Any]:
@@ -259,8 +390,30 @@ def sign_in_routes(
         async with database():
             await access().cancel_invitation(me, workspace, _email(email))
 
+    known = None if wishes is None else _CurrentNames(wishes)
+    cards: Sequence[Mapping[str, Any]] = () if wishes is None else _CurrentCards(wishes)
+    routes.include_router(
+        key_routes(
+            signed_in,
+            access,
+            known,
+            preferences=None if wishes is None else wishes.store,
+            cards=cards,
+        )
+    )
+    routes.include_router(log_routes(signed_in, access, ledger))
+    routes.include_router(usage_routes(signed_in, access, ledger))
+    routes.include_router(evidence_routes(signed_in, access, ledger))
     if wishes is not None:
         routes.include_router(preference_routes(signed_in, access, wishes))
+        routes.include_router(judge_routes(signed_in, access, wishes.store))
+    if connections is not None:
+        routes.include_router(connection_routes(signed_in, access, connections, plans, known))
+
+    routes.include_router(
+        catalog_tree_route(signed_in, cards if wishes is None else lambda: wishes.cards)
+    )
+    routes.include_router(workspace_model_routes(signed_in, access, cards))
     return routes
 
 
@@ -282,7 +435,8 @@ def operator_routes(
     @routes.get("")
     async def every() -> dict[str, Any]:
         async with database():
-            return {"workspaces": [_show(w) for w in await access().all_workspaces()]}
+            every_one = await access().all_workspaces()
+            return {"workspaces": [_show(w, settings.own_key_spend) for w in every_one]}
 
     @routes.post("", status_code=201)
     async def create(body: NewWorkspace) -> dict[str, str | bool]:

@@ -8,6 +8,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
+import asyncpg
 import httpx
 import jwt
 import pytest
@@ -518,3 +519,21 @@ async def test_a_restart_replaces_the_key_but_keeps_a_suspension(pool: db.Databa
     with pytest.raises(Suspended):
         await Ledger(pool, 60).reserve("w", "m", 1, b"h", "key", "chat", "m", {}, None)
     assert await pool.fetchval("SELECT count(*) FROM core.requests") == 0
+
+
+async def test_an_old_setting_cannot_bring_back_a_replaced_key(pool: db.Database) -> None:
+    access = Access(pool)
+    await access.set_environment("w", Limits(10, 5, 5), "old" * 10)
+    await access.set_environment("w", Limits(7, 3, 3), "new" * 10)
+    # A server still holding the old setting restarts.
+    with pytest.raises(asyncpg.PostgresError, match="was replaced"):
+        await access.set_environment("w", Limits(10, 5, 5), "old" * 10)
+    assert await access.workspace_for("new" * 10) == "w"
+    with pytest.raises(ApiError, match="valid API key"):
+        await access.workspace_for("old" * 10)
+    row = await pool.fetchrow(
+        "SELECT cap_nanos, requests_per_minute FROM core.workspaces WHERE id = 'w'"
+    )
+    assert row is not None and tuple(row) == (7, 3)
+    # The current setting still starts.
+    await access.set_environment("w", Limits(8, 3, 3), "new" * 10)

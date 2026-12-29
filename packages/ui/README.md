@@ -1,6 +1,6 @@
 # @heimdall/ui — accessible shared components (FE013)
 
-Presentation-only React components used by the public site, docs and console. Styling uses the
+Presentation-only React components used by the website. Styling uses the
 semantic tokens from FE007. This package never imports gateway internals, the upstream harness or the
 testkit.
 

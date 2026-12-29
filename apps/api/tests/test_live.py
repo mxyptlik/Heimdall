@@ -214,7 +214,7 @@ async def server(
 
 async def prefer(gateway: Gateway, **wishes: Any) -> httpx.Response:
     path = f"/v1/operator/workspaces/live-{os.getpid()}/routing"
-    body = {"setting": "balanced", "models": [], "blocked": [], **wishes}
+    body = {"setting": "balanced", "models": [], "blocked": [], "no_training": False, **wishes}
     return await gateway.client.put(path, json=body, headers=OPERATOR)
 
 

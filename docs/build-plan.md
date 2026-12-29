@@ -30,7 +30,7 @@ Someone with any agent changes one address and one key. Nothing else.
 | Accounts, keys, sign-in, invitations | `access.py`, `people.py`, `signin.py`, `mail.py`      | Same                                      |
 | Receipts                             | `receipts.py`                                         | Gains fields, keeps its shape             |
 | Database and its history             | `migrations/`                                         | New tables are added on top               |
-| Scorecard                            | `lab/scorecard.py`, `src/heimdall_api/scorecard.json` | 770 models. The raw material for rankings |
+| Scorecard                            | `lab/scorecard.py`, `src/heimdall_api/scorecard.json` | 708 models. The raw material for rankings |
 | Test lab                             | `lab/`                                                | Used for both checkpoints                 |
 | The console's workspace pages        | `apps/web/src/app/workspaces`                         | Already use the Python service            |
 
@@ -44,17 +44,17 @@ Someone with any agent changes one address and one key. Nothing else.
 | Provider connection, `provider.py`           | Rests a model for 30 seconds after a failure, remembered by one server          | Rest time depends on the fault, shared by all servers                                                   |
 | Task reader, `decider.py`                    | Asks about exam subjects and difficulty; not used live                          | Asks about kinds of work, and "same task or new?"                                                       |
 | Decision log                                 | Records what was considered                                                     | Also move reasons, evidence used and chance of being chosen                                             |
-| SDKs, `sdk/`                                 | Call the old gateway's own addresses                                            | Not needed: standard clients work. At most a small helper for reporting                                 |
+| SDKs, `sdk/`                                 | Call the old gateway's own addresses                                            | **Deleted 2026-12-24.** Standard clients work, and a test runs the published examples                   |
 
 ### Goes
 
-| Part                                                  | Why                                                        | When                                                                                                                                                                                                |
-| ----------------------------------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `routing.py`                                          | One long rule that knows nothing about the task's evidence | Replaced in phase 3                                                                                                                                                                                 |
-| `pool.json`, `pool.py` task lists                     | Good models per task written by hand, as estimates         | Replaced in phase 3                                                                                                                                                                                 |
-| Exam-style kinds in `decider.py`                      | Subjects, not tasks                                        | Replaced in phase 3                                                                                                                                                                                 |
-| Old gateway `apps/gateway`, and packages only it uses | Carries no traffic                                         | **Still needed.** Checked 2026-12-23: sign-in and about 20 console and admin pages call it, and so do CI and the Docker setup. The owner allows deleting it once nothing needs it, which is phase 8 |
-| Console pages that depend on the old gateway          | No Python service behind them                              | Reviewed in phase 8; same rule                                                                                                                                                                      |
+| Part                                                  | Why                                                        | When                                                                                |
+| ----------------------------------------------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `routing.py`                                          | One long rule that knows nothing about the task's evidence | Replaced in phase 3                                                                 |
+| `pool.json`, `pool.py` task lists                     | Good models per task written by hand, as estimates         | Replaced in phase 3                                                                 |
+| Exam-style kinds in `decider.py`                      | Subjects, not tasks                                        | Replaced in phase 3                                                                 |
+| Old gateway `apps/gateway`, and packages only it uses | Carries no traffic                                         | **Deleted 2026-12-24** at the owner's request. Kept at the git tag `old-typescript` |
+| Console pages that depend on the old gateway          | No Python service behind them                              | Kept. They do not work until they are connected to the new server                   |
 
 ### Built new
 
@@ -162,7 +162,7 @@ Two more changes came out of this: up to three backups are tried instead of one,
 
 Not tried yet: Claude Code and Codex with real models, Pi, longer work, and any paid model.
 
-**Phase 1 status, 2026-12-23: built, passes its test.** 36 tasks, all of the scorecard's 770 models, a full order for every task, also with 80% of scores and 30% of prices and facts removed. It is not connected to live requests; that is phase 3. How close to the best counts as "close" is a setting that has not been tuned.
+**Phase 1 status, 2026-12-23: built, passes its test.** 36 tasks, all of the scorecard's 770 models (708 since 2026-12-25, when 48 embedding and 14 reranking models were removed), a full order for every task, also with 80% of scores and 30% of prices and facts removed. It is not connected to live requests; that is phase 3. How close to the best counts as "close" is a setting that has not been tuned.
 
 **Phase 3 status, 2026-12-24: built; tried on free models only.** `auto` runs the gates, ranking and value rule on live requests, with each customer's own model list, and still chooses with the reader off or broken. The tests run against a stand-in provider. `routing.py` and the `pool.json` table were kept, not replaced: the evaluation lab uses them through `HEIMDALL_POOL_FILE`. Open: only one decision model is set at a time, so tasks go unread while it is busy; the pass mark, closeness and tokens per effort level are guesses, and there is no page for choosing models.
 
@@ -214,6 +214,19 @@ It is finished when a new person signs up, makes two teams and invites someone t
 - Spending by workspace, key, person, model, task and period, with a page and a download.
 - Caps by month and by key, and a warning before a cap is reached.
 
+### Side work, 2026-12-24: keys, log and speed
+
+- **Keys** have their own permissions, models, spending limit, requests per minute and expiry, and can be paused or replaced. Limits are checked in the same step that holds the money.
+- **Log of requests** on the workspace's pages and at `GET /v1/requests`. Requests refused before a model was chosen are not in it.
+- **Speed:** choosing took 33 ms and now takes about 0.3 ms. The first request of a new kind takes about 13 ms. On 2,600 random requests every decision was the same as before.
+
+| Crowd, stand-in models, two-core computer | Before | After  |
+| ----------------------------------------- | ------ | ------ |
+| 30 people, time for everything            | 15.3 s | 8.4 s  |
+| 200 people, time for everything           | 116 s  | 46.5 s |
+| 200 people, half answered within          | 13.7 s | 5.6 s  |
+| 200 people, told to try again             | 314    | 1      |
+
 ### Checkpoint A: is there anything to gain?
 
 **Early warning from phase 1.** On 49 public tests with at least 8 models, the model that was strongest on everything else also came first in 31. So the gain from routing is more likely to be **the same quality for less money** than better answers. This is a rough count on public tests, not a verdict.
@@ -261,14 +274,14 @@ Whole agent tasks from start to finish, against: the strongest model, the cheape
 
 ## Decisions needed from the owner
 
-| Decision                                                                               | Needed before             |
-| -------------------------------------------------------------------------------------- | ------------------------- |
-| ~~The best-value rule~~ Decided 2026-12-24, see [the design](redesign.md#5-best-value) | Phase 3                   |
-| Money for the small paid test                                                          | Checkpoint A, second half |
-| Who pays for a new sign-up's calls, and its first spending cap                         | Open sign-up              |
-| Whether a company has its own cap above its teams' caps                                | Companies                 |
-| Hosting, email and sign-in accounts                                                    | Phase 8                   |
-| What to delete                                                                         | Any time                  |
+| Decision                                                                                  | Needed before             |
+| ----------------------------------------------------------------------------------------- | ------------------------- |
+| ~~The best-value rule~~ Decided 2026-12-24, see [the design](redesign.md#5-best-value)    | Phase 3                   |
+| Money for the small paid test                                                             | Checkpoint A, second half |
+| Who pays for a new sign-up's calls, and its first spending cap                            | Open sign-up              |
+| Whether a company has its own cap above its teams' caps                                   | Companies                 |
+| Hosting, email and sign-in accounts                                                       | Phase 8                   |
+| ~~What to delete~~ Decided 2026-12-24: the old TypeScript except the console and frontend | Done                      |
 
 ## Biggest risks
 

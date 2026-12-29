@@ -1,0 +1,30 @@
+# Group B cases: formats, choosing and screens
+
+Run on 2026-12-27, code 335b8d5, stand-ins only. No product failure found.
+Tests named below are in `apps/api/tests` and were not rerun here.
+
+| Case | Result |
+|---|---|
+| TL-005 | passed: `b/rest_formats.py` (auto, Messages and Responses, thinking blocks), `a/formats.py` (chat); also `test_step2.py::test_three_step_tools_with_the_{anthropic,openai_responses}_client` |
+| TL-006 | passed: `b/rest_formats.py` (links, PDFs, worst-case hold, named refusal), with `test_any_agent.py` for inline images and files. A PDF by link in Chat Completions is not a form that API has |
+| TL-025 | passed: `b/rest_choosing.py` |
+| TL-026 | passed: `b/rest_choosing.py` (thinking budget), `a/choosing.py`; also `test_red_team.py::test_a_short_answer_never_gets_long_or_unnamed_thinking` and `::test_the_callers_effort_goes_to_a_model_that_accepts_it` |
+| TL-029 | passed: `b/rest_choosing.py` |
+| TL-030 | passed: `b/rest_choosing.py` |
+| TL-035 | proven by `test_preferences.py::test_a_choice_with_a_catch_gets_a_warning` (all warnings, NO_TOOLS too); saving passed in `a/choosing.py` |
+| TL-038 | passed: `b/rest_choosing.py` |
+| TL-043 | proven by `test_reader.py::test_a_slow_reader_is_left_behind_with_its_money_counted`, `::test_other_unsure_and_declined_answers_name_no_task`, `::test_three_failures_pause_it_and_one_request_tries_again`, `::test_a_good_answer_names_the_task_and_is_paid_for_once` (price cap: no per-request fee), `test_live.py::test_auto_chooses_in_every_format_with_the_reader_broken` |
+| TL-074 | proven by `test_keyed_refresh.py::test_app_only_refreshes_keyed_sources_whose_keys_are_configured`, `::test_a_keyed_redirect_to_another_host_never_sends_the_key_there`, `::test_keys_are_never_logged_on_success_failure_or_redirect` |
+| TL-162 | passed: `b/rest_formats.py` (`empty`); the other signs proven by `test_signs.py::test_signs`, `::test_an_answer_that_was_cut_off_says_so`, `::test_a_report_counts_for_more_than_a_sign`, `::test_a_request_is_judged_by_the_one_after_it` |
+| TL-191 | passed: `c/screens_workspace.py`, `c/screens_gaps.py` (own-key spending on and off) |
+| TL-192 | passed: `c/screens_workspace.py`, `c/screens_gaps.py` (copy) |
+| TL-193 | passed: `c/screens_workspace.py`, `c/screens_gaps.py` (limits, models, connections, expiry, delete) |
+| TL-194 | passed: `c/screens_workspace.py` |
+| TL-195 | passed: `c/screens_workspace.py`, `c/screens_gaps.py` (auto-switch, turn off, reorder, models off, ran out, not offered, delete) |
+| TL-196 | passed: `c/screens_workspace.py` |
+| TL-197 to TL-200 | passed: `c/screens_data.py`; TL-199 with own-key spending off in `c/screens_gaps.py` |
+| TL-201 | passed: `c/screens_access.py`, `c/screens_gaps.py` (contrast, headings, landmarks, names). How a real screen reader sounds still needs a person |
+| TL-258 | passed: `b/rest_settings.py` (the test makes its owner a member of the server's own workspace in the database) |
+| TL-259 | passed: `b/rest_settings.py` |
+| TL-260 | passed: `b/rest_settings.py`. The kept file is loaded just after start-up, not before the first request |
+| TL-261 | passed: `b/extra.py` (host and port), `c/screens_gaps.py` (site address, API address, build folder) |

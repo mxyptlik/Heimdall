@@ -24,12 +24,6 @@ Thumbs.db
 # Packed distribution artifacts (rehearsal only; never committed)
 /heimdall-*.tgz
 
-# Regenerable evaluation output (re-run `heimdall-eval` to reproduce)
-evaluation/runs/out/
-
-# E2E evidence (regenerable via `pnpm e2e`; CI uploads it as artifacts)
-integrations/deepseek-harness/e2e/recordings/
-
 # Other agents' git worktrees (never commit a nested checkout)
 .kilo/
 
@@ -39,14 +33,14 @@ integrations/deepseek-harness/e2e/recordings/
 .idea/
 *.tsbuildinfo
 
-# Python build and cache artifacts (the SDK is stdlib-only; nothing to commit)
+# Python build and cache artifacts
 __pycache__/
 *.pyc
 *.egg-info/
 .venv/
 venv/
 
-# Local review scratch and PDF render intermediates (final deliverables live in output/)
+# Local review scratch and PDF render intermediates
 /tmp/
 
 # Question text for the evaluation lab (fetched on demand, never committed)

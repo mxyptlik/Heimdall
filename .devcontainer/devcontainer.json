@@ -1,0 +1,15 @@
+{
+  "name": "Heimdall agents",
+  "dockerComposeFile": "compose.yml",
+  "service": "work",
+  "workspaceFolder": "/workspaces/Heimdall",
+  "hostRequirements": { "cpus": 4, "memory": "16gb" },
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "24" },
+    "ghcr.io/devcontainers/features/sshd:1": {}
+  },
+  "secrets": {
+    "OPENCODE_API_KEY": { "description": "Your OpenCode Go key, which the coding agents use." }
+  },
+  "postCreateCommand": "bash .devcontainer/setup.sh"
+}

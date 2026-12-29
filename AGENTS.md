@@ -8,7 +8,7 @@ TypeScript is acceptable for the TypeScript SDK and integrations whose host inte
 
 ## Heimdall sequencing — explicit user decision, 2026-12-22
 
-Build the backend in Python with FastAPI now, in `apps/api`, following `docs/architecture-v2.md`. This supersedes the 2026-09-22 decision to finish the TypeScript build first. Do not extend the TypeScript gateway (`apps/gateway`); it stays as a reference, carries no paid traffic, and is not deleted without the user's approval. The web console stays TypeScript.
+Build the backend in Python with FastAPI now, in `apps/api`, following `docs/architecture-v2.md`. This supersedes the 2026-09-22 decision to finish the TypeScript build first. The web console stays TypeScript. On 2026-12-24 the user asked for the old TypeScript to be removed except the console and frontend; it is kept at the git tag `old-typescript`.
 
 Each part must be verified in Python on its own; TypeScript completion evidence does not establish Python completion.
 
@@ -17,3 +17,5 @@ Each part must be verified in Python on its own; TypeScript completion evidence 
 Use other companies' decision models through their APIs for now, open or closed; the user has no hardware to run one. Keep the model swappable and do not centre the design on one vendor. Build Heimdall's own predictor only once there is enough logged outcome data, so log every choice and its outcome from the start.
 
 Read `brain.md`, `docs/architecture-v2.md`, and the current review before implementing. Preserve unrelated work and keep progress/evidence records accurate.
+
+Before handing work over, follow `docs/builder-checklist.md`.

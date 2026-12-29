@@ -1,10 +1,11 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { THEME_KEY } from '@/lib/theme';
 
 type Theme = 'light' | 'dark';
 
-const STORAGE_KEY = 'heimdall.theme';
+const STORAGE_KEY = THEME_KEY;
 
 /**
  * Theme control (FE028). The default follows `prefers-color-scheme`; a user

@@ -65,7 +65,7 @@ describe('deployment hardening (FE060)', () => {
     const serverOnly = [...env.matchAll(/^([A-Z][A-Z0-9_]+)=/gm)]
       .map((match) => match[1] as string)
       .filter((name) => !name.startsWith('NEXT_PUBLIC_'));
-    expect(serverOnly.length).toBeGreaterThan(20);
+    expect(serverOnly.length).toBeGreaterThan(10);
 
     const publicPrefix = ['NEXT', 'PUBLIC'].join('_') + '_';
     const files = [

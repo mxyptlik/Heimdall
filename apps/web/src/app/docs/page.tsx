@@ -1,12 +1,14 @@
 import Link from 'next/link';
 import { DocsShell } from '@/components/docs-shell';
-import { DocsSearch } from '@/components/docs-search';
 import { CodePanes } from '@/components/code-panes';
-import { groupDocs, loadDocs, searchIndex } from '@/lib/docs';
+import { groupDocs, loadDocs } from '@/lib/docs';
 import { loadExample } from '@/lib/examples';
-import { PLACEHOLDER_SDK_DOCS_URL } from '@/lib/site-links';
 
-export const metadata = { title: 'Documentation', alternates: { canonical: '/docs' } };
+export const metadata = {
+  title: 'Documentation',
+  description: 'Guides for connecting an agent to Heimdall, setting limits, and reading the log.',
+  alternates: { canonical: '/docs' },
+};
 
 /**
  * Documentation landing.
@@ -14,7 +16,7 @@ export const metadata = { title: 'Documentation', alternates: { canonical: '/doc
  * Composition follows the approved reference: a strong left explanation with the
  * first-success action, and a real code sample in an editor-like frame on the
  * right. What it deliberately does not do is simulate product activity — the
- * samples are the authored examples the setup guide and SDKs actually use, and the
+ * samples are the authored examples that the server's own tests run, and the
  * status line reports a verifiable fact rather than invented agent activity.
  *
  * The entrance is a single `motion-safe:` rise. Under reduced motion, and without
@@ -31,11 +33,11 @@ export default function DocsPage() {
             Python · TypeScript · HTTP
           </p>
           <h1 className="max-w-[18ch] font-display text-[clamp(2.6rem,4.4vw,3.9rem)] font-normal leading-[1.08]">
-            Route every request with evidence.
+            Point your agent at Heimdall.
           </h1>
           <p className="mt-5 max-w-[46ch] text-lg text-muted">
-            Pick the model per request under a policy you control — quality floors, latency and
-            egress limits, budget caps — and get the decision back with its reasons.
+            Ask for the model auto. Heimdall picks the best value one inside your rules, and shows
+            you why.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <Link className="heimdall-button" href="/docs/getting-started">
@@ -46,8 +48,8 @@ export default function DocsPage() {
             </Link>
           </div>
           <p className="mt-6 text-xs text-muted">
-            Two SDKs, one request shape. Prefer raw HTTP? The{' '}
-            <a href={PLACEHOLDER_SDK_DOCS_URL}>full reference</a> covers the wire format.
+            Use the official OpenAI or Anthropic client you already have. The{' '}
+            <Link href="/docs/reference">reference</Link> lists what Heimdall accepts.
           </p>
         </section>
 
@@ -59,10 +61,7 @@ export default function DocsPage() {
             A first request
           </h2>
           {docs.length === 0 ? (
-            <p role="status">
-              No documentation content was found in this build. The gateway reference is still
-              served at <code>/openapi.json</code>.
-            </p>
+            <p role="status">No documentation content was found in this build.</p>
           ) : (
             <CodePanes
               samples={[
@@ -84,7 +83,6 @@ export default function DocsPage() {
             <h2 id="browse-heading" className="mb-6">
               Browse the documentation
             </h2>
-            <DocsSearch index={searchIndex()} />
             <div className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-8">
               {groupDocs().map((group) => (
                 <section key={group.group} aria-labelledby={`g-${group.group}`}>
@@ -108,25 +106,17 @@ export default function DocsPage() {
                   </ul>
                 </section>
               ))}
-              <section aria-labelledby="g-reference">
+              <section aria-labelledby="g-more">
                 <h3
-                  id="g-reference"
+                  id="g-more"
                   className="mb-3 text-xs font-semibold uppercase tracking-[0.12em] text-muted"
                 >
-                  Reference
+                  API and setup
                 </h3>
                 <ul className="m-0 list-none space-y-2 p-0">
                   <li>
                     <Link className="text-sm no-underline hover:text-accent" href="/docs/reference">
                       API reference
-                    </Link>
-                  </li>
-                  <li>
-                    <Link
-                      className="text-sm no-underline hover:text-accent"
-                      href="/docs/reference/errors"
-                    >
-                      Errors
                     </Link>
                   </li>
                   <li>

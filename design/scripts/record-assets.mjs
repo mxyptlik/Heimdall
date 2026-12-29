@@ -39,8 +39,6 @@ for (const name of [
     width: 2193,
     height: 717,
     promptPath: 'apps/web/assets/plates/routing-plate.prompt.txt',
-    approvedComposition: 'apps/web/.impeccable/mocks/optical-panorama.png',
-    provenanceDirectory: 'apps/web/.impeccable/build',
   };
   const existing = manifest.assets.findIndex((asset) => asset.path === name);
   if (existing < 0) manifest.assets.push(record);

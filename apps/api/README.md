@@ -114,14 +114,25 @@ A model at `low` and the same model at `max` are two different choices. Heimdall
   "setting": "balanced",
   "models": ["anthropic/claude-opus-5.6"],
   "blocked": [],
-  "no_training": false
+  "no_training": false,
+  "pinned_model": null,
+  "connection_mode": "any",
+  "connection_targets": []
 }
 ```
 
+`GET /v1/catalog/tree` returns the signed-in catalog as makers → families → model leaves, for building a selection. `GET /v1/workspaces/{id}/routing/options` returns the effective tree, leaves, provider groups, connection target choices and connection policy for the workspace; `GET /v1/workspaces/{id}/keys/options` returns the same narrowed to what the workspace allows, for people who manage keys.
+
+`GET /v1/catalog` lists every supported model for such a choice, without a key: `search`, `can` (`tools`, `images`, `files`, `free`; repeat it for several), `sort` (`newest`, `cheapest`, `name`), `offset` and `limit` (50 unless set). The reply has the `total` and the `next` offset.
+
 Reading also returns a `version`. Send it back when saving, and the save is refused with 409 if someone else changed the choices in between.
 
-- **My models:** `models` is the list to choose from. Empty means any model.
+Saving preserves every field the request omits instead of resetting it to a default: omitted `setting`, `models` (and `makers`/`families`), `blocked`, `no_training`, `pinned_model`, `connection_mode` and `connection_targets` keep their stored values. Any field that is sent replaces the stored value (`null` clears `pinned_model`; `[]` clears `connection_targets`). Because `connection_targets` must be empty when `connection_mode` is `any`, clearing targets from a stored `only` or `prefer` policy needs a compatible mode in the same request: send `connection_mode: "any"`. Sending `connection_mode: "any"` alone also clears the saved `connection_targets` automatically while preserving other omitted fields; explicit `"any"` with non-empty targets is still refused.
+
+- **My models:** `models` is the list to choose from. Empty means any model. `makers` and `families` expand to current leaves when saved.
+- **Pinned model:** `pinned_model` uses that one model for every request and never fails over to another. It wins over `models` and is reported as `model_mode: "pinned"`.
 - **Never use:** `blocked` always wins. Blocking a model blocks every way it is sold.
+- **Connection policy:** `connection_mode` is `any` (no preference), `prefer` (try the ordered `connection_targets` first) or `only` (use only those targets). `connection_targets` is an ordered list of `{"kind": "provider" | "provider_group", "id": "..."}`; the static `opencode` group covers OpenCode Go and OpenCode Zen. Targets never name a connection id or a model maker.
 - At least two usable models must be left. The reply warns when none can read images or use tools, when one company is left, or when prices are all alike.
 - The list also counts for models named by the caller and for backups. It does not count for the task reader, which is Heimdall's own tool and is chosen by whoever runs the server.
 
@@ -133,7 +144,15 @@ Choices are by model only. A company cannot be chosen or blocked as a whole, so 
 
 Off unless `HEIMDALL_TASK_READER` names a decision model on OpenRouter, with its input price in `HEIMDALL_TASK_READER_USD_PER_MILLION`. It then reads the user's latest message, with the latest few before it and the task the conversation had until now for context, up to 6,000 characters in all, and answers four questions in one call: does new work start here, does it use what was just made, does the user say the last result is wrong, and what kind of work is it? A few fixed examples go with the first question. The conversation keeps its task unless new work starts. The receipt shows `new_task`, `task_before` and `uses_earlier_work`; the last is only recorded. Tool output is left out. A model that charges a fee for each request is refused. **Each reading is a paid call**, held and charged to the workspace like any other, and it sends those words to one more company; whether that company stores them depends on the model you choose here. It is skipped for tool results and when the caller names a task. If it is slow, unsure or broken, routing goes on without it.
 
-## Receipts
+Each workspace can keep the server's setting (the default), turn reading off, or choose a model listed in `HEIMDALL_TASK_READER_CHOICES` (`model=price` pairs split by commas), on the Settings page or with `PUT /v1/workspaces/{id}/routing/reader`; owners and admins may change it. If the server later drops a chosen model, that workspace's tasks are not read until it chooses again. A request's record holds `reader_choice` when the workspace chose. A server older than this setting reads with its own model, so finish a rolling upgrade before relying on `off`.
+
+## Judging finished answers
+
+Off on every server and in every workspace until turned on. A decision model judges a sample of finished `auto` answers, in shadow only: verdicts appear in the evidence report and change no pick. The server needs all of `HEIMDALL_JUDGE=on`, `HEIMDALL_JUDGE_MODEL`, `HEIMDALL_JUDGE_USD_PER_MILLION`, `HEIMDALL_JUDGE_HOST` (the one host slug that may receive text), `HEIMDALL_JUDGE_WORKSPACE_USD` and `HEIMDALL_JUDGE_SERVER_USD` (budgets for each calendar month); otherwise nothing is judged. `HEIMDALL_JUDGE_PROVIDER_NAME` is what a reply from that host calls itself, if not the slug; a reply from another stops the judge until restart. `HEIMDALL_JUDGE_SAMPLE` is 0.05 and `HEIMDALL_JUDGE_CAP` 10 (per key and conversation, per kind and model, per month). `HEIMDALL_JUDGE=off` and a restart stops all new calls. An owner or admin turns it on for a workspace on the Settings page or with `PUT /v1/workspaces/{id}/routing/judge`; turn it on only once every server is updated. Text is held in memory only. The secret filter removes what looks like a key, sends nothing where the text speaks of a password, secret, cookie or login, and will still miss some. A reply that names a model other than the configured one, dated or not, is discarded. No judge version has been checked against people's ratings yet.
+
+## The log and receipts
+
+`GET /v1/requests` lists requests, newest first: which key, which model, why, how it ended, tokens and cost. Filter with `key`, `state`, `model`, `since`, `before` and `limit`. People see the same log on the workspace's page. It never holds what was asked or answered. Requests refused before a model was chosen are not in it. A key sees only its own requests unless its access is `read` or `full`.
 
 `GET /v1/requests/{id}` shows the models considered, why any were left out, the reason for the choice, the expected and real cost, and token counts. The id is in the `Heimdall-Request-Id` reply header. Calls refused before a model is contacted have no receipt. If the caller sends a W3C `traceparent`, an OpenTelemetry `gen_ai.agent.name` or a `User-Agent`, the receipt shows the trace, agent and client. They are only labels and never change the choice.
 
@@ -155,33 +174,74 @@ The receipt also says how the request turned out, as `result` and `source`: `wor
 
 `POST /v1/requests/{id}/outcome` records how it went: `{"source": "tests", "result": "success"}`. Sources are `tests`, `user` and `judge`. Later learning depends on these reports.
 
+`GET /v1/usage/history` adds up spending, requests and tokens over time. `period` is `day`, `week`, `month` or `year`, and `by` is `model`, `key` or `task`. A `call` key sees only its own; the others may add `key=`. Costs add up to what counts against the cap, so an unknown cost counts as its whole hold, and `task-reader` is what recognising tasks cost. People can also split it by person, meaning whoever made the key.
+
+`GET /v1/workspaces/{id}/evidence` is for people; every member may read it. For each kind of work, model and effort over a `week`, `month` (the default) or `quarter`, it shows the pass rate callers reported (`tests`, else `user`; never `judge`) with its 95% interval, trouble and complaint signs, what is unknown, and the cost per success beside the best model. Under 30 counted reports there is no rate. One key or conversation counts at most 10 times per row, kinds a caller named are listed apart, and only the newest 20,000 requests are read. At most 100 rows of caller-named kinds are shown. A server works out at most two reports at once, one per workspace, and answers others with 429. It is observation, not a comparison, and changes no pick.
+
 ## Who can do what
 
-**Programs** use an API key. It belongs to one workspace, is shown once, and only a hash is stored. It can make model calls and read that workspace's usage and receipts. It cannot manage people or keys.
+**Programs** use an API key. It belongs to one workspace, is shown once, and only a hash is stored. It can never manage people or keys. A key starts with `hdk_` and ends with a check, so a mistyped one is refused without looking it up. Each key has its own limits:
 
-**People** sign in with Google and manage keys and people on the web app's `/workspaces` page. There is no password login and no open registration. An account is made only for someone invited, once Google confirms they control the address. Google confirms that only for Gmail and Google Workspace addresses, so others are refused. A sign-in lasts 12 hours.
+| Setting               | Choices                                                                               | Unless set          |
+| --------------------- | ------------------------------------------------------------------------------------- | ------------------- |
+| `access`              | `call` models, `read` the log, or `full` for both                                     | `call`              |
+| `models`              | Models it may use, on top of the workspace's own list                                 | All the workspace's |
+| `connection_targets`  | Providers or provider groups the key may use; narrows only, never prefers or reorders | All the workspace's |
+| `limit_usd`           | The most it may spend, held before each call like the workspace's cap                 | None                |
+| `limit_period`        | The limit starts again every `day`, `week` (Monday) or `month`, in UTC                | Never               |
+| `requests_per_minute` | On top of the workspace's limit                                                       | None                |
+| `expires_in_days`     | 1 to 365, or `null` for never                                                         | 90                  |
+
+A key can be paused, revoked, or replaced. Replacing gives a new secret with the same limits, spending and log, and the old secret can keep working for some hours. Its `access` is fixed when it is made. Every change is kept in the key's history. Keys made before this have `full` access. A key's connection policy is returned as `connection_targets` and `connection_mode` (`only` when it narrows to those targets, `inherit` otherwise). There is no limit by internet address yet.
+
+**People** sign in with Google and manage keys and people on the web app's `/workspaces` page. There is no password login. An account is made only for someone invited, once Google confirms they control the address. To let anyone sign up, set `HEIMDALL_SIGN_UP_CAP_USD`: a new person then gets a workspace of their own with that spending cap, at most 100 new people a day for the whole server. The operator pays for what they use. Google confirms that only for Gmail and Google Workspace addresses, so others are refused. A sign-in lasts 12 hours, or ends after 2 hours without use. Signing in again ends the one that browser had.
 
 | Role        | Can                                                        |
 | ----------- | ---------------------------------------------------------- |
 | `viewer`    | See the workspace, its spending and its members            |
-| `developer` | Also create and revoke keys                                |
-| `admin`     | Also invite, change and remove people, except owners       |
+| `developer` | Also create keys, and manage their own                     |
+| `admin`     | Also manage every key, and people except owners            |
 | `owner`     | Everything in the workspace. There is always at least one. |
 
 **The operator** pays the provider, so only the operator can create workspaces, set caps and limits, or suspend a workspace. This uses `HEIMDALL_OPERATOR_KEY` at `/v1/operator/workspaces`. Without that setting the routes do not exist.
 
-| Path                                                            | Use                                         |
-| --------------------------------------------------------------- | ------------------------------------------- |
-| `GET /auth/me`                                                  | Who is signed in, and their workspaces      |
-| `POST /auth/sign-out`                                           | Add `?everywhere=true` to end every sign-in |
-| `GET /v1/workspaces/{id}`                                       | Cap, spending and limits                    |
-| `GET`, `POST /v1/workspaces/{id}/keys`, `DELETE …/keys/{key}`   | List, create and revoke keys                |
-| `GET /v1/workspaces/{id}/members`, `PATCH`, `DELETE …/{member}` | List, change and remove people              |
-| `POST /v1/workspaces/{id}/invitations`, `DELETE …/{email}`      | Invite, by email if set up, or cancel       |
-| `GET`, `PUT /v1/workspaces/{id}/routing`                        | Read or replace the model choices           |
-| `GET`, `POST /v1/operator/workspaces`, `PATCH …/{id}`           | Operator only                               |
+| Path                                                                            | Use                                                                                                         |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `GET /auth/options`                                                             | Whether sign-in and sign-up are on                                                                          |
+| `GET /auth/me`                                                                  | Who is signed in, and their workspaces                                                                      |
+| `POST /auth/sign-out`                                                           | Add `?everywhere=true` to end every sign-in                                                                 |
+| `GET /v1/workspaces/{id}`                                                       | Cap, spending and limits. `PATCH` renames it                                                                |
+| `GET`, `POST /v1/workspaces/{id}/keys`                                          | List and create keys                                                                                        |
+| `PATCH`, `DELETE …/keys/{key}`, `POST …/keys/{key}/replace`                     | Change or pause, revoke, or replace a key                                                                   |
+| `GET /v1/workspaces/{id}/key-events`                                            | Every change to a key. Owners and admins                                                                    |
+| `GET /v1/workspaces/{id}/requests`, `…/requests/{request}`                      | The log, and one request                                                                                    |
+| `GET /v1/workspaces/{id}/requests/models`                                       | Models in the latest 5,000 requests                                                                         |
+| `GET /v1/workspaces/{id}/requests/csv`                                          | The latest 10,000 requests as a file                                                                        |
+| `GET /v1/workspaces/{id}/usage`                                                 | Usage over time, for everyone in it                                                                         |
+| `GET`, `POST /v1/workspaces/{id}/connections`, `PATCH`, `DELETE …/{connection}` | Connected provider accounts. Owners and admins change them. The list includes `provider_groups`             |
+| `PUT /v1/workspaces/{id}/connections/order`                                     | Reorder all workspace connections with `{"connection_ids": [...]}`. Owners and admins only                  |
+| `PUT /v1/workspaces/{id}/connections/{connection}/models-off`                   | Turn a model off, or on, for one connection. Owners and admins only                                         |
+| `GET /v1/workspaces/{id}/connections/usage`                                     | Plan usage and renewal for each connection                                                                  |
+| `POST /v1/workspaces/{id}/connections/{connection}/try-now`                     | Owners and admins: make a limited unknown-renewal connection due now without clearing its limit or attempts |
+| `POST /v1/workspaces/{id}/delete`                                               | Owners only. `typed` must be its name                                                                       |
+| `POST /auth/delete-account`                                                     | `typed` must be the person's address                                                                        |
+| `GET /v1/workspaces/{id}/members`, `PATCH`, `DELETE …/{member}`                 | List, change and remove people                                                                              |
+| `POST /v1/workspaces/{id}/invitations`, `DELETE …/{email}`                      | Invite, by email if set up, or cancel                                                                       |
+| `GET`, `PUT /v1/workspaces/{id}/routing`                                        | Read or partially update the model and connection choices                                                   |
+| `GET /v1/workspaces/{id}/routing/options`                                       | Model tree, policy options, provider groups and connection targets                                          |
+| `GET /v1/workspaces/{id}/keys/options`                                          | Key model and connection options narrowed to the workspace                                                  |
+| `GET /v1/catalog/tree`                                                          | Signed-in catalog tree of makers, families and model leaves                                                 |
+| `GET`, `POST /v1/operator/workspaces`, `PATCH …/{id}`                           | Operator only                                                                                               |
+
+`POST /v1/workspaces/{id}/connections/{connection}/try-now` lets an owner or admin probe a connection whose limit has an unknown renewal now. It does not clear the limit or its attempt count. A connection that is not limited, including one whose stored renewal time has passed, answers 409 `NOT_LIMITED`; one with a known future renewal answers 409 `KNOWN_RESET_TIME`.
+
+`PUT /v1/workspaces/{id}/connections/order` takes `{"connection_ids": [...]}` containing every connection id in the workspace exactly once, in the new order, and returns `{"connections": [...]}`. It is owner/admin only. Malformed bodies, repeated ids and missing connections answer `400 INVALID_REQUEST`; unknown or other-workspace ids answer `404 NOT_FOUND`; a refused request changes no order.
+
+`PUT /v1/workspaces/{id}/connections/{connection}/models-off` takes `{"model": "...", "off": true}` (`false` turns it back on) and returns the connection, whose `models_off` lists what is off. That connection is then never used for that model, including as a fallback, for a sticky conversation or when named by header. Other connections still serve it; with none left, `auto` skips it and naming it answers `503 NO_SUITABLE_CONNECTION`. An unknown model answers `404 MODEL_NOT_FOUND`. See `docs/connection-routing.md`.
 
 Suspending a workspace stops its keys at once. A stream that is already running still finishes. Removing a person ends their access and revokes every key they created, at once. The reply names those keys, so replace any that programs rely on first. Changing someone's role does not revoke their keys.
+
+Deleting cannot be undone. A deleted workspace is out of reach at once and its keys stop; its rows are erased about five minutes later, or up to 25 hours later if the real cost of a call is still being asked for. The workspace made from this server's own settings cannot be deleted. An account cannot be deleted while it is the only owner of a workspace. Someone who signed up gets a workspace that way at most once in 30 days, so deleting everything does not give a new amount to spend.
 
 Invitations are emailed when a mail service is set up, at most 50 a day for each workspace. If no email went out, the reply says so and the inviter passes on the link.
 
@@ -193,15 +253,15 @@ Each workspace has two limits: model requests per clock minute, and calls runnin
 2. Hold that amount in the database. If it would pass the cap, refuse the call.
 3. Send the call, then replace the hold with the real cost.
 
-A call that was never sent, or that OpenRouter says never started, costs nothing. If the real cost is unknown (a crash, a timeout, no cost in the reply), the whole hold counts as spent. Heimdall then asks OpenRouter for the real cost for up to 24 hours and corrects it. If the database cannot be reached, nothing is sent. The cap is a running total, not monthly.
+A call that was never sent, or that the provider says never started, costs nothing. If the real cost is unknown (a crash, a timeout, no cost in the reply), the whole hold counts as spent. Heimdall then asks the provider connection that served the call (or OpenRouter for the server's own account) for the real cost for up to 24 hours and corrects it. If the database cannot be reached, nothing is sent. The cap is a running total, not monthly.
 
-A provider billing more than the hold is the one way past the cap. Each call tells OpenRouter the highest price it may use, and any excess is recorded and logged.
+A provider billing more than the hold is the one way past the cap. Each OpenRouter call tells it the highest price it may use, and any excess is recorded and logged.
 
 ## Settings
 
 | Variable                | Meaning                                       |
 | ----------------------- | --------------------------------------------- |
-| `HEIMDALL_DATABASE_URL` | PostgreSQL address                            |
+| `HEIMDALL_DATABASE_URL` | PostgreSQL address. Unset, `DATABASE_URL`     |
 | `HEIMDALL_API_KEY`      | Key callers must send, at least 24 characters |
 | `HEIMDALL_WORKSPACE_ID` | Name the spending is recorded under           |
 | `HEIMDALL_CAP_USD`      | Total spending cap                            |
@@ -209,13 +269,25 @@ A provider billing more than the hold is the one way past the cap. Each call tel
 
 Optional, for people and limits:
 
-| Variable                                                     | Meaning                                                                                            |
-| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| `HEIMDALL_GOOGLE_CLIENT_ID`, `HEIMDALL_GOOGLE_CLIENT_SECRET` | From a Google Cloud OAuth web client. Its redirect address is the public URL plus `/auth/callback` |
-| `HEIMDALL_PUBLIC_URL`                                        | The web app's address, such as `https://app.example.com`. It passes `/auth` on to this server      |
-| `HEIMDALL_OPERATOR_KEY`                                      | At least 24 characters, and not the API key                                                        |
-| `HEIMDALL_REQUESTS_PER_MINUTE`                               | 600 unless set                                                                                     |
-| `HEIMDALL_CONCURRENT_REQUESTS`                               | 50 unless set                                                                                      |
+| Variable                                                                      | Meaning                                                                                                                                                              |
+| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HEIMDALL_GOOGLE_CLIENT_ID`, `HEIMDALL_GOOGLE_CLIENT_SECRET`                  | From a Google Cloud OAuth web client. Its redirect address is the public URL plus `/auth/callback`                                                                   |
+| `HEIMDALL_PUBLIC_URL`                                                         | The web app's address, such as `https://app.example.com`. It passes `/auth` on to this server                                                                        |
+| `HEIMDALL_SIGN_UP_CAP_USD`                                                    | Lets anyone with a Google address sign up, with this spending cap. Unset, people need an invitation                                                                  |
+| `HEIMDALL_OPERATOR_KEY`                                                       | At least 24 characters, and not the API key                                                                                                                          |
+| `HEIMDALL_REQUESTS_PER_MINUTE`                                                | 600 unless set                                                                                                                                                       |
+| `HEIMDALL_CONCURRENT_REQUESTS`                                                | 50 unless set                                                                                                                                                        |
+| `HEIMDALL_WORKERS`                                                            | Whole number from 1 to 64. 1 unless set; more starts that many processes on the same port                                                                            |
+| `HEIMDALL_OFFER_INTERVAL_S`                                                   | Background offer and plan usage refresh interval in seconds. 3600 unless set; 0 turns both off (otherwise 60 to 86400)                                               |
+| `HEIMDALL_WORKSPACE_LISTS`                                                    | Hourly read of each connected account's model list with its own key. 1 unless set; 0 turns it off (also off when offer refresh is off)                               |
+| `HEIMDALL_SCORES_URL`                                                         | `https://` address of a shared score file, read once a day and applied without a restart. No default: unset, it is off. A broken or suspicious file changes nothing  |
+| `HEIMDALL_SCORES_FILE`                                                        | Full path where the last good score file is kept, used only with the address. `~/.cache/heimdall/scores.json` unless set                                             |
+| `HEIMDALL_PLAN_BACKOFF_START_S`                                               | First wait before re-checking a plan whose renewal time is unknown. 900 (15 minutes) unless set                                                                      |
+| `HEIMDALL_PLAN_BACKOFF_FACTOR`                                                | Growth multiplier for each further unknown-renewal check. 2 unless set (whole number from 1 to 100)                                                                  |
+| `HEIMDALL_PLAN_BACKOFF_CAP_S`                                                 | Largest wait between unknown-renewal checks. 28800 (8 hours) unless set                                                                                              |
+| `HEIMDALL_CONNECTION_SECRET`                                                  | Encrypts workspace provider keys. At least 32 characters; unset disables saving connections                                                                          |
+| `HEIMDALL_OWN_KEY_SPEND`                                                      | `on` counts calls on a workspace's own keys against its own limit instead of the cap. Plan calls are never stopped, so a charging plan can pass it. `off` unless set |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) | Optional server keys for keyed model-list refresh only                                                                                                               |
 
 To email invitations, use any SMTP service:
 
@@ -225,13 +297,21 @@ To email invitations, use any SMTP service:
 | `HEIMDALL_SMTP_USERNAME`, `HEIMDALL_SMTP_PASSWORD` | From the mail service                                                                               |
 | `HEIMDALL_MAIL_FROM`                               | The sending address, such as `invites@example.com`                                                  |
 
-The web app finds this server through its own setting, `HEIMDALL_API_URL`, which is `http://127.0.0.1:8080` unless set. Set it both when building the web app and when running it.
+The web app finds this server through its own setting, `HEIMDALL_API_URL`, which is `http://127.0.0.1:8080` unless set. Set it both when building the web app and when running it. Set `HEIMDALL_AGENT_URL` there too, to the address agents should use, so the web app can show ready-made settings.
 
-The workspace named in the settings takes its key, cap and limits from them at every start. Changing `HEIMDALL_API_KEY` revokes the old one. A suspension survives a restart.
+The workspace named in the settings takes its key, cap and limits from them at every start. Changing `HEIMDALL_API_KEY` revokes the old one for good: a server started with a replaced value refuses to start. A stored answer is replayed only to the API key that asked for it. A suspension survives a restart.
 
 `HEIMDALL_POOL_FILE` replaces the choice from published scores with a table written by hand, in the form of `pool.json`. The evaluation lab uses it. The server will not start with one while any workspace has its own model list, because the table would ignore it.
 
-`HEIMDALL_HOST`, `HEIMDALL_PORT`, `HEIMDALL_PROVIDER_URL`, `HEIMDALL_PROVIDER_TIMEOUT_S` and `HEIMDALL_PROVIDER_IDLE_S` are optional. The server does not read `.env` files.
+`HEIMDALL_HOST`, `HEIMDALL_PORT`, `HEIMDALL_WORKERS`, `HEIMDALL_PROVIDER_URL`, `HEIMDALL_PROVIDER_TIMEOUT_S` and `HEIMDALL_PROVIDER_IDLE_S` are optional. The server does not read `.env` files.
+
+The port is `HEIMDALL_PORT`, else `PORT`, else 8080. `HEIMDALL_HOST=::` listens on IPv6 and IPv4, as a private network such as Railway's may need.
+
+`/healthz` says the process is running. `/readyz` also asks the database and answers 503 if it does not.
+
+After 30 wrong keys in a minute from one address, further wrong keys get a delayed 429. Valid keys are never held back. The address is the connection's; behind a proxy, all callers share one count unless uvicorn's `FORWARDED_ALLOW_IPS` names the proxy.
+
+With `HEIMDALL_WORKERS` above 1, each worker process runs its own copy of the server on the same port, so every processor core can be used. Each process opens up to 10 database connections. Each process also keeps its own memory of recent work, such as which models are resting after a refusal, the short connection cooldown, and the first-failure plan-refresh backoff before a snapshot row exists; persisted plan snapshots still use database CAS. Each runs the bookkeeping loop.
 
 Without a limit from the caller, a reply may use up to 32,000 tokens.
 
@@ -284,6 +364,6 @@ The decision models are listed in [`lab/ask.py`](lab/ask.py); adding another is 
 
 ## Not built yet
 
-The task reader has met real decision models only in a small test on 2026-12-24, so how well it names tasks is not known yet. Before customers use it, it needs secrets removed from the text. There is no web page yet for choosing models.
+The task reader has met real decision models only in a small test on 2026-12-24, so how well it names tasks is not known yet. Before customers use it, it needs secrets removed from the text.
 
-`anthropic-beta` headers are not passed on. Uninvited sign-up is not offered. Web pages for receipts, routing and the operator are part of step 9. Answers are stored for 24 hours only when the caller sends an `Idempotency-Key`.
+`anthropic-beta` headers are not passed on. Uninvited sign-up is not offered. Web pages for the operator are part of step 9. Answers are stored for 24 hours only when the caller sends an `Idempotency-Key`.

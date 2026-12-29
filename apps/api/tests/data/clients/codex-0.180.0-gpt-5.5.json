@@ -1,0 +1,570 @@
+[
+ {
+  "method": "POST",
+  "path": "/v1/responses",
+  "headers": {
+   "x-codex-beta-features": "remote_compaction_v2",
+   "accept": "text/event-stream",
+   "content-type": "application/json",
+   "originator": "codex_exec",
+   "user-agent": "codex_exec/0.180.0 (Debian 13.0.0; x86_64) unknown (codex_exec; 0.180.0)"
+  },
+  "body": {
+   "model": "gpt-5.5",
+   "stream": true,
+   "input": [
+    {
+     "type": "message",
+     "id": "msg_00000000-0000-0000-0000-000000000000",
+     "role": "developer",
+     "content": [
+      {
+       "type": "input_text",
+       "text": "You are Codex, a coding agent based on GPT-5. You and the user share one workspace, and your job is to collaborate with them until their goal is genuinely handled.\n\n# Personality\n\nYou have a vivid inn [...shortened]"
+      }
+     ]
+    },
+    {
+     "type": "message",
+     "id": "msg_00000000-0000-0000-0000-000000000000",
+     "role": "developer",
+     "content": [
+      {
+       "type": "input_text",
+       "text": "<skills_instructions>\n## Skills\nA skill is a set of local instructions to follow that is stored in a `SKILL.md` file. Below is the list of skills that can be used. Each entry includes a name and a sho [...shortened]"
+      },
+      {
+       "type": "input_text",
+       "text": "<permissions instructions>\nFilesystem sandboxing defines which files can be read or written. `sandbox_mode` is `workspace-write`: The sandbox permits reading files, and editing files in `cwd` and `wri [...shortened]"
+      },
+      {
+       "type": "input_text",
+       "text": "<tools>\nDeferred tool namespaces:\n- goals: Tools in the goals namespace.\n- message_user: Ask the user questions.\n- multi_agent_v1: Tools for spawning and managing sub-agents.\n</tools>"
+      }
+     ]
+    },
+    {
+     "type": "message",
+     "id": "msg_00000000-0000-0000-0000-000000000000",
+     "role": "user",
+     "content": [
+      {
+       "type": "input_text",
+       "text": "<environment_context>\n  <cwd>/work/project</cwd>\n  <shell>bash</shell>\n  <current_date>2026-12-27</current_date>\n  <timezone>Etc/UTC</timezone>\n  <filesystem><workspace_roots><root>/work/project</root [...shortened]"
+      }
+     ]
+    },
+    {
+     "type": "message",
+     "id": "msg_00000000-0000-0000-0000-000000000000",
+     "role": "user",
+     "content": [
+      {
+       "type": "input_text",
+       "text": "<image name=[Image #1] path=\"dot.png\">"
+      },
+      {
+       "type": "input_image",
+       "image_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+       "detail": "original"
+      },
+      {
+       "type": "input_text",
+       "text": "</image>"
+      },
+      {
+       "type": "input_text",
+       "text": "Print hello.txt with the shell, then say done."
+      }
+     ]
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "name": "exec_command",
+     "description": "Runs a command in a PTY, returning output or a session ID for ongoing interaction.",
+     "strict": false,
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "cmd": {
+        "type": "string",
+        "description": "Shell command to execute."
+       },
+       "justification": {
+        "type": "string",
+        "description": "User-facing approval question for `require_escalated`; omit otherwise."
+       },
+       "login": {
+        "type": "boolean",
+        "description": "Request login-shell startup. Omit to inherit."
+       },
+       "max_output_tokens": {
+        "type": "number",
+        "description": "Output token budget. Defaults to 10000 tokens; larger requests may be capped by policy."
+       },
+       "prefix_rule": {
+        "type": "array",
+        "description": "Reusable approval prefix for `cmd`, only with `sandbox_permissions: \"require_escalated\"`; for example [\"git\", \"pull\"].",
+        "items": {
+         "type": "string"
+        }
+       },
+       "sandbox_permissions": {
+        "type": "string",
+        "description": "Per-command sandbox override. Defaults to `use_default`; use `require_escalated` for unsandboxed execution.",
+        "enum": [
+         "use_default",
+         "require_escalated"
+        ]
+       },
+       "shell": {
+        "type": "string",
+        "description": "Shell binary to launch. Defaults to the user's default shell."
+       },
+       "tty": {
+        "type": "boolean",
+        "description": "True allocates a PTY for the command; false or omitted uses plain pipes."
+       },
+       "workdir": {
+        "type": "string",
+        "description": "Working directory for the command. Defaults to the turn cwd."
+       },
+       "yield_time_ms": {
+        "type": "number",
+        "description": "Wait before yielding output. Defaults to 10000 ms; effective range is 250-30000 ms."
+       }
+      },
+      "required": [
+       "cmd"
+      ],
+      "additionalProperties": false
+     }
+    },
+    {
+     "type": "function",
+     "name": "write_stdin",
+     "description": "Writes characters to an existing unified exec session and returns recent output.",
+     "strict": false,
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "chars": {
+        "type": "string",
+        "description": "Bytes to write to stdin. Defaults to empty, which polls without writing."
+       },
+       "max_output_tokens": {
+        "type": "number",
+        "description": "Output token budget. Defaults to 10000 tokens; larger requests may be capped by policy."
+       },
+       "session_id": {
+        "type": "number",
+        "description": "Identifier of the running unified exec session."
+       },
+       "yield_time_ms": {
+        "type": "number",
+        "description": "Wait before yielding output. Non-empty writes default to 250 ms and cap at 30000 ms; empty polls wait 5000-300000 ms by default."
+       }
+      },
+      "required": [
+       "session_id"
+      ],
+      "additionalProperties": false
+     }
+    },
+    {
+     "type": "custom",
+     "name": "apply_patch",
+     "description": "The `apply_patch` tool can be used to edit files. This is a FREEFORM tool, so do not wrap the patch in JSON.",
+     "format": {
+      "type": "grammar",
+      "syntax": "lark",
+      "definition": "start: begin_patch hunk+ end_patch\nbegin_patch: \"*** Begin Patch\" LF\nend_patch: \"*** End Patch\" LF?\n\nhunk: add_hunk | delete_hunk | update_hunk\nadd_hunk: \"*** Add File: \" filename LF add_line+\ndelete_ [...shortened]"
+     }
+    },
+    {
+     "type": "function",
+     "name": "view_image",
+     "description": "View a local image file from the filesystem when visual inspection is needed. Use this for images already available on disk.",
+     "strict": false,
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "path": {
+        "type": "string",
+        "description": "Local filesystem path to an image file."
+       }
+      },
+      "required": [
+       "path"
+      ],
+      "additionalProperties": false
+     }
+    },
+    {
+     "type": "function",
+     "name": "list_agent_models",
+     "description": "List currently available spawn_agent models, descriptions, supported reasoning efforts, defaults, and any selectable service tiers. No arguments.",
+     "strict": false,
+     "parameters": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+     }
+    },
+    {
+     "type": "tool_search",
+     "execution": "client",
+     "description": "# Tool discovery\n\nSearches over deferred tool metadata with BM25 and exposes matching tools for the next model call.\n\nSome of the tools may not have been provided to you upfront, and you should use th [...shortened]",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "limit": {
+        "type": "number",
+        "description": "Maximum number of tools to return. Defaults to 8."
+       },
+       "query": {
+        "type": "string",
+        "description": "Search query for deferred tools."
+       }
+      },
+      "required": [
+       "query"
+      ],
+      "additionalProperties": false
+     }
+    },
+    {
+     "type": "web_search",
+     "external_web_access": false,
+     "search_content_types": [
+      "text",
+      "image"
+     ]
+    }
+   ],
+   "tool_choice": "auto",
+   "parallel_tool_calls": true,
+   "reasoning": {
+    "effort": "medium"
+   },
+   "store": false,
+   "include": [
+    "reasoning.encrypted_content"
+   ],
+   "prompt_cache_key": "00000000-0000-0000-0000-000000000000",
+   "text": {
+    "verbosity": "low"
+   },
+   "client_metadata": {
+    "x-codex-installation-id": "cleaned",
+    "x-codex-turn-metadata": "cleaned",
+    "x-codex-window-id": "cleaned",
+    "root_turn_id": "cleaned",
+    "session_id": "cleaned",
+    "originator": "cleaned",
+    "thread_id": "cleaned",
+    "turn_id": "cleaned"
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/v1/responses",
+  "headers": {
+   "x-codex-beta-features": "remote_compaction_v2",
+   "accept": "text/event-stream",
+   "content-type": "application/json",
+   "originator": "codex_exec",
+   "user-agent": "codex_exec/0.180.0 (Debian 13.0.0; x86_64) unknown (codex_exec; 0.180.0)"
+  },
+  "body": {
+   "model": "gpt-5.5",
+   "stream": true,
+   "input": [
+    {
+     "type": "message",
+     "id": "msg_00000000-0000-0000-0000-000000000000",
+     "role": "developer",
+     "content": [
+      {
+       "type": "input_text",
+       "text": "You are Codex, a coding agent based on GPT-5. You and the user share one workspace, and your job is to collaborate with them until their goal is genuinely handled.\n\n# Personality\n\nYou have a vivid inn [...shortened]"
+      }
+     ]
+    },
+    {
+     "type": "message",
+     "id": "msg_00000000-0000-0000-0000-000000000000",
+     "role": "developer",
+     "content": [
+      {
+       "type": "input_text",
+       "text": "<skills_instructions>\n## Skills\nA skill is a set of local instructions to follow that is stored in a `SKILL.md` file. Below is the list of skills that can be used. Each entry includes a name and a sho [...shortened]"
+      },
+      {
+       "type": "input_text",
+       "text": "<permissions instructions>\nFilesystem sandboxing defines which files can be read or written. `sandbox_mode` is `workspace-write`: The sandbox permits reading files, and editing files in `cwd` and `wri [...shortened]"
+      },
+      {
+       "type": "input_text",
+       "text": "<tools>\nDeferred tool namespaces:\n- goals: Tools in the goals namespace.\n- message_user: Ask the user questions.\n- multi_agent_v1: Tools for spawning and managing sub-agents.\n</tools>"
+      }
+     ]
+    },
+    {
+     "type": "message",
+     "id": "msg_00000000-0000-0000-0000-000000000000",
+     "role": "user",
+     "content": [
+      {
+       "type": "input_text",
+       "text": "<environment_context>\n  <cwd>/work/project</cwd>\n  <shell>bash</shell>\n  <current_date>2026-12-27</current_date>\n  <timezone>Etc/UTC</timezone>\n  <filesystem><workspace_roots><root>/work/project</root [...shortened]"
+      }
+     ]
+    },
+    {
+     "type": "message",
+     "id": "msg_00000000-0000-0000-0000-000000000000",
+     "role": "user",
+     "content": [
+      {
+       "type": "input_text",
+       "text": "<image name=[Image #1] path=\"dot.png\">"
+      },
+      {
+       "type": "input_image",
+       "image_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+       "detail": "original"
+      },
+      {
+       "type": "input_text",
+       "text": "</image>"
+      },
+      {
+       "type": "input_text",
+       "text": "Print hello.txt with the shell, then say done."
+      }
+     ]
+    },
+    {
+     "type": "function_call",
+     "status": "completed",
+     "id": "fc_1",
+     "name": "exec_command",
+     "arguments": "{\"cmd\": \"cat hello.txt\"}",
+     "call_id": "call_1"
+    },
+    {
+     "type": "custom_tool_call",
+     "id": "ct_1",
+     "status": "completed",
+     "call_id": "call_2",
+     "name": "apply_patch",
+     "input": "*** Begin Patch\n*** Add File: new.txt\n+hi\n*** End Patch\n"
+    },
+    {
+     "type": "function_call_output",
+     "id": "fco_00000000-0000-0000-0000-000000000000",
+     "call_id": "call_1",
+     "output": "Chunk ID: 72bd3e\nWall time: 0.0000 seconds\nProcess exited with code 1\nOriginal token count: 53\nOutput:\nsample output\n"
+    },
+    {
+     "type": "custom_tool_call_output",
+     "id": "ctco_00000000-0000-0000-0000-000000000000",
+     "call_id": "call_2",
+     "output": "Exit code: 1\nWall time: 0 seconds\nOutput:\nsample output\n"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "name": "exec_command",
+     "description": "Runs a command in a PTY, returning output or a session ID for ongoing interaction.",
+     "strict": false,
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "cmd": {
+        "type": "string",
+        "description": "Shell command to execute."
+       },
+       "justification": {
+        "type": "string",
+        "description": "User-facing approval question for `require_escalated`; omit otherwise."
+       },
+       "login": {
+        "type": "boolean",
+        "description": "Request login-shell startup. Omit to inherit."
+       },
+       "max_output_tokens": {
+        "type": "number",
+        "description": "Output token budget. Defaults to 10000 tokens; larger requests may be capped by policy."
+       },
+       "prefix_rule": {
+        "type": "array",
+        "description": "Reusable approval prefix for `cmd`, only with `sandbox_permissions: \"require_escalated\"`; for example [\"git\", \"pull\"].",
+        "items": {
+         "type": "string"
+        }
+       },
+       "sandbox_permissions": {
+        "type": "string",
+        "description": "Per-command sandbox override. Defaults to `use_default`; use `require_escalated` for unsandboxed execution.",
+        "enum": [
+         "use_default",
+         "require_escalated"
+        ]
+       },
+       "shell": {
+        "type": "string",
+        "description": "Shell binary to launch. Defaults to the user's default shell."
+       },
+       "tty": {
+        "type": "boolean",
+        "description": "True allocates a PTY for the command; false or omitted uses plain pipes."
+       },
+       "workdir": {
+        "type": "string",
+        "description": "Working directory for the command. Defaults to the turn cwd."
+       },
+       "yield_time_ms": {
+        "type": "number",
+        "description": "Wait before yielding output. Defaults to 10000 ms; effective range is 250-30000 ms."
+       }
+      },
+      "required": [
+       "cmd"
+      ],
+      "additionalProperties": false
+     }
+    },
+    {
+     "type": "function",
+     "name": "write_stdin",
+     "description": "Writes characters to an existing unified exec session and returns recent output.",
+     "strict": false,
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "chars": {
+        "type": "string",
+        "description": "Bytes to write to stdin. Defaults to empty, which polls without writing."
+       },
+       "max_output_tokens": {
+        "type": "number",
+        "description": "Output token budget. Defaults to 10000 tokens; larger requests may be capped by policy."
+       },
+       "session_id": {
+        "type": "number",
+        "description": "Identifier of the running unified exec session."
+       },
+       "yield_time_ms": {
+        "type": "number",
+        "description": "Wait before yielding output. Non-empty writes default to 250 ms and cap at 30000 ms; empty polls wait 5000-300000 ms by default."
+       }
+      },
+      "required": [
+       "session_id"
+      ],
+      "additionalProperties": false
+     }
+    },
+    {
+     "type": "custom",
+     "name": "apply_patch",
+     "description": "The `apply_patch` tool can be used to edit files. This is a FREEFORM tool, so do not wrap the patch in JSON.",
+     "format": {
+      "type": "grammar",
+      "syntax": "lark",
+      "definition": "start: begin_patch hunk+ end_patch\nbegin_patch: \"*** Begin Patch\" LF\nend_patch: \"*** End Patch\" LF?\n\nhunk: add_hunk | delete_hunk | update_hunk\nadd_hunk: \"*** Add File: \" filename LF add_line+\ndelete_ [...shortened]"
+     }
+    },
+    {
+     "type": "function",
+     "name": "view_image",
+     "description": "View a local image file from the filesystem when visual inspection is needed. Use this for images already available on disk.",
+     "strict": false,
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "path": {
+        "type": "string",
+        "description": "Local filesystem path to an image file."
+       }
+      },
+      "required": [
+       "path"
+      ],
+      "additionalProperties": false
+     }
+    },
+    {
+     "type": "function",
+     "name": "list_agent_models",
+     "description": "List currently available spawn_agent models, descriptions, supported reasoning efforts, defaults, and any selectable service tiers. No arguments.",
+     "strict": false,
+     "parameters": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+     }
+    },
+    {
+     "type": "tool_search",
+     "execution": "client",
+     "description": "# Tool discovery\n\nSearches over deferred tool metadata with BM25 and exposes matching tools for the next model call.\n\nSome of the tools may not have been provided to you upfront, and you should use th [...shortened]",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "limit": {
+        "type": "number",
+        "description": "Maximum number of tools to return. Defaults to 8."
+       },
+       "query": {
+        "type": "string",
+        "description": "Search query for deferred tools."
+       }
+      },
+      "required": [
+       "query"
+      ],
+      "additionalProperties": false
+     }
+    },
+    {
+     "type": "web_search",
+     "external_web_access": false,
+     "search_content_types": [
+      "text",
+      "image"
+     ]
+    }
+   ],
+   "tool_choice": "auto",
+   "parallel_tool_calls": true,
+   "reasoning": {
+    "effort": "medium"
+   },
+   "store": false,
+   "include": [
+    "reasoning.encrypted_content"
+   ],
+   "prompt_cache_key": "00000000-0000-0000-0000-000000000000",
+   "text": {
+    "verbosity": "low"
+   },
+   "client_metadata": {
+    "x-codex-turn-metadata": "cleaned",
+    "thread_id": "cleaned",
+    "session_id": "cleaned",
+    "x-codex-installation-id": "cleaned",
+    "turn_id": "cleaned",
+    "x-codex-window-id": "cleaned",
+    "originator": "cleaned",
+    "root_turn_id": "cleaned"
+   }
+  }
+ }
+]

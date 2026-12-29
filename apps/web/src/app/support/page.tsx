@@ -10,33 +10,33 @@ import {
   PageTitle,
   SectionTitle,
 } from '@/components/page-primitives';
-import { PLACEHOLDER_SUPPORT_EMAIL } from '@/lib/site-links';
+import { ISSUES_URL } from '@/lib/site-links';
 
-export const metadata = { title: 'Support', alternates: { canonical: '/support' } };
+export const metadata = {
+  title: 'Support',
+  description: 'What to do when you cannot sign in, a request is refused, or something is broken.',
+  alternates: { canonical: '/support' },
+};
 
 const INCLUDE: readonly string[] = [
-  'The request id from your activity list, if the problem was an inference call.',
-  'What you expected and what happened instead.',
-  'Never an API key, a provider key, a password or any other secret.',
+  'What you expected, and what happened instead.',
+  'The error code, if there was one.',
+  'Which agent or client you use.',
 ];
 
-/**
- * Public support entry. A ticket needs a verified session, so the public action is
- * to sign in; this page never fabricates a working support address.
- */
 export default function SupportPage() {
   return (
     <SiteChrome>
       <PageHero>
         <PageTitle>Let&apos;s get you unstuck.</PageTitle>
         <Lede>
-          Support is available to signed-in customers. Raise a ticket from your workspace console
-          and replies appear there; replying to a resolved ticket reopens it.
+          Start with the troubleshooting guide. If that does not help, ask the person who runs your
+          Heimdall server, or report a problem on GitHub.
         </Lede>
         <Actions>
-          <ButtonLink href="/signin?returnTo=/console/support">Sign in to open a ticket</ButtonLink>
-          <ButtonLink href="/docs/guides/troubleshooting" variant="secondary">
-            Troubleshooting
+          <ButtonLink href="/docs/guides/troubleshooting">Troubleshooting</ButtonLink>
+          <ButtonLink href={ISSUES_URL} variant="secondary">
+            Report a problem on GitHub
           </ButtonLink>
         </Actions>
       </PageHero>
@@ -44,15 +44,23 @@ export default function SupportPage() {
       <PageSection labelledBy="locked-out">
         <SectionTitle id="locked-out">If you cannot sign in</SectionTitle>
         <p className="max-w-[72ch]">
-          For email/password accounts, choose Forgot password on the sign-in page. For Google or
-          GitHub accounts, recover access with that provider. If neither works, email{' '}
-          <a href={`mailto:${PLACEHOLDER_SUPPORT_EMAIL}`}>{PLACEHOLDER_SUPPORT_EMAIL}</a> from the
-          address on the account.
+          Use the exact Google account that was invited. If you have no invitation, ask an owner or
+          admin of the workspace for one. If you lost the Google account itself, recover it with
+          Google.
+        </p>
+      </PageSection>
+
+      <PageSection labelledBy="refused">
+        <SectionTitle id="refused">If a request was refused</SectionTitle>
+        <p className="max-w-[72ch]">
+          The reply has a code, such as a spending limit or a model you do not allow. The{' '}
+          <Link href="/docs/reference/errors">error reference</Link> says what each one means and
+          whether to try again.
         </p>
       </PageSection>
 
       <PageSection labelledBy="what-to-include">
-        <SectionTitle id="what-to-include">What to include</SectionTitle>
+        <SectionTitle id="what-to-include">What to put in a report</SectionTitle>
         <ul className="max-w-[72ch] list-disc space-y-2 pl-6">
           {INCLUDE.map((item) => (
             <li key={item}>{item}</li>
@@ -60,20 +68,10 @@ export default function SupportPage() {
         </ul>
         <div className="mt-6">
           <Notice role="note">
-            Support roles see tickets only — never your keys, your model configuration or your
-            policy.
+            Everyone can read a report on GitHub. Never put in a key, a password or private
+            messages.
           </Notice>
         </div>
-      </PageSection>
-
-      <PageSection labelledBy="policy">
-        <SectionTitle id="policy">Policy and budget refusals</SectionTitle>
-        <p className="max-w-[72ch]">
-          A refused request names the gate that fired, such as a quality floor, a latency ceiling,
-          an egress rule or a budget cap. The{' '}
-          <Link href="/docs/reference/errors">error reference</Link> lists each one with its
-          recovery step.
-        </p>
       </PageSection>
     </SiteChrome>
   );

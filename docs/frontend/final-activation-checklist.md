@@ -42,7 +42,7 @@ Record only where each value is stored, never the value itself.
 ## 2. Verify founder operator access
 
 1. Configure the selected identity provider and sign in with the founder address
-   listed in `HEIMDALL_OPERATOR_BOOTSTRAP_EMAILS` (`favoursam49@gmail.com` by default).
+   listed in `HEIMDALL_OPERATOR_BOOTSTRAP_EMAILS` (`owner@example.com` by default).
 2. Complete the provider's email verification. Heimdall admits this verified
    bootstrap identity even while ordinary signup is invite-only and recognizes it
    as the initial platform operator; no account-ID copy or gateway restart is needed.

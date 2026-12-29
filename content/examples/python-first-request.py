@@ -1,31 +1,17 @@
 import os
 import uuid
 
-from heimdall_sdk import HeimdallClient
+from openai import OpenAI
 
-client = HeimdallClient(
-    base_url=os.environ["HEIMDALL_BASE_URL"],
+client = OpenAI(
+    base_url=os.environ["HEIMDALL_BASE_URL"] + "/v1",
     api_key=os.environ["HEIMDALL_API_KEY"],
 )
-response = client.invoke(
-    {
-        "applicationProfile": "coding-agent",
-        "policyRef": os.environ["HEIMDALL_POLICY_REF"],
-        "messages": [
-            {"role": "user", "content": [{"type": "text", "text": "Explain this stack trace."}]}
-        ],
-    },
-    idempotency_key=str(uuid.uuid4()),
+reply = client.chat.completions.with_raw_response.create(
+    model="auto",
+    messages=[{"role": "user", "content": "Explain this stack trace."}],
+    # Send the same key again only to retry this same request.
+    extra_headers={"Idempotency-Key": str(uuid.uuid4())},
 )
-if not response.ok:
-    raise RuntimeError(f"{response.code}: {response.message}")
-
-result = response.value
-print(result["status"], result["candidateId"])
-for event in result["events"]:
-    if event["kind"] == "text":
-        print(event.get("delta", ""), end="")
-if result["status"] != "completed":
-    print("\nThe response was interrupted. Check request activity before retrying.")
-elif not any(event.get("kind") == "finish" and event.get("reason") == "completed" for event in result["events"]):
-    print("\nThe output is incomplete or truncated. Inspect the finish reason before continuing.")
+print("Answered by", reply.headers["heimdall-model"])
+print(reply.parse().choices[0].message.content)
