@@ -278,6 +278,9 @@ class Format:
                 raise invalid(f"{name} must be an object")
         self._check_tools(body, ignored)
         self.check_input(body, ignored)
+        # A null optional field means it was not sent. Keep nested nulls, which can be data.
+        for name in [name for name, value in body.items() if value is None]:
+            del body[name]
         return sorted(set(ignored))
 
     def _check_tools(self, body: Json, ignored: list[str]) -> None:

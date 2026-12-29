@@ -899,23 +899,54 @@ class Calls:
                 log.warning("left out an event from %s: %s", _logged(call.plan), _kind(event))
             data = data_of(event)
             if data is not None and unknown:
-                _read_left_out(call.wire, data, outcome)
+                if turned is None:
+                    _read_left_out(call.wire, data, outcome)
+                else:
+                    try:
+                        _read_left_out(call.wire, data, outcome)
+                    except Exception as exc:
+                        log.warning(
+                            "could not read a left out event from %s: %s",
+                            _logged(call.plan),
+                            type(exc).__name__,
+                        )
             elif data is not None:
                 try:
                     call.wire.read_event(data, outcome)
-                except (ValueError, ArithmeticError, RecursionError):
-                    await pass_on(out if turned is None else b"")
-                    raise
+                except Exception as exc:
+                    if turned is None:
+                        if isinstance(exc, (ValueError, ArithmeticError, RecursionError)):
+                            await pass_on(out)
+                        raise
+                    outcome.failed = True
+                    log.warning(
+                        "could not read a translated stream event from %s: %s",
+                        _logged(call.plan),
+                        type(exc).__name__,
+                    )
+                    if not told:
+                        told, out = True, _in_its_place(call, b'{"error":{}}')
                 if call.sample is not None and turned is None:
                     call.sample.event(data)
                 if outcome.failed and not told:  # failed by the format's own reading
                     told, out = True, _in_its_place(call, event)
             if turned is not None and out and not told:
-                made = turned.feed(out)
-                if call.sample is not None:
-                    for part in filter(None, map(data_of, made)):
-                        call.sample.event(part)
-                out = b"".join(made)
+                try:
+                    made = turned.feed(out)
+                except Exception as exc:
+                    outcome.failed = True
+                    told = True
+                    log.warning(
+                        "could not translate a stream from %s: %s",
+                        _logged(call.plan),
+                        type(exc).__name__,
+                    )
+                    out = _in_its_place(call, b'{"error":{}}')
+                else:
+                    if call.sample is not None:
+                        for part in filter(None, map(data_of, made)):
+                            call.sample.event(part)
+                    out = b"".join(made)
             await pass_on(out)
             # Chat may report usage or finish before buffered tool calls reach the caller.
             if turned is not None and not told and out and data == b"[DONE]":

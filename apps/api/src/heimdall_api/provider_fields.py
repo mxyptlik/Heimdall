@@ -87,6 +87,9 @@ def fit_provider(provider: str | None, fmt: Format, sent: Json) -> tuple[list[st
 
     Returns the names of what was left out, and False if no effort setting is left because of it.
     """
+    # A null optional field means it was not sent. Keep nested nulls, which can be data.
+    for name in [name for name, value in sent.items() if value is None]:
+        del sent[name]
     if provider in _TAKES_ALL:
         return [], True
     takes = _EFFORTS.get(fmt.name, {}).get(provider or "", frozenset())
