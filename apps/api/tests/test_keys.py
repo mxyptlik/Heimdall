@@ -350,6 +350,10 @@ async def admitted_workspace(
         )
     rows = await pool.fetch("SELECT id, digest FROM core.api_keys WHERE workspace_id = $1", name)
     by_digest = {r["digest"]: r["id"] for r in rows}
+    # The burst assertions cover one fixed database minute.
+    remaining = await pool.fetchval("SELECT 60 - extract(second FROM clock_timestamp())::float8")
+    if remaining < 3:
+        await asyncio.sleep(remaining + 0.05)
     return access, name, [(secret, by_digest[digest(secret)]) for secret in secrets]
 
 

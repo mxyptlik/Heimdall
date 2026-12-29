@@ -56,6 +56,8 @@ class Turns:
     """A hash of the first answer to that message, for the same purpose."""
     steps: tuple[Step, ...] = ()
     """The latest calls, results and messages as hashes, for seeing trouble."""
+    untranslatable: str | None = None
+    """Why a model that only speaks Chat cannot serve this, if one of another format could."""
 
 
 @dataclass
@@ -101,6 +103,20 @@ _NAME = re.compile(r"[^A-Za-z0-9_.-]")
 
 def _refuse(name: str) -> NoReturn:
     raise invalid(f"'{name}' is not supported: {_REFUSED[name]}")
+
+
+def _dropped(tool: Json) -> str:
+    """How the receipt names a tool that was left out: its kind, its name and what it grouped."""
+
+    def clean(value: Any) -> str:
+        return _NAME.sub("_", str(value))[:40]
+
+    said = f"tools.{clean(tool.get('type'))}"
+    if tool.get("name"):
+        said += f":{clean(tool['name'])}"
+    grouped = tool.get("tools")
+    names = [clean(t["name"]) for t in grouped or [] if isinstance(t, dict) and t.get("name")]
+    return f"{said}({','.join(names)})"[:300] if names else said
 
 
 def keep(value: Any, allowed: Iterable[str], where: str, ignored: list[str]) -> Json:
@@ -262,6 +278,9 @@ class Format:
                 raise invalid(f"{name} must be an object")
         self._check_tools(body, ignored)
         self.check_input(body, ignored)
+        # A null optional field means it was not sent. Keep nested nulls, which can be data.
+        for name in [name for name, value in body.items() if value is None]:
+            del body[name]
         return sorted(set(ignored))
 
     def _check_tools(self, body: Json, ignored: list[str]) -> None:
@@ -282,7 +301,7 @@ class Format:
             kind = _NAME.sub("_", str(lost[0].get("type")))[:40]
             raise invalid(f"tools: '{kind}' is not supported, only tools the agent runs itself")
         body["tools"] = kept
-        ignored += [f"tools.{_NAME.sub('_', str(t.get('type')))[:40]}" for t in lost]
+        ignored += [_dropped(t) for t in lost]
 
     def check_tool(self, tool: Json, ignored: list[str]) -> None:
         raise NotImplementedError

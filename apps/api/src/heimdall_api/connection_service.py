@@ -40,6 +40,7 @@ from .choosing import (
     ChoiceDiagnosis,
     ConnectionChoice,
     RequestFacts,
+    costs_nothing,
     diagnose_connections,
     effective_output_tokens,
     failover_decision,
@@ -64,7 +65,6 @@ from .plan_usage import (
     PlanUsageStore,
     availability_at,
     effective_at,
-    owes_money,
     proves_used_up,
 )
 from .plan_usage import PlanState as UsagePlanState
@@ -99,6 +99,8 @@ refusal is visible to the next request in the same process. A multi-worker deplo
 worker its own cooldown, which recovery simply waits out.
 """
 
+FREE_RETRY_S = 900
+"""How long free offers rest after a 402 to one of them."""
 MODEL_RETRY_S = 6 * 60 * 60
 """How long a model its provider refused as unavailable is not offered on that connection.
 
@@ -194,6 +196,7 @@ def facts_for_request(
         resting=resting,
         output_default=ask.output_limit is None,
         connection_policy=connection_policy or ConnectionPolicy(),
+        untranslatable=ask.turns.untranslatable,
     )
 
 
@@ -224,9 +227,7 @@ def plan_states(
         effective = effective_at(snapshot, now, backoff=backoff)
         found[connection_id] = ChoosingPlanState(
             used_up=not availability.available,
-            no_money=not availability.available
-            and proves_used_up(effective)
-            and not owes_money(effective),
+            no_money=not availability.available and proves_used_up(effective),
             remaining=(effective.remaining if availability.state is UsagePlanState.OK else None),
             renews_at=availability.renews_at,
         )
@@ -396,6 +397,8 @@ class ConnectionService:
         """Which of the cooling connections are waiting out a rate limit."""
         self._withdrawn: dict[tuple[uuid.UUID, str], datetime] = {}
         self._model_resting: dict[tuple[uuid.UUID, str], datetime] = {}
+        self._free_resting: dict[uuid.UUID, datetime] = {}
+        """Connections whose provider asked money even for a free call."""
         self._worked_out: dict[
             tuple[str, tuple[tuple[str, str], ...]],
             tuple[Any, Any, tuple[Offer, ...], tuple[Mapping[str, Any], ...]],
@@ -442,6 +445,10 @@ class ConnectionService:
         else:
             self._rate_limited.discard(connection_id)
 
+    def rest_free(self, connection_id: uuid.UUID) -> None:
+        """Keep a connection's free offers out for a while, after it refused one for money."""
+        self._free_resting[connection_id] = self._now() + timedelta(seconds=FREE_RETRY_S)
+
     def withdraw_model(self, connection_id: uuid.UUID, model: str) -> None:
         """Stop offering one model on one connection; the connection goes on serving others."""
         until = self._now() + timedelta(seconds=MODEL_RETRY_S)
@@ -456,9 +463,12 @@ class ConnectionService:
         except Exception as error:
             log.warning("saving a model refusal failed: %s", type(error).__name__)
 
-    def rest_model(self, connection_id: uuid.UUID, model: str) -> None:
-        """Keep one model off one connection for the short cooldown; its others go on."""
-        until = self._now() + timedelta(seconds=self._cooldown_s)
+    def rest_model(self, connection_id: uuid.UUID, model: str, *, for_s: int | None = None) -> None:
+        """Keep one model off one connection; its others go on.
+
+        For the short cooldown, or longer if the provider asked for a longer wait.
+        """
+        until = self._now() + timedelta(seconds=max(self._cooldown_s, for_s or 0))
         self._model_resting[(connection_id, model)] = until
 
     def not_offered(
@@ -503,7 +513,17 @@ class ConnectionService:
             if resting
             else set()
         )
-        kept = tuple(item for item in offers if item.connection not in withdrawn | waiting)
+        owing = {
+            item.provider
+            for item in stored
+            if (until := self._free_resting.get(item.id)) is not None and until > now
+        }
+        kept = tuple(
+            item
+            for item in offers
+            if item.connection not in withdrawn | waiting
+            and not (item.connection in owing and costs_nothing(item))
+        )
         notes = [
             f"{model} {said}: {', '.join(dropped)}"
             for said, out in (
@@ -653,6 +673,10 @@ class ConnectionService:
         shared = await self._stored_offers(stored)
         if self._lists is None or self._offers is None or not stored:
             return _View(shared, known=bool(shared))
+        # Some lists need a key, which the server may not have. The user's own is then the
+        # only source, so `auto` picks from it too: the models that have a card.
+        read = {o.connection for o in shared}
+        unread = [c.id for c in stored if c.enabled and c.provider not in read]
         ids = [item.id for item in stored]
         listed = await self._lists.ids(workspace, ids, now)
         shared = tuple(
@@ -660,9 +684,13 @@ class ConnectionService:
         )
         known = bool(shared) or bool(listed)
         names = {name for name in wanted if name is not None and name != AUTO}
-        if not listed or not names or self._base is None:
+        any_carded = AUTO in wanted and bool(unread)
+        if not listed or not (names or any_carded) or self._base is None:
             return _View(shared, known=known)
-        own = await self._lists.offers_named(workspace, ids, now, names)
+        own = await self._lists.offers_named(workspace, ids, now, names) if names else []
+        if any_carded:
+            carded = {str(card["model_id"]) for card in self._cards}
+            own += await self._lists.offers_named(workspace, unread, now, carded)
         if not own:
             return _View(shared, known=known)
         merged = await merge(shared, own, _as_read)
@@ -1236,13 +1264,15 @@ class ConnectionService:
             snapshots = await self._plans.for_workspace(workspace, at=now)
             plans = plan_states(snapshots, now, backoff=self._backoff)
         # A model only this workspace's lists show is never one that `auto` picks by itself:
-        # it is loaded only when the request names it or the workspace has pinned it.
+        # it is loaded only when the request names it or the workspace has pinned it. A provider
+        # whose list the server cannot read at all is the exception (see `_view`).
         view = await self._view(workspace, stored, now, (ask.model, pinned))
         # A big catalog would stall every other request, so it is built in a thread, on a copy
         # of what a refusal may change meanwhile.
         frozen = copy.copy(self)
         frozen._withdrawn = dict(self._withdrawn)
         frozen._model_resting = dict(self._model_resting)
+        frozen._free_resting = dict(self._free_resting)
         frozen._cooling = dict(self._cooling)
         frozen._rate_limited = set(self._rate_limited)
         catalog = await _run(
@@ -1266,6 +1296,7 @@ class ConnectionService:
             {k for k, until in self._withdrawn.items() if until > now and k[0] in mine},
             {k for k, until in self._model_resting.items() if until > now and k[0] in mine},
             {(c.id, name) for c in stored for name, until in c.withdrawn if until > now},
+            {k for k, until in self._free_resting.items() if until > now and k in mine},
         )
         cards = self._cards
         read = (today, view.known, tuple(stored), out, view.cards, view.offers)

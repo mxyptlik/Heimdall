@@ -35,6 +35,35 @@ class Provider:
     auth: AuthStyle
     formats: tuple[FormatName, ...]
 
+    def url_for(self, request_format: str) -> str:
+        """Where this provider takes one request format."""
+        if self.id in _OPENCODE:
+            return opencode_base(self.base_url, request_format)
+        return self.base_url
+
+
+_OPENCODE = ("opencode-go", "opencode-zen")
+
+
+def opencode_base(base_url: str, request_format: str) -> str:
+    """OpenCode takes Messages beside its OpenAI address, the other formats at that address."""
+    if request_format != "messages":
+        return base_url
+    return base_url.removesuffix("/openai/v1") + "/anthropic/v1"
+
+
+def opencode_call(base_url: str, format_name: str, path: str) -> tuple[str, dict[str, str]]:
+    """The address of a call to Go or Zen, and the headers its format and rules ask for.
+
+    A client has to name itself: https://opencode.ai/docs/go/
+    """
+    if format_name not in ("chat", "messages", "responses"):
+        raise ValueError(f"unsupported format: {format_name}")
+    headers = {"User-Agent": "heimdall"}
+    if format_name == "messages":
+        headers["anthropic-version"] = "2023-06-01"
+    return opencode_base(base_url, format_name) + path, headers
+
 
 PROVIDERS: tuple[Provider, ...] = (
     Provider(
@@ -53,7 +82,7 @@ PROVIDERS: tuple[Provider, ...] = (
         paid_by="plan",
         base_url="https://opencode.ai/inference/go/openai/v1",
         auth="bearer",
-        formats=("chat_completions",),
+        formats=("chat_completions", "messages", "responses"),
     ),
     Provider(
         id="opencode-zen",
@@ -62,7 +91,7 @@ PROVIDERS: tuple[Provider, ...] = (
         paid_by="use",
         base_url="https://opencode.ai/inference/openai/v1",
         auth="bearer",
-        formats=("chat_completions",),
+        formats=("chat_completions", "messages", "responses"),
     ),
     Provider(
         id="openai",

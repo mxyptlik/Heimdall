@@ -108,7 +108,7 @@ async def test_an_auto_request_does_not_stall_the_event_loop(
             )
 
             class Recorded:
-                async def whole(self, call: Call, until: object = None) -> Response:
+                async def whole(self, call: Call, request: Request | None = None) -> Response:
                     return Response(b"{}", media_type="application/json")
 
             answers = Answers(

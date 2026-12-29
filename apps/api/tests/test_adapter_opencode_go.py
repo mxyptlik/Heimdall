@@ -13,7 +13,6 @@ import pytest
 from heimdall_api.adapter_opencode_go import OpenCodeGoAdapter, make_adapter
 from heimdall_api.formats.base import Outcome
 from heimdall_api.formats.chat import Chat
-from heimdall_api.formats.messages import Messages
 from heimdall_api.provider import ProviderRefused, ProviderUncertain
 
 BASE = "https://opencode.ai/inference/go/openai/v1"
@@ -29,6 +28,10 @@ REPLY = (
 
 type Handler = Callable[[httpx.Request], Coroutine[None, None, httpx.Response]]
 type Trace = Callable[[str, dict[str, object]], Awaitable[None]]
+
+
+class Unknown(Chat):
+    name = "interactions"
 
 
 class TrackedStream(httpx.AsyncByteStream):
@@ -205,7 +208,7 @@ async def test_unsupported_format_raises_value_error_without_sending() -> None:
 
     adapter = adapter_for(handler)
     with pytest.raises(ValueError):
-        await adapter.open(Messages(), BODY, stream=False)
+        await adapter.open(Unknown(), BODY, stream=False)
     assert sent == []
 
 

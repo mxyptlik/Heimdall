@@ -371,7 +371,7 @@ def test_format_provider_format_and_door_rules() -> None:
         openrouter,
         offer(
             "openrouter",
-            doors=(Door(format="chat_completions", base_url=BY_ID["openrouter"].base_url),),
+            doors=(Door(format="responses", base_url=BY_ID["openrouter"].base_url),),
         ),
     )
     assert no_door.reason == "no_door_for_format"

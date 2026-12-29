@@ -10,10 +10,7 @@ import httpx
 import pytest
 
 from heimdall_api.adapter_opencode_zen import OpenCodeZenAdapter, make_adapter
-from heimdall_api.formats.base import Format
 from heimdall_api.formats.chat import Chat
-from heimdall_api.formats.messages import Messages
-from heimdall_api.formats.responses import Responses
 from heimdall_api.provider import ProviderRefused, ProviderUncertain
 
 BASE = "https://opencode.ai/inference/openai/v1"
@@ -27,6 +24,10 @@ class Route:
     api_key: str = "sk-test"
     session: str | None = None
     connection_id: uuid.UUID | None = None
+
+
+class Unknown(Chat):
+    name = "interactions"
 
 
 def client_for(handler: Handler) -> httpx.AsyncClient:
@@ -94,8 +95,7 @@ async def test_empty_session_generates_a_header() -> None:
         await upstream.reply.aclose()
 
 
-@pytest.mark.parametrize("fmt", [Messages(), Responses()])
-async def test_unsupported_formats_raise_value_error(fmt: Format) -> None:
+async def test_unsupported_formats_raise_value_error() -> None:
     called = False
 
     async def handler(request: httpx.Request) -> httpx.Response:
@@ -106,7 +106,7 @@ async def test_unsupported_formats_raise_value_error(fmt: Format) -> None:
     async with client_for(handler) as client:
         adapter = make_adapter(client, Route(), 5.0)
         with pytest.raises(ValueError):
-            await adapter.open(fmt, b"{}", stream=False)
+            await adapter.open(Unknown(), b"{}", stream=False)
         assert not called
 
 

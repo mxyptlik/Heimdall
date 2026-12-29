@@ -393,6 +393,7 @@ _PROVIDER_ERROR_PLACES = {
     "calls.py:_open_stream",
     "calls.py:_pump",
     "calls.py:_fall_back",
+    "calls.py:_one_host_refused",  # Reads who refused; nothing of it is passed on.
     "calls.py:_quoted",
 }
 

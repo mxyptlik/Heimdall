@@ -302,7 +302,8 @@ async def test_same_model_failover_replans_prices_limits_and_held_nanos() -> Non
     )
     assert serving is not None and serving.choice.connection_id == cid(1)
     initial = plan_for_serving(serving, asked=None, input_tokens=100)
-    assert json.loads(initial.payload)["max_tokens"] == 4_000
+    assert json.loads(initial.payload)["max_completion_tokens"] == 4_000
+    assert "max_tokens" not in json.loads(initial.payload)
     assert initial.pricing is first_offer
 
     replaced: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
@@ -613,7 +614,8 @@ async def test_backup_model_plan_uses_backup_offers_facts() -> None:
             )
             payload = json.loads(backup_plan.payload)
             assert payload["model"] == backup_model
-            assert payload["max_tokens"] == 500
+            assert payload["max_completion_tokens"] == 500
+            assert "max_tokens" not in payload
             assert backup_plan.decision["offer_id"] == backup_model
             assert backup_plan.decision["offer"]["read_at"] == backup_offer.read_at.isoformat()
         finally:

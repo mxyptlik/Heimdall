@@ -185,6 +185,37 @@ async def test_auto_never_uses_a_list_only_model_that_has_a_scorecard_card(
         view.decide(asking(), None, wishes)
 
 
+async def test_auto_uses_a_connection_whose_list_the_server_itself_cannot_read(
+    world: World, service: ConnectionService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A provider that needs a key to list, on a server without one: the user's is enough."""
+
+    async def nothing(self: Shared, connection: str) -> list[Offer]:
+        return []
+
+    monkeypatch.setattr(Shared, "present", nothing)
+    name = next(
+        str(card["model_id"])
+        for card in load_catalog().cards
+        if str(card["model_id"]).startswith("openai/") and ":" not in str(card["model_id"])
+    )
+    await world.connect("ws-a")
+    world.handler = lambda request: models(name.partition("/")[2], OWN)
+    await world.tick()
+    # A list-only model with no card of its own is still not one `auto` picks.
+    assert await catalog(service, "ws-a") == {name}
+    wishes = Preferences(models=frozenset({name}))
+    found, connections, plans, facts = await service.catalog_for(
+        "ws-a", format_name="chat", ask=asking()
+    )
+    view = LiveRouter(load_catalog()).with_offers(
+        found, request=facts, connections=connections, plans=plans
+    )
+    assert view.decide(asking(), None, wishes).choice.model == name
+    served = await service.resolve("ws-a", model=name, format_name="chat", ask=asking())
+    assert served is not None and served.choice.provider_id == "openai"
+
+
 async def test_a_changed_list_shows_at_once(world: World, service: ConnectionService) -> None:
     await world.connect("ws-a")
     mine = [BOTH, OWN]

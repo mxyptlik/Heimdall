@@ -664,7 +664,7 @@ async def test_auto_switch_off_blocks_until_named_and_no_eligible_connection_is_
         assert found["attempts"][0]["connection_reason"] == "named_connection"
         assert found["attempts"][0]["connection_paid_by"] == "use"
 
-        # The provider only serves chat; a Messages request is refused clearly, never sent.
+        # A Messages request would be sent as chat, under the same rules: never sent either.
         before = len(world.upstream.requests)
         messages = await world.client.post(
             "/v1/messages",
@@ -676,7 +676,7 @@ async def test_auto_switch_off_blocks_until_named_and_no_eligible_connection_is_
         )
         assert messages.status_code == 503
         assert messages.json()["error"]["code"] == "NO_SUITABLE_CONNECTION"
-        assert "format_not_supported" in messages.json()["error"]["message"]
+        assert "auto_switch_off" in messages.json()["error"]["message"]
         assert len(world.upstream.requests) == before
 
 

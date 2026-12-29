@@ -1151,6 +1151,49 @@ async def test_calls_classify_refusal_statuses_for_connection_cooldown(
     assert bool(router.rested) is rests
 
 
+@pytest.mark.parametrize(
+    "status, metadata, whole",
+    [
+        (429, {"provider_name": "Decart", "limit_source": "upstream_provider_shared_pool"}, False),
+        (502, {"provider_name": "ScaleDown"}, False),
+        (429, {"limit_source": "openrouter_free_models_per_day"}, True),
+        (429, {"provider_name": "Decart"}, True),  # Whose limit it is was not said.
+        (429, {}, True),
+        (502, {}, True),
+    ],
+)
+async def test_one_hosts_refusal_on_openrouter_rests_that_model_alone(
+    status: int, metadata: dict[str, str], whole: bool
+) -> None:
+    service = make_service(FakeConnectionStore([], {}), FakeOfferStore({}), FakePlanStore())
+    seen: list[object] = []
+
+    async def observe(plan: Plan, exc: ProviderRefused) -> bool:
+        seen.append(exc)
+        return False
+
+    calls = Calls(
+        cast(Ledger, None),
+        cast(OpenRouter, None),
+        NoRest(),
+        5.0,
+        spawn,
+        observe,
+        connections=service,
+    )
+    plan = Plan(
+        MODEL, None, b"{}", 1, {}, None, connection_id=cid(1), connection_provider="openrouter"
+    )
+    body = {"error": {"code": status, "message": "Provider returned error", "metadata": metadata}}
+    refused = ProviderRefused(status, body=json.dumps(body).encode())
+    call = Call(Chat(), Hold(uuid.uuid4(), uuid.uuid4()), plan, (), True)
+    await calls._observe(call, refused)
+    calls._rest_connection(plan, refused)
+    assert (cid(1) in service.resting_connections()) is whole
+    assert ((cid(1), MODEL) in service._model_resting) is not whole
+    assert bool(seen) is whole  # One host's limit is not recorded as the account's.
+
+
 # --- Plan safety ------------------------------------------------------------------------------
 
 
@@ -2396,3 +2439,41 @@ async def test_a_rate_limited_backup_is_skipped_and_the_first_refusal_stands() -
         keep_reply=False,
     )
     assert await calls._fall_back(call, ProviderRefused(503)) is None
+
+
+async def test_a_google_connection_is_never_sent_openrouters_reasoning_object() -> None:
+    connections = FakeConnectionStore([connection("google-ai-studio", id=cid(1))], {cid(1): "k"})
+    service = make_service(
+        connections, FakeOfferStore({"google-ai-studio": [offer("google-ai-studio")]})
+    )
+    serving = await service.resolve("ws", model=MODEL, format_name="chat", ask=asking())
+    assert serving is not None
+    plan = plan_for(serving)
+    rules = plan.replan  # The same after a failover.
+    assert rules is not None
+    made = make_plan(
+        Chat(),
+        {"model": MODEL, "messages": [{"role": "user", "content": "hi"}]},
+        Choice(MODEL, "low"),
+        10,
+        PlanRules(
+            {MODEL: MODEL_SPEC},
+            False,
+            {"ignored_fields": ["x"]},
+            None,
+            None,
+            None,
+            False,
+            RequestMedia(),
+            10,
+            None,
+            offer=serving.choice.offer,
+            route=serving.route,
+            connection_id=cid(1),
+            connection_provider="google-ai-studio",
+            serving=serving,
+        ),
+    )
+    sent = json.loads(made.payload)
+    assert "reasoning" not in sent and sent["reasoning_effort"] == "low"
+    assert made.decision["ignored_fields"] == ["x"]

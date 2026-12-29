@@ -7,6 +7,7 @@ from .. import signs
 from ..errors import Billed, invalid
 from ..ledger import Usage
 from ..signs import Step
+from . import bridge
 from .base import (
     MOST_MESSAGES,
     Format,
@@ -14,6 +15,7 @@ from .base import (
     Media,
     Outcome,
     Turns,
+    billing_source,
     blocks,
     clean_text,
     cost_nanos,
@@ -81,7 +83,9 @@ class Messages(Format):
                     if not isinstance(block.get("tool_use_id"), str):
                         raise invalid("messages: a tool result needs its tool_use_id")
                     blocks(block.get("content"), media, "messages.tool_result")
-        if body.get("output_config") is not None:
+        if body.get("output_config") is None:
+            body.pop("output_config", None)
+        else:
             keep(body["output_config"], ("effort", "format"), "output_config", ignored)
         if body.get("context_management") is not None:
             edits = keep(body["context_management"], ("edits",), "context_management", ignored)
@@ -169,6 +173,7 @@ class Messages(Format):
             needs=frozenset(media.needs),
             images=media.images,
             media_bytes=media.sent_bytes,
+            untranslatable=bridge.blocker("messages", body),
         )
 
     @staticmethod
@@ -457,4 +462,5 @@ class Messages(Format):
             output_tokens=tokens[1],
             cache_read_tokens=tokens[2],
             cache_write_tokens=tokens[3],
+            billing_source=billing_source(outcome.usage),
         )

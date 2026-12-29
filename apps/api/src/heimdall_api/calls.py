@@ -30,6 +30,7 @@ from starlette.types import Receive, Scope, Send
 from .adapters import Route, adapter_for
 from .books import book, ledger_down
 from .bounded import decoded
+from .choosing import costs_nothing
 from .connection_policy import ConnectionPolicy
 from .connection_service import MODEL_RETRY_S, PROVIDER_BUSY, ConnectionService
 from .connections import BY_ID
@@ -37,6 +38,9 @@ from .costs import cost_of
 from .db import ANY_DB_ERRORS, DB_ERRORS
 from .errors import ApiError
 from .formats import Format, Outcome
+from .formats import bridge as bridged
+from .formats.bridge import Bridge
+from .formats.chat import Chat
 from .judge import Sample
 from .ledger import (
     PAID_WAIT_S,
@@ -119,6 +123,8 @@ class Plan:
     """Rebuilds this plan for another connection, when one is chosen."""
     connection_memory: ConnectionMemory | None = field(default=None, repr=False, compare=False)
     """The conversation's sticky connection memory for this request, if any."""
+    bridge: Bridge | None = None
+    """Set when the request is sent as Chat and the reply turned back."""
 
     @property
     def no_training(self) -> bool:
@@ -158,9 +164,15 @@ class Call:
     request: Request | None = field(default=None, repr=False, compare=False)
 
     @property
+    def wire(self) -> Format:
+        """The format of what the provider is sent and answers in."""
+        return self.fmt if self.plan.bridge is None else Chat()
+
+    @property
     def headers(self) -> dict[str, str]:
         # The full list is on the receipt. A header has to stay short.
-        left_out = {"Heimdall-Ignored": ", ".join(self.ignored[:10])} if self.ignored else {}
+        ignored = self.ignored + (() if self.plan.bridge is None else self.plan.bridge.left_out)
+        left_out = {"Heimdall-Ignored": ", ".join(ignored[:10])} if ignored else {}
         return {
             **left_out,
             "Heimdall-Request-Id": str(self.hold.request_id),
@@ -329,8 +341,28 @@ def _logged(plan: Plan) -> str:
     return "a workspace's own model" if getattr(plan.serving, "own", False) else plan.model
 
 
+def _one_host_refused(plan: Plan, exc: ProviderRefused) -> bool:
+    """Whether OpenRouter passed on the refusal of the host of this one model.
+
+    It names the host in `provider_name`. A 429 is the account's own limit unless it also says
+    the shared pool of that host was full.
+    """
+    if plan.connection_provider != "openrouter" or exc.status not in _FROM_HOST:
+        return False
+    if not exc.body or len(exc.body) > MOST_BODY:
+        return False
+    try:
+        metadata = json.loads(exc.body)["error"]["metadata"]
+        host, source = metadata.get("provider_name"), metadata.get("limit_source")
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return False
+    return bool(host) and (exc.status != 429 or source == "upstream_provider_shared_pool")
+
+
 def _only_this_model(plan: Plan, exc: ProviderRefused) -> bool:
     """Whether a refusal on a connection says nothing about its other models."""
+    if _one_host_refused(plan, exc):
+        return True
     return _model_refused(plan, exc) or (
         plan.connection_id is not None and exc.status in _ABOUT_ONE
     )
@@ -352,6 +384,7 @@ _SECONDS = re.compile(r"[0-9]{1,20}(\.[0-9]{1,9})?")
 _UNAVAILABLE = frozenset({None, 401, 403, 404, 408, 425, 429, 500, 502, 503, 504, 529})
 # What one request can bring about: the model or what was asked, not the key or the provider.
 _ABOUT_ONE = frozenset({403, 404})
+_FROM_HOST = frozenset({429, 502, 503})
 # Only the model knows how many tokens a text has, so a guess can turn out too low.
 _TOO_LONG = re.compile(
     r"context[ _](length|window)|prompt is too long|too many (input )?tokens", re.IGNORECASE
@@ -466,6 +499,14 @@ def _read_left_out(fmt: Format, data: bytes, outcome: Outcome) -> None:
     outcome.finished, outcome.failed = state
 
 
+async def _close_reply(upstream: Upstream) -> None:
+    # A transport cleanup error must never skip settlement or expose the response.
+    try:
+        await upstream.reply.aclose()
+    except Exception as exc:
+        log.warning("closing provider stream failed: %s", type(exc).__name__)
+
+
 async def _caller_gone(request: Request) -> None:
     while (await request.receive())["type"] != "http.disconnect":
         pass
@@ -528,7 +569,8 @@ class Calls:
 
     async def _observe(self, call: Call, exc: ProviderRefused) -> None:
         """Tell the plan usage recorder about a refusal, without ever failing the call."""
-        if self._observe_refusal is None:
+        # A host's limit on one model says nothing about the account's allowance.
+        if self._observe_refusal is None or _one_host_refused(call.plan, exc):
             return
         try:
             ran_out = await self._observe_refusal(call.plan, exc)
@@ -577,7 +619,13 @@ class Calls:
                     self._connections.withdraw_model(plan.connection_id, plan.model)
                     self._spawn(self._connections.keep_withdrawn(plan.connection_id, plan.model))
                 else:
-                    self._connections.rest_model(plan.connection_id, plan.model)
+                    self._connections.rest_model(
+                        plan.connection_id, plan.model, for_s=retry_after_s(exc)
+                    )
+            return
+        if exc.status == 402 and isinstance(plan.pricing, Offer) and costs_nothing(plan.pricing):
+            if self._connections is not None and plan.connection_id is not None:
+                self._connections.rest_free(plan.connection_id)
             return
         if exc.status not in _UNAVAILABLE:
             return
@@ -621,13 +669,19 @@ class Calls:
                     await self._release(call, exc.code)
                     raise
                 self._mark_attempted(call.plan)
-                upstream = await sender.open(call.fmt, call.plan.payload, stream=False)
+                upstream = await sender.open(call.wire, call.plan.payload, stream=False)
                 try:
                     self._note(call, upstream)
                     content = await read_all(upstream.reply)
                 finally:
-                    await upstream.reply.aclose()
-            call.fmt.read(json.loads(content, parse_float=Decimal), outcome)
+                    await _close_reply(upstream)
+            call.wire.read(json.loads(content, parse_float=Decimal), outcome)
+            reply = json.loads(content)
+            if outcome.failed or not outcome.finished or not call.wire.is_reply(reply):
+                await self._finish(call, outcome, "unknown", "PROVIDER_FAILED", None)
+                raise _reported(_error_in(reply) or reply, call.plan)
+            if call.plan.bridge is not None:
+                content = bridged.whole(call.plan.bridge, content)
         except ProviderRefused as exc:
             await self._observe(call, exc)
             try:
@@ -656,10 +710,6 @@ class Calls:
             await self._note_id(call, getattr(exc, "generation_id", None))
             await self._finish(call, outcome, "unknown", "PROVIDER_FAILED", None)
             raise ApiError(502, "PROVIDER_FAILED", _FAILED, billed="maybe") from exc
-        reply = json.loads(content)
-        if outcome.failed or not outcome.finished or not call.fmt.is_reply(reply):
-            await self._finish(call, outcome, "unknown", "PROVIDER_FAILED", None)
-            raise _reported(_error_in(reply) or reply, call.plan)
         await self._finish(call, outcome, "succeeded", None, content)
         await self._succeed(call, outcome)
         after = None
@@ -679,10 +729,26 @@ class Calls:
         opening = self._spawn(self._open_stream(call, gone))
         try:
             call, upstream = await asyncio.shield(opening)
+        except asyncio.CancelledError:
+            # The shielded opener may still return an accepted, billable stream.
+            gone.cancel()
+            self._spawn(self._abandon_opening(opening))
+            raise
         except BaseException:
             gone.cancel()
             raise
         return _Relay(self, call, upstream, gone)
+
+    async def _abandon_opening(self, opening: asyncio.Task[tuple[Call, Upstream]]) -> None:
+        try:
+            call, upstream = await opening
+        except ApiError:
+            return  # The opener already settled or released it.
+        await self._abandon(call, upstream)
+
+    async def _abandon(self, call: Call, upstream: Upstream) -> None:
+        await _close_reply(upstream)
+        await self._finish(call, Outcome(), "cancelled", "CANCELLED", None)
 
     async def _open_stream(self, call: Call, gone: asyncio.Task[None]) -> tuple[Call, Upstream]:
         sent = asyncio.Event()
@@ -693,7 +759,7 @@ class Calls:
             await self._release(call, exc.code)
             raise
         opening = asyncio.create_task(
-            sender.open(call.fmt, call.plan.payload, stream=True, sent=sent)
+            sender.open(call.wire, call.plan.payload, stream=True, sent=sent)
         )
         await asyncio.wait(
             {opening, gone}, timeout=self._timeout, return_when=asyncio.FIRST_COMPLETED
@@ -703,7 +769,7 @@ class Calls:
             opening.cancel()
             with suppress(asyncio.CancelledError, ProviderRefused, ProviderUncertain):
                 late = await opening
-                await late.reply.aclose()
+                await _close_reply(late)
             if not left:
                 self._rest_transient_connection(call.plan)
             if not sent.is_set():
@@ -780,12 +846,13 @@ class Calls:
                 pump.cancel()
             with suppress(asyncio.CancelledError):
                 await pump
-        except Exception:
-            log.exception("stream failed unexpectedly")
+        except Exception as exc:
+            outcome.failed = True
+            log.warning("stream failed unexpectedly: %s", type(exc).__name__)
         finally:
             # Closing the connection is what tells the provider to stop.
-            await upstream.reply.aclose()
-        if outcome.finished and not outcome.failed:
+            await _close_reply(upstream)
+        if outcome.finished and not outcome.failed and not left:
             reply = bytes(kept) if call.keep_reply else None
             await self._finish(call, outcome, "succeeded", None, reply)
             await self._succeed(call, outcome)
@@ -806,6 +873,9 @@ class Calls:
         told = False  # whether the caller has had our error event, after which nothing follows
         left_out = False
         first = True
+        bridge = call.plan.bridge
+        turned = None if bridge is None else bridged.events(bridge)
+        delivered = False
 
         async def pass_on(event: bytes) -> None:
             if event:
@@ -814,50 +884,102 @@ class Calls:
                 await send({"type": "http.response.body", "body": event, "more_body": True})
 
         async def relay(event: bytes) -> None:
-            nonlocal told, left_out, first
+            nonlocal told, left_out, first, delivered
+            if delivered:
+                return
             if first:
                 first, event = False, event.removeprefix(codecs.BOM_UTF8)
-            out = b"" if told else _screened(call.fmt, event)
+            out = b"" if told else _screened(call.wire, event)
             unknown = out == b"" and not told
             if out is None:
+                outcome.failed = True
                 told, out = True, _in_its_place(call, event)
             elif not out and not told and not left_out:
                 left_out = True
                 log.warning("left out an event from %s: %s", _logged(call.plan), _kind(event))
             data = data_of(event)
             if data is not None and unknown:
-                _read_left_out(call.fmt, data, outcome)
+                if turned is None:
+                    _read_left_out(call.wire, data, outcome)
+                else:
+                    try:
+                        _read_left_out(call.wire, data, outcome)
+                    except Exception as exc:
+                        log.warning(
+                            "could not read a left out event from %s: %s",
+                            _logged(call.plan),
+                            type(exc).__name__,
+                        )
             elif data is not None:
                 try:
-                    call.fmt.read_event(data, outcome)
-                except (ValueError, ArithmeticError, RecursionError):
-                    await pass_on(out)
-                    raise
-                if call.sample is not None:
+                    call.wire.read_event(data, outcome)
+                except Exception as exc:
+                    if turned is None:
+                        if isinstance(exc, (ValueError, ArithmeticError, RecursionError)):
+                            await pass_on(out)
+                        raise
+                    outcome.failed = True
+                    log.warning(
+                        "could not read a translated stream event from %s: %s",
+                        _logged(call.plan),
+                        type(exc).__name__,
+                    )
+                    if not told:
+                        told, out = True, _in_its_place(call, b'{"error":{}}')
+                if call.sample is not None and turned is None:
                     call.sample.event(data)
                 if outcome.failed and not told:  # failed by the format's own reading
                     told, out = True, _in_its_place(call, event)
+            if turned is not None and out and not told:
+                try:
+                    made = turned.feed(out)
+                except Exception as exc:
+                    outcome.failed = True
+                    told = True
+                    log.warning(
+                        "could not translate a stream from %s: %s",
+                        _logged(call.plan),
+                        type(exc).__name__,
+                    )
+                    out = _in_its_place(call, b'{"error":{}}')
+                else:
+                    if call.sample is not None:
+                        for part in filter(None, map(data_of, made)):
+                            call.sample.event(part)
+                    out = b"".join(made)
             await pass_on(out)
+            # Chat may report usage or finish before buffered tool calls reach the caller.
+            if turned is not None and not told and out and data == b"[DONE]":
+                delivered = True
 
         try:
             async with asyncio.timeout(self._timeout):
                 async for chunk in decoded(upstream.reply, None, compressed_max=MAX_REPLY_BYTES):
                     for event in splitter.feed(chunk):
                         await relay(event)
+                        if delivered:
+                            return
                 for event in splitter.rest():
                     await relay(event)
         except (
             httpx.HTTPError,
             TimeoutError,
             EventTooLarge,
+            AttributeError,
+            TypeError,
+            LookupError,
             ValueError,
             ArithmeticError,
             RecursionError,
         ) as exc:
+            outcome.failed = True
             self._rest_transient_connection(call.plan)
             log.warning("stream ended early: %s", type(exc).__name__)
         except OSError:
+            outcome.failed = True
             return  # the caller's connection broke while writing
+        if turned is not None and not delivered:
+            outcome.failed = True
         if not told and (outcome.failed or not outcome.finished):
             # The provider vanished: say so, rather than let a cut answer look complete.
             event = call.fmt.error_event("PROVIDER_FAILED", _FAILED)
@@ -1103,10 +1225,10 @@ class Calls:
         error_code: str | None,
         reply: bytes | None,
     ) -> None:
-        usage = call.fmt.usage(outcome)
+        usage = call.wire.usage(outcome)
         source: CostSource = "response"
         if usage is None and outcome.finished:
-            usage = cost_of(call.fmt, outcome, call.plan.pricing)
+            usage = cost_of(call.wire, outcome, call.plan.pricing)
             if usage is not None:
                 source = "calculated"
         written = None if usage is None else usage.output_tokens
@@ -1158,7 +1280,14 @@ class _Relay(Response):
         self._gone = gone
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        await send({"type": "http.response.start", "status": 200, "headers": self.raw_headers})
+        try:
+            await send({"type": "http.response.start", "status": 200, "headers": self.raw_headers})
+        except BaseException:
+            self._gone.cancel()
+            await asyncio.shield(
+                self._calls._spawn(self._calls._abandon(self._call, self._upstream))
+            )
+            raise
         work = self._calls._spawn(self._calls.relay(self._call, self._upstream, self._gone, send))
         try:
             await asyncio.shield(work)
