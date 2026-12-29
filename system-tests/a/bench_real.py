@@ -127,6 +127,31 @@ async def relay(test, caps, key, req, send):
         await proc.wait()
 
 
+def model_limits():
+    path = Path(__file__).resolve().parents[2] / "apps/api/src/heimdall_api/scorecard.json"
+    cards = json.loads(path.read_text(encoding="utf8"))["models"]
+    limits = next(c["limits"] for c in cards if c["model_id"] == "tencent/" + MODEL)
+    return dict(context=limits["context_window"], output=limits["max_output"])
+
+
+def passed(rewards, successes, failures):
+    if not successes:
+        failures.append("no model call succeeded")
+    if not rewards:
+        failures.append("no verifier reward")
+    elif any(v != 1 for v in rewards.values()):
+        failures.append("verifier did not pass")
+    return not failures
+
+
+async def progress(task, caps):
+    minutes = 0
+    while True:
+        await asyncio.sleep(60)
+        minutes += 1
+        print(f"{task}: {caps.calls} calls, {minutes} min", flush=True)
+
+
 async def trial(h, test, task, args, caps, harbor, folder, gateway):
     from fastapi import FastAPI, Request, Response
 
@@ -134,7 +159,7 @@ async def trial(h, test, task, args, caps, harbor, folder, gateway):
     w = await test.workspace(server)
     await w.connect(GO)
     if GO not in test._offers:
-        await test.offers(GO, {MODEL: ("0", "0")}, maker="tencent",
+        await test.offers(GO, {MODEL: ("0", "0")}, maker="tencent", limits=h.Limits(**model_limits()),
                           doors=(h.Door(format="chat_completions", base_url=BASE),))
     models = (await w.get("/v1/models")).raise_for_status().json()["data"]
     target = next(m["id"] for m in models if m["id"] in (MODEL, "tencent/" + MODEL, GO + "/" + MODEL))
@@ -157,7 +182,7 @@ async def trial(h, test, task, args, caps, harbor, folder, gateway):
                                                    "anthropic-version": "2023-06-01"})
             if rid := reply.headers.get("heimdall-request-id"):
                 ids.append(rid)
-            if reply.status_code >= 400:
+            if not reply.is_success:
                 failures.append(f"Heimdall HTTP {reply.status_code}")
                 if reply.status_code in (401, 402, 403, 429) and not caps.stop:
                     caps.stop = caps.fatal = failures[-1]
@@ -171,6 +196,7 @@ async def trial(h, test, task, args, caps, harbor, folder, gateway):
     image = tomllib.loads((task / "task.toml").read_text())["environment"]["docker_image"]
     start = time.monotonic()
     proc = None
+    heartbeat = asyncio.create_task(progress(task.name, caps))
     try:
         while not web.started:
             if serving.done():
@@ -207,6 +233,7 @@ async def trial(h, test, task, args, caps, harbor, folder, gateway):
         caps.stop = caps.stop or "finished"
         web.should_exit = True
         await serving
+        heartbeat.cancel()
         for project in (name, name + "__env"):
             label = "label=com.docker.compose.project=" + project
             for cid in run("docker", "ps", "-aq", "--filter", label).split():
@@ -227,17 +254,18 @@ async def trial(h, test, task, args, caps, harbor, folder, gateway):
             break
     else:
         failures.append("missing transcript")
-    if not rewards:
-        failures.append("no verifier reward")
     if caps.stop != "finished":
         failures.append(caps.stop)
     await w.settled()
     attempts = []
+    successes = 0
     for rid in ids:
         receipt = (await w.get("/v1/requests/" + rid)).raise_for_status().json()
         attempts.extend(receipt["attempts"])
         if receipt["error"]:
-            failures.append(receipt["error"])
+            failures.append(str(receipt["error"]))
+        elif receipt["attempts"]:
+            successes += 1
     await server.stop()
     fields = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
     tokens = {k: sum(a[k] or 0 for a in attempts) for k in fields}
@@ -245,7 +273,7 @@ async def trial(h, test, task, args, caps, harbor, folder, gateway):
         failures.append("receipt count mismatch")
     costs = [a["cost"] for a in attempts]
     cost = str(sum(map(Decimal, costs))) if None not in costs and len(costs) == caps.calls else None
-    return dict(task=task.name, passed=all(v == 1 for v in rewards.values()) if rewards else None,
+    return dict(task=task.name, passed=passed(rewards, successes, failures),
                 rewards=rewards, calls=caps.calls, tokens=tokens, cost_usd=cost, failures=failures,
                 seconds=round(time.monotonic()-start, 2), transcript=transcript.name if transcript.exists() else None)
 
@@ -297,16 +325,19 @@ def main():
                     (args.out / "summary.json").write_text(json.dumps(
                         dict(model=MODEL, dry_run=args.dry_run, tasks=rows), indent=2))
                     (args.out / "summary.md").write_text("# " + MODEL + (" (dry run)" if args.dry_run else "") +
-                        "\n\n" + "".join("- {task} | passed {passed} | {calls} calls | ${cost_usd} | {seconds}s\n".format(**r)
+                        "\n\n" + "".join("- {task} | passed {passed} | {calls} calls | ${cost_usd} | {seconds}s".format(**r)
+                                           + "".join(f" | {why}" for why in dict.fromkeys(r["failures"])) + "\n"
                                            for r in rows))
                     if caps.fatal or not caps.left:
                         break
             except Exception as exc:
                 raise RuntimeError(f"{task.name}: {type(exc).__name__}") from None
 
+            if any(not r["passed"] for r in rows):
+                raise AssertionError("benchmark failed, see summary.md")
+
         status = asyncio.run(h._run(suite, set()))
-        return status or int(bool(caps.fatal) or any(
-            not r["calls"] or r["passed"] is None or not r["transcript"] for r in rows))
+        return status or int(bool(caps.fatal) or not rows or any(not r["passed"] for r in rows))
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from bench_real import Caps, SMALL, select
+from bench_real import Caps, SMALL, model_limits, passed, select
 
 
 class BenchTest(unittest.TestCase):
@@ -22,6 +22,18 @@ class BenchTest(unittest.TestCase):
                 file.write_text(original.replace(field, value))
                 self.assertNotIn(file.parent, select(root)[0])
                 file.write_text(original)
+
+    def test_model_limits(self):
+        self.assertEqual(model_limits(), dict(context=1_048_576, output=65_536))
+
+    def test_verdict(self):
+        reward = {"reward": 1}
+        self.assertTrue(passed(reward, 1, []))
+        for failures in ([], ["Heimdall HTTP 503"] * 11):
+            self.assertFalse(passed(reward, 0, failures))
+            self.assertIn("no model call succeeded", failures)
+        self.assertFalse(passed(reward, 1, ["Heimdall HTTP 503"]))
+        self.assertFalse(passed({"reward": 0}, 1, []))
 
     def test_caps(self):
         caps = Caps(2, 3)
