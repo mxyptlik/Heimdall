@@ -61,8 +61,29 @@ class Caps:
         return True
 
 
+def redact(text, *secrets):
+    for secret in (os.environ.get("OPENCODE_API_KEY"), *secrets):
+        if secret:
+            text = text.replace(secret, "[redacted]")
+    return text
+
+
 def run(*args):
-    return subprocess.check_output(args, env=CLEAN, stderr=subprocess.DEVNULL, text=True).strip()
+    cmd = [str(arg) for arg in args]
+    proc = subprocess.run(cmd, env=CLEAN, text=True, capture_output=True)
+    if proc.returncode:
+        tail = (proc.stderr or "").strip().splitlines()[-5:]
+        detail = "\n".join(tail) if tail else "(no stderr)"
+        raise RuntimeError(redact(f"command failed (exit {proc.returncode}): {' '.join(cmd)}\n{detail}"))
+    return proc.stdout.strip()
+
+
+def cleanup(label, *args):
+    try:
+        return run(*args)
+    except Exception as exc:
+        print(f"warning: cleanup failed ({label}): {exc}", file=sys.stderr, flush=True)
+        return ""
 
 
 def fetch(folder, repo, rev):
@@ -224,8 +245,8 @@ async def trial(h, test, task, args, caps, harbor, folder, gateway):
                 failures.append(f"Harbor exit {proc.returncode}")
     except TimeoutError:
         caps.stop = "wall time"
-    except OSError:
-        caps.stop = caps.fatal = "disk, image pull or launch failure"
+    except OSError as exc:
+        caps.stop = caps.fatal = f"disk, image pull or launch failure: {redact(str(exc))}"
     finally:
         if proc and proc.returncode is None:
             os.killpg(proc.pid, signal.SIGKILL)
@@ -236,12 +257,12 @@ async def trial(h, test, task, args, caps, harbor, folder, gateway):
         heartbeat.cancel()
         for project in (name, name + "__env"):
             label = "label=com.docker.compose.project=" + project
-            for cid in run("docker", "ps", "-aq", "--filter", label).split():
-                run("docker", "rm", "-fv", cid)
-            for network in run("docker", "network", "ls", "-q", "--filter", label).split():
-                run("docker", "network", "rm", network)
-        if image in run("docker", "images", "--format", "{{.Repository}}:{{.Tag}}").split():
-            run("docker", "image", "rm", image)
+            for cid in cleanup("list containers", "docker", "ps", "-aq", "--filter", label).split():
+                cleanup("remove container", "docker", "rm", "-fv", cid)
+            for network in cleanup("list networks", "docker", "network", "ls", "-q", "--filter", label).split():
+                cleanup("remove network", "docker", "network", "rm", network)
+        if image in cleanup("list images", "docker", "images", "--format", "{{.Repository}}:{{.Tag}}").split():
+            cleanup("remove image", "docker", "image", "rm", image)
 
     path = folder / name
     result = json.loads((path / "result.json").read_text()) if (path / "result.json").exists() else {}
@@ -331,7 +352,7 @@ def main():
                     if caps.fatal or not caps.left:
                         break
             except Exception as exc:
-                raise RuntimeError(f"{task.name}: {type(exc).__name__}") from None
+                raise RuntimeError(redact(f"{task.name}: {type(exc).__name__}: {exc}", key or "")) from None
 
             if any(not r["passed"] for r in rows):
                 raise AssertionError("benchmark failed, see summary.md")
@@ -344,5 +365,5 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except Exception as exc:
-        sys.exit("Benchmark setup failed: " + type(exc).__name__)
+        sys.exit(redact(f"Benchmark setup failed: {type(exc).__name__}: {exc}"))
 

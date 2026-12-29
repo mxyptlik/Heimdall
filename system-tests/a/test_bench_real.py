@@ -1,8 +1,11 @@
+import contextlib
+import io
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from bench_real import Caps, SMALL, model_limits, passed, select
+from bench_real import Caps, SMALL, cleanup, model_limits, passed, run, select
 
 
 class BenchTest(unittest.TestCase):
@@ -34,6 +37,19 @@ class BenchTest(unittest.TestCase):
             self.assertIn("no model call succeeded", failures)
         self.assertFalse(passed(reward, 1, ["Heimdall HTTP 503"]))
         self.assertFalse(passed({"reward": 0}, 1, []))
+
+    def test_run_errors_and_best_effort_cleanup(self):
+        script = "import sys\n[print(f'err {i}', file=sys.stderr) for i in range(10)]\nsys.exit(3)\n"
+        with self.assertRaises(RuntimeError) as ctx:
+            run(sys.executable, "-c", script)
+        message = str(ctx.exception)
+        self.assertIn("-c", message)
+        self.assertIn("err 9", message)
+        self.assertNotIn("err 0", message)
+        with contextlib.redirect_stderr(io.StringIO()) as warning:
+            self.assertEqual(cleanup("remove image", sys.executable, "-c", script), "")
+        self.assertIn("warning: cleanup failed (remove image)", warning.getvalue())
+        self.assertIn("err 9", warning.getvalue())
 
     def test_caps(self):
         caps = Caps(2, 3)
